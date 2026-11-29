@@ -45,6 +45,13 @@ import {
   inspectPdfFile,
   slicePdfPagesToBase64Chunks,
 } from '../utils/pdfExtractor';
+import {
+  VAT_LI_12_TAP_1_PACKS,
+  VAT_LI_12_TAP_1_PDF_URL,
+  VAT_LI_12_TAP_1_SOURCE_FILE,
+  getMissingVatLi12Tap1Packs,
+  importVatLi12Tap1PackForTeacher,
+} from '../data/vatLi12Tap1ReferencePack';
 import { MathText } from './MathText';
 
 interface ReferenceBankViewProps {
@@ -146,6 +153,22 @@ export function ReferenceBankView({
   const [pdfGenTheoryPractice, setPdfGenTheoryPractice] = useState(true);
   const pdfCancelRef = useRef(false);
 
+  // Attached Physics 12 Vol 1 reference pack states
+  const [syncingBookPack, setSyncingBookPack] = useState(false);
+  const [loadingAttachedPdf, setLoadingAttachedPdf] = useState(false);
+  const [bookBannerNotice, setBookBannerNotice] = useState<string | null>(null);
+  const [bookBannerError, setBookBannerError] = useState<string | null>(null);
+
+  const missingBookPacks = useMemo(
+    () => getMissingVatLi12Tap1Packs(materials),
+    [materials]
+  );
+  const syncedBookPacksCount = VAT_LI_12_TAP_1_PACKS.length - missingBookPacks.length;
+  const totalBookPackItems = useMemo(
+    () => VAT_LI_12_TAP_1_PACKS.reduce((sum, pack) => sum + pack.items.length, 0),
+    []
+  );
+
   const subjects = useMemo(() => {
     const set = new Set<string>();
     materials.forEach((m) => {
@@ -189,6 +212,71 @@ export function ReferenceBankView({
     () => materials.find((m) => m.id === selectedMaterialId) || null,
     [materials, selectedMaterialId]
   );
+
+  const handleSyncAttachedBookPack = async () => {
+    setSyncingBookPack(true);
+    setBookBannerError(null);
+    setBookBannerNotice(null);
+    try {
+      const res = await importVatLi12Tap1PackForTeacher(teacherId, materials);
+      if (res.importedCount > 0) {
+        setBookBannerNotice(
+          `Đã nạp thêm ${res.importedCount} chủ đề từ sách Vật lí 12 Tập 1 vào Kho chuẩn trên Firestore.`
+        );
+      } else {
+        setBookBannerNotice(
+          `Toàn bộ ${VAT_LI_12_TAP_1_PACKS.length} chủ đề từ sách Vật lí 12 Tập 1 đã có sẵn trong Kho chuẩn.`
+        );
+      }
+    } catch (err) {
+      setBookBannerError(extractFriendlyFirestoreError(err));
+    } finally {
+      setSyncingBookPack(false);
+    }
+  };
+
+  const handleOpenAttachedPdfForExtraction = async () => {
+    resetImportModal();
+    setImportMode('pdf');
+    setImpSubject('Vật lí');
+    setImpGrade('Lớp 12');
+    setImpTitle('Vật lí 12 Tập 1 — Trích xuất bổ sung');
+    setShowImportModal(true);
+    setLoadingAttachedPdf(true);
+    setPdfInspecting(true);
+    setBookBannerError(null);
+    try {
+      const response = await fetch(VAT_LI_12_TAP_1_PDF_URL);
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || !contentType.includes('pdf')) {
+        setImpWarnings([
+          'File sách PDF gốc (41 MB) đã được rút gọn khỏi gói triển khai để đồng bộ GitHub/Vercel nhanh hơn (toàn bộ nội dung sách đã có sẵn trong Kho chuẩn). Thầy/Cô có thể chọn trực tiếp file PDF từ máy tính bên dưới nếu muốn AI trích xuất thêm trang.',
+        ]);
+        return;
+      }
+      const blob = await response.blob();
+      const file = new File([blob], VAT_LI_12_TAP_1_SOURCE_FILE, {
+        type: 'application/pdf',
+      });
+      const info = await inspectPdfFile(file);
+      setPdfFile(file);
+      setPdfPageCount(info.pageCount);
+      setPdfSizeMb(info.fileSizeMb);
+      setPdfStartPage(147);
+      setPdfEndPage(Math.min(info.pageCount, 155));
+      setImpSourceFile(file.name);
+      setImpWarnings([
+        `Đã nạp sẵn sách PDF (${info.pageCount} trang · ${info.fileSizeMb} MB). Thầy/Cô có thể đổi khoảng trang bất kỳ (ví dụ trang 147–155 phần Đồ thị hoặc bài tập nâng cao) để AI quét thêm nếu muốn.`,
+      ]);
+    } catch {
+      setImpWarnings([
+        'Vui lòng chọn file PDF từ máy tính bên dưới để AI trích xuất thêm trang.',
+      ]);
+    } finally {
+      setLoadingAttachedPdf(false);
+      setPdfInspecting(false);
+    }
+  };
 
   const openMaterialForEdit = (mat: ReferenceMaterial) => {
     setSelectedMaterialId(mat.id);
@@ -701,6 +789,95 @@ export function ReferenceBankView({
             <FolderOpen className="w-5 h-5" />
           </div>
         </div>
+      </div>
+
+      {/* Attached Book Reference Pack Card */}
+      <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-semibold uppercase tracking-[0.1em] text-[#8A630D]">
+              Sách tham chiếu đính kèm · Vật lí 12 (GDPT 2018)
+            </div>
+            <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+              Nắm trọn kiến thức Vật lí 12 — Tập 1: Vật lí nhiệt &amp; Khí lí tưởng (Thầy Đỗ Ngọc Hà)
+            </h2>
+            <p className="text-xs text-[#4A615A] leading-relaxed">
+              {missingBookPacks.length === 0 ? (
+                <>
+                  Đã đồng bộ đủ{' '}
+                  <span className="font-semibold text-[#0F6D4F]">
+                    {VAT_LI_12_TAP_1_PACKS.length}/{VAT_LI_12_TAP_1_PACKS.length} chủ đề
+                  </span>{' '}
+                  (gồm tóm tắt công thức trọng tâm và {totalBookPackItems} câu hỏi chuẩn có lời giải chi tiết).
+                </>
+              ) : (
+                <>
+                  Hiện có{' '}
+                  <span className="font-semibold text-[#0D221D]">
+                    {syncedBookPacksCount}/{VAT_LI_12_TAP_1_PACKS.length} chủ đề
+                  </span>{' '}
+                  trong kho ({missingBookPacks.length} chủ đề chưa nạp hoặc đã xóa). Bấm để khôi phục nhanh vào Firestore.
+                </>
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {missingBookPacks.length > 0 && (
+              <button
+                type="button"
+                disabled={syncingBookPack}
+                onClick={() => void handleSyncAttachedBookPack()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                {syncingBookPack ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Đang nạp lên Firestore...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
+                    <span>Nạp {missingBookPacks.length} chủ đề còn thiếu</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={loadingAttachedPdf}
+              onClick={() => void handleOpenAttachedPdfForExtraction()}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#C5DDD3] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#E1F0E9] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+            >
+              {loadingAttachedPdf ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Đang mở sách PDF...</span>
+                </>
+              ) : (
+                <>
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Trích xuất thêm trang bất kỳ từ sách PDF</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {bookBannerNotice && (
+          <div className="p-3 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0F6D4F] flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{bookBannerNotice}</span>
+          </div>
+        )}
+
+        {bookBannerError && (
+          <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{bookBannerError}</span>
+          </div>
+        )}
       </div>
 
       {/* Filters */}

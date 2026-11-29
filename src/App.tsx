@@ -13,6 +13,7 @@ import { ReferenceBankView } from './components/ReferenceBankView';
 import { Sidebar } from './components/Sidebar';
 import { StudentExamView } from './components/StudentExamView';
 import { SubmissionDetailView } from './components/SubmissionDetailView';
+import { TheoryReviewView } from './components/TheoryReviewView';
 import { auth, buildGoogleProvider, testConnection } from './firebase';
 import {
   ensureStudentProfile,
@@ -21,6 +22,7 @@ import {
   subscribeTeacherWorkspace,
 } from './services/firestoreService';
 import { subscribeTeacherReferenceMaterials } from './services/referenceBankService';
+import { importVatLi12Tap1PackForTeacher } from './data/vatLi12Tap1ReferencePack';
 import type {
   Classroom,
   Exam,
@@ -98,6 +100,7 @@ function AppShell() {
   const [studentClassCodeHint, setStudentClassCodeHint] = useState<string | undefined>(
     initialHints.classCode
   );
+  const [studentInitialPage, setStudentInitialPage] = useState<'exam' | 'theory'>('exam');
   const [activeTab, setActiveTab] = useState<TeacherNavTab>('overview');
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(null);
@@ -112,9 +115,11 @@ function AppShell() {
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [parentMessages, setParentMessages] = useState<ParentMessage[]>([]);
   const [referenceMaterials, setReferenceMaterials] = useState<ReferenceMaterial[]>([]);
+  const [referencesLoaded, setReferencesLoaded] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
 
   const pendingRoleRef = useRef<PortalRole | null>(null);
+  const autoImportedUidsRef = useRef<Set<string>>(new Set());
   const routeRef = useRef<AppRoute>(route);
   useEffect(() => {
     routeRef.current = route;
@@ -164,12 +169,14 @@ function AppShell() {
       setSubmissions([]);
       setParentMessages([]);
       setReferenceMaterials([]);
+      setReferencesLoaded(false);
       return;
     }
 
     let active = true;
     let unsubWorkspace: (() => void) | null = null;
     let unsubReferences: (() => void) | null = null;
+    setReferencesLoaded(false);
 
     async function initTeacherData() {
       if (!user) return;
@@ -188,10 +195,11 @@ function AppShell() {
           setSubmissions,
           setParentMessages
         );
-        unsubReferences = subscribeTeacherReferenceMaterials(
-          user.uid,
-          setReferenceMaterials
-        );
+        unsubReferences = subscribeTeacherReferenceMaterials(user.uid, (mats) => {
+          if (!active) return;
+          setReferenceMaterials(mats);
+          setReferencesLoaded(true);
+        });
       } finally {
         if (active) setWorkspaceLoading(false);
       }
@@ -205,6 +213,45 @@ function AppShell() {
       if (unsubReferences) unsubReferences();
     };
   }, [authReady, user, sessionRole]);
+
+  useEffect(() => {
+    if (!authReady || !user || sessionRole !== 'teacher' || !referencesLoaded) {
+      return;
+    }
+    const uid = user.uid;
+    const storageKey = `diem10_auto_imported_vl12_tap1_${uid}`;
+    if (autoImportedUidsRef.current.has(uid)) {
+      return;
+    }
+    try {
+      if (localStorage.getItem(storageKey) === '1') {
+        autoImportedUidsRef.current.add(uid);
+        return;
+      }
+    } catch {
+      // Ignore storage read error
+    }
+
+    autoImportedUidsRef.current.add(uid);
+    let cancelled = false;
+
+    importVatLi12Tap1PackForTeacher(uid, referenceMaterials)
+      .then(() => {
+        if (cancelled) return;
+        try {
+          localStorage.setItem(storageKey, '1');
+        } catch {
+          // Ignore storage write error
+        }
+      })
+      .catch((err) => {
+        console.warn('Auto-import Vật lí 12 Tập 1 warning:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, sessionRole, referencesLoaded, referenceMaterials]);
 
   const handleTeacherSignIn = async (emailHint?: string) => {
     setAuthLoading(true);
@@ -289,11 +336,15 @@ function AppShell() {
         initialExamCode={studentExamCode}
         initialStudentCode={studentCodeHint}
         initialClassCode={studentClassCodeHint}
+        initialStudentPage={studentInitialPage}
         teacherExams={isTeacherPreview ? exams : []}
         teacherClasses={isTeacherPreview ? classes : []}
         teacherReferenceMaterials={isTeacherPreview ? referenceMaterials : undefined}
         isTeacherPreview={isTeacherPreview}
-        onExit={() => setRoute(isTeacherPreview ? 'teacher' : 'landing')}
+        onExit={() => {
+          setStudentInitialPage('exam');
+          setRoute(isTeacherPreview ? 'teacher' : 'landing');
+        }}
         onSignInRequest={() => handleStudentSignIn(studentExamCode)}
       />
     );
@@ -312,10 +363,11 @@ function AppShell() {
           writeStoredRole('teacher');
           setRoute('teacher');
         }}
-        onEnterStudentMode={(code, stuCode, clsCode) => {
+        onEnterStudentMode={(code, stuCode, clsCode, initialPage) => {
           setStudentExamCode(code);
           setStudentCodeHint(stuCode);
           setStudentClassCodeHint(clsCode);
+          setStudentInitialPage(initialPage || 'exam');
           setRoute('student');
         }}
         onSignOut={handleSignOut}
@@ -387,6 +439,7 @@ function AppShell() {
                 setStudentExamCode(exams[0]?.examCode);
                 setRoute('student');
               }}
+              onOpenTheoryReview={() => setActiveTab('theory_review')}
             />
           ) : activeTab === 'classes' ? (
             <ClassesView
@@ -450,6 +503,11 @@ function AppShell() {
               teacherId={user.uid}
               materials={referenceMaterials}
               exams={exams}
+            />
+          ) : activeTab === 'theory_review' ? (
+            <TheoryReviewView
+              referenceMaterials={referenceMaterials}
+              roleLabel="teacher"
             />
           ) : (
             <ParentMessagesView

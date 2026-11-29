@@ -5,6 +5,7 @@ import {
   Camera,
   ClipboardCheck,
   GraduationCap,
+  Layers,
   LayoutGrid,
   LogOut,
   Menu,
@@ -29,6 +30,7 @@ const NAV_ITEMS: { id: TeacherNavTab; label: string; icon: typeof LayoutGrid }[]
   { id: 'oral_ai_check', label: 'Khảo bài AI', icon: Camera },
   { id: 'exams', label: 'Đề & bài chấm', icon: BookOpen },
   { id: 'reference_bank', label: 'Kho chuẩn AI', icon: BookMarked },
+  { id: 'theory_review', label: 'Ôn luyện lí thuyết', icon: Layers },
   { id: 'messages', label: 'Tin nhắn phụ huynh', icon: MessageSquare },
 ];
 

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   GraduationCap,
+  Layers,
   ShieldAlert,
   Trash2,
   TrendingUp,
@@ -30,6 +31,7 @@ interface OverviewViewProps {
   onQuickCreateClass: () => void;
   onQuickCreateExam: () => void;
   onOpenStudentMode: () => void;
+  onOpenTheoryReview?: () => void;
 }
 
 export function OverviewView({
@@ -42,6 +44,7 @@ export function OverviewView({
   onQuickCreateClass,
   onQuickCreateExam,
   onOpenStudentMode,
+  onOpenTheoryReview,
 }: OverviewViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -530,6 +533,17 @@ export function OverviewView({
               <ClipboardCheck className="w-4 h-4 text-[#8A630D] shrink-0" />
               <span>Xem giao diện học sinh</span>
             </button>
+
+            {onOpenTheoryReview && (
+              <button
+                type="button"
+                onClick={onOpenTheoryReview}
+                className="w-full flex items-center gap-3 px-4 py-3.5 rounded-xl border border-[#C5DDD3] bg-[#EFF7F3] hover:border-[#0F4C3F] text-left text-sm font-medium text-[#0D221D] transition-colors cursor-pointer"
+              >
+                <Layers className="w-4 h-4 text-[#0F4C3F] shrink-0" />
+                <span>Mở Ôn luyện lí thuyết</span>
+              </button>
+            )}
           </div>
         </aside>
       </div>

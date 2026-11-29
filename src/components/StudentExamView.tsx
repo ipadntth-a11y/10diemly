@@ -8,6 +8,7 @@ import {
   Clock,
   Flag,
   KeyRound,
+  Layers,
   Loader2,
   Maximize2,
   Search,
@@ -70,6 +71,7 @@ import {
   type RemedialPracticeData,
 } from './RemedialPracticePanel';
 import { StudentProgressView } from './StudentProgressView';
+import { TheoryReviewView } from './TheoryReviewView';
 import {
   isExamAssignedToClass,
   isExamRestrictedToClasses,
@@ -81,6 +83,7 @@ interface StudentExamViewProps {
   initialExamCode?: string;
   initialStudentCode?: string;
   initialClassCode?: string;
+  initialStudentPage?: 'exam' | 'theory' | 'progress';
   teacherExams?: Exam[];
   teacherClasses?: Classroom[];
   teacherReferenceMaterials?: ReferenceMaterial[];
@@ -113,6 +116,7 @@ export function StudentExamView({
   initialExamCode,
   initialStudentCode,
   initialClassCode,
+  initialStudentPage = 'exam',
   teacherExams = [],
   teacherClasses = [],
   teacherReferenceMaterials,
@@ -194,8 +198,10 @@ export function StudentExamView({
   const [essayAutoError, setEssayAutoError] = useState<string | null>(null);
   const [retryingEssayAi, setRetryingEssayAi] = useState(false);
 
-  // Student learning overview & journal state
-  const [studentPage, setStudentPage] = useState<'exam' | 'progress'>('exam');
+  // Student learning overview, theory review & journal state
+  const [studentPage, setStudentPage] = useState<'exam' | 'theory' | 'progress'>(
+    initialStudentPage
+  );
   const [journalEntries, setJournalEntries] = useState<StudentJournalEntry[]>([]);
   const [journalLoading, setJournalLoading] = useState(false);
 
@@ -1335,7 +1341,7 @@ export function StudentExamView({
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-[#0D221D] flex flex-col">
       {/* Top Preview / Student Bar — Deep Imperial Jade & Champagne Gold */}
-      <header className="bg-[#0A362C] text-white border-b border-[#C89B2B]/35 px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sticky top-0 z-30 shadow-xs">
+      <header className="bg-[#0A362C] text-white border-b border-[#C89B2B]/35 px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30 shadow-xs">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -1362,11 +1368,11 @@ export function StudentExamView({
         </div>
 
         {phase !== 'taking' && (
-          <div className="flex items-center gap-1.5 bg-[#124E40] p-1 rounded-xl border border-[#C89B2B]/35 shrink-0">
+          <div className="flex items-center gap-1.5 bg-[#124E40] p-1 rounded-xl border border-[#C89B2B]/35 shrink-0 overflow-x-auto max-w-full">
             <button
               type="button"
               onClick={() => setStudentPage('exam')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 studentPage === 'exam'
                   ? 'bg-[#FDF8EB] text-[#0A362C]'
                   : 'text-[#E3EFEA] hover:text-white'
@@ -1377,8 +1383,20 @@ export function StudentExamView({
             </button>
             <button
               type="button"
+              onClick={() => setStudentPage('theory')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                studentPage === 'theory'
+                  ? 'bg-[#FDF8EB] text-[#0A362C]'
+                  : 'text-[#E3EFEA] hover:text-white'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Ôn luyện lí thuyết</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setStudentPage('progress')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 studentPage === 'progress'
                   ? 'bg-[#FDF8EB] text-[#0A362C]'
                   : 'text-[#E3EFEA] hover:text-white'
@@ -1421,7 +1439,12 @@ export function StudentExamView({
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8">
-        {phase !== 'taking' && studentPage === 'progress' ? (
+        {phase !== 'taking' && studentPage === 'theory' ? (
+          <TheoryReviewView
+            referenceMaterials={teacherReferenceMaterials}
+            roleLabel="student"
+          />
+        ) : phase !== 'taking' && studentPage === 'progress' ? (
           <StudentProgressView
             studentName={studentName.trim() || user?.displayName || ''}
             className={className.trim()}

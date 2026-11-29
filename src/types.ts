@@ -167,6 +167,7 @@ export type TeacherNavTab =
   | 'oral_ai_check'
   | 'exams'
   | 'reference_bank'
+  | 'theory_review'
   | 'messages';
 
 export type ReferenceDifficulty = 'nhan_biet' | 'thong_hieu' | 'van_dung';
