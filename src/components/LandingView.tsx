@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   BookOpenCheck,
+  FlaskConical,
   GraduationCap,
   KeyRound,
   Layers,
@@ -23,7 +24,7 @@ interface LandingViewProps {
     examCode?: string,
     studentCode?: string,
     classCode?: string,
-    initialPage?: 'exam' | 'theory'
+    initialPage?: 'exam' | 'theory' | 'lab' | 'progress'
   ) => void;
   onSignOut: () => Promise<void>;
   authError: string | null;
@@ -104,7 +105,7 @@ export function LandingView({
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 overflow-x-auto">
             <button
               type="button"
               onClick={() =>
@@ -120,7 +121,22 @@ export function LandingView({
               <Layers className="w-3.5 h-3.5 text-[#E5C665]" />
               <span>Ôn luyện lí thuyết</span>
             </button>
-            <div className="hidden sm:block text-xs font-medium text-[#E5C665] tracking-wide whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() =>
+                onEnterStudentMode(
+                  examCodeInput.trim() || undefined,
+                  studentCodeInput.trim() || undefined,
+                  classCodeInput.trim() || undefined,
+                  'lab'
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#124E40] border border-[#C89B2B]/45 text-xs font-semibold text-[#F7E5A9] hover:bg-[#176150] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <FlaskConical className="w-3.5 h-3.5 text-[#E5C665]" />
+              <span>Thí nghiệm &amp; Mô phỏng</span>
+            </button>
+            <div className="hidden md:block text-xs font-medium text-[#E5C665] tracking-wide whitespace-nowrap">
               Cổng đăng nhập Giáo viên &amp; Học sinh
             </div>
           </div>
@@ -414,21 +430,38 @@ export function LandingView({
                   </>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    onEnterStudentMode(
-                      examCodeInput.trim() || undefined,
-                      studentCodeInput.trim() || undefined,
-                      classCodeInput.trim() || undefined,
-                      'theory'
-                    )
-                  }
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-[#8A630D] text-xs font-semibold hover:bg-[#FAF1D6] transition-colors cursor-pointer"
-                >
-                  <Layers className="w-3.5 h-3.5 shrink-0" />
-                  <span>Ôn luyện lí thuyết theo Chủ đề &amp; Dạng (Thuần lí thuyết)</span>
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onEnterStudentMode(
+                        examCodeInput.trim() || undefined,
+                        studentCodeInput.trim() || undefined,
+                        classCodeInput.trim() || undefined,
+                        'theory'
+                      )
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-[#8A630D] text-xs font-semibold hover:bg-[#FAF1D6] transition-colors cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span>Ôn luyện lí thuyết</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onEnterStudentMode(
+                        examCodeInput.trim() || undefined,
+                        studentCodeInput.trim() || undefined,
+                        classCodeInput.trim() || undefined,
+                        'lab'
+                      )
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-[#C5DDD3] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#DCECE4] transition-colors cursor-pointer"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                    <span>Thí nghiệm &amp; Mô phỏng</span>
+                  </button>
+                </div>
               </div>
             </section>
           </div>

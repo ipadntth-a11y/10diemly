@@ -8,13 +8,18 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  FlaskConical,
+  Layers,
   Loader2,
+  Lock,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  Star,
   TrendingDown,
   TrendingUp,
+  Trophy,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -23,6 +28,14 @@ import {
 } from '../services/geminiService';
 import type { EffortLevel, StudentJournalEntry } from '../types';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
+import {
+  computeStudentProgression,
+  LAB_UPDATED_EVENT,
+  loadMasteredFormIds,
+  loadSolvedLabIds,
+  STUDENT_RANK_TIERS,
+  THEORY_UPDATED_EVENT,
+} from '../utils/studentGamification';
 import { MathText } from './MathText';
 
 interface StudentProgressViewProps {
@@ -33,6 +46,8 @@ interface StudentProgressViewProps {
   loading: boolean;
   onRefresh: () => void;
   onGoToExamRoom: () => void;
+  onGoToTheory?: () => void;
+  onGoToLab?: () => void;
   onRetakeExam: (examId: string, examCode?: string) => void;
 }
 
@@ -88,6 +103,8 @@ export function StudentProgressView({
   loading,
   onRefresh,
   onGoToExamRoom,
+  onGoToTheory,
+  onGoToLab,
   onRetakeExam,
 }: StudentProgressViewProps) {
   const [expandedId, setExpandedId] = useState<string | null>(
@@ -98,6 +115,29 @@ export function StudentProgressView({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [lastAiDigest, setLastAiDigest] = useState<string>('');
+  const [masteredIds, setMasteredIds] = useState<Set<string>>(() => loadMasteredFormIds());
+  const [solvedLabIds, setSolvedLabIds] = useState<Set<string>>(() => loadSolvedLabIds());
+  const [showRankRoadmap, setShowRankRoadmap] = useState(false);
+
+  useEffect(() => {
+    const syncAll = () => {
+      setMasteredIds(loadMasteredFormIds());
+      setSolvedLabIds(loadSolvedLabIds());
+    };
+    window.addEventListener(THEORY_UPDATED_EVENT, syncAll);
+    window.addEventListener(LAB_UPDATED_EVENT, syncAll);
+    window.addEventListener('storage', syncAll);
+    return () => {
+      window.removeEventListener(THEORY_UPDATED_EVENT, syncAll);
+      window.removeEventListener(LAB_UPDATED_EVENT, syncAll);
+      window.removeEventListener('storage', syncAll);
+    };
+  }, []);
+
+  const progression = useMemo(
+    () => computeStudentProgression(entries, masteredIds, solvedLabIds),
+    [entries, masteredIds, solvedLabIds]
+  );
 
   // Reset expanded item when entries change
   useEffect(() => {
@@ -342,7 +382,16 @@ export function StudentProgressView({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-semibold tracking-[0.12em] text-[#8A630D] uppercase">
-              Hồ sơ tiến độ &amp; Tổng quan học tập
+              Hồ sơ tiến độ &amp; Danh hiệu học tập
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border text-xs font-bold ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass} ${progression.currentRank.badgeTextClass}`}
+            >
+              <Trophy className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Cấp {progression.currentRank.level}: {progression.currentRank.title} ·{' '}
+                {progression.totalXp} XP
+              </span>
             </span>
             <span className={`px-2.5 py-0.5 rounded-md border text-xs font-semibold ${statusToneStyle}`}>
               {metrics.statusLabel}
@@ -361,6 +410,10 @@ export function StudentProgressView({
             )}
             <span aria-hidden="true">·</span>
             <span>Ghi nhận {metrics.count} lần làm bài</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Đã nắm {progression.masteredFormsCount}/{progression.totalFormsCount} dạng lí thuyết
+            </span>
           </p>
         </div>
 
@@ -374,6 +427,26 @@ export function StudentProgressView({
             <RefreshCw className={`w-3.5 h-3.5 text-[#0F4C3F] ${loading ? 'animate-spin' : ''}`} />
             <span>Cập nhật</span>
           </button>
+          {onGoToTheory && (
+            <button
+              type="button"
+              onClick={onGoToTheory}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#7A580B] hover:bg-[#FAF0D4] cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5 text-[#B0831A]" />
+              <span>Ôn lí thuyết (+25 XP)</span>
+            </button>
+          )}
+          {onGoToLab && (
+            <button
+              type="button"
+              onClick={onGoToLab}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#C5DDD3] bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] hover:bg-[#DCECE4] cursor-pointer"
+            >
+              <FlaskConical className="w-3.5 h-3.5 text-[#0F4C3F]" />
+              <span>Thí nghiệm (+15 XP)</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onGoToExamRoom}
@@ -382,6 +455,162 @@ export function StudentProgressView({
             <BookOpen className="w-3.5 h-3.5 text-[#E5C665]" />
             <span>Vào phòng thi / Làm đề mới</span>
           </button>
+        </div>
+      </section>
+
+      {/* Rank Progression & Honor Badges Showcase (Visible even before first exam) */}
+      <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-2xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#EBF1EE]">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass} ${progression.currentRank.badgeTextClass}`}
+            >
+              <Trophy className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#8A630D]">
+                Danh hiệu hiện tại · Cấp {progression.currentRank.level}/{STUDENT_RANK_TIERS.length}
+              </div>
+              <h2 className="font-serif text-2xl font-semibold text-[#0D221D]">
+                {progression.currentRank.title}
+              </h2>
+              <p className="text-xs text-[#4A615A] leading-relaxed">
+                {progression.currentRank.tagline}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="px-4 py-2.5 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] text-xs space-y-0.5 tabular-nums">
+              <div className="text-[#597169] font-medium">Tổng kinh nghiệm tích lũy</div>
+              <div className="font-serif text-2xl font-semibold text-[#0F4C3F]">
+                {progression.totalXp} XP
+              </div>
+              <div className="text-[11px] text-[#4A615A]">
+                {progression.theoryXp} XP lí thuyết · {progression.labXp} XP thí nghiệm ·{' '}
+                {progression.examXp} XP làm bài
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowRankRoadmap((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+            >
+              <span>{showRankRoadmap ? 'Ẩn lộ trình cấp bậc' : 'Lộ trình 7 danh hiệu'}</span>
+              {showRankRoadmap ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* XP Progress Bar toward Next Rank */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[#0D221D]">
+              {progression.nextRank
+                ? `Tiến tới danh hiệu tiếp theo: Cấp ${progression.nextRank.level} — ${progression.nextRank.title}`
+                : 'Chúc mừng! Bạn đã chinh phục danh hiệu cao quý nhất.'}
+            </span>
+            <span className="font-mono font-semibold text-[#0F4C3F] tabular-nums">
+              {progression.nextRank
+                ? `${progression.totalXp} / ${progression.nextRank.minXp} XP (còn ${progression.xpNeededForNext} XP)`
+                : `${progression.totalXp} XP · Đỉnh cao tối thượng`}
+            </span>
+          </div>
+          <div className="h-3 rounded-full bg-[#E6EEEA] overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${progression.currentRank.barColorClass}`}
+              style={{ width: `${progression.levelProgressPct}%` }}
+            />
+          </div>
+          <div className="text-[11px] text-[#597169] leading-relaxed">
+            Cách cộng kinh nghiệm: <strong>+25 XP</strong> mỗi dạng lí thuyết đã nắm (
+            <strong>+50 XP</strong> khi hoàn thành trọn chương) · Tối đa{' '}
+            <strong>+160 XP/bài thi</strong> khi đạt điểm cao, làm bài nghiêm túc và nhận đánh giá
+            tốt từ Thầy Cô/AI (bài làm đối phó nhận 0 XP).
+          </div>
+        </div>
+
+        {/* Optional 7-Tier Rank Roadmap */}
+        {showRankRoadmap && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2">
+            {STUDENT_RANK_TIERS.map((tier) => {
+              const reached = progression.totalXp >= tier.minXp;
+              const isCurrent = progression.currentRank.level === tier.level;
+              return (
+                <div
+                  key={tier.level}
+                  className={`p-3 rounded-xl border text-xs space-y-1 transition-colors ${
+                    isCurrent
+                      ? `${tier.badgeBgClass} ${tier.badgeBorderClass} ring-1 ring-inset ring-black/10`
+                      : reached
+                        ? 'bg-[#F8FAF9] border-[#C5DDD3] text-[#0D221D]'
+                        : 'bg-slate-50/70 border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 font-bold">
+                    <span>
+                      Cấp {tier.level} · {tier.title}
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums">{tier.minXp} XP</span>
+                  </div>
+                  <p className="text-[11px] leading-snug opacity-90">{tier.tagline}</p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 6 Honor Badges */}
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0F4C3F]">
+              <Star className="w-4 h-4 text-[#C89B2B]" />
+              <span>
+                Huy hiệu danh dự ({progression.unlockedBadgesCount}/{progression.badges.length})
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {progression.badges.map((badge) => (
+              <div
+                key={badge.id}
+                className={`p-3.5 rounded-xl border flex items-start gap-3 transition-colors ${
+                  badge.unlocked
+                    ? badge.toneClass
+                    : 'bg-slate-50/80 border-slate-200 text-slate-500'
+                }`}
+              >
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                    badge.unlocked
+                      ? 'bg-white/80 border-black/10'
+                      : 'bg-white border-slate-200 text-slate-400'
+                  }`}
+                >
+                  {badge.unlocked ? (
+                    <Award className="w-4.5 h-4.5" />
+                  ) : (
+                    <Lock className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-xs truncate">{badge.title}</span>
+                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white/75 border border-black/10 shrink-0 tabular-nums">
+                      {badge.progressLabel}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug opacity-90">{badge.description}</p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -802,6 +1031,7 @@ export function StudentProgressView({
                 {filteredJournal.map((entry) => {
                   const isOpen = expandedId === entry.submissionId;
                   const effortMeta = getEffortBadgeMeta(entry.effortLevel);
+                  const entryXp = progression.perEntryXp[entry.submissionId];
                   return (
                     <div
                       key={entry.submissionId}
@@ -826,6 +1056,17 @@ export function StudentProgressView({
                             >
                               {effortMeta.label}
                             </span>
+                            {entryXp && (
+                              <span
+                                className={`px-2 py-0.5 rounded-md border text-[11px] font-bold tabular-nums ${
+                                  entryXp.xp > 0
+                                    ? 'bg-[#FDF8EB] border-[#EAD8A6] text-[#8A630D]'
+                                    : 'bg-slate-100 border-slate-200 text-slate-500'
+                                }`}
+                              >
+                                {entryXp.xp > 0 ? `+${entryXp.xp} XP` : '0 XP'}
+                              </span>
+                            )}
                             {entry.status === 'pending_essay' && (
                               <span className="px-2 py-0.5 rounded-md bg-[#FDF8EB] border border-[#EAD8A6] text-[#8A630D] text-[11px] font-medium">
                                 Chờ chấm tự luận
@@ -940,6 +1181,30 @@ export function StudentProgressView({
                                 text={`Khuyến nghị: ${entry.aiReview.studyPlan}`}
                                 className="leading-relaxed text-[#4A615A]"
                               />
+                            </div>
+                          )}
+
+                          {entryXp && (
+                            <div className="p-3 rounded-xl bg-[#FDF8EB]/70 border border-[#EAD8A6] text-[#7A580B] space-y-1">
+                              <div className="font-semibold text-[#8A630D] flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Trophy className="w-3.5 h-3.5" />
+                                  <span>Chi tiết điểm kinh nghiệm (XP):</span>
+                                </span>
+                                <span className="font-mono font-bold tabular-nums">
+                                  +{entryXp.xp} XP
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {entryXp.reasons.map((reason, rIdx) => (
+                                  <span
+                                    key={rIdx}
+                                    className="px-2 py-0.5 rounded bg-white border border-[#EAD8A6] text-[11px] text-[#0D221D]"
+                                  >
+                                    {reason}
+                                  </span>
+                                ))}
+                              </div>
                             </div>
                           )}
 

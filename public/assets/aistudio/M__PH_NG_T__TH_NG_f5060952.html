@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô Phỏng Từ Thông Qua Vòng Dây Kín</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow-x: hidden;
+            background-color: #0f172a;
+            color: #f8fafc;
+        }
+        /* Tùy chỉnh thanh trượt */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 18px;
+            width: 18px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+            transition: transform 0.1s;
+        }
+        input[type=range]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 6px;
+            cursor: pointer;
+            background: #334155;
+            border-radius: 4px;
+        }
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.15);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="glass-panel border-b border-slate-700/60 px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-2 z-10">
+        <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center font-bold text-white shadow-lg">
+                Φ
+            </div>
+            <div>
+                <h1 class="text-lg sm:text-xl font-bold text-white tracking-tight">Mô Phỏng Từ Thông Qua Vòng Dây Kín</h1>
+                <p class="text-xs text-slate-400">Vật Lý 11 &bull; Cảm Ứng Điện Từ</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-2 text-xs sm:text-sm bg-slate-800/90 px-3 py-1.5 rounded-lg border border-slate-700">
+            <span class="text-slate-400">Công thức:</span>
+            <span class="font-mono font-semibold text-sky-400">Φ = N · B · S · cos(α)</span>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col lg:flex-row relative">
+        
+        <!-- 3D Canvas Container -->
+        <div id="canvas-container" class="relative w-full lg:flex-1 h-[52vh] lg:h-auto min-h-[360px] bg-slate-950 cursor-grab active:cursor-grabbing overflow-hidden">
+            <!-- Chú thích màu sắc góc trên trái -->
+            <div class="absolute top-3 left-3 glass-panel p-2.5 sm:p-3 rounded-xl text-xs space-y-1.5 pointer-events-none select-none z-10">
+                <div class="font-semibold text-slate-200 mb-1">Chú thích mô hình 3D:</div>
+                <div class="flex items-center gap-2">
+                    <span class="w-3 h-3 rounded-full bg-cyan-400 inline-block shadow-[0_0_8px_#22d3ee]"></span>
+                    <span class="text-slate-300">Đường sức từ (<b class="text-cyan-400">B</b>)</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="w-3 h-3 rounded-full bg-emerald-400 inline-block shadow-[0_0_8px_#34d399]"></span>
+                    <span class="text-slate-300">Vectơ pháp tuyến (<b class="text-emerald-400">n</b>)</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="w-3 h-3 rounded-full bg-amber-500 inline-block shadow-[0_0_8px_#f59e0b]"></span>
+                    <span class="text-slate-300">Khung dây dẫn kín (<b class="text-amber-400">S</b>)</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="w-3 h-3 rounded-full bg-rose-500 inline-block shadow-[0_0_8px_#f43f5e]"></span>
+                    <span class="text-slate-300">Chiều dòng điện cảm ứng (<b class="text-rose-400">i<sub>c</sub></b>)</span>
+                </div>
+            </div>
+
+            <!-- Hướng dẫn thao tác góc dưới trái -->
+            <div class="absolute bottom-3 left-3 bg-slate-900/75 text-slate-400 text-[11px] px-2.5 py-1 rounded-lg pointer-events-none select-none">
+                🖱️ Kéo chuột / Chạm để xoay góc nhìn &bull; Cuộn để thu phóng
+            </div>
+
+            <!-- Badge hiển thị trạng thái từ thông trên màn hình -->
+            <div class="absolute top-3 right-3 glass-panel px-3.5 py-2.5 rounded-xl text-right pointer-events-none select-none z-10">
+                <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Từ thông tức thời (Φ)</div>
+                <div id="overlay-flux" class="text-xl sm:text-2xl font-bold font-mono text-sky-400">0.500 Wb</div>
+                <div id="overlay-status" class="text-xs font-medium text-emerald-400 mt-0.5">Từ thông cực đại (Φ > 0)</div>
+            </div>
+        </div>
+
+        <!-- Control Panel (Sidebar) -->
+        <aside class="w-full lg:w-[400px] xl:w-[430px] glass-panel border-t lg:border-t-0 lg:border-l border-slate-700/60 p-4 sm:p-5 flex flex-col gap-4 overflow-y-auto lg:max-h-[calc(100vh-65px)]">
+            
+            <!-- Bảng tính toán kết quả -->
+            <div class="bg-slate-900/80 rounded-2xl p-4 border border-slate-700/80 shadow-inner">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Bảng Phân Tích Đại Lượng</span>
+                    <span id="current-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-medium">
+                        i<sub>c</sub> = 0 (Φ không đổi)
+                    </span>
+                </div>
+                
+                <div class="grid grid-cols-2 gap-2.5 mt-3">
+                    <div class="bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/50">
+                        <div class="text-[11px] text-slate-400">Giá trị cos(α)</div>
+                        <div id="val-cos" class="text-base font-bold font-mono text-emerald-400">1.00</div>
+                    </div>
+                    <div class="bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/50">
+                        <div class="text-[11px] text-slate-400">Từ thông Φ (Wb)</div>
+                        <div id="val-flux" class="text-base font-bold font-mono text-sky-400">0.500</div>
+                    </div>
+                </div>
+
+                <!-- Thanh trực quan độ lớn và dấu từ thông -->
+                <div class="mt-3">
+                    <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                        <span>-Φ<sub>max</sub></span>
+                        <span>0</span>
+                        <span>+Φ<sub>max</sub></span>
+                    </div>
+                    <div class="w-full h-2.5 bg-slate-800 rounded-full relative overflow-hidden border border-slate-700">
+                        <div class="absolute left-1/2 top-0 bottom-0 w-0.5 bg-slate-500 z-10"></div>
+                        <div id="flux-bar" class="h-full bg-sky-400 transition-all duration-75 absolute top-0" style="left: 50%; width: 25%;"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Các thanh trượt điều khiển -->
+            <div class="space-y-4">
+                <!-- Góc alpha -->
+                <div class="bg-slate-800/40 p-3.5 rounded-xl border border-slate-700/50">
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label for="slider-angle" class="text-sm font-medium text-slate-200">
+                            Góc α = (<span class="text-emerald-400 font-bold">n</span>, <span class="text-cyan-400 font-bold">B</span>)
+                        </label>
+                        <span id="label-angle" class="text-sm font-mono font-bold text-amber-400 bg-slate-900 px-2 py-0.5 rounded">0°</span>
+                    </div>
+                    <input type="range" id="slider-angle" min="0" max="180" value="0" step="1" class="w-full">
+                    <div class="flex justify-between text-[11px] text-slate-400 mt-1.5 gap-1">
+                        <button onclick="setPresetAngle(0)" class="px-2 py-0.5 bg-slate-700/70 hover:bg-slate-600 rounded text-slate-200 transition">0° (Vuông góc B)</button>
+                        <button onclick="setPresetAngle(60)" class="px-2 py-0.5 bg-slate-700/70 hover:bg-slate-600 rounded text-slate-200 transition">60°</button>
+                        <button onclick="setPresetAngle(90)" class="px-2 py-0.5 bg-slate-700/70 hover:bg-slate-600 rounded text-slate-200 transition">90° (Song song B)</button>
+                        <button onclick="setPresetAngle(180)" class="px-2 py-0.5 bg-slate-700/70 hover:bg-slate-600 rounded text-slate-200 transition">180°</button>
+                    </div>
+                </div>
+
+                <!-- Cảm ứng từ B -->
+                <div class="bg-slate-800/40 p-3.5 rounded-xl border border-slate-700/50">
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label for="slider-b" class="text-sm font-medium text-slate-200">Cảm ứng từ (<span class="text-cyan-400 font-bold">B</span>)</label>
+                        <span id="label-b" class="text-sm font-mono font-bold text-cyan-400 bg-slate-900 px-2 py-0.5 rounded">0.50 T</span>
+                    </div>
+                    <input type="range" id="slider-b" min="0" max="2" value="0.5" step="0.05" class="w-full">
+                    <p class="text-[11px] text-slate-400 mt-1">Thay đổi mật độ đường sức từ xuyên qua không gian.</p>
+                </div>
+
+                <!-- Diện tích S -->
+                <div class="bg-slate-800/40 p-3.5 rounded-xl border border-slate-700/50">
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label for="slider-s" class="text-sm font-medium text-slate-200">Diện tích vòng dây (<span class="text-amber-400 font-bold">S</span>)</label>
+                        <span id="label-s" class="text-sm font-mono font-bold text-amber-400 bg-slate-900 px-2 py-0.5 rounded">1.00 m²</span>
+                    </div>
+                    <input type="range" id="slider-s" min="0.2" max="2.0" value="1.0" step="0.05" class="w-full">
+                </div>
+
+                <!-- Số vòng dây N -->
+                <div class="bg-slate-800/40 p-3.5 rounded-xl border border-slate-700/50">
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label for="slider-n" class="text-sm font-medium text-slate-200">Số vòng dây (<span class="text-purple-400 font-bold">N</span>)</label>
+                        <span id="label-n" class="text-sm font-mono font-bold text-purple-400 bg-slate-900 px-2 py-0.5 rounded">1 vòng</span>
+                    </div>
+                    <input type="range" id="slider-n" min="1" max="10" value="1" step="1" class="w-full">
+                </div>
+            </div>
+
+            <!-- Chế độ tự động quay -->
+            <div class="flex gap-2 pt-1">
+                <button id="btn-auto-rotate" class="flex-1 py-2.5 px-4 rounded-xl font-semibold text-sm bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white shadow-lg transition flex items-center justify-center gap-2">
+                    <span id="icon-play">▶</span>
+                    <span id="text-play">Quay khung dây tự động</span>
+                </button>
+                <button id="btn-reset" class="py-2.5 px-3.5 rounded-xl font-medium text-sm bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600 transition" title="Đặt lại mặc định">
+                    ↺ Đặt lại
+                </button>
+            </div>
+
+            <!-- Giải thích vật lý ngắn gọn -->
+            <div class="bg-indigo-950/40 border border-indigo-500/30 rounded-xl p-3.5 text-xs text-slate-300 space-y-1.5 leading-relaxed">
+                <div class="font-semibold text-indigo-300 flex items-center gap-1.5">
+                    <span>💡</span> Ghi nhớ nhanh:
+                </div>
+                <ul class="list-disc pl-4 space-y-1 text-slate-300/90">
+                    <li><b>Từ thông (Φ)</b> đặc trưng cho số đường sức từ xuyên qua diện tích S.</li>
+                    <li>Khi mặt phẳng khung dây <b>vuông góc</b> với B (α = 0°), số đường sức xuyên qua nhiều nhất &rArr; <b>|Φ| cực đại</b>.</li>
+                    <li>Khi mặt phẳng khung dây <b>song song</b> với B (α = 90°), không có đường sức nào xuyên qua &rArr; <b>Φ = 0</b>.</li>
+                    <li>Khi <b>Φ biến thiên</b> (kéo thanh trượt hoặc quay khung), trong khung xuất hiện <b>dòng điện cảm ứng</b> (các hạt màu đỏ di chuyển theo định luật Len-xơ).</li>
+                </ul>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        // ==========================================
+        // KHỞI TẠO TRẠNG THÁI MÔ PHỎNG VẬT LÝ
+        // ==========================================
+        const state = {
+            angleDeg: 0,       // Góc alpha giữa pháp tuyến n và B (độ)
+            B: 0.5,            // Cảm ứng từ (Tesla)
+            S: 1.0,            // Diện tích vòng dây (m^2)
+            N: 1,              // Số vòng dây
+            flux: 0.5,         // Từ thông hiện tại (Wb)
+            prevFlux: 0.5,     // Từ thông khung hình trước (để tính dPhi/dt)
+            dFluxDt: 0,        // Tốc độ biến thiên từ thông
+            autoRotate: false  // Trạng thái tự động quay
+        };
+
+        // Các phần tử DOM
+        const container = document.getElementById('canvas-container');
+        const sliderAngle = document.getElementById('slider-angle');
+        const sliderB = document.getElementById('slider-b');
+        const sliderS = document.getElementById('slider-s');
+        const sliderN = document.getElementById('slider-n');
+
+        const labelAngle = document.getElementById('label-angle');
+        const labelB = document.getElementById('label-b');
+        const labelS = document.getElementById('label-s');
+        const labelN = document.getElementById('label-n');
+
+        const valCos = document.getElementById('val-cos');
+        const valFlux = document.getElementById('val-flux');
+        const overlayFlux = document.getElementById('overlay-flux');
+        const overlayStatus = document.getElementById('overlay-status');
+        const fluxBar = document.getElementById('flux-bar');
+        const currentBadge = document.getElementById('current-badge');
+
+        const btnAutoRotate = document.getElementById('btn-auto-rotate');
+        const textPlay = document.getElementById('text-play');
+        const iconPlay = document.getElementById('icon-play');
+        const btnReset = document.getElementById('btn-reset');
+
+        // ==========================================
+        // THIẾT LẬP CẢNH 3D VỚI THREE.JS
+        // ==========================================
+        let scene, camera, renderer;
+        let loopGroup, ringMesh, surfaceMesh, normalArrowGroup, angleArcMesh;
+        let fieldLinesGroup = new THREE.Group();
+        let currentParticles = [];
+        let fieldArrows = [];
+
+        // Biến điều khiển camera bằng chuột / cảm ứng
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        let cameraSpherical = {
+            radius: 7.5,
+            theta: 0.65, // Góc ngang
+            phi: 1.15    // Góc dọc
+        };
+
+        function initThreeJS() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x090d16);
+            scene.fog = new THREE.FogExp2(0x090d16, 0.045);
+
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+
+            camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+            updateCameraPosition();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(width, height);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            // Ánh sáng
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+            scene.add(ambientLight);
+
+            const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.9);
+            dirLight1.position.set(5, 10, 7);
+            scene.add(dirLight1);
+
+            const dirLight2 = new THREE.DirectionalLight(0x38bdf8, 0.4);
+            dirLight2.position.set(-5, -5, -5);
+            scene.add(dirLight2);
+
+            // Lưới tọa độ mờ bên dưới để tạo chiều sâu không gian
+            const gridHelper = new THREE.GridHelper(14, 14, 0x1e293b, 0x0f172a);
+            gridHelper.position.y = -2.6;
+            scene.add(gridHelper);
+
+            // Tạo các đường sức từ B (hướng dọc theo trục +X từ trái sang phải)
+            createMagneticField();
+
+            // Tạo nhóm khung dây dẫn kín và vectơ pháp tuyến
+            createWireLoop();
+
+            // Lắng nghe sự kiện tương tác
+            setupInteractions();
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // Tạo các đường sức từ B song song cách đều (trục +X)
+        function createMagneticField() {
+            scene.add(fieldLinesGroup);
+            rebuildFieldLines();
+        }
+
+        function rebuildFieldLines() {
+            // Xóa các đường sức cũ
+            while (fieldLinesGroup.children.length > 0) {
+                fieldLinesGroup.remove(fieldLinesGroup.children[0]);
+            }
+            fieldArrows = [];
+
+            if (state.B <= 0.01) return;
+
+            // Mật độ đường sức tỷ lệ với B
+            const gridCount = state.B < 0.4 ? 3 : (state.B < 1.1 ? 5 : 7);
+            const spacing = 3.6 / (gridCount - 1);
+            const startOffset = -1.8;
+            const lineLength = 9;
+
+            const lineMat = new THREE.LineBasicMaterial({
+                color: 0x22d3ee,
+                transparent: true,
+                opacity: Math.min(0.35 + state.B * 0.35, 0.9)
+            });
+
+            const coneGeo = new THREE.ConeGeometry(0.07, 0.22, 8);
+            coneGeo.rotateZ(-Math.PI / 2); // Hướng mũi tên sang +X
+            const coneMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+
+            for (let iy = 0; iy < gridCount; iy++) {
+                for (let iz = 0; iz < gridCount; iz++) {
+                    const y = startOffset + iy * spacing;
+                    const z = startOffset + iz * spacing;
+
+                    // Đường thẳng
+                    const points = [
+                        new THREE.Vector3(-lineLength / 2, y, z),
+                        new THREE.Vector3(lineLength / 2, y, z)
+                    ];
+                    const geo = new THREE.BufferGeometry().setFromPoints(points);
+                    const line = new THREE.Line(geo, lineMat);
+                    fieldLinesGroup.add(line);
+
+                    // Các mũi tên chỉ chiều B trên đường sức
+                    [-2.5, 0, 2.5].forEach(xPos => {
+                        const arrow = new THREE.Mesh(coneGeo, coneMat);
+                        arrow.position.set(xPos, y, z);
+                        fieldLinesGroup.add(arrow);
+                        fieldArrows.push({ mesh: arrow, baseX: xPos });
+                    });
+                }
+            }
+        }
+
+        // Tạo khung dây dẫn kín hình tròn, bề mặt S, vectơ pháp tuyến n và các hạt điện tích
+        function createWireLoop() {
+            loopGroup = new THREE.Group();
+            scene.add(loopGroup);
+
+            // Bán kính chuẩn khi S = 1.0 m^2 -> r = 1.35 đơn vị 3D
+            const baseRadius = 1.35;
+
+            // 1. Vòng dây đồng (Torus)
+            const torusGeo = new THREE.TorusGeometry(baseRadius, 0.055, 16, 64);
+            // Mặc định Torus nằm trong mặt phẳng XY (pháp tuyến là trục Z).
+            // Xoay quanh Y một góc 90 độ để mặt phẳng vòng dây nằm trong YZ -> pháp tuyến n trùng trục +X (góc alpha = 0)
+            torusGeo.rotateY(Math.PI / 2);
+            const torusMat = new THREE.MeshStandardMaterial({
+                color: 0xf59e0b,
+                metalness: 0.7,
+                roughness: 0.25
+            });
+            ringMesh = new THREE.Mesh(torusGeo, torusMat);
+            loopGroup.add(ringMesh);
+
+            // 2. Mặt phẳng giới hạn diện tích S (bán trong suốt)
+            const circleGeo = new THREE.CircleGeometry(baseRadius, 64);
+            circleGeo.rotateY(Math.PI / 2);
+            const circleMat = new THREE.MeshBasicMaterial({
+                color: 0x38bdf8,
+                transparent: true,
+                opacity: 0.16,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            });
+            surfaceMesh = new THREE.Mesh(circleGeo, circleMat);
+            loopGroup.add(surfaceMesh);
+
+            // 3. Vectơ pháp tuyến n (mũi tên màu xanh lá hướng dọc trục +X của loopGroup)
+            normalArrowGroup = new THREE.Group();
+            const shaftGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.5, 12);
+            shaftGeo.rotateZ(-Math.PI / 2);
+            shaftGeo.translate(0.75, 0, 0);
+            const normalMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+            const shaftMesh = new THREE.Mesh(shaftGeo, normalMat);
+
+            const headGeo = new THREE.ConeGeometry(0.11, 0.3, 16);
+            headGeo.rotateZ(-Math.PI / 2);
+            headGeo.translate(1.6, 0, 0);
+            const headMesh = new THREE.Mesh(headGeo, normalMat);
+
+            normalArrowGroup.add(shaftMesh);
+            normalArrowGroup.add(headMesh);
+            loopGroup.add(normalArrowGroup);
+
+            // 4. Các hạt biểu diễn chiều dòng điện cảm ứng chạy dọc theo vòng dây
+            const particleGeo = new THREE.SphereGeometry(0.075, 12, 12);
+            const particleMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+            const numParticles = 16;
+
+            for (let i = 0; i < numParticles; i++) {
+                const pMesh = new THREE.Mesh(particleGeo, particleMat);
+                pMesh.visible = false;
+                loopGroup.add(pMesh);
+                currentParticles.push({
+                    mesh: pMesh,
+                    angle: (i / numParticles) * Math.PI * 2
+                });
+            }
+
+            // 5. Đường tham chiếu trục B tại tâm để dễ nhìn góc alpha
+            const refPoints = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(1.8, 0, 0)];
+            const refGeo = new THREE.BufferGeometry().setFromPoints(refPoints);
+            const refMat = new THREE.LineDashedMaterial({
+                color: 0x22d3ee,
+                dashSize: 0.12,
+                gapSize: 0.08
+            });
+            const refLine = new THREE.Line(refGeo, refMat);
+            refLine.computeLineDistances();
+            scene.add(refLine);
+        }
+
+        // Cập nhật hình học khi thay đổi diện tích S, số vòng N hoặc góc alpha
+        function updateVisualGeometry() {
+            // Tỷ lệ bán kính theo căn bậc 2 của diện tích S
+            const scaleR = Math.sqrt(state.S);
+            ringMesh.scale.set(1, scaleR, scaleR);
+            surfaceMesh.scale.set(1, scaleR, scaleR);
+
+            // Độ dày vòng dây tăng nhẹ theo số vòng dây N
+            const thicknessScale = 1 + (state.N - 1) * 0.14;
+            ringMesh.scale.x = thicknessScale;
+
+            // Xoay khung dây quanh trục thẳng đứng Y một góc alpha
+            const rad = THREE.MathUtils.degToRad(state.angleDeg);
+            loopGroup.rotation.y = rad;
+
+            // Đổi màu bề mặt S theo dấu của từ thông
+            if (state.flux > 0.005) {
+                surfaceMesh.material.color.setHex(0x38bdf8); // Xanh dương (Từ thông dương)
+                surfaceMesh.material.opacity = 0.12 + Math.min(Math.abs(state.flux) * 0.08, 0.25);
+            } else if (state.flux < -0.005) {
+                surfaceMesh.material.color.setHex(0xf43f5e); // Đỏ hồng (Từ thông âm)
+                surfaceMesh.material.opacity = 0.12 + Math.min(Math.abs(state.flux) * 0.08, 0.25);
+            } else {
+                surfaceMesh.material.color.setHex(0x94a3b8); // Xám (Từ thông bằng 0)
+                surfaceMesh.material.opacity = 0.06;
+            }
+        }
+
+        // ==========================================
+        // TÍNH TOÁN VẬT LÝ & CẬP NHẬT GIAO DIỆN
+        // ==========================================
+        function calculatePhysics() {
+            const rad = THREE.MathUtils.degToRad(state.angleDeg);
+            const cosAlpha = Math.cos(rad);
+            
+            // Công thức từ thông: Phi = N * B * S * cos(alpha)
+            const flux = state.N * state.B * state.S * cosAlpha;
+            state.flux = flux;
+
+            // Cập nhật hiển thị số liệu
+            labelAngle.textContent = `${Math.round(state.angleDeg)}°`;
+            labelB.textContent = `${state.B.toFixed(2)} T`;
+            labelS.textContent = `${state.S.toFixed(2)} m²`;
+            labelN.textContent = `${state.N} vòng`;
+
+            valCos.textContent = cosAlpha.toFixed(2);
+            valFlux.textContent = `${flux.toFixed(3)}`;
+            overlayFlux.textContent = `${flux.toFixed(3)} Wb`;
+
+            // Trạng thái từ thông
+            const maxPossibleFlux = state.N * state.B * state.S;
+            if (maxPossibleFlux === 0 || Math.abs(flux) < 0.002) {
+                overlayStatus.textContent = "Từ thông bằng không (Φ = 0)";
+                overlayStatus.className = "text-xs font-medium text-slate-400 mt-0.5";
+                overlayFlux.className = "text-xl sm:text-2xl font-bold font-mono text-slate-300";
+            } else if (flux > 0) {
+                const isMax = Math.abs(state.angleDeg) < 1;
+                overlayStatus.textContent = isMax ? "Từ thông cực đại (+Φmax)" : "Từ thông dương (Φ > 0)";
+                overlayStatus.className = "text-xs font-medium text-emerald-400 mt-0.5";
+                overlayFlux.className = "text-xl sm:text-2xl font-bold font-mono text-sky-400";
+            } else {
+                const isMin = Math.abs(state.angleDeg - 180) < 1;
+                overlayStatus.textContent = isMin ? "Từ thông cực tiểu (-Φmax)" : "Từ thông âm (Φ < 0)";
+                overlayStatus.className = "text-xs font-medium text-rose-400 mt-0.5";
+                overlayFlux.className = "text-xl sm:text-2xl font-bold font-mono text-rose-400";
+            }
+
+            // Cập nhật thanh biểu diễn trực quan (-Phi_max đến +Phi_max)
+            // Lấy mốc chuẩn tối đa của thanh là 4.0 Wb (hoặc tự động giãn nếu lớn hơn)
+            const scaleMax = Math.max(4.0, maxPossibleFlux);
+            const ratio = Math.max(-1, Math.min(1, flux / scaleMax));
+            if (ratio >= 0) {
+                fluxBar.style.left = '50%';
+                fluxBar.style.width = `${ratio * 50}%`;
+                fluxBar.className = "h-full bg-sky-400 transition-all duration-75 absolute top-0";
+            } else {
+                const w = Math.abs(ratio) * 50;
+                fluxBar.style.left = `${50 - w}%`;
+                fluxBar.style.width = `${w}%`;
+                fluxBar.className = "h-full bg-rose-500 transition-all duration-75 absolute top-0";
+            }
+
+            updateVisualGeometry();
+        }
+
+        // ==========================================
+        // SỰ KIỆN TƯƠNG TÁC NGƯỜI DÙNG
+        // ==========================================
+        function setPresetAngle(deg) {
+            state.autoRotate = false;
+            updateAutoRotateButton();
+            state.angleDeg = deg;
+            sliderAngle.value = deg;
+            calculatePhysics();
+        }
+
+        function updateAutoRotateButton() {
+            if (state.autoRotate) {
+                textPlay.textContent = "Tạm dừng quay";
+                iconPlay.textContent = "⏸";
+                btnAutoRotate.classList.remove("from-sky-500", "to-indigo-600");
+                btnAutoRotate.classList.add("from-amber-500", "to-orange-600");
+            } else {
+                textPlay.textContent = "Quay khung dây tự động";
+                iconPlay.textContent = "▶";
+                btnAutoRotate.classList.remove("from-amber-500", "to-orange-600");
+                btnAutoRotate.classList.add("from-sky-500", "to-indigo-600");
+            }
+        }
+
+        function setupInteractions() {
+            sliderAngle.addEventListener('input', (e) => {
+                state.autoRotate = false;
+                updateAutoRotateButton();
+                state.angleDeg = parseFloat(e.target.value);
+                calculatePhysics();
+            });
+
+            sliderB.addEventListener('input', (e) => {
+                state.B = parseFloat(e.target.value);
+                rebuildFieldLines();
+                calculatePhysics();
+            });
+
+            sliderS.addEventListener('input', (e) => {
+                state.S = parseFloat(e.target.value);
+                calculatePhysics();
+            });
+
+            sliderN.addEventListener('input', (e) => {
+                state.N = parseInt(e.target.value);
+                calculatePhysics();
+            });
+
+            btnAutoRotate.addEventListener('click', () => {
+                state.autoRotate = !state.autoRotate;
+                updateAutoRotateButton();
+            });
+
+            btnReset.addEventListener('click', () => {
+                state.autoRotate = false;
+                updateAutoRotateButton();
+                state.angleDeg = 0;
+                state.B = 0.5;
+                state.S = 1.0;
+                state.N = 1;
+
+                sliderAngle.value = 0;
+                sliderB.value = 0.5;
+                sliderS.value = 1.0;
+                sliderN.value = 1;
+
+                cameraSpherical = { radius: 7.5, theta: 0.65, phi: 1.15 };
+                updateCameraPosition();
+                rebuildFieldLines();
+                calculatePhysics();
+            });
+
+            // Điều khiển xoay camera bằng chuột & cảm ứng trên Canvas
+            const domElem = renderer.domElement;
+
+            domElem.addEventListener('mousedown', (e) => {
+                isDragging = true;
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                const deltaX = e.clientX - previousMousePosition.x;
+                const deltaY = e.clientY - previousMousePosition.y;
+
+                cameraSpherical.theta -= deltaX * 0.008;
+                cameraSpherical.phi = Math.max(0.2, Math.min(Math.PI - 0.2, cameraSpherical.phi - deltaY * 0.008));
+
+                updateCameraPosition();
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('mouseup', () => {
+                isDragging = false;
+            });
+
+            // Thu phóng bằng con lăn chuột
+            domElem.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                cameraSpherical.radius = Math.max(4.0, Math.min(14.0, cameraSpherical.radius + e.deltaY * 0.005));
+                updateCameraPosition();
+            }, { passive: false });
+
+            // Hỗ trợ cảm ứng (Touch) trên điện thoại / máy tính bảng
+            domElem.addEventListener('touchstart', (e) => {
+                if (e.touches.length === 1) {
+                    isDragging = true;
+                    previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                }
+            }, { passive: true });
+
+            domElem.addEventListener('touchmove', (e) => {
+                if (!isDragging || e.touches.length !== 1) return;
+                const deltaX = e.touches[0].clientX - previousMousePosition.x;
+                const deltaY = e.touches[0].clientY - previousMousePosition.y;
+
+                cameraSpherical.theta -= deltaX * 0.009;
+                cameraSpherical.phi = Math.max(0.2, Math.min(Math.PI - 0.2, cameraSpherical.phi - deltaY * 0.009));
+
+                updateCameraPosition();
+                previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            }, { passive: true });
+
+            domElem.addEventListener('touchend', () => {
+                isDragging = false;
+            });
+        }
+
+        function updateCameraPosition() {
+            const { radius, theta, phi } = cameraSpherical;
+            camera.position.x = radius * Math.sin(phi) * Math.sin(theta);
+            camera.position.y = radius * Math.cos(phi);
+            camera.position.z = radius * Math.sin(phi) * Math.cos(theta);
+            camera.lookAt(0, 0, 0);
+        }
+
+        function onWindowResize() {
+            if (!container || !renderer || !camera) return;
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            renderer.setSize(width, height);
+        }
+
+        // ==========================================
+        // VÒNG LẶP ANIMATION CHÍNH
+        // ==========================================
+        let clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+
+            // 1. Tự động quay khung dây nếu đang bật
+            if (state.autoRotate) {
+                state.angleDeg = (state.angleDeg + 35 * delta) % 360;
+                // Ánh xạ về khoảng [0, 180] trên thanh trượt để trực quan góc nhọn/tù
+                const displayAngle = state.angleDeg <= 180 ? state.angleDeg : 360 - state.angleDeg;
+                sliderAngle.value = Math.round(displayAngle);
+                
+                // Tính từ thông theo góc quay liên tục
+                const rad = THREE.MathUtils.degToRad(state.angleDeg);
+                const cosAlpha = Math.cos(rad);
+                state.flux = state.N * state.B * state.S * cosAlpha;
+
+                labelAngle.textContent = `${Math.round(displayAngle)}°`;
+                valCos.textContent = cosAlpha.toFixed(2);
+                valFlux.textContent = `${state.flux.toFixed(3)}`;
+                overlayFlux.textContent = `${state.flux.toFixed(3)} Wb`;
+
+                const maxPossibleFlux = Math.max(4.0, state.N * state.B * state.S);
+                const ratio = Math.max(-1, Math.min(1, state.flux / maxPossibleFlux));
+                if (ratio >= 0) {
+                    fluxBar.style.left = '50%';
+                    fluxBar.style.width = `${ratio * 50}%`;
+                    fluxBar.className = "h-full bg-sky-400 transition-all duration-75 absolute top-0";
+                    overlayStatus.textContent = "Từ thông dương (Φ > 0)";
+                    overlayStatus.className = "text-xs font-medium text-emerald-400 mt-0.5";
+                    overlayFlux.className = "text-xl sm:text-2xl font-bold font-mono text-sky-400";
+                } else {
+                    const w = Math.abs(ratio) * 50;
+                    fluxBar.style.left = `${50 - w}%`;
+                    fluxBar.style.width = `${w}%`;
+                    fluxBar.className = "h-full bg-rose-500 transition-all duration-75 absolute top-0";
+                    overlayStatus.textContent = "Từ thông âm (Φ < 0)";
+                    overlayStatus.className = "text-xs font-medium text-rose-400 mt-0.5";
+                    overlayFlux.className = "text-xl sm:text-2xl font-bold font-mono text-rose-400";
+                }
+                updateVisualGeometry();
+            }
+
+            // 2. Hiệu ứng dòng chảy nhẹ trên các mũi tên đường sức từ B
+            const time = clock.getElapsedTime();
+            fieldArrows.forEach(item => {
+                const shift = ((time * (0.4 + state.B * 0.6)) % 2.5) - 1.25;
+                item.mesh.position.x = item.baseX + shift;
+            });
+
+            // 3. Tính tốc độ biến thiên từ thông dPhi/dt để hiển thị dòng điện cảm ứng (Định luật Faraday & Len-xơ)
+            const rawDerivative = (state.flux - state.prevFlux) / Math.max(delta, 0.016);
+            // Làm mượt giá trị đạo hàm
+            state.dFluxDt = state.dFluxDt * 0.85 + rawDerivative * 0.15;
+            state.prevFlux = state.flux;
+
+            const inducedSpeed = -state.dFluxDt * 3.5; // Dấu trừ biểu thị định luật Len-xơ (e_c = -dPhi/dt)
+            const hasCurrent = Math.abs(inducedSpeed) > 0.15;
+
+            if (hasCurrent) {
+                currentBadge.innerHTML = `Có dòng cảm ứng i<sub>c</sub> (${inducedSpeed > 0 ? 'Ngược chiều KĐH' : 'Cùng chiều KĐH'})`;
+                currentBadge.className = "text-[11px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 font-medium";
+            } else {
+                currentBadge.innerHTML = `i<sub>c</sub> = 0 (Φ ổn định)`;
+                currentBadge.className = "text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-medium";
+            }
+
+            const r = 1.35 * Math.sqrt(state.S);
+            currentParticles.forEach(p => {
+                p.mesh.visible = hasCurrent;
+                if (hasCurrent) {
+                    p.angle += inducedSpeed * delta;
+                    // Vòng dây nằm trong mặt phẳng YZ của loopGroup
+                    p.mesh.position.set(
+                        0,
+                        r * Math.cos(p.angle),
+                        r * Math.sin(p.angle)
+                    );
+                }
+            });
+
+            renderer.render(scene, camera);
+        }
+
+        // Khởi chạy sau khi trang tải xong
+        window.onload = function () {
+            initThreeJS();
+            calculatePhysics();
+            animate();
+        };
+    </script>
+</body>
+</html>

@@ -1,10 +1,14 @@
 export type TheoryDiagramKind =
+  | 'molecular_states_forces'
   | 'phase_triangle'
   | 'water_heating_curve'
   | 'thermometer_scales'
   | 'first_law_signs'
   | 'gas_process_graphs'
-  | 'mercury_tube_orientations';
+  | 'mercury_tube_orientations'
+  | 'magnetic_right_hand'
+  | 'em_wave_lorentz'
+  | 'nuclear_radiation_deflection';
 
 export interface TheoryFormula {
   label: string;
@@ -114,6 +118,7 @@ export const VAT_LI_12_THEORY_CHAPTERS: TheoryChapter[] = [
                 ],
               },
             ],
+            diagram: 'molecular_states_forces',
             pitfalls: [
               'Nhầm đa tinh thể (ví dụ: sắt, đồng thông thường) là chất vô định hình vì đều đẳng hướng — thực tế đa tinh thể gồm vô số tinh thể nhỏ sắp xếp hỗn loạn nên đẳng hướng nhưng VẪN có nhiệt độ nóng chảy xác định.',
             ],
@@ -860,6 +865,7 @@ export const VAT_LI_12_THEORY_CHAPTERS: TheoryChapter[] = [
                 variables: 'l: chiều dài ống dây (m); n: mật độ vòng dây (vòng/m)',
               },
             ],
+            diagram: 'magnetic_right_hand',
             pitfalls: [
               'Nhầm đơn vị chiều dài $r, R, l$ theo cm mà không đổi sang mét ($\text{m}$).',
               'Nhầm quy tắc nắm tay phải (xác định chiều $\\vec{B}$) với quy tắc bàn tay trái (xác định chiều lực từ $\\vec{F}$).',
@@ -969,6 +975,7 @@ export const VAT_LI_12_THEORY_CHAPTERS: TheoryChapter[] = [
                 condition: 'Máy biến áp lí tưởng (bỏ qua hao phí)',
               },
             ],
+            diagram: 'em_wave_lorentz',
             pitfalls: [
               'Đề cho góc giữa $\\vec{B}$ và MẶT PHẲNG khung dây $\\beta$, thay thẳng $\\cos\\beta$ thay vì $\\cos(90^\\circ - \\beta) = \\sin\\beta$ vào công thức $\\Phi = NBS\\cos\\varphi$.',
               'Nhầm giá trị cực đại ($U_0, I_0$) với giá trị hiệu dụng ($U, I$) trong các công thức công suất $P = UI\\cos\\varphi$ và máy biến áp.',
@@ -1105,6 +1112,7 @@ export const VAT_LI_12_THEORY_CHAPTERS: TheoryChapter[] = [
                 variables: 'Khi tính H theo Bq bắt buộc đổi T sang giây (s) để λ có đơn vị s⁻¹',
               },
             ],
+            diagram: 'nuclear_radiation_deflection',
             pitfalls: [
               'Đề hỏi "tỉ số khối lượng hạt con và hạt mẹ" nhưng lại bỏ qua hệ số khối lượng mol $\\frac{m_Y}{m_X} = \\frac{A_Y}{A_X}(2^{t/T} - 1)$ (chỉ khi tính tỉ số SỐ HẠT mới không nhân $A_Y/A_X$).',
               'Quên đổi chu kì bán rã $T$ sang giây khi tính độ phóng xạ $H = \\frac{\\ln 2}{T}N$ ra $\\text{Bq}$.',

@@ -9,6 +9,7 @@ import { LandingView } from './components/LandingView';
 import { OralCheckAiView } from './components/OralCheckAiView';
 import { OverviewView } from './components/OverviewView';
 import { ParentMessagesView } from './components/ParentMessagesView';
+import { PhysicsLabView } from './components/PhysicsLabView';
 import { ReferenceBankView } from './components/ReferenceBankView';
 import { Sidebar } from './components/Sidebar';
 import { StudentExamView } from './components/StudentExamView';
@@ -100,7 +101,9 @@ function AppShell() {
   const [studentClassCodeHint, setStudentClassCodeHint] = useState<string | undefined>(
     initialHints.classCode
   );
-  const [studentInitialPage, setStudentInitialPage] = useState<'exam' | 'theory'>('exam');
+  const [studentInitialPage, setStudentInitialPage] = useState<
+    'exam' | 'theory' | 'lab' | 'progress'
+  >('exam');
   const [activeTab, setActiveTab] = useState<TeacherNavTab>('overview');
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(null);
@@ -509,6 +512,8 @@ function AppShell() {
               referenceMaterials={referenceMaterials}
               roleLabel="teacher"
             />
+          ) : activeTab === 'lab_sim' ? (
+            <PhysicsLabView roleLabel="teacher" />
           ) : (
             <ParentMessagesView
               teacherId={user.uid}

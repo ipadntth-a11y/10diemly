@@ -1,12 +1,14 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   BarChart2,
   BookOpen,
   Camera,
   CheckCircle2,
   Clock,
   Flag,
+  FlaskConical,
   KeyRound,
   Layers,
   Loader2,
@@ -70,6 +72,7 @@ import {
   RemedialPracticePanel,
   type RemedialPracticeData,
 } from './RemedialPracticePanel';
+import { PhysicsLabView } from './PhysicsLabView';
 import { StudentProgressView } from './StudentProgressView';
 import { TheoryReviewView } from './TheoryReviewView';
 import {
@@ -77,13 +80,21 @@ import {
   isExamRestrictedToClasses,
   resolveAssignedClassLabels,
 } from '../utils/examAssignment';
+import {
+  calculateEntryXp,
+  computeStudentProgression,
+  LAB_UPDATED_EVENT,
+  loadMasteredFormIds,
+  loadSolvedLabIds,
+  THEORY_UPDATED_EVENT,
+} from '../utils/studentGamification';
 
 interface StudentExamViewProps {
   user: User | null;
   initialExamCode?: string;
   initialStudentCode?: string;
   initialClassCode?: string;
-  initialStudentPage?: 'exam' | 'theory' | 'progress';
+  initialStudentPage?: 'exam' | 'theory' | 'lab' | 'progress';
   teacherExams?: Exam[];
   teacherClasses?: Classroom[];
   teacherReferenceMaterials?: ReferenceMaterial[];
@@ -199,11 +210,35 @@ export function StudentExamView({
   const [retryingEssayAi, setRetryingEssayAi] = useState(false);
 
   // Student learning overview, theory review & journal state
-  const [studentPage, setStudentPage] = useState<'exam' | 'theory' | 'progress'>(
+  const [studentPage, setStudentPage] = useState<'exam' | 'theory' | 'lab' | 'progress'>(
     initialStudentPage
   );
   const [journalEntries, setJournalEntries] = useState<StudentJournalEntry[]>([]);
   const [journalLoading, setJournalLoading] = useState(false);
+  const [masteredTheoryIds, setMasteredTheoryIds] = useState<Set<string>>(() =>
+    loadMasteredFormIds()
+  );
+  const [solvedLabIds, setSolvedLabIds] = useState<Set<string>>(() => loadSolvedLabIds());
+
+  useEffect(() => {
+    const syncAll = () => {
+      setMasteredTheoryIds(loadMasteredFormIds());
+      setSolvedLabIds(loadSolvedLabIds());
+    };
+    window.addEventListener(THEORY_UPDATED_EVENT, syncAll);
+    window.addEventListener(LAB_UPDATED_EVENT, syncAll);
+    window.addEventListener('storage', syncAll);
+    return () => {
+      window.removeEventListener(THEORY_UPDATED_EVENT, syncAll);
+      window.removeEventListener(LAB_UPDATED_EVENT, syncAll);
+      window.removeEventListener('storage', syncAll);
+    };
+  }, []);
+
+  const studentProgression = useMemo(
+    () => computeStudentProgression(journalEntries, masteredTheoryIds, solvedLabIds),
+    [journalEntries, masteredTheoryIds, solvedLabIds]
+  );
 
   // Fullscreen & anti-cheat state
   const MAX_ALLOWED_EXITS = 3;
@@ -1368,44 +1403,71 @@ export function StudentExamView({
         </div>
 
         {phase !== 'taking' && (
-          <div className="flex items-center gap-1.5 bg-[#124E40] p-1 rounded-xl border border-[#C89B2B]/35 shrink-0 overflow-x-auto max-w-full">
-            <button
-              type="button"
-              onClick={() => setStudentPage('exam')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                studentPage === 'exam'
-                  ? 'bg-[#FDF8EB] text-[#0A362C]'
-                  : 'text-[#E3EFEA] hover:text-white'
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Phòng thi</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStudentPage('theory')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                studentPage === 'theory'
-                  ? 'bg-[#FDF8EB] text-[#0A362C]'
-                  : 'text-[#E3EFEA] hover:text-white'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Ôn luyện lí thuyết</span>
-            </button>
+          <div className="flex items-center gap-2 shrink-0 overflow-x-auto max-w-full">
+            <div className="flex items-center gap-1.5 bg-[#124E40] p-1 rounded-xl border border-[#C89B2B]/35 shrink-0">
+              <button
+                type="button"
+                onClick={() => setStudentPage('exam')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  studentPage === 'exam'
+                    ? 'bg-[#FDF8EB] text-[#0A362C]'
+                    : 'text-[#E3EFEA] hover:text-white'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Phòng thi</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudentPage('theory')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  studentPage === 'theory'
+                    ? 'bg-[#FDF8EB] text-[#0A362C]'
+                    : 'text-[#E3EFEA] hover:text-white'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Ôn luyện lí thuyết</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudentPage('lab')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  studentPage === 'lab'
+                    ? 'bg-[#FDF8EB] text-[#0A362C]'
+                    : 'text-[#E3EFEA] hover:text-white'
+                }`}
+              >
+                <FlaskConical className="w-3.5 h-3.5" />
+                <span>Thí nghiệm &amp; Mô phỏng</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudentPage('progress')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  studentPage === 'progress'
+                    ? 'bg-[#FDF8EB] text-[#0A362C]'
+                    : 'text-[#E3EFEA] hover:text-white'
+                }`}
+              >
+                <BarChart2 className="w-3.5 h-3.5" />
+                <span>
+                  Tiến độ &amp; Danh hiệu
+                  {journalEntries.length > 0 ? ` (${journalEntries.length})` : ''}
+                </span>
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setStudentPage('progress')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                studentPage === 'progress'
-                  ? 'bg-[#FDF8EB] text-[#0A362C]'
-                  : 'text-[#E3EFEA] hover:text-white'
-              }`}
+              title="Xem bảng danh hiệu, huy hiệu và kinh nghiệm học tập"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#124E40] border border-[#E5C665]/45 text-xs font-semibold text-[#F7E5A9] hover:bg-[#176150] whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
             >
-              <BarChart2 className="w-3.5 h-3.5" />
+              <Award className="w-3.5 h-3.5 text-[#E5C665]" />
               <span>
-                Tiến độ &amp; Tổng quan
-                {journalEntries.length > 0 ? ` (${journalEntries.length})` : ''}
+                Cấp {studentProgression.currentRank.level} · {studentProgression.currentRank.title} ·{' '}
+                {studentProgression.totalXp} XP
               </span>
             </button>
           </div>
@@ -1443,6 +1505,14 @@ export function StudentExamView({
           <TheoryReviewView
             referenceMaterials={teacherReferenceMaterials}
             roleLabel="student"
+            entries={journalEntries}
+            onOpenProgress={() => setStudentPage('progress')}
+          />
+        ) : phase !== 'taking' && studentPage === 'lab' ? (
+          <PhysicsLabView
+            roleLabel="student"
+            entries={journalEntries}
+            onOpenProgress={() => setStudentPage('progress')}
           />
         ) : phase !== 'taking' && studentPage === 'progress' ? (
           <StudentProgressView
@@ -1454,6 +1524,14 @@ export function StudentExamView({
             onRefresh={() => void refreshStudentJournal()}
             onGoToExamRoom={() => {
               setStudentPage('exam');
+              setPhase('setup');
+            }}
+            onGoToTheory={() => {
+              setStudentPage('theory');
+              setPhase('setup');
+            }}
+            onGoToLab={() => {
+              setStudentPage('lab');
               setPhase('setup');
             }}
             onRetakeExam={(examId, examCode) => {
@@ -2924,6 +3002,13 @@ export function StudentExamView({
             );
           const resultEffort = analyzeSubmissionEffort(submittedResult, selectedExam);
           const resultScore10 = getSubmissionScore10(submittedResult);
+          const submittedEntryXp = calculateEntryXp(
+            buildStudentJournalEntry(
+              submittedResult,
+              selectedExam,
+              studentReview ?? undefined
+            )
+          );
 
           return (
             <div className="space-y-6">
@@ -3030,13 +3115,32 @@ export function StudentExamView({
                   <div className="text-xs text-[#597169] tabular-nums">
                     Quy đổi thang 10: <strong className="text-[#0D221D]">{resultScore10.toFixed(2)}/10</strong>
                   </div>
+                  <div className="flex flex-wrap sm:justify-end items-center gap-2 pt-1">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-bold tabular-nums ${
+                        submittedEntryXp.xp > 0
+                          ? 'bg-[#FDF8EB] border-[#EAD8A6] text-[#8A630D]'
+                          : 'bg-slate-100 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <Award className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {submittedEntryXp.xp > 0
+                          ? `+${submittedEntryXp.xp} XP thăng cấp`
+                          : '0 XP (làm đối phó)'}
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#0F4C3F]">
+                      Cấp {studentProgression.currentRank.level}: {studentProgression.currentRank.title}
+                    </span>
+                  </div>
                   <div className="flex flex-wrap sm:justify-end gap-3 pt-1">
                     <button
                       type="button"
                       onClick={() => setStudentPage('progress')}
                       className="text-xs font-semibold text-[#8A630D] hover:underline cursor-pointer"
                     >
-                      Xem tiến độ học tập
+                      Xem danh hiệu &amp; tiến độ
                     </button>
                     <button
                       type="button"

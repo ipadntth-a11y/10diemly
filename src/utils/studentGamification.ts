@@ -1,0 +1,412 @@
+import { VAT_LI_12_THEORY_CHAPTERS } from '../data/vatLi12TheoryData';
+import type { StudentJournalEntry } from '../types';
+
+export const MASTERED_THEORY_STORAGE_KEY = 'diem10_theory_mastered_forms_v1';
+export const THEORY_UPDATED_EVENT = 'diem10-theory-updated';
+export const SOLVED_LAB_STORAGE_KEY = 'diem10_lab_solved_questions_v1';
+export const LAB_UPDATED_EVENT = 'diem10-lab-updated';
+
+export interface RankTier {
+  level: number;
+  title: string;
+  minXp: number;
+  tagline: string;
+  badgeBgClass: string;
+  badgeBorderClass: string;
+  badgeTextClass: string;
+  barColorClass: string;
+  accentHex: string;
+}
+
+export const STUDENT_RANK_TIERS: RankTier[] = [
+  {
+    level: 1,
+    title: 'Tân Binh Vật Lí',
+    minXp: 0,
+    tagline: 'Khởi đầu hành trình khám phá quy luật tự nhiên',
+    badgeBgClass: 'bg-slate-100',
+    badgeBorderClass: 'border-slate-300',
+    badgeTextClass: 'text-slate-800',
+    barColorClass: 'bg-slate-600',
+    accentHex: '#475569',
+  },
+  {
+    level: 2,
+    title: 'Học Giả Nhiệt Học',
+    minXp: 100,
+    tagline: 'Nắm vững nền tảng lí thuyết & quy đổi chuẩn SI',
+    badgeBgClass: 'bg-orange-50',
+    badgeBorderClass: 'border-orange-300',
+    badgeTextClass: 'text-orange-900',
+    barColorClass: 'bg-orange-600',
+    accentHex: '#EA580C',
+  },
+  {
+    level: 3,
+    title: 'Kĩ Sư Khí Động',
+    minXp: 250,
+    tagline: 'Thành thạo định luật chất khí & rèn luyện nghiêm túc',
+    badgeBgClass: 'bg-sky-50',
+    badgeBorderClass: 'border-sky-300',
+    badgeTextClass: 'text-sky-900',
+    barColorClass: 'bg-sky-600',
+    accentHex: '#0284C7',
+  },
+  {
+    level: 4,
+    title: 'Bậc Thầy Điện Từ',
+    minXp: 450,
+    tagline: 'Tư duy sắc bén qua nhiều bài kiểm tra đạt điểm cao',
+    badgeBgClass: 'bg-indigo-50',
+    badgeBorderClass: 'border-indigo-300',
+    badgeTextClass: 'text-indigo-900',
+    barColorClass: 'bg-indigo-600',
+    accentHex: '#4F46E5',
+  },
+  {
+    level: 5,
+    title: 'Nhà Vật Lí Hạt Nhân',
+    minXp: 750,
+    tagline: 'Bản lĩnh toàn diện từ lí thuyết đến vận dụng giải đề',
+    badgeBgClass: 'bg-violet-50',
+    badgeBorderClass: 'border-violet-300',
+    badgeTextClass: 'text-violet-900',
+    barColorClass: 'bg-violet-600',
+    accentHex: '#7C3AED',
+  },
+  {
+    level: 6,
+    title: 'Học Bá Điểm 10',
+    minXp: 1150,
+    tagline: 'Phong độ xuất sắc ổn định, dẫn đầu tinh thần tự học',
+    badgeBgClass: 'bg-amber-50',
+    badgeBorderClass: 'border-amber-400',
+    badgeTextClass: 'text-amber-950',
+    barColorClass: 'bg-amber-500',
+    accentHex: '#D97706',
+  },
+  {
+    level: 7,
+    title: 'Kì Tài Vật Lí',
+    minXp: 1700,
+    tagline: 'Đỉnh cao tri thức Vật lí 12 — Huyền thoại phòng thi',
+    badgeBgClass: 'bg-emerald-50',
+    badgeBorderClass: 'border-emerald-500',
+    badgeTextClass: 'text-emerald-950',
+    barColorClass: 'bg-emerald-600',
+    accentHex: '#059669',
+  },
+];
+
+export interface StudentHonorBadge {
+  id: string;
+  title: string;
+  description: string;
+  unlocked: boolean;
+  progressLabel: string;
+  toneClass: string;
+}
+
+export interface EntryXpBreakdown {
+  xp: number;
+  reasons: string[];
+}
+
+export interface StudentProgressionSummary {
+  totalXp: number;
+  theoryXp: number;
+  labXp: number;
+  examXp: number;
+  solvedLabCount: number;
+  masteredFormsCount: number;
+  totalFormsCount: number;
+  completedChaptersCount: number;
+  totalChaptersCount: number;
+  currentRank: RankTier;
+  nextRank: RankTier | null;
+  xpIntoLevel: number;
+  xpNeededForNext: number;
+  levelProgressPct: number;
+  badges: StudentHonorBadge[];
+  unlockedBadgesCount: number;
+  perEntryXp: Record<string, EntryXpBreakdown>;
+}
+
+export function loadMasteredFormIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(MASTERED_THEORY_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((x): x is string => typeof x === 'string'));
+    }
+    return new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveMasteredFormIds(ids: Set<string>): void {
+  try {
+    localStorage.setItem(MASTERED_THEORY_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+    window.dispatchEvent(new CustomEvent(THEORY_UPDATED_EVENT));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function loadSolvedLabIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(SOLVED_LAB_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((x): x is string => typeof x === 'string'));
+    }
+    return new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveSolvedLabIds(ids: Set<string>): void {
+  try {
+    localStorage.setItem(SOLVED_LAB_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+    window.dispatchEvent(new CustomEvent(LAB_UPDATED_EVENT));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function calculateTheoryXp(masteredIds: Set<string>): {
+  theoryXp: number;
+  masteredFormsCount: number;
+  totalFormsCount: number;
+  completedChaptersCount: number;
+  totalChaptersCount: number;
+} {
+  let totalFormsCount = 0;
+  let masteredFormsCount = 0;
+  let completedChaptersCount = 0;
+
+  for (const ch of VAT_LI_12_THEORY_CHAPTERS) {
+    const chFormIds = ch.topics.flatMap((t) => t.forms.map((f) => f.id));
+    totalFormsCount += chFormIds.length;
+    const chDone = chFormIds.filter((id) => masteredIds.has(id)).length;
+    masteredFormsCount += chDone;
+    if (chFormIds.length > 0 && chDone === chFormIds.length) {
+      completedChaptersCount += 1;
+    }
+  }
+
+  const theoryXp = masteredFormsCount * 25 + completedChaptersCount * 50;
+  return {
+    theoryXp,
+    masteredFormsCount,
+    totalFormsCount,
+    completedChaptersCount,
+    totalChaptersCount: VAT_LI_12_THEORY_CHAPTERS.length,
+  };
+}
+
+export function calculateEntryXp(entry: StudentJournalEntry): EntryXpBreakdown {
+  if (entry.effortLevel === 'perfunctory') {
+    return {
+      xp: 0,
+      reasons: ['Làm bài đối phó không được cộng XP — hãy làm nghiêm túc ở lần sau'],
+    };
+  }
+
+  let xp = 20;
+  const reasons: string[] = ['+20 XP hoàn thành bài'];
+
+  if (entry.score10 >= 9.0) {
+    xp += 80;
+    reasons.push('+80 XP điểm Xuất sắc (≥ 9,0)');
+  } else if (entry.score10 >= 8.0) {
+    xp += 60;
+    reasons.push('+60 XP điểm Giỏi (≥ 8,0)');
+  } else if (entry.score10 >= 6.5) {
+    xp += 40;
+    reasons.push('+40 XP điểm Khá (≥ 6,5)');
+  } else if (entry.score10 >= 5.0) {
+    xp += 20;
+    reasons.push('+20 XP điểm Đạt (≥ 5,0)');
+  }
+
+  if (entry.effortLevel === 'serious') {
+    xp += 25;
+    reasons.push('+25 XP thái độ Nghiêm túc');
+  }
+
+  const hasTeacherComment = (entry.teacherComment || '').trim().length > 0;
+  const hasAiReview = Boolean(entry.aiReview?.overallComment?.trim());
+  if (hasTeacherComment || (hasAiReview && entry.score10 >= 6.5)) {
+    xp += 20;
+    reasons.push(
+      hasTeacherComment ? '+20 XP có đánh giá của Giáo viên' : '+20 XP có nhận xét tích cực từ AI'
+    );
+  }
+
+  if (entry.violationCount === 0 && entry.score10 >= 8.0) {
+    xp += 15;
+    reasons.push('+15 XP trung thực & không thoát màn hình');
+  }
+
+  return { xp, reasons };
+}
+
+export function getRankForXp(totalXp: number): {
+  currentRank: RankTier;
+  nextRank: RankTier | null;
+  xpIntoLevel: number;
+  xpNeededForNext: number;
+  levelProgressPct: number;
+} {
+  let idx = 0;
+  for (let i = 0; i < STUDENT_RANK_TIERS.length; i++) {
+    if (totalXp >= STUDENT_RANK_TIERS[i].minXp) {
+      idx = i;
+    }
+  }
+  const currentRank = STUDENT_RANK_TIERS[idx];
+  const nextRank =
+    idx + 1 < STUDENT_RANK_TIERS.length ? STUDENT_RANK_TIERS[idx + 1] : null;
+
+  if (!nextRank) {
+    return {
+      currentRank,
+      nextRank: null,
+      xpIntoLevel: totalXp - currentRank.minXp,
+      xpNeededForNext: 0,
+      levelProgressPct: 100,
+    };
+  }
+
+  const span = nextRank.minXp - currentRank.minXp;
+  const xpIntoLevel = totalXp - currentRank.minXp;
+  const xpNeededForNext = Math.max(0, nextRank.minXp - totalXp);
+  const levelProgressPct = Math.min(100, Math.max(4, Math.round((xpIntoLevel / span) * 100)));
+
+  return {
+    currentRank,
+    nextRank,
+    xpIntoLevel,
+    xpNeededForNext,
+    levelProgressPct,
+  };
+}
+
+export function computeStudentProgression(
+  entries: StudentJournalEntry[],
+  masteredIds: Set<string>,
+  solvedLabIds?: Set<string>
+): StudentProgressionSummary {
+  const theoryStats = calculateTheoryXp(masteredIds);
+  const resolvedLabIds = solvedLabIds ?? loadSolvedLabIds();
+  const solvedLabCount = resolvedLabIds.size;
+  const labXp = solvedLabCount * 15;
+
+  const perEntryXp: Record<string, EntryXpBreakdown> = {};
+  let examXp = 0;
+  let highScore9Count = 0;
+  let seriousZeroViolCount = 0;
+  let praisedCount = 0;
+
+  for (const entry of entries) {
+    const res = calculateEntryXp(entry);
+    perEntryXp[entry.submissionId] = res;
+    examXp += res.xp;
+
+    if (entry.score10 >= 9.0 && entry.effortLevel !== 'perfunctory') {
+      highScore9Count += 1;
+    }
+    if (entry.effortLevel === 'serious' && entry.violationCount === 0) {
+      seriousZeroViolCount += 1;
+    }
+    if (
+      (entry.teacherComment || '').trim().length > 0 ||
+      (Boolean(entry.aiReview?.overallComment) && entry.score10 >= 8.0)
+    ) {
+      praisedCount += 1;
+    }
+  }
+
+  const totalXp = theoryStats.theoryXp + labXp + examXp;
+  const rankInfo = getRankForXp(totalXp);
+
+  const badges: StudentHonorBadge[] = [
+    {
+      id: 'theory_scholar',
+      title: 'Chinh Phục Lí Thuyết',
+      description: 'Đánh dấu nắm vững từ 5 dạng lí thuyết trở lên (+25 XP/dạng).',
+      unlocked: theoryStats.masteredFormsCount >= 5,
+      progressLabel: `${Math.min(theoryStats.masteredFormsCount, 5)}/5 dạng`,
+      toneClass: 'bg-amber-50 border-amber-300 text-amber-950',
+    },
+    {
+      id: 'chapter_master',
+      title: 'Thông Thạo Toàn Chương',
+      description: 'Hoàn thành trọn vẹn tất cả dạng của ít nhất 1 Chương lí thuyết (+50 XP thưởng).',
+      unlocked: theoryStats.completedChaptersCount >= 1,
+      progressLabel: `${theoryStats.completedChaptersCount}/${theoryStats.totalChaptersCount} chương`,
+      toneClass: 'bg-emerald-50 border-emerald-300 text-emerald-950',
+    },
+    {
+      id: 'lab_experimenter',
+      title: 'Nhà Thực Hành Thí Nghiệm',
+      description: 'Giải đúng từ 5 câu thí nghiệm & xử lí số liệu trở lên (+15 XP/câu).',
+      unlocked: solvedLabCount >= 5,
+      progressLabel: `${Math.min(solvedLabCount, 5)}/5 câu`,
+      toneClass: 'bg-teal-50 border-teal-300 text-teal-950',
+    },
+    {
+      id: 'score_9_plus',
+      title: 'Ngôi Sao Điểm 9+',
+      description: 'Đạt ít nhất 1 bài kiểm tra nghiêm túc từ 9,0/10 trở lên.',
+      unlocked: highScore9Count >= 1,
+      progressLabel: highScore9Count >= 1 ? 'Đã đạt' : 'Chưa đạt',
+      toneClass: 'bg-sky-50 border-sky-300 text-sky-950',
+    },
+    {
+      id: 'serious_warrior',
+      title: 'Chiến Binh Nghiêm Túc',
+      description: 'Hoàn thành 3 bài kiểm tra ở trạng thái Nghiêm túc & 0 lần thoát màn hình.',
+      unlocked: seriousZeroViolCount >= 3,
+      progressLabel: `${Math.min(seriousZeroViolCount, 3)}/3 bài`,
+      toneClass: 'bg-indigo-50 border-indigo-300 text-indigo-950',
+    },
+    {
+      id: 'teacher_praise',
+      title: 'Được Thầy Cô Khen Ngợi',
+      description: 'Nhận nhận xét của Giáo viên hoặc đánh giá xuất sắc từ AI trên bài làm.',
+      unlocked: praisedCount >= 1,
+      progressLabel: praisedCount >= 1 ? `${praisedCount} bài` : 'Chờ đánh giá',
+      toneClass: 'bg-violet-50 border-violet-300 text-violet-950',
+    },
+    {
+      id: 'all_rounder_500',
+      title: 'Bứt Phá Toàn Diện',
+      description: 'Tích lũy từ 500 XP trở lên kết hợp lí thuyết, thực hành và làm bài.',
+      unlocked: totalXp >= 500,
+      progressLabel: `${Math.min(totalXp, 500)}/500 XP`,
+      toneClass: 'bg-orange-50 border-orange-300 text-orange-950',
+    },
+  ];
+
+  return {
+    totalXp,
+    theoryXp: theoryStats.theoryXp,
+    labXp,
+    examXp,
+    solvedLabCount,
+    masteredFormsCount: theoryStats.masteredFormsCount,
+    totalFormsCount: theoryStats.totalFormsCount,
+    completedChaptersCount: theoryStats.completedChaptersCount,
+    totalChaptersCount: theoryStats.totalChaptersCount,
+    ...rankInfo,
+    badges,
+    unlockedBadgesCount: badges.filter((b) => b.unlocked).length,
+    perEntryXp,
+  };
+}

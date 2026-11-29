@@ -1,0 +1,716 @@
+import {
+  Award,
+  CheckCircle2,
+  FlaskConical,
+  HelpCircle,
+  Microscope,
+  MonitorPlay,
+  Sparkles,
+  Trophy,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  EXPERIMENT_CATEGORY_LABELS,
+  VAT_LI_12_EXPERIMENT_QUESTIONS,
+  type ExperimentCategoryId,
+  type ExperimentQuestionItem,
+} from '../data/vatLi12ExperimentBank';
+import type { QuestionType, StudentJournalEntry } from '../types';
+import {
+  computeStudentProgression,
+  LAB_UPDATED_EVENT,
+  loadMasteredFormIds,
+  loadSolvedLabIds,
+  saveSolvedLabIds,
+  THEORY_UPDATED_EVENT,
+} from '../utils/studentGamification';
+import { MathText } from './MathText';
+import { PhysicsLabSimulators, type LabSimId } from './PhysicsLabSimulators';
+import { VirtualHtmlLabSection, type VirtualHtmlSimItem } from './VirtualHtmlLabSection';
+
+interface PhysicsLabViewProps {
+  roleLabel?: 'teacher' | 'student';
+  entries?: StudentJournalEntry[];
+  onOpenProgress?: () => void;
+}
+
+function normalizeShortCompare(raw: string): string {
+  return raw.trim().replace(/\s+/g, '').replace(',', '.').toLowerCase();
+}
+
+function ExperimentChartPreview({
+  chart,
+}: {
+  chart: NonNullable<ExperimentQuestionItem['chartHint']>;
+}) {
+  const w = 360;
+  const h = 150;
+  const padL = 42;
+  const padR = 20;
+  const padT = 18;
+  const padB = 26;
+
+  const xs = chart.points.map((p) => p.x);
+  const ys = chart.points.map((p) => p.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(0.0001, maxY - minY);
+
+  const mapped = chart.points.map((p) => {
+    const cx = padL + ((p.x - minX) / spanX) * (w - padL - padR);
+    const cy = padT + (1 - (p.y - minY) / spanY) * (h - padT - padB);
+    return { ...p, cx, cy };
+  });
+
+  return (
+    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+      <div className="text-[11px] font-bold text-slate-700">{chart.title}</div>
+      <svg viewBox={`0 0 ${w} ${h}`} className="w-full max-w-md h-auto bg-white rounded-lg border border-slate-100">
+        <line x1={padL} y1={padT} x2={padL} y2={h - padB} stroke="#475569" strokeWidth="1.5" />
+        <line x1={padL} y1={h - padB} x2={w - padR} y2={h - padB} stroke="#475569" strokeWidth="1.5" />
+        <text x={padL - 5} y={padT + 4} textAnchor="end" fontSize="9" fill="#475569">
+          {maxY}
+        </text>
+        <text x={padL - 5} y={h - padB} textAnchor="end" fontSize="9" fill="#475569">
+          {minY}
+        </text>
+        <text x={w - padR} y={h - 6} textAnchor="end" fontSize="9" fill="#475569">
+          {chart.xLabel}: {maxX}
+        </text>
+        <text x={padL + 6} y={padT + 8} fontSize="9" fill="#0F4C3F" fontWeight="bold">
+          {chart.yLabel}
+        </text>
+
+        <polyline
+          fill="none"
+          stroke="#0284C7"
+          strokeWidth="2.5"
+          points={mapped.map((m) => `${m.cx.toFixed(1)},${m.cy.toFixed(1)}`).join(' ')}
+        />
+        {mapped.map((m, idx) => (
+          <g key={idx}>
+            <circle cx={m.cx} cy={m.cy} r={m.label ? 4.5 : 3} fill={m.label ? '#DC2626' : '#0284C7'} />
+            {m.label && (
+              <text
+                x={m.cx + 5}
+                y={m.cy - 6}
+                fontSize="9.5"
+                fontWeight="bold"
+                fill="#B91C1C"
+              >
+                {m.label}({m.x}; {m.y})
+              </text>
+            )}
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+export function PhysicsLabView({
+  roleLabel = 'teacher',
+  entries = [],
+  onOpenProgress,
+}: PhysicsLabViewProps) {
+  const [labTab, setLabTab] = useState<'virtual' | 'sim' | 'practice'>('virtual');
+  const [activeSim, setActiveSim] = useState<LabSimId>('specific_heat');
+
+  const [categoryFilter, setCategoryFilter] = useState<ExperimentCategoryId>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | Exclude<QuestionType, 'essay'>>('all');
+
+  const [mcqDrafts, setMcqDrafts] = useState<Record<string, number>>({});
+  const [tfDrafts, setTfDrafts] = useState<Record<string, (boolean | null)[]>>({});
+  const [shortDrafts, setShortDrafts] = useState<Record<string, string>>({});
+  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
+  const [solvedLabIds, setSolvedLabIds] = useState<Set<string>>(() => loadSolvedLabIds());
+  const [masteredTheoryIds, setMasteredTheoryIds] = useState<Set<string>>(() =>
+    loadMasteredFormIds()
+  );
+  const [xpBanner, setXpBanner] = useState<{
+    title: string;
+    xpGained: number;
+    newRankTitle?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const sync = () => {
+      setSolvedLabIds(loadSolvedLabIds());
+      setMasteredTheoryIds(loadMasteredFormIds());
+    };
+    window.addEventListener(LAB_UPDATED_EVENT, sync);
+    window.addEventListener(THEORY_UPDATED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(LAB_UPDATED_EVENT, sync);
+      window.removeEventListener(THEORY_UPDATED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const progression = useMemo(
+    () => computeStudentProgression(entries, masteredTheoryIds, solvedLabIds),
+    [entries, masteredTheoryIds, solvedLabIds]
+  );
+
+  const filteredQuestions = useMemo(
+    () =>
+      VAT_LI_12_EXPERIMENT_QUESTIONS.filter((q) => {
+        if (categoryFilter !== 'all' && q.category !== categoryFilter) return false;
+        if (typeFilter !== 'all' && q.type !== typeFilter) return false;
+        return true;
+      }),
+    [categoryFilter, typeFilter]
+  );
+
+  const isQuestionCorrect = (q: ExperimentQuestionItem): boolean => {
+    if (q.type === 'mcq') {
+      return mcqDrafts[q.id] === q.correctOption;
+    }
+    if (q.type === 'true_false') {
+      const ans = tfDrafts[q.id] || [];
+      return (q.statements || []).every((st, idx) => ans[idx] === st.isTrue);
+    }
+    if (q.type === 'short_answer') {
+      return (
+        normalizeShortCompare(shortDrafts[q.id] || '') ===
+        normalizeShortCompare(q.correctAnswer || '')
+      );
+    }
+    return false;
+  };
+
+  const handleCheckQuestion = (q: ExperimentQuestionItem) => {
+    setCheckedIds((prev) => ({ ...prev, [q.id]: true }));
+    if (roleLabel !== 'student') return;
+
+    if (isQuestionCorrect(q) && !solvedLabIds.has(q.id)) {
+      const nextSolved = new Set(solvedLabIds);
+      nextSolved.add(q.id);
+      const prevProg = computeStudentProgression(entries, masteredTheoryIds, solvedLabIds);
+      const nextProg = computeStudentProgression(entries, masteredTheoryIds, nextSolved);
+      setSolvedLabIds(nextSolved);
+      saveSolvedLabIds(nextSolved);
+
+      const xpGained = Math.max(15, nextProg.totalXp - prevProg.totalXp);
+      const newRankTitle =
+        nextProg.currentRank.level > prevProg.currentRank.level
+          ? nextProg.currentRank.title
+          : undefined;
+
+      setXpBanner({
+        title: `${q.sourceOrder} (${q.topicTag})`,
+        xpGained,
+        newRankTitle,
+      });
+    }
+  };
+
+  const handleMarkVirtualDone = (sim: VirtualHtmlSimItem) => {
+    if (roleLabel !== 'student' || solvedLabIds.has(sim.id)) return;
+    const nextSolved = new Set(solvedLabIds);
+    nextSolved.add(sim.id);
+    const prevProg = computeStudentProgression(entries, masteredTheoryIds, solvedLabIds);
+    const nextProg = computeStudentProgression(entries, masteredTheoryIds, nextSolved);
+    setSolvedLabIds(nextSolved);
+    saveSolvedLabIds(nextSolved);
+
+    const xpGained = Math.max(15, nextProg.totalXp - prevProg.totalXp);
+    const newRankTitle =
+      nextProg.currentRank.level > prevProg.currentRank.level
+        ? nextProg.currentRank.title
+        : undefined;
+
+    setXpBanner({
+      title: sim.shortTitle,
+      xpGained,
+      newRankTitle,
+    });
+  };
+
+  const simByCategory = (cat: ExperimentQuestionItem['category']): LabSimId => {
+    if (cat === 'specific_heat') return 'specific_heat';
+    if (cat === 'latent_fusion') return 'latent_fusion';
+    if (cat === 'latent_vapor') return 'latent_vapor';
+    return 'internal_energy';
+  };
+
+  const solvedQuestionCount = useMemo(
+    () => VAT_LI_12_EXPERIMENT_QUESTIONS.filter((q) => solvedLabIds.has(q.id)).length,
+    [solvedLabIds]
+  );
+
+  const solvedPct = Math.round(
+    (solvedQuestionCount / VAT_LI_12_EXPERIMENT_QUESTIONS.length) * 100
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <header className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold uppercase tracking-[0.08em] text-[#0F4C3F] flex items-center gap-1.5">
+              <Microscope className="w-4 h-4 text-[#C89B2B]" />
+              <span>Phòng Thí Nghiệm Ảo &amp; Thực Hành Vật Lí 12</span>
+            </div>
+            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-slate-900 text-balance">
+              Thí nghiệm, Thực hành &amp; Mô phỏng Trực quan
+            </h1>
+            <p className="text-sm text-slate-600 max-w-3xl leading-relaxed">
+              {roleLabel === 'teacher'
+                ? 'Trực quan hóa 3 phòng thí nghiệm ảo tương tác 3D/Canvas (Từ thông 3D, Từ phổ & Đường sức từ, Chất khí & Brown), 5 bộ thí nghiệm Nhiệt học đo số liệu và 31 câu hỏi thí nghiệm chuẩn SGK để trình chiếu giảng dạy.'
+                : 'Khám phá 3 phòng thí nghiệm ảo 3D/Canvas, tự tay đo số liệu với 5 thí nghiệm Nhiệt học và giải 31 câu thực hành thí nghiệm (+15 XP mỗi mục hoàn thành) để thăng cấp danh hiệu!'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {roleLabel === 'student' && (
+              <div
+                className={`px-4 py-2.5 rounded-xl border min-w-[215px] ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass}`}
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                  <Award className="w-3.5 h-3.5 shrink-0" />
+                  <span className={progression.currentRank.badgeTextClass}>
+                    Cấp {progression.currentRank.level} · {progression.currentRank.title}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2 mt-0.5">
+                  <div className="font-serif text-xl font-semibold text-slate-900 tabular-nums">
+                    {progression.totalXp} XP
+                  </div>
+                  {onOpenProgress && (
+                    <button
+                      type="button"
+                      onClick={onOpenProgress}
+                      className="text-[11px] font-semibold text-sky-800 hover:underline cursor-pointer"
+                    >
+                      Xem danh hiệu
+                    </button>
+                  )}
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-white/80 mt-1.5 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${progression.currentRank.barColorClass}`}
+                    style={{ width: `${progression.levelProgressPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="px-4 py-2.5 rounded-xl bg-gradient-to-br from-[#EFF7F3] to-[#FDF8EB] border border-[#C5DDD3] min-w-[185px]">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#0F4C3F]">
+                <span>Thực hành đã vượt qua</span>
+                <span className="tabular-nums">{solvedPct}%</span>
+              </div>
+              <div className="font-serif text-xl font-semibold text-[#0A362C] tabular-nums mt-0.5">
+                {solvedQuestionCount}/{VAT_LI_12_EXPERIMENT_QUESTIONS.length} câu
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-[#DCECE4] mt-1.5 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#0F4C3F] transition-all duration-300"
+                  style={{ width: `${solvedPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Sub-mode switcher: Virtual HTML 3D/Canvas Sims, Thermal Lab Sims, Practice Questions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
+          <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
+            <button
+              type="button"
+              onClick={() => setLabTab('virtual')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                labTab === 'virtual'
+                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-slate-700 hover:text-slate-950'
+              }`}
+            >
+              <MonitorPlay className="w-3.5 h-3.5" />
+              <span>Phòng Thí Nghiệm Ảo 3D &amp; Tương Tác (3 bài)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLabTab('sim')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                labTab === 'sim'
+                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-slate-700 hover:text-slate-950'
+              }`}
+            >
+              <FlaskConical className="w-3.5 h-3.5" />
+              <span>Thí Nghiệm Nhiệt Học &amp; Số Liệu (5 bài)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLabTab('practice')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                labTab === 'practice'
+                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-slate-700 hover:text-slate-950'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                Thực Hành Bài Tập Thí Nghiệm ({VAT_LI_12_EXPERIMENT_QUESTIONS.length} câu)
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* XP Reward Banner for Students */}
+      {roleLabel === 'student' && xpBanner && (
+        <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-white to-emerald-50 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
+              <Trophy className="w-5 h-5" />
+            </div>
+            <div className="space-y-0.5 text-xs">
+              <div className="font-bold text-slate-900">
+                <span className="text-emerald-700 tabular-nums">+{xpBanner.xpGained} XP thực hành</span>{' '}
+                · Hoàn thành xuất sắc {xpBanner.title}
+              </div>
+              {xpBanner.newRankTitle ? (
+                <div className="text-amber-900 font-semibold">
+                  Chúc mừng bạn đã thăng cấp danh hiệu mới: {xpBanner.newRankTitle}!
+                </div>
+              ) : (
+                <div className="text-slate-600 tabular-nums">
+                  Tổng kinh nghiệm hiện tại: <strong>{progression.totalXp} XP</strong>
+                  {progression.nextRank
+                    ? ` · Còn ${progression.xpNeededForNext} XP lên "${progression.nextRank.title}"`
+                    : ''}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {onOpenProgress && (
+              <button
+                type="button"
+                onClick={onOpenProgress}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 cursor-pointer"
+              >
+                Xem bảng danh hiệu
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setXpBanner(null)}
+              aria-label="Đóng thông báo XP"
+              className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {labTab === 'virtual' ? (
+        <VirtualHtmlLabSection
+          roleLabel={roleLabel}
+          solvedLabIds={solvedLabIds}
+          onMarkVirtualDone={handleMarkVirtualDone}
+        />
+      ) : labTab === 'sim' ? (
+        <PhysicsLabSimulators activeSim={activeSim} onSelectSim={setActiveSim} />
+      ) : (
+        <div className="space-y-5">
+          {/* Category & Type Filter Bar */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {(Object.keys(EXPERIMENT_CATEGORY_LABELS) as ExperimentCategoryId[]).map(
+                (cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                      categoryFilter === cat
+                        ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {EXPERIMENT_CATEGORY_LABELS[cat]}
+                  </button>
+                )
+              )}
+            </div>
+
+            <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1 text-xs shrink-0">
+              {(
+                [
+                  { id: 'all', label: 'Tất cả dạng' },
+                  { id: 'mcq', label: 'Trắc nghiệm (14)' },
+                  { id: 'true_false', label: 'Đúng / Sai (12)' },
+                  { id: 'short_answer', label: 'Trả lời ngắn (5)' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTypeFilter(t.id)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                    typeFilter === t.id
+                      ? 'bg-white text-[#0F4C3F] shadow-2xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Questions List */}
+          <div className="space-y-4">
+            {filteredQuestions.map((q) => {
+              const isChecked = Boolean(checkedIds[q.id]);
+              const isRight = isChecked && isQuestionCorrect(q);
+              const isSolvedBefore = solvedLabIds.has(q.id);
+
+              return (
+                <article
+                  key={q.id}
+                  className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="px-2.5 py-0.5 rounded-md bg-[#EFF7F3] border border-[#C5DDD3] font-bold text-[#0F4C3F]">
+                        {q.sourceOrder}
+                      </span>
+                      <span className="font-semibold text-slate-700">{q.topicTag}</span>
+                      {isSolvedBefore && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[11px]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Đã vượt qua (+15 XP)</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSim(simByCategory(q.category));
+                        setLabTab('sim');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 text-[11px] font-semibold text-sky-900 hover:bg-sky-100 cursor-pointer"
+                    >
+                      <FlaskConical className="w-3 h-3" />
+                      <span>Mở mô phỏng liên quan</span>
+                    </button>
+                  </div>
+
+                  <MathText
+                    text={q.prompt}
+                    className="text-sm text-slate-900 leading-relaxed whitespace-pre-line"
+                  />
+
+                  {q.tableData && (
+                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-100 text-slate-800">
+                          <tr>
+                            {q.tableData.headers.map((h, i) => (
+                              <th key={i} className="px-3 py-2 font-bold">
+                                <MathText text={h} inline />
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white">
+                          {q.tableData.rows.map((row, rIdx) => (
+                            <tr key={rIdx}>
+                              {row.map((cell, cIdx) => (
+                                <td key={cIdx} className="px-3 py-2 text-slate-800">
+                                  <MathText text={cell} inline />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {q.chartHint && <ExperimentChartPreview chart={q.chartHint} />}
+
+                  {/* Question Type Interactive Inputs */}
+                  {q.type === 'mcq' && q.options && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {q.options.map((opt, oIdx) => {
+                        const letter = ['A', 'B', 'C', 'D'][oIdx];
+                        const chosen = mcqDrafts[q.id] === oIdx;
+                        const isOptCorrect = q.correctOption === oIdx;
+                        let style =
+                          'border-slate-200 bg-slate-50/70 hover:border-[#0F4C3F]/50 text-slate-800';
+                        if (isChecked) {
+                          if (isOptCorrect) {
+                            style = 'border-emerald-500 bg-emerald-50 text-emerald-950 font-semibold';
+                          } else if (chosen) {
+                            style = 'border-rose-400 bg-rose-50 text-rose-900';
+                          }
+                        } else if (chosen) {
+                          style = 'border-[#0F4C3F] bg-[#EFF7F3] text-[#0F4C3F] font-semibold';
+                        }
+
+                        return (
+                          <button
+                            key={oIdx}
+                            type="button"
+                            onClick={() => {
+                              setMcqDrafts((p) => ({ ...p, [q.id]: oIdx }));
+                              setCheckedIds((p) => ({ ...p, [q.id]: false }));
+                            }}
+                            className={`text-left px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2 cursor-pointer transition-colors ${style}`}
+                          >
+                            <span className="font-bold shrink-0">{letter}.</span>
+                            <MathText text={opt} inline className="flex-1" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {q.type === 'true_false' && q.statements && (
+                    <div className="space-y-2">
+                      {q.statements.map((st, sIdx) => {
+                        const letter = ['a', 'b', 'c', 'd'][sIdx];
+                        const currentVal = (tfDrafts[q.id] || [])[sIdx] ?? null;
+                        return (
+                          <div
+                            key={sIdx}
+                            className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="text-xs sm:text-sm text-slate-800 flex items-start gap-1.5 flex-1">
+                              <span className="font-bold shrink-0">{letter})</span>
+                              <MathText text={st.text} inline />
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {([true, false] as const).map((boolVal) => {
+                                const selected = currentVal === boolVal;
+                                return (
+                                  <button
+                                    key={String(boolVal)}
+                                    type="button"
+                                    onClick={() => {
+                                      setTfDrafts((prev) => {
+                                        const arr = [...(prev[q.id] || [null, null, null, null])];
+                                        arr[sIdx] = boolVal;
+                                        return { ...prev, [q.id]: arr };
+                                      });
+                                      setCheckedIds((p) => ({ ...p, [q.id]: false }));
+                                    }}
+                                    className={`px-3 py-1 rounded-lg border text-xs font-bold cursor-pointer ${
+                                      selected
+                                        ? boolVal
+                                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                                          : 'bg-rose-600 border-rose-600 text-white'
+                                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {boolVal ? 'Đúng' : 'Sai'}
+                                  </button>
+                                );
+                              })}
+                              {isChecked && (
+                                <span
+                                  className={`text-[11px] font-bold px-2 py-0.5 rounded ${
+                                    currentVal === st.isTrue
+                                      ? 'bg-emerald-100 text-emerald-900'
+                                      : 'bg-rose-100 text-rose-900'
+                                  }`}
+                                >
+                                  Đ/A: {st.isTrue ? 'Đúng' : 'Sai'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {q.type === 'short_answer' && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        type="text"
+                        value={shortDrafts[q.id] || ''}
+                        onChange={(e) => {
+                          setShortDrafts((p) => ({ ...p, [q.id]: e.target.value }));
+                          setCheckedIds((p) => ({ ...p, [q.id]: false }));
+                        }}
+                        placeholder="Nhập kết quả số (VD: 4383 hoặc 3,36)..."
+                        className="w-64 px-3.5 py-2 rounded-xl border border-slate-300 bg-slate-50 text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-[#0F4C3F] focus:bg-white"
+                      />
+                      {isChecked && (
+                        <span className="text-xs font-bold text-[#0F4C3F]">
+                          Đáp số chuẩn: <span className="font-mono">{q.correctAnswer}</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Action & Explanation */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleCheckQuestion(q)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5 text-[#E5C665]" />
+                      <span>
+                        {roleLabel === 'student'
+                          ? 'Kiểm tra đáp án (+15 XP nếu đúng)'
+                          : 'Kiểm tra & Xem lời giải'}
+                      </span>
+                    </button>
+
+                    {isChecked && (
+                      <div
+                        className={`inline-flex items-center gap-1.5 text-xs font-bold ${
+                          isRight ? 'text-emerald-700' : 'text-rose-700'
+                        }`}
+                      >
+                        {isRight ? (
+                          <>
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>Chính xác hoàn toàn!</span>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="w-4 h-4" />
+                            <span>Chưa đúng — xem hướng dẫn xử lí số liệu bên dưới</span>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {isChecked && (
+                    <div className="p-4 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs sm:text-sm text-[#0D221D] space-y-1.5">
+                      <div className="font-bold text-[#0F4C3F] text-xs uppercase tracking-wider">
+                        Hướng dẫn &amp; Lời giải chi tiết
+                      </div>
+                      <MathText text={q.explanation} className="leading-relaxed whitespace-pre-line" />
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

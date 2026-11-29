@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phòng thí nghiệm ảo Chất khí</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Bố cục: bàn thí nghiệm (bình chứa + pit-tông) bên trái, bảng điều khiển như mặt máy đo bên phải; một giao diện tối duy nhất */
+:root{
+  --bg:#07101f; --panel:#0e1c33; --panel2:#132744; --line:#26406a;
+  --fg:#eef4ff; --sub:#a9bfdc; --dim:#7088aa;
+  --cyan:#3fd6f2; --amber:#ffb547; --red:#ff6b6b; --green:#5ee39a; --violet:#b79cff;
+  --serif:"Times New Roman", Times, "Liberation Serif", serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--serif);font-size:17px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:14px;
+  background-image:linear-gradient(rgba(90,150,230,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(90,150,230,.05) 1px,transparent 1px);
+  background-size:32px 32px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:12px}
+h1{font-size:clamp(22px,3.2vw,32px);margin:0;letter-spacing:.2px;text-wrap:balance}
+h1 b{color:var(--cyan)}
+.eyebrow{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--amber);font-weight:bold}
+.sub{color:var(--sub);font-size:16px}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px;align-items:start}
+@media (max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.bench{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;min-width:0}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#050c18}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 200px;gap:12px;margin-top:10px}
+@media (max-width:600px){.row{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.card h2{font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:var(--sub);margin:0 0 6px}
+.ctrl{display:flex;flex-direction:column;gap:12px}
+label{display:flex;justify-content:space-between;gap:8px;font-size:17px}
+label output{color:var(--cyan);font-weight:bold;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--cyan);height:28px}
+.toggles{display:flex;flex-direction:column;gap:8px}
+.tg{display:flex;justify-content:flex-start;align-items:center;gap:10px;font-size:17px;cursor:pointer}
+.tg input{width:20px;height:20px;accent-color:var(--amber)}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+button{font-family:var(--serif);font-size:16px;font-weight:bold;color:var(--fg);background:#1a3358;border:1px solid #3a5f93;
+  border-radius:10px;padding:8px 12px;cursor:pointer}
+button:hover{background:#21406f}
+button:focus-visible,input:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+button.primary{background:var(--cyan);color:#05203a;border-color:var(--cyan)}
+.readouts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ro{background:#0b1830;border:1px solid var(--line);border-radius:10px;padding:8px}
+.ro span{display:block;font-size:13px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase}
+.ro b{font-size:22px;font-variant-numeric:tabular-nums}
+.note{font-size:15px;color:var(--sub);line-height:1.45;margin:0}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:15px;color:var(--sub);margin:8px 2px 0}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+
+</head>
+<body>
+<header>
+  <div class="eyebrow">Phòng nghiên cứu Vật lí 12 · Bài 8</div>
+  <h1>Phòng thí nghiệm ảo: <b>Chất khí</b></h1>
+  <div class="sub">Mô phỏng va chạm đàn hồi của các phân tử khí trong bình có pit-tông</div>
+</header>
+
+<div class="wrap">
+  <section class="bench" aria-label="Bình chứa khí">
+    <canvas id="sim" width="1200" height="660" aria-label="Mô phỏng các phân tử khí chuyển động trong bình"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--cyan)"></i>Phân tử khí</span>
+      <span><i class="dot" style="background:var(--red)"></i>Phân tử được theo dõi</span>
+      <span><i class="dot" style="background:var(--amber)"></i>Hạt khói (chuyển động Brown)</span>
+      <span><i class="dot" style="background:#ffe9a0"></i>Chớp sáng: phân tử đập vào thành bình</span>
+    </div>
+    <div class="row">
+      <div class="card">
+        <h2>Phân bố tốc độ phân tử</h2>
+        <canvas id="hist" width="760" height="230" aria-label="Biểu đồ số phân tử theo tốc độ"></canvas>
+      </div>
+      <div class="card">
+        <h2>Áp kế</h2>
+        <canvas id="gauge" width="400" height="320" aria-label="Áp suất tương đối"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <aside class="ctrl">
+    <div class="card ctrl">
+      <h2>Điều khiển</h2>
+      <label for="T">Nhiệt độ <output id="Tout">300 K</output></label>
+      <input id="T" type="range" min="100" max="1000" step="10" value="300">
+      <label for="V">Thể tích (pit-tông) <output id="Vout">100 %</output></label>
+      <input id="V" type="range" min="40" max="100" step="1" value="100">
+      <label for="N">Số phân tử <output id="Nout">150</output></label>
+      <input id="N" type="range" min="20" max="300" step="10" value="150">
+      <div class="toggles">
+        <label class="tg" for="smoke"><input id="smoke" type="checkbox"> Thả hạt khói (vết nối vị trí sau mỗi 0,25 s)</label>
+        <label class="tg" for="track"><input id="track" type="checkbox" checked> Theo dõi một phân tử</label>
+        <label class="tg" for="flash"><input id="flash" type="checkbox" checked> Hiện chớp sáng va chạm thành bình</label>
+      </div>
+      <div class="btns">
+        <button id="play" class="primary" type="button">Tạm dừng</button>
+        <button id="half" type="button">Nén còn 50 %</button>
+        <button id="reset" type="button">Đặt lại</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Số đo</h2>
+      <div class="readouts">
+        <div class="ro"><span>Áp suất (tương đối)</span><b id="pOut">1,00</b></div>
+        <div class="ro"><span>Va chạm thành / giây</span><b id="hOut">0</b></div>
+        <div class="ro"><span>v̄ của O₂ (lí thuyết)</span><b id="vOut">0 m/s</b></div>
+        <div class="ro"><span>Mật độ phân tử</span><b id="nOut">1,00</b></div>
+      </div>
+      <p class="note" style="margin-top:8px">Áp suất đo từ chính các cú va chạm lên thành bình, so với trạng thái chuẩn (300 K, 150 phân tử, thể tích 100 %). Nhiệt độ luôn được giữ đúng giá trị đã chọn.</p>
+    </div>
+    <div class="card">
+      <h2>Gợi ý khám phá</h2>
+      <p class="note">1. Tăng nhiệt độ: phân tử chuyển động thế nào? áp suất ra sao?<br>2. Giữ nhiệt độ, giảm thể tích còn 50 %: số va chạm và áp suất thay đổi thế nào?<br>3. Thả hạt khói: vì sao hạt khói chuyển động hỗn loạn?</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('sim'), ctx = cv.getContext('2d');
+  const hc = document.getElementById('hist'), hx = hc.getContext('2d');
+  const gc = document.getElementById('gauge'), gx = gc.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const fmt = (v, d = 2) => v.toFixed(d).replace('.', ',');
+  // Hệ toạ độ thế giới: bình 1100 x 560 đơn vị
+  const X0 = 50, Y0 = 70, Y1 = 630, XMAX = 1150, R = 5, RB = 20, MB = 8;
+  const T0 = 300, N0 = 150, V0x = XMAX - X0;
+  const vScale = T => 150 * Math.sqrt(T / T0);   // tốc độ trung bình, đơn vị/giây
+  const v2target = T => 4 / Math.PI * vScale(T) ** 2; // <v²> của phân bố 2D có tốc độ trung bình vScale
+  let P = [], big = null, xp = XMAX, xpTarget = XMAX, running = true;
+  let impulse = 0, hitsWin = [], impWin = [], flashes = [], trailBig = [], trailTr = [];
+  let simT = 0, lastSample = 0;
+  const S = { T: 300, V: 100, N: 150, smoke: false, track: true, flash: true };
+
+  function rayleigh(sigma) { return sigma * Math.sqrt(-2 * Math.log(1 - Math.random())); }
+  function spawn(n) {
+    P = [];
+    const tries = 20000; let k = 0;
+    while (P.length < n && k++ < tries) {
+      const x = X0 + R + Math.random() * (xp - X0 - 2 * R), y = Y0 + R + Math.random() * (Y1 - Y0 - 2 * R);
+      if (big && Math.hypot(x - big.x, y - big.y) < RB + R + 2) continue;
+      if (P.some(q => (q.x - x) ** 2 + (q.y - y) ** 2 < (2 * R + 1) ** 2)) continue;
+      const a = Math.random() * 2 * Math.PI, s = rayleigh(vScale(S.T) / Math.sqrt(Math.PI / 2));
+      P.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, m: 1, r: R });
+    }
+  }
+  function addSmoke(on) {
+    if (on) {
+      big = { x: (X0 + xp) / 2, y: (Y0 + Y1) / 2, vx: 0, vy: 0, m: MB, r: RB };
+      P = P.filter(q => Math.hypot(q.x - big.x, q.y - big.y) > RB + R + 2);
+      trailBig = [];
+    } else big = null;
+  }
+  function reset() {
+    S.T = 300; S.V = 100; S.N = 150; $('T').value = 300; $('V').value = 100; $('N').value = 150;
+    xp = xpTarget = XMAX; impWin = []; hitsWin = []; trailTr = []; simT = 0;
+    spawn(S.N); addSmoke(S.smoke); syncLabels();
+  }
+  function kinetic() { let s = 0; for (const q of P) s += q.vx * q.vx + q.vy * q.vy; return P.length ? 0.5 * s / P.length : 0; }
+
+  function step(dt) {
+    // pit-tông tiến dần đến vị trí đặt
+    const pv = Math.max(-260, Math.min(260, (xpTarget - xp) * 4));
+    xp += pv * dt;
+    const all = big ? P.concat([big]) : P;
+    let hits = 0;
+    for (const q of all) {
+      q.x += q.vx * dt; q.y += q.vy * dt;
+      if (q.x - q.r < X0 && q.vx < 0) { impulse += 2 * q.m * -q.vx; q.vx = -q.vx; q.x = X0 + q.r; hits++; fl(X0, q.y, 0); }
+      if (q.x + q.r > xp && q.vx > pv) { impulse += 2 * q.m * (q.vx - pv); q.vx = 2 * pv - q.vx; q.x = xp - q.r; hits++; fl(xp, q.y, 0); }
+      if (q.y - q.r < Y0 && q.vy < 0) { impulse += 2 * q.m * -q.vy; q.vy = -q.vy; q.y = Y0 + q.r; hits++; fl(q.x, Y0, 1); }
+      if (q.y + q.r > Y1 && q.vy > 0) { impulse += 2 * q.m * q.vy; q.vy = -q.vy; q.y = Y1 - q.r; hits++; fl(q.x, Y1, 1); }
+    }
+    // va chạm đàn hồi giữa các hạt
+    const n = all.length;
+    for (let i = 0; i < n; i++) {
+      const a = all[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = all[j];
+        const dx = a.x - b.x, dy = a.y - b.y, rs = a.r + b.r;
+        if (Math.abs(dx) > rs || Math.abs(dy) > rs) continue;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= rs * rs || d2 === 0) continue;
+        const dvx = a.vx - b.vx, dvy = a.vy - b.vy, dot = dvx * dx + dvy * dy;
+        if (dot >= 0) continue;
+        const f = dot / d2, ma = a.m, mb = b.m, s = ma + mb;
+        a.vx -= 2 * mb / s * f * dx; a.vy -= 2 * mb / s * f * dy;
+        b.vx += 2 * ma / s * f * dx; b.vy += 2 * ma / s * f * dy;
+        const d = Math.sqrt(d2), ov = (rs - d) / d;
+        a.x += mb / s * ov * dx; a.y += mb / s * ov * dy; b.x -= ma / s * ov * dx; b.y -= ma / s * ov * dy;
+      }
+    }
+    // giữ nhiệt độ (chỉ hiệu chỉnh nhẹ các phân tử khí)
+    const target = v2target(S.T), ke = kinetic() * 2;
+    if (ke > 0) { const lam = Math.sqrt(1 + dt / 0.2 * (target / ke - 1)); for (const q of P) { q.vx *= lam; q.vy *= lam; } }
+    simT += dt;
+    return hits;
+  }
+  function fl(x, y, o) { if (S.flash && flashes.length < 400) flashes.push({ x, y, o, life: 1 }); }
+
+  // sprite phát sáng cho phân tử
+  function sprite(color, r, glow) {
+    const c = document.createElement('canvas'); const s = Math.ceil((r + glow) * 2 + 4); c.width = c.height = s;
+    const g = c.getContext('2d'), m = s / 2;
+    const gr = g.createRadialGradient(m, m, r * 0.6, m, m, r + glow); gr.addColorStop(0, color + 'aa'); gr.addColorStop(1, color + '00');
+    g.fillStyle = gr; g.fillRect(0, 0, s, s);
+    const body = g.createRadialGradient(m - r * 0.35, m - r * 0.35, r * 0.1, m, m, r);
+    body.addColorStop(0, '#ffffff'); body.addColorStop(0.35, color); body.addColorStop(1, shade(color));
+    g.fillStyle = body; g.beginPath(); g.arc(m, m, r, 0, 7); g.fill();
+    return c;
+  }
+  function shade(hex) { const n = parseInt(hex.slice(1), 16); const r = (n >> 16) * .55, g = (n >> 8 & 255) * .55, b = (n & 255) * .55; return `rgb(${r|0},${g|0},${b|0})`; }
+  const sprMol = sprite('#3fd6f2', R, 7), sprTr = sprite('#ff6b6b', R, 9), sprBig = sprite('#ffb547', RB, 16);
+
+  function draw() {
+    const k = cv.width / 1200;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#050c18'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    // lưới
+    ctx.strokeStyle = 'rgba(90,150,230,0.07)'; ctx.lineWidth = 1;
+    for (let x = 0; x <= 1200; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 660); ctx.stroke(); }
+    for (let y = 0; y <= 660; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1200, y); ctx.stroke(); }
+    // bình
+    ctx.strokeStyle = '#8fc4f5'; ctx.lineWidth = 4; ctx.shadowColor = '#3fd6f2'; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.moveTo(xp + 40, Y0); ctx.lineTo(X0, Y0); ctx.lineTo(X0, Y1); ctx.lineTo(xp + 40, Y1); ctx.stroke();
+    ctx.shadowBlur = 0;
+    // pit-tông
+    const pg = ctx.createLinearGradient(xp, 0, xp + 30, 0); pg.addColorStop(0, '#5b708c'); pg.addColorStop(.5, '#d8e3f1'); pg.addColorStop(1, '#4d607a');
+    ctx.fillStyle = pg; ctx.fillRect(xp, Y0 + 3, 30, Y1 - Y0 - 6);
+    ctx.fillStyle = '#6d809c'; ctx.fillRect(xp + 30, (Y0 + Y1) / 2 - 12, 1200 - xp, 24);
+    // chớp sáng
+    for (const f of flashes) {
+      ctx.strokeStyle = `rgba(255,233,160,${f.life})`; ctx.lineWidth = 4; ctx.beginPath();
+      if (f.o === 0) { ctx.moveTo(f.x, f.y - 14); ctx.lineTo(f.x, f.y + 14); } else { ctx.moveTo(f.x - 14, f.y); ctx.lineTo(f.x + 14, f.y); }
+      ctx.stroke(); f.life -= 0.12;
+    }
+    flashes = flashes.filter(f => f.life > 0);
+    // vết phân tử theo dõi
+    if (S.track && trailTr.length > 1) {
+      ctx.strokeStyle = 'rgba(255,107,107,0.75)'; ctx.lineWidth = 2; ctx.beginPath();
+      trailTr.forEach((p, i) => { if (i === 0 || p.jump) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); }); ctx.stroke();
+    }
+    // vết hạt khói: nối các vị trí ghi cách đều theo thời gian
+    if (big && trailBig.length) {
+      ctx.strokeStyle = '#ffb547'; ctx.lineWidth = 2.5; ctx.beginPath();
+      trailBig.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.lineTo(big.x, big.y); ctx.stroke();
+      ctx.fillStyle = '#ffe2a8'; for (const p of trailBig) { ctx.beginPath(); ctx.arc(p.x, p.y, 3.2, 0, 7); ctx.fill(); }
+    }
+    for (let i = 0; i < P.length; i++) {
+      const q = P[i], s = (S.track && i === 0) ? sprTr : sprMol;
+      ctx.drawImage(s, q.x - s.width / 2, q.y - s.height / 2);
+    }
+    if (big) ctx.drawImage(sprBig, big.x - sprBig.width / 2, big.y - sprBig.height / 2);
+    // nhãn
+    ctx.fillStyle = '#a9bfdc'; ctx.font = 'bold 26px "Times New Roman", serif';
+    ctx.fillText(`Nhiệt độ: ${S.T} K   ·   Thể tích: ${Math.round((xp - X0) / V0x * 100)} %   ·   ${P.length} phân tử`, X0, 44);
+  }
+
+  function drawHist() {
+    const w = hc.width, h = hc.height; hx.clearRect(0, 0, w, h);
+    const vmaxMs = 1600, bins = 32, cnt = new Array(bins).fill(0);
+    const toMs = Math.sqrt(8 * 8.314 * T0 / (Math.PI * 0.032)) / vScale(T0); // đổi sang m/s theo O2
+    let sum = 0;
+    for (const q of P) { const v = Math.hypot(q.vx, q.vy) * toMs; sum += v; const b = Math.min(bins - 1, Math.floor(v / vmaxMs * bins)); cnt[b]++; }
+    const mx = Math.max(4, ...cnt), pad = 34, bw = (w - pad - 10) / bins;
+    hx.strokeStyle = '#26406a'; hx.lineWidth = 1;
+    for (let k = 0; k <= 4; k++) { const y = 10 + (h - 50) * k / 4; hx.beginPath(); hx.moveTo(pad, y); hx.lineTo(w - 10, y); hx.stroke(); }
+    hx.fillStyle = '#3fd6f2';
+    cnt.forEach((c, i) => { const bh = (h - 50) * c / mx; hx.fillRect(pad + i * bw + 1, h - 40 - bh, bw - 2, bh); });
+    const mean = P.length ? sum / P.length : 0, xm = pad + mean / vmaxMs * (w - pad - 10);
+    hx.strokeStyle = '#ffb547'; hx.lineWidth = 3; hx.beginPath(); hx.moveTo(xm, 6); hx.lineTo(xm, h - 40); hx.stroke();
+    hx.fillStyle = '#ffb547'; hx.font = 'bold 20px "Times New Roman", serif'; hx.fillText(`v̄ ≈ ${Math.round(mean)} m/s`, Math.min(xm + 6, w - 150), 26);
+    hx.fillStyle = '#a9bfdc'; hx.font = '17px "Times New Roman", serif';
+    for (let v = 0; v <= vmaxMs; v += 400) { const x = pad + v / vmaxMs * (w - pad - 10); hx.fillText(v, x - 10, h - 16); }
+    hx.fillText('m/s', w - 40, h - 16);
+    return mean;
+  }
+  function drawGauge(p) {
+    const w = gc.width, h = gc.height, cx = w / 2, cy = h * 0.58, r = Math.min(w, h) * 0.42, vmax = 4;
+    gx.clearRect(0, 0, w, h);
+    gx.lineWidth = 14; gx.strokeStyle = '#1b3150'; gx.beginPath(); gx.arc(cx, cy, r, Math.PI * 0.8, Math.PI * 2.2); gx.stroke();
+    gx.strokeStyle = '#ff6b6b'; gx.beginPath(); gx.arc(cx, cy, r, Math.PI * 0.8, Math.PI * (0.8 + 1.4 * Math.min(p, vmax) / vmax)); gx.stroke();
+    gx.fillStyle = '#a9bfdc'; gx.font = '26px "Times New Roman", serif'; gx.textAlign = 'center';
+    for (let v = 0; v <= vmax; v++) { const a = Math.PI * (0.8 + 1.4 * v / vmax); gx.fillText(v, cx + (r - 30) * Math.cos(a), cy + (r - 30) * Math.sin(a) + 6); }
+    gx.fillStyle = '#eef4ff'; gx.font = 'bold 60px "Times New Roman", serif'; gx.fillText(fmt(p), cx, cy + 18);
+    gx.font = '26px "Times New Roman", serif'; gx.fillStyle = '#a9bfdc'; gx.fillText('lần áp suất chuẩn', cx, cy + 62);
+    gx.textAlign = 'left';
+  }
+
+  let last = performance.now(), pShow = 1;
+  function frame(now) {
+    const real = Math.min(0.05, (now - last) / 1000); last = now;
+    if (running) {
+      const sub = 5, dt = real / sub; let hits = 0; const imp0 = impulse;
+      for (let s = 0; s < sub; s++) hits += step(dt);
+      const perim = 2 * ((xp - X0) + (Y1 - Y0));
+      impWin.push({ t: simT, v: (impulse - imp0) / perim }); hitsWin.push({ t: simT, v: hits });
+      impWin = impWin.filter(e => simT - e.t < 5); hitsWin = hitsWin.filter(e => simT - e.t < 1);
+      if (S.track && P[0]) { const pr = trailTr[trailTr.length - 1]; trailTr.push({ x: P[0].x, y: P[0].y, jump: pr && Math.hypot(pr.x - P[0].x, pr.y - P[0].y) > 80 }); if (trailTr.length > 220) trailTr.shift(); }
+      if (big && simT - lastSample >= 0.25) { trailBig.push({ x: big.x, y: big.y }); lastSample = simT; if (trailBig.length > 70) trailBig.shift(); }
+    }
+    draw();
+    const mean = drawHist();
+    // áp suất đo được / áp suất chuẩn lí thuyết (2D: p = N m <v²> / (2A))
+    const span = impWin.length > 1 ? impWin[impWin.length - 1].t - impWin[0].t : 0;
+    if (span > 0.3) {
+      const pMeas = impWin.reduce((a, e) => a + e.v, 0) / span;
+      const A0 = V0x * (Y1 - Y0), eta = N0 * Math.PI * R * R / A0, Z0 = (1 + eta * eta / 8) / (1 - eta) ** 2;
+      const pRef = Z0 * N0 * v2target(T0) / (2 * A0);   // áp suất đo được ở trạng thái chuẩn
+      pShow += (pMeas / pRef - pShow) * 0.05;
+    }
+    drawGauge(pShow);
+    $('pOut').textContent = fmt(pShow);
+    $('hOut').textContent = hitsWin.reduce((a, e) => a + e.v, 0);
+    $('vOut').textContent = Math.round(Math.sqrt(8 * 8.314 * S.T / (Math.PI * 0.032))) + ' m/s';
+    $('nOut').textContent = fmt((P.length / ((xp - X0) * (Y1 - Y0))) / (N0 / (V0x * (Y1 - Y0))));
+    requestAnimationFrame(frame);
+  }
+
+  function syncLabels() {
+    $('Tout').textContent = S.T + ' K'; $('Vout').textContent = S.V + ' %'; $('Nout').textContent = S.N;
+  }
+  $('T').addEventListener('input', e => { S.T = +e.target.value; syncLabels(); });
+  $('V').addEventListener('input', e => { S.V = +e.target.value; xpTarget = X0 + V0x * S.V / 100; syncLabels(); });
+  $('N').addEventListener('input', e => {
+    S.N = +e.target.value; syncLabels();
+    if (P.length > S.N) P.length = S.N;
+    else { const keep = P.slice(); spawn(S.N - keep.length); P = keep.concat(P); }
+  });
+  $('smoke').addEventListener('change', e => { S.smoke = e.target.checked; if (S.smoke && S.N < 250) { S.N = 280; $('N').value = 280; spawn(S.N); syncLabels(); } addSmoke(S.smoke); lastSample = simT; });
+  $('track').addEventListener('change', e => { S.track = e.target.checked; trailTr = []; });
+  $('flash').addEventListener('change', e => { S.flash = e.target.checked; flashes = []; });
+  $('play').addEventListener('click', () => { running = !running; $('play').textContent = running ? 'Tạm dừng' : 'Tiếp tục'; });
+  $('half').addEventListener('click', () => { S.V = 50; $('V').value = 50; xpTarget = X0 + V0x * 0.5; syncLabels(); });
+  $('reset').addEventListener('click', reset);
+  reset();
+  requestAnimationFrame(frame);
+})();
+</script>
+
+</body>
+</html>

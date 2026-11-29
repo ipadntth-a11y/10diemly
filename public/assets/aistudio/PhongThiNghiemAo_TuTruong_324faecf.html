@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phòng thí nghiệm Từ trường</title>
+<style>
+/* Phòng nghiên cứu Vật lí 12 – Bài 14 Từ trường. Hộp mạt sắt bên trái, bảng điều khiển bên phải; bên dưới: đo góc lệch kim (HĐ11)
+   và Thám tử đường sức. Một file, chạy không cần mạng. Mọi từ trường tính bằng định luật Biot–Savart / mô hình nam châm (như truong14.py). */
+:root{
+  --bg:#07101f; --panel:#0e1c33; --panel2:#132744; --line:#26406a;
+  --fg:#eef4ff; --sub:#a9bfdc; --dim:#7088aa;
+  --cyan:#3fd6f2; --amber:#ffb547; --red:#ff6b6b; --green:#5ee39a; --violet:#b79cff; --blue:#60a5fa;
+  --serif:"Times New Roman", Times, "Liberation Serif", serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:var(--serif);font-size:18px;line-height:1.4;
+  padding:14px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px));
+  background-image:linear-gradient(rgba(90,150,230,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(90,150,230,.05) 1px,transparent 1px);
+  background-size:32px 32px}
+body.tv{font-size:22px}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 18px;margin-bottom:12px}
+.eyebrow{font-size:14px;letter-spacing:.14em;text-transform:uppercase;color:var(--amber);font-weight:bold}
+h1{font-size:clamp(24px,3.4vw,36px);margin:2px 0 0;line-height:1.15}
+h1 b{color:var(--cyan)}
+.sub{color:var(--sub);font-size:16px;margin-top:2px}
+button{font-family:var(--serif);font-size:17px;font-weight:bold;color:var(--fg);background:#1a3358;border:1px solid #3a5f93;
+  border-radius:10px;padding:9px 13px;min-height:44px;cursor:pointer;touch-action:manipulation}
+button:hover{background:#21406f}
+button.primary{background:var(--cyan);color:#05203a;border-color:var(--cyan)}
+button.warn{background:#3a2a08;border-color:var(--amber);color:#ffe2a8}
+button[aria-pressed="true"]{border-color:var(--amber);box-shadow:inset 0 0 0 2px var(--amber);background:#2a2410}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:14px;align-items:start}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:14px;align-items:start}
+@media (max-width:1100px){.wrap,.row2{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;min-width:0}
+.card h2{font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--sub);margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.card h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--amber);color:#2a1800;font-size:14px;letter-spacing:0}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#050c18;touch-action:none}
+.ctrl{display:flex;flex-direction:column;gap:12px}
+.stack{display:flex;flex-direction:column;gap:9px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.src{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.src button{font-weight:normal;text-align:left;line-height:1.2}
+label.rng{display:flex;justify-content:space-between;gap:8px}
+label output{color:var(--cyan);font-weight:bold;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--cyan);height:30px;margin:0}
+select{font-family:var(--serif);font-size:18px;background:#0b1830;color:var(--fg);border:1px solid #3a5f93;border-radius:10px;padding:8px 10px;min-height:44px;width:100%}
+.tg{display:flex;align-items:center;gap:9px;cursor:pointer;font-size:16px}
+.tg input{width:22px;height:22px;accent-color:var(--amber)}
+.note{font-size:15px;color:var(--sub);line-height:1.45;margin:0}
+.hint{font-size:15px;color:#ffe2a8;background:#2b2508;border:1px solid #6b5a1a;border-radius:10px;padding:7px 10px;margin:0}
+.ok{font-size:15px;color:#c9f7dc;background:#0f2e22;border:1px solid #2f7a54;border-radius:10px;padding:7px 10px;margin:0}
+.hidden{display:none !important}
+details{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-bottom:12px}
+summary{cursor:pointer;font-weight:bold;color:var(--amber);min-height:30px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:17px}
+th,td{padding:6px 8px;border-bottom:1px solid #22385c;text-align:right;white-space:nowrap}
+th{color:var(--sub);font-size:15px;position:sticky;top:0;background:var(--panel)}
+td:first-child,th:first-child{text-align:left}
+.tablebox{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.ro{background:#0b1830;border:1px solid var(--line);border-radius:10px;padding:7px 10px}
+.ro span{display:block;font-size:13px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase}
+.ro b{font-size:24px;font-variant-numeric:tabular-nums}
+.meas{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:12px;align-items:start}
+@media (max-width:700px){.meas{grid-template-columns:minmax(0,1fr)}}
+footer{margin-top:14px;color:var(--dim);font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="eyebrow">Phòng nghiên cứu Vật lí 12 · Bài 14 · Dự án TỪ-14</div>
+    <h1>Phòng thí nghiệm ảo: <b>Từ phổ và đường sức từ</b></h1>
+    <div class="sub">Hộp nhựa chứa dầu và mạt sắt · nam châm thẳng, nam châm chữ U · ống dây, dây dẫn thẳng (theo Thí nghiệm 1, 2 SGK)</div>
+  </div>
+  <div class="btns">
+    <button id="tvBtn" type="button" aria-pressed="false">Chữ lớn (chiếu TV)</button>
+  </div>
+</header>
+
+<details>
+  <summary>Hướng dẫn nhanh</summary>
+  <ol class="note">
+    <li>Chọn <b>nguồn từ trường</b>. Bấm <b>Rắc mạt sắt</b> rồi <b>Gõ nhẹ</b> 2–3 lần: mạt sắt bị nhiễm từ, xoay và xếp thành từ phổ.</li>
+    <li>Bấm <b>Thêm kim thử</b> rồi kéo kim tới chỗ cần xét: cực Bắc (đỏ) của kim chỉ chiều cảm ứng từ tại đó.</li>
+    <li>Bật <b>Vẽ đường sức</b> rồi bấm vào một điểm trên hình: máy vẽ đường sức đi qua điểm đó, có mũi tên chỉ chiều.</li>
+    <li>Bấm <b>Chụp ảnh từ phổ</b> để lưu ảnh, chú thích chiều đường sức trên điện thoại/máy tính (năng lực số 3.1.NC1a).</li>
+  </ol>
+</details>
+
+<main class="wrap">
+  <section class="card" aria-label="Hộp mạt sắt">
+    <canvas id="cv" width="1200" height="700" aria-label="Hộp nhựa chứa mạt sắt và nguồn từ trường"></canvas>
+    <p id="msg" class="hint" style="margin-top:10px">Chọn nguồn từ trường, rồi bấm “Rắc mạt sắt”.</p>
+  </section>
+
+  <aside class="ctrl">
+    <div class="card stack">
+      <h2><span class="n">1</span>Nguồn từ trường</h2>
+      <div class="src" id="srcBox">
+        <button type="button" data-s="bar" aria-pressed="true">Nam châm thẳng</button>
+        <button type="button" data-s="khac" aria-pressed="false">Hai cực khác tên</button>
+        <button type="button" data-s="cung" aria-pressed="false">Hai cực cùng tên</button>
+        <button type="button" data-s="U" aria-pressed="false">Nam châm chữ U</button>
+        <button type="button" data-s="sol" aria-pressed="false">Ống dây có dòng điện</button>
+        <button type="button" data-s="wire" aria-pressed="false">Dây dẫn thẳng</button>
+      </div>
+      <div class="btns"><button id="flip" type="button">Đảo cực / đổi chiều dòng điện</button></div>
+      <label class="tg"><input id="earth" type="checkbox"> Tính cả từ trường Trái Đất (Bắc ở phía trên hình)</label>
+    </div>
+    <div class="card stack">
+      <h2><span class="n">2</span>Mạt sắt</h2>
+      <div class="btns"><button id="sprinkle" class="primary" type="button">Rắc mạt sắt</button><button id="tap" type="button">Gõ nhẹ</button><button id="clearF" type="button">Xoá</button></div>
+    </div>
+    <div class="card stack">
+      <h2><span class="n">3</span>Kim nam châm thử</h2>
+      <div class="btns"><button id="addN" type="button">Thêm kim thử</button><button id="gridN" type="button" aria-pressed="false">Lưới kim thử</button><button id="clearN" type="button">Xoá kim</button></div>
+      <p class="note">Kéo kim bằng chuột/ngón tay. Kim nằm dọc tiếp tuyến của đường sức; cực Bắc (đỏ) chỉ chiều đường sức.</p>
+    </div>
+    <div class="card stack">
+      <h2><span class="n">4</span>Đường sức từ</h2>
+      <div class="btns"><button id="drawMode" type="button" aria-pressed="false">Vẽ đường sức (bấm vào hình)</button><button id="autoL" type="button">Bộ đường sức</button><button id="clearL" type="button">Xoá</button></div>
+      <button id="snap" type="button">Chụp ảnh từ phổ (tải PNG)</button>
+    </div>
+  </aside>
+</main>
+
+<div class="row2">
+  <section class="card">
+    <h2><span class="n">5</span>Đo: càng gần dây, kim lệch càng nhiều? (HĐ11)</h2>
+    <p class="note">Nhìn từ trên xuống. Dây dẫn thẳng nằm theo hướng Bắc – Nam, ngay trên kim nam châm. Kim chỉ theo từ trường tổng hợp của dòng điện và của Trái Đất.</p>
+    <div class="meas">
+      <canvas id="mc" width="640" height="460" aria-label="Kim nam châm dưới dây dẫn và thước đo góc"></canvas>
+      <div class="stack">
+        <label class="rng" for="rI">Cường độ dòng điện <output id="oI">3 A</output></label><input id="rI" type="range" min="1" max="6" step="1" value="3">
+        <label class="rng" for="rR">Khoảng cách dây – kim <output id="oR">2 cm</output></label><input id="rR" type="range" min="1" max="5" step="1" value="2">
+        <div class="ro"><span>Góc lệch đọc được</span><b id="oTh">–</b></div>
+        <div class="btns"><button id="recM" class="primary" type="button">Ghi số liệu</button><button id="copyM" type="button">Sao chép bảng</button></div>
+      </div>
+    </div>
+    <div class="tablebox" style="margin-top:10px"><table><thead><tr><th>Lần</th><th>I (A)</th><th>r (cm)</th><th>Góc lệch (°)</th></tr></thead><tbody id="tbM"><tr><td colspan="4" class="note">Chưa có số liệu.</td></tr></tbody></table></div>
+    <textarea id="copyBox" class="hidden" rows="4" style="width:100%;margin-top:8px;font-family:var(--serif);background:#0b1830;color:var(--fg);border:1px solid #3a5f93;border-radius:10px" aria-label="Bảng để sao chép"></textarea>
+  </section>
+  <section class="card">
+    <h2><span class="n">6</span>Thám tử đường sức</h2>
+    <select id="det" aria-label="Sơ đồ cần kiểm tra"><option value="0">Sơ đồ A</option><option value="1">Sơ đồ B</option><option value="2">Sơ đồ C</option></select>
+    <canvas id="dc" width="640" height="400" style="margin-top:8px" aria-label="Sơ đồ đường sức có thể có lỗi"></canvas>
+    <p class="note" style="margin-top:8px">Mỗi sơ đồ vi phạm một đặc điểm của đường sức từ hoặc quy tắc nắm bàn tay phải. Tìm lỗi trước khi bấm.</p>
+    <button id="revealD" class="warn" type="button" style="margin-top:8px">Tiết lộ lỗi</button>
+    <p id="detTxt" class="ok hidden" style="margin-top:8px"></p>
+  </section>
+</div>
+<footer>Mô phỏng tính từ định luật Biot–Savart (dây, vòng dây, ống dây), nam châm thẳng mô hình bằng dòng điện mặt, nam châm chữ U mô hình từ tích ở hai má cực. Từ trường Trái Đất: thành phần nằm ngang lấy gần đúng 40 μT. Đây là thí nghiệm ảo, không thay cho thí nghiệm thật.</footer>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const FONT = '"Times New Roman", Times, "Liberation Serif", serif';
+const MU0 = 4e-7 * Math.PI, BE = 40e-6;
+const fmt = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d).replace('.', ',') : '–');
+
+// ------------------------------------------------------------------ tích phân elliptic (AGM) và các nguồn từ trường
+function ellKE(m) {
+  let a = 1, b = Math.sqrt(1 - m), c = Math.sqrt(m), sum = 0.5 * m, p = 0.5;
+  for (let i = 0; i < 30 && Math.abs(c) > 1e-14; i++) { const a1 = (a + b) / 2; b = Math.sqrt(a * b); c = (a - b) / 2; a = a1; p *= 2; sum += p * c * c; }
+  const K = Math.PI / (2 * a); return [K, K * (1 - sum)];
+}
+function loopB(xc, yc, a, I, x, y) {           // vòng dây, trục // Ox qua (xc, yc); trả [Bx, By] trong mặt phẳng chứa trục
+  const z = x - xc, yy = y - yc, rho = Math.max(Math.abs(yy), 1e-12);
+  const q = (a + rho) ** 2 + z * z, m = Math.min(4 * a * rho / q, 1 - 1e-12), [K, E] = ellKE(m);
+  const d = Math.max((a - rho) ** 2 + z * z, (1e-6 * a) ** 2), c = MU0 * I / (2 * Math.PI * Math.sqrt(q));
+  const Bz = c * (K + (a * a - rho * rho - z * z) / d * E), Br = Math.abs(yy) < 1e-11 ? 0 : c * z / rho * (-K + (a * a + rho * rho + z * z) / d * E);
+  return [Bz, Br * Math.sign(yy)];
+}
+function solenoid(xc, yc, L, a, N, I) { const xs = []; for (let i = 0; i < N; i++) xs.push(xc - L / 2 + (i + 0.5) * L / N); return (x, y) => { let bx = 0, by = 0; for (const x0 of xs) { const [p, q] = loopB(x0, yc, a, I, x, y); bx += p; by += q; } return [bx, by]; }; }
+function barMagnet(b) { const M = 8e5, N = 40; return solenoid(b.xc, b.yc, b.L, b.a, N, (b.north === 'right' ? 1 : -1) * M * b.L / N); }
+function wireB(xc, yc, I) { return (x, y) => { const dx = x - xc, dy = y - yc, r2 = Math.max(dx * dx + dy * dy, 1e-12), c = MU0 * I / (2 * Math.PI * r2); return [-c * dy, c * dx]; }; }
+function chargeRect(cx, cy, w, h, d, sigma, vertical) {   // mặt cực mang từ tích; vertical: mặt đứng tại x = cx
+  const n = 6, pts = [], q = sigma * (vertical ? h : w) * d / (n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const u = (i + 0.5) / n - 0.5, v = (j + 0.5) / n - 0.5; pts.push(vertical ? [cx, cy + u * h, v * d] : [cx + u * w, cy, v * d]); }
+  return (x, y) => { let bx = 0, by = 0; for (const [px, py, pz] of pts) { const dx = x - px, dy = y - py, r3 = Math.max(dx * dx + dy * dy + pz * pz, 1e-10) ** 1.5; bx += dx / r3; by += dy / r3; } const k = MU0 * q / (4 * Math.PI); return [k * bx, k * by]; };
+}
+function uMagnet(b) {
+  const M = 8e5, s = b.north === 'left' ? 1 : -1, g = b.gap, hp = b.hp, lg = b.leg, d = 0.025;
+  const parts = [chargeRect(b.xc - g / 2, b.ytop - hp / 2, 0, hp, d, s * M, true), chargeRect(b.xc + g / 2, b.ytop - hp / 2, 0, hp, d, -s * M, true),
+    chargeRect(b.xc - g / 2 - lg / 2, b.ytop, lg, 0, d, s * 0.5 * M, false), chargeRect(b.xc + g / 2 + lg / 2, b.ytop, lg, 0, d, -s * 0.5 * M, false)];
+  return (x, y) => { let bx = 0, by = 0; for (const p of parts) { const [u, v] = p(x, y); bx += u; by += v; } return [bx, by]; };
+}
+const sum = fs => (x, y) => { let bx = 0, by = 0; for (const f of fs) { const [u, v] = f(x, y); bx += u; by += v; } return [bx, by]; };
+
+// ------------------------------------------------------------------ các cảnh (cùng kích thước với hình và video của bài)
+const CW = 1200, CH = 700;
+let flip = false;
+function makeScene(kind) {
+  const g = 0.03, r = flip;
+  const S = { kind, width: 0.24, cx: 0, cy: 0, bodies: [] };
+  if (kind === 'bar') S.bodies = [{ kind: 'bar', xc: 0, yc: 0, L: 0.08, a: 0.0075, north: r ? 'left' : 'right' }];
+  if (kind === 'khac') S.bodies = [{ kind: 'bar', xc: -(g / 2 + 0.04), yc: 0, L: 0.08, a: 0.0075, north: r ? 'left' : 'right' }, { kind: 'bar', xc: g / 2 + 0.04, yc: 0, L: 0.08, a: 0.0075, north: r ? 'left' : 'right' }];
+  if (kind === 'cung') S.bodies = [{ kind: 'bar', xc: -(g / 2 + 0.04), yc: 0, L: 0.08, a: 0.0075, north: r ? 'left' : 'right' }, { kind: 'bar', xc: g / 2 + 0.04, yc: 0, L: 0.08, a: 0.0075, north: r ? 'right' : 'left' }];
+  if (kind === 'U') { S.width = 0.20; S.cy = -0.012; S.bodies = [{ kind: 'U', xc: 0, ytop: 0.01, gap: 0.02, leg: 0.015, height: 0.075, hp: 0.03, north: r ? 'right' : 'left' }]; }
+  if (kind === 'sol') { S.width = 0.20; S.bodies = [{ kind: 'sol', xc: 0, yc: 0, L: 0.07, a: 0.012, turns: 14, I: r ? -6 : 6 }]; }
+  if (kind === 'wire') { S.width = 0.16; S.bodies = [{ kind: 'wire', xc: 0, yc: 0, r: 0.0016, I: r ? -20 : 20 }]; }
+  const fs = S.bodies.map(b => b.kind === 'bar' ? barMagnet(b) : b.kind === 'U' ? uMagnet(b) : b.kind === 'sol' ? solenoid(b.xc, b.yc, b.L, b.a, b.turns, b.I) : wireB(b.xc, b.yc, b.I));
+  const src = sum(fs);
+  S.B = (x, y) => { const v = src(x, y); if ($('earth').checked) v[1] += BE; return v; };
+  S.s = CW / S.width;
+  S.px = (x, y) => [CW / 2 + (x - S.cx) * S.s, CH / 2 - (y - S.cy) * S.s];
+  S.m = (X, Y) => [S.cx + (X - CW / 2) / S.s, S.cy - (Y - CH / 2) / S.s];
+  S.inside = (x, y, mg = 0) => S.bodies.some(b => {
+    if (b.kind === 'bar') return Math.abs(x - b.xc) < b.L / 2 + mg && Math.abs(y - b.yc) < b.a + mg;
+    if (b.kind === 'wire') return Math.hypot(x - b.xc, y - b.yc) < b.r + mg;
+    if (b.kind === 'U') { const R = b.gap / 2 + b.leg, yb = b.ytop - b.height + R, ax = Math.abs(x - b.xc);
+      if (y > yb && y < b.ytop + mg && Math.abs(ax - (b.gap / 2 + b.leg / 2)) < b.leg / 2 + mg) return true;
+      const rr = Math.hypot(x - b.xc, y - yb); return y <= yb && rr < R + mg && rr > b.gap / 2 - mg; }
+    return false;
+  });
+  // độ lớn tham chiếu (phân vị 60 % trên lưới thô)
+  const mags = []; for (let i = 0; i < 48; i++) for (let j = 0; j < 28; j++) { const [x, y] = S.m((i + 0.5) * CW / 48, (j + 0.5) * CH / 28); if (!S.inside(x, y)) { const [bx, by] = S.B(x, y); mags.push(Math.hypot(bx, by)); } }
+  mags.sort((a, b) => a - b); S.Bref = mags[Math.floor(mags.length * 0.6)]; S.Bweak = mags[Math.floor(mags.length * 0.3)];
+  return S;
+}
+
+// ------------------------------------------------------------------ trạng thái
+const cv = $('cv'), cx = cv.getContext('2d');
+let SC = null, kind = 'bar', filings = [], needles = [], lines = [], drawMode = false, gridOn = false, taps = 0;
+function say(t, c) { const m = $('msg'); m.textContent = t; m.className = c || 'hint'; }
+let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+function setScene(k) {
+  kind = k; SC = makeScene(k); filings = []; lines = []; taps = 0;
+  needles.forEach(n => { n.th0 = n.th; });
+  $('srcBox').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.s === k)));
+  if (gridOn) makeGrid();
+  say('Đã đặt nguồn từ trường. Bấm “Rắc mạt sắt”, rồi “Gõ nhẹ”.', 'hint');
+}
+function sprinkle() {
+  filings = []; taps = 0; seed = 7 + Math.floor(Math.random() * 1000);
+  const n = 9000; let tries = 0;
+  while (filings.length < n && tries++ < n * 6) {
+    const X = rnd() * CW, Y = rnd() * CH, [x, y] = SC.m(X, Y);
+    if (SC.inside(x, y, 1.5 / SC.s)) continue;
+    const [bx, by] = SC.B(x, y), mag = Math.hypot(bx, by);
+    const p = Math.min(1, Math.max(0.07, (mag / SC.Bref) ** 0.7));
+    if (rnd() > p) continue;
+    const aB = Math.atan2(-by, bx), loc = Math.min(1, mag / SC.Bweak) ** 1.5;   // nơi từ trường yếu, ma sát giữ hạt lệch ngẫu nhiên
+    filings.push({ X, Y, L: 5 + rnd() * 7, a0: rnd() * Math.PI * 2, aT: aB + (1 - loc) * (rnd() - 0.5) * Math.PI, a: 0, al: 0 });
+  }
+  filings.forEach(f => { f.a = f.a0; });
+  say('Mạt sắt đã rắc đều, mỗi hạt nằm theo hướng bất kì. Bấm “Gõ nhẹ” vài lần.', 'hint');
+}
+let tapAnim = 0;
+function tap() {
+  if (!filings.length) { say('Chưa có mạt sắt. Bấm “Rắc mạt sắt” trước.', 'hint'); return; }
+  taps++; tapAnim = 1;
+  const target = Math.min(1, taps / 3);
+  filings.forEach(f => { f.goal = target; });
+  say(taps < 3 ? `Đã gõ ${taps} lần: mạt sắt bị nhiễm từ, xoay dần theo từ trường. Gõ thêm.` : 'Từ phổ đã hình thành: các “sợi” mạt sắt cho biết phương của từ trường tại mỗi chỗ.', taps < 3 ? 'hint' : 'ok');
+}
+function angDiff(a, b) { let d = (b - a) % Math.PI; if (d > Math.PI / 2) d -= Math.PI; if (d < -Math.PI / 2) d += Math.PI; return d; }   // mạt sắt không phân biệt đầu – đuôi
+
+// ------------------------------------------------------------------ đường sức
+function trace(x0, y0, sign, stepPx = 2, nmax = 5000) {
+  const st = stepPx / SC.s, pts = [[x0, y0]]; let x = x0, y = y0;
+  const dir = (x, y) => { const [bx, by] = SC.B(x, y), n = Math.hypot(bx, by); return n ? [sign * bx / n, sign * by / n] : [0, 0]; };
+  const [xa, xb] = [SC.cx - CW / 2 / SC.s - 0.01, SC.cx + CW / 2 / SC.s + 0.01], [ya, yb] = [SC.cy - CH / 2 / SC.s - 0.01, SC.cy + CH / 2 / SC.s + 0.01];
+  for (let i = 0; i < nmax; i++) {
+    const k1 = dir(x, y), k2 = dir(x + 0.5 * st * k1[0], y + 0.5 * st * k1[1]), k3 = dir(x + 0.5 * st * k2[0], y + 0.5 * st * k2[1]), k4 = dir(x + st * k3[0], y + st * k3[1]);
+    x += st * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]) / 6; y += st * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]) / 6; pts.push([x, y]);
+    if (x < xa || x > xb || y < ya || y > yb) break;
+    if (SC.kind === 'U' && SC.inside(x, y) && i > 3) break;          // chữ U: đường sức đi vào má cực, phần trong thân không vẽ
+    if (SC.kind === 'wire' && SC.inside(x, y, 0.001)) break;
+    if (i > 30 && Math.hypot(x - x0, y - y0) < 0.7 * st) { pts.push([x0, y0]); return { pts, closed: true }; }
+  }
+  return { pts, closed: false };
+}
+function lineThrough(x, y) {
+  const f = trace(x, y, 1);
+  if (f.closed) return f.pts;
+  const b = trace(x, y, -1);
+  return b.pts.reverse().concat(f.pts.slice(1));
+}
+function autoLines() {
+  lines = [];
+  if (SC.kind === 'wire') { for (let k = 0; k < 7; k++) { const r = 0.006 * 1.28 ** k; lines.push(lineThrough(r, 0)); } return; }
+  if (SC.kind === 'U') { const b = SC.bodies[0], s = b.north === 'left' ? -1 : 1;
+    for (let k = 0; k < 7; k++) lines.push(trace(b.xc + s * b.gap / 2 - s * 1e-4 * -1, b.ytop - b.hp * (k + 0.5) / 7, s < 0 ? 1 : 1).pts);
+    for (let k = 0; k < 4; k++) lines.push(trace(b.xc + s * (b.gap / 2 + b.leg * (k + 0.5) / 4), b.ytop + 1e-4, 1).pts);
+    return; }
+  const bs = SC.bodies.filter(b => b.kind === 'bar' || b.kind === 'sol');
+  bs.forEach((b, bi) => {
+    // điểm xuất phát chia đều "từ thông" qua mặt cắt giữa
+    const ys = [], cum = [0]; const n = 200;
+    for (let i = 0; i <= n; i++) ys.push(b.yc - b.a * 0.98 + 1.96 * b.a * i / n);
+    for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.abs(SC.B(b.xc, (ys[i] + ys[i - 1]) / 2)[0]));
+    for (let k = 0; k < 12; k++) {
+      const t = (k + 0.5) / 12 * cum[n]; let i = cum.findIndex(c => c >= t); i = Math.max(1, i);
+      const y = ys[i - 1] + (ys[i] - ys[i - 1]) * (t - cum[i - 1]) / Math.max(cum[i] - cum[i - 1], 1e-30);
+      const p = lineThrough(b.xc, y);
+      const dup = bs.slice(0, bi).some(b0 => p.some(([x, yy]) => Math.abs(x - b0.xc) < 3 / SC.s && Math.abs(yy - b0.yc) < b0.a));
+      if (!dup) lines.push(p);
+    }
+  });
+}
+
+// ------------------------------------------------------------------ kim thử
+function addNeedle(X, Y, size = 64) { const [x, y] = SC.m(X, Y); needles.push({ X, Y, th: -Math.PI / 2, om: 0, size }); }
+function makeGrid() { needles = needles.filter(n => !n.grid); for (let i = 0; i < 9; i++) for (let j = 0; j < 5; j++) { const X = (i + 0.5) * CW / 9, Y = (j + 0.5) * CH / 5, [x, y] = SC.m(X, Y); if (!SC.inside(x, y, 0.006)) needles.push({ X, Y, th: -Math.PI / 2, om: 0, size: 44, grid: true }); } }
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect(), X = (e.clientX - r.left) / r.width * CW, Y = (e.clientY - r.top) / r.height * CH;
+  const hit = needles.find(n => !n.grid && Math.hypot(n.X - X, n.Y - Y) < n.size * 0.6);
+  if (hit) { drag = hit; cv.setPointerCapture(e.pointerId); return; }
+  if (drawMode) { const [x, y] = SC.m(X, Y); if (SC.inside(x, y) && SC.kind !== 'bar' && SC.kind !== 'sol') return; lines.push(lineThrough(x, y)); say('Đã vẽ đường sức qua điểm vừa bấm. Mũi tên chỉ chiều cảm ứng từ.', 'ok'); }
+});
+cv.addEventListener('pointermove', e => { if (!drag) return; const r = cv.getBoundingClientRect(); drag.X = (e.clientX - r.left) / r.width * CW; drag.Y = (e.clientY - r.top) / r.height * CH; });
+cv.addEventListener('pointerup', () => { drag = null; });
+
+// ------------------------------------------------------------------ vẽ
+function drawBodies(c, S) {
+  for (const b of S.bodies) {
+    if (b.kind === 'bar') {
+      const [x0, y0] = S.px(b.xc - b.L / 2, b.yc + b.a), [x1, y1] = S.px(b.xc + b.L / 2, b.yc - b.a), xm = (x0 + x1) / 2;
+      const [cl, cr] = b.north === 'right' ? ['#2f86e0', '#e5393c'] : ['#e5393c', '#2f86e0'];
+      c.fillStyle = cl; c.fillRect(x0, y0, xm - x0, y1 - y0); c.fillStyle = cr; c.fillRect(xm, y0, x1 - xm, y1 - y0);
+      c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(x0, y0, x1 - x0, (y1 - y0) * 0.3);
+      c.strokeStyle = '#0a1730'; c.lineWidth = 2; c.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      c.fillStyle = '#fff'; c.font = `bold ${Math.round((y1 - y0) * 0.7)}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(b.north === 'right' ? 'S' : 'N', x0 + (xm - x0) * 0.25, (y0 + y1) / 2 + 1); c.fillText(b.north === 'right' ? 'N' : 'S', x1 - (x1 - xm) * 0.25, (y0 + y1) / 2 + 1);
+    } else if (b.kind === 'U') {
+      const R = b.gap / 2 + b.leg, yb = b.ytop - b.height + R;
+      c.beginPath(); let [px, py] = S.px(b.xc - R, b.ytop); c.moveTo(px, py);
+      for (let t = Math.PI; t <= 2 * Math.PI + 1e-9; t += Math.PI / 40) { [px, py] = S.px(b.xc + R * Math.cos(t), yb + R * Math.sin(t)); c.lineTo(px, py); }
+      [px, py] = S.px(b.xc + R, b.ytop); c.lineTo(px, py); [px, py] = S.px(b.xc + b.gap / 2, b.ytop); c.lineTo(px, py);
+      for (let t = 2 * Math.PI; t >= Math.PI - 1e-9; t -= Math.PI / 40) { [px, py] = S.px(b.xc + b.gap / 2 * Math.cos(t), yb + b.gap / 2 * Math.sin(t)); c.lineTo(px, py); }
+      [px, py] = S.px(b.xc - b.gap / 2, b.ytop); c.lineTo(px, py); c.closePath(); c.fillStyle = '#6a707a'; c.fill(); c.strokeStyle = '#141c28'; c.lineWidth = 2; c.stroke();
+      for (const side of [-1, 1]) {
+        const isN = (side < 0) === (b.north === 'left'), [ax, ay] = S.px(side < 0 ? b.xc - R : b.xc + b.gap / 2, b.ytop), [bx, by] = S.px(side < 0 ? b.xc - b.gap / 2 : b.xc + R, b.ytop - b.hp);
+        c.fillStyle = isN ? '#e5393c' : '#2f86e0'; c.fillRect(ax, ay, bx - ax, by - ay); c.strokeRect(ax, ay, bx - ax, by - ay);
+        c.fillStyle = '#fff'; c.font = `bold ${Math.round((bx - ax) * 0.55)}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(isN ? 'N' : 'S', (ax + bx) / 2, ay + (by - ay) * 0.45);
+      }
+    } else if (b.kind === 'sol') {
+      for (let i = 0; i < b.turns; i++) {
+        const x0 = b.xc - b.L / 2 + (i + 0.5) * b.L / b.turns, [px, pt] = S.px(x0, b.yc + b.a), [, pb] = S.px(x0, b.yc - b.a), ry = (pb - pt) / 2, rx = Math.max(3, 0.22 * b.L / b.turns * S.s);
+        c.strokeStyle = '#d98a46'; c.lineWidth = rx * 0.55; c.beginPath(); c.ellipse(px, (pt + pb) / 2, rx, ry, 0, -Math.PI / 2, Math.PI / 2); c.stroke();
+      }
+
+    } else if (b.kind === 'wire') {
+      const [px, py] = S.px(b.xc, b.yc), r = Math.max(10, b.r * S.s);
+      c.fillStyle = '#d98a46'; c.beginPath(); c.arc(px, py, r, 0, 7); c.fill(); c.strokeStyle = '#5a2e10'; c.lineWidth = 2; c.stroke();
+      c.strokeStyle = '#141414'; c.fillStyle = '#141414'; c.lineWidth = 3;
+      if (b.I > 0) { c.beginPath(); c.arc(px, py, r * 0.3, 0, 7); c.fill(); }
+      else { const k = r * 0.55; c.beginPath(); c.moveTo(px - k, py - k); c.lineTo(px + k, py + k); c.moveTo(px + k, py - k); c.lineTo(px - k, py + k); c.stroke(); }
+
+    }
+  }
+}
+function legend(c, S) {   // chú thích chiều dòng điện ở góc dưới, không đè lên hình
+  const b = S.bodies[0]; let t = '';
+  if (b.kind === 'sol') t = b.I > 0 ? 'Dòng điện ở mặt trước các vòng dây đi từ trên xuống' : 'Dòng điện ở mặt trước các vòng dây đi từ dưới lên';
+  if (b.kind === 'wire') t = b.I > 0 ? 'Dòng điện đi RA khỏi mặt hộp, về phía người xem (⊙)' : 'Dòng điện đi VÀO mặt hộp (⊗)';
+  if (!t) return;
+  c.font = `bold 24px ${FONT}`; const w = c.measureText(t).width + 28;
+  c.fillStyle = 'rgba(11,26,51,0.88)'; c.strokeStyle = '#ff8a8a'; c.lineWidth = 2; c.beginPath(); c.roundRect(16, CH - 58, w, 42, 12); c.fill(); c.stroke();
+  c.fillStyle = '#ffb0b0'; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(t, 30, CH - 36); c.textBaseline = 'alphabetic';
+}
+function drawLine(c, S, pts, col = '#3fd6f2', w = 2.4) {
+  c.strokeStyle = col; c.lineWidth = w;
+  let prevIn = null;
+  for (let i = 1; i < pts.length; i++) {
+    const inside = S.inside(pts[i][0], pts[i][1]);
+    if (inside) c.setLineDash([7, 7]); else c.setLineDash([]);
+    const [x0, y0] = S.px(...pts[i - 1]), [x1, y1] = S.px(...pts[i]);
+    c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+  }
+  c.setLineDash([]);
+}
+function arrowOn(c, S, pts, frac, col = '#ffb547', rev = false, sz = 14) {
+  const P = pts.map(p => S.px(...p)); const seg = [0]; for (let i = 1; i < P.length; i++) seg.push(seg[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  let i = seg.findIndex(s => s >= frac * seg[seg.length - 1]); i = Math.max(1, i); const [x, y] = P[i];
+  if (x < 10 || x > CW - 10 || y < 10 || y > CH - 10) return;
+  let dx = P[i][0] - P[i - 1][0], dy = P[i][1] - P[i - 1][1]; const n = Math.hypot(dx, dy) || 1; dx /= n; dy /= n; if (rev) { dx = -dx; dy = -dy; }
+  c.fillStyle = col; c.beginPath(); c.moveTo(x + dx * sz * 0.6, y + dy * sz * 0.6); c.lineTo(x - dx * sz * 0.7 - dy * sz * 0.55, y - dy * sz * 0.7 + dx * sz * 0.55); c.lineTo(x - dx * sz * 0.7 + dy * sz * 0.55, y - dy * sz * 0.7 - dx * sz * 0.55); c.fill();
+}
+function outsideFrac(S, pts) {   // vị trí mũi tên: giữa đoạn ngoài thân dài nhất, trong khung
+  const P = pts.map(p => S.px(...p)); let best = [0, 0], cur = null; const seg = [0];
+  for (let i = 1; i < P.length; i++) seg.push(seg[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  for (let i = 0; i < P.length; i++) { const ok = !S.inside(...pts[i], 0.002) && P[i][0] > 30 && P[i][0] < CW - 30 && P[i][1] > 30 && P[i][1] < CH - 30;
+    if (ok) { if (cur === null) cur = i; if (seg[i] - seg[cur] > best[1] - best[0]) best = [seg[cur], seg[i]]; } else cur = null; }
+  return (best[0] + best[1]) / 2 / (seg[seg.length - 1] || 1);
+}
+function drawNeedle(c, X, Y, ang, size) {
+  const dx = Math.cos(ang), dy = Math.sin(ang), L = size / 2, w = size * 0.16;
+  c.fillStyle = '#eb3c37'; c.beginPath(); c.moveTo(X + dx * L, Y + dy * L); c.lineTo(X - dy * w, Y + dx * w); c.lineTo(X + dy * w, Y - dx * w); c.fill();
+  c.fillStyle = '#4696e1'; c.beginPath(); c.moveTo(X - dx * L, Y - dy * L); c.lineTo(X + dy * w, Y - dx * w); c.lineTo(X - dy * w, Y + dx * w); c.fill();
+  c.strokeStyle = '#0a1420'; c.lineWidth = 1; c.beginPath(); c.moveTo(X + dx * L, Y + dy * L); c.lineTo(X - dy * w, Y + dx * w); c.lineTo(X - dx * L, Y - dy * L); c.lineTo(X + dy * w, Y - dx * w); c.closePath(); c.stroke();
+  c.fillStyle = '#e6e6e6'; c.beginPath(); c.arc(X, Y, w * 0.45, 0, 7); c.fill();
+}
+function bgBox(c) {
+  const g = c.createRadialGradient(CW / 2, CH / 2, 50, CW / 2, CH / 2, CW * 0.7); g.addColorStop(0, '#12223a'); g.addColorStop(1, '#060e1a');
+  c.fillStyle = g; c.fillRect(0, 0, CW, CH);
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  bgBox(cx);
+  // mạt sắt
+  if (filings.length) {
+    tapAnim = Math.max(0, tapAnim - dt * 6);
+    cx.lineWidth = 1.6; cx.strokeStyle = 'rgba(225,230,236,0.85)'; cx.beginPath();
+    for (const f of filings) {
+      if (f.goal !== undefined && f.al < f.goal) f.al = Math.min(f.goal, f.al + dt * 2.5);
+      const a = f.a0 + angDiff(f.a0, f.aT) * f.al, jx = tapAnim * (Math.sin(f.X * 13 + now * 0.08) * 2);
+      const dx = Math.cos(a) * f.L / 2, dy = Math.sin(a) * f.L / 2;
+      cx.moveTo(f.X - dx + jx, f.Y - dy); cx.lineTo(f.X + dx + jx, f.Y + dy);
+    }
+    cx.stroke();
+  }
+  for (const p of lines) drawLine(cx, SC, p);
+  drawBodies(cx, SC);
+  lines.forEach((p, i) => { if (SC.kind === 'wire') { arrowOn(cx, SC, p, (0.08 + 0.37 * i) % 1); arrowOn(cx, SC, p, (0.58 + 0.37 * i) % 1); return; } const f = outsideFrac(SC, p); if (f > 0) arrowOn(cx, SC, p, f); });
+  legend(cx, SC);
+  // kim thử: quay theo mô-men từ, có giảm chấn
+  for (const n of needles) {
+    const [x, y] = SC.m(n.X, n.Y); const [bx, by] = SC.B(x, y); const phi = Math.atan2(-by, bx);
+    const w0 = 9, z = 0.25, acc = w0 * w0 * Math.sin(phi - n.th) - 2 * z * w0 * n.om; n.om += acc * dt; n.th += n.om * dt;
+    if (SC.inside(x, y, 0.002)) continue;
+    drawNeedle(cx, n.X, n.Y, n.th, n.size);
+  }
+  cx.fillStyle = '#7088aa'; cx.font = `15px ${FONT}`; cx.textAlign = 'right'; cx.fillText('MÔ PHỎNG', CW - 12, 22);
+  if ($('earth').checked) { cx.fillStyle = '#a9bfdc'; cx.font = `bold 18px ${FONT}`; cx.textAlign = 'left'; cx.fillText('↑ Bắc', 12, 24); }
+  drawMeas(dt);
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ đo góc lệch (HĐ11)
+const mc = $('mc'), mx = mc.getContext('2d'); let mTh = Math.PI / 2, mOm = 0, rows = [];
+function thetaOf(I, rcm) { return Math.atan(MU0 * I / (2 * Math.PI * rcm / 100) / BE); }
+function drawMeas(dt) {
+  const I = +$('rI').value, r = +$('rR').value; $('oI').textContent = I + ' A'; $('oR').textContent = r + ' cm';
+  const phi = Math.atan2(BE, -MU0 * I / (2 * Math.PI * r / 100));   // dòng điện hướng Bắc, kim ở dưới dây: B dây hướng Tây
+  const w0 = 7, z = 0.25; mOm += (w0 * w0 * Math.sin(phi - mTh) - 2 * z * w0 * mOm) * dt; mTh += mOm * dt;
+  const W = mc.width, H = mc.height, c = mx, ox = W / 2, oy = H * 0.66;
+  c.fillStyle = '#060e1a'; c.fillRect(0, 0, W, H);
+  c.strokeStyle = '#c8bea8'; c.fillStyle = '#c8bea8'; c.lineWidth = 2; c.beginPath(); c.arc(ox, oy, 170, Math.PI, 2 * Math.PI); c.stroke();
+  c.font = `16px ${FONT}`; c.textAlign = 'center';
+  for (let d = 0; d <= 180; d += 5) { const a = d * Math.PI / 180, L = d % 15 === 0 ? 16 : 8; c.beginPath(); c.moveTo(ox + 170 * Math.cos(a), oy - 170 * Math.sin(a)); c.lineTo(ox + (170 - L) * Math.cos(a), oy - (170 - L) * Math.sin(a)); c.stroke();
+    if (d % 30 === 0) c.fillText(String(Math.abs(90 - d)), ox + 195 * Math.cos(a), oy - 195 * Math.sin(a) + 6); }
+  drawNeedle(c, ox, oy, -mTh, 230);
+  c.globalAlpha = 0.75; c.strokeStyle = '#d98a46'; c.lineWidth = 12; c.beginPath(); c.moveTo(ox, 10); c.lineTo(ox, H - 10); c.stroke(); c.globalAlpha = 1;
+  c.strokeStyle = '#ff5050'; c.fillStyle = '#ff5050'; c.lineWidth = 4; c.beginPath(); c.moveTo(ox + 26, H - 30); c.lineTo(ox + 26, H - 90); c.stroke(); c.beginPath(); c.moveTo(ox + 26, H - 100); c.lineTo(ox + 18, H - 84); c.lineTo(ox + 34, H - 84); c.fill();
+  c.fillStyle = '#eef4ff'; c.font = `bold 20px ${FONT}`; c.textAlign = 'left'; c.fillText('Bắc', 12, 26); c.fillText('I', ox + 38, H - 60);
+  c.fillStyle = '#a9bfdc'; c.font = `16px ${FONT}`; c.fillText(`Dây cách kim ${r} cm (dây nằm ngay trên kim)`, 12, H - 14);
+  const dev = Math.abs(mTh * 180 / Math.PI - 90);
+  $('oTh').textContent = Math.abs(mOm) < 0.05 ? Math.round(dev) + '°' : 'kim đang dao động…';
+}
+$('recM').onclick = () => {
+  if (Math.abs(mOm) > 0.05) { say('Chờ kim đứng yên rồi mới đọc góc.', 'hint'); return; }
+  const I = +$('rI').value, r = +$('rR').value, th = Math.round(Math.abs(mTh * 180 / Math.PI - 90));
+  rows.push({ I, r, th }); renderM();
+};
+function renderM() { $('tbM').innerHTML = rows.length ? rows.map((x, i) => `<tr><td>${i + 1}</td><td>${x.I}</td><td>${x.r}</td><td>${x.th}</td></tr>`).join('') : '<tr><td colspan="4" class="note">Chưa có số liệu.</td></tr>'; }
+$('copyM').onclick = () => {
+  const txt = ['Lần\tI (A)\tr (cm)\tGóc lệch (°)', ...rows.map((x, i) => [i + 1, x.I, x.r, x.th].join('\t'))].join('\n'), box = $('copyBox');
+  const fb = () => { box.value = txt; box.classList.remove('hidden'); box.focus(); box.select(); };
+  try { navigator.clipboard.writeText(txt).then(() => say('Đã sao chép bảng góc lệch. Dán vào Excel/Sheets.', 'ok'), fb); } catch (e) { fb(); }
+};
+
+// ------------------------------------------------------------------ Thám tử đường sức (sơ đồ có lỗi, sinh từ chính mô hình)
+const dc = $('dc'), dx = dc.getContext('2d');
+const DET = ['Sơ đồ A – Có hai đường sức CẮT NHAU. Sai đặc điểm: tại mỗi điểm chỉ vẽ được một đường sức đi qua (nếu cắt nhau, tại giao điểm kim thử phải chỉ hai hướng – vô lí).',
+  'Sơ đồ B – Đường sức “đi ra” ở cả hai cực. Sai: bên ngoài nam châm, đường sức đi ra từ cực Bắc, đi vào cực Nam; đường sức là đường cong khép kín.',
+  'Sơ đồ C – Dòng điện đi ra (⊙) nhưng mũi tên đường sức cùng chiều kim đồng hồ. Sai quy tắc nắm bàn tay phải: phải ngược chiều kim đồng hồ.'];
+function drawDet(k) {
+  const old = SC, S = makeSceneFor(k === 2 ? 'wire' : 'bar');
+  SC = S; const tmp = lines; autoLines(); const L = lines; lines = tmp;
+  dx.setTransform(1, 0, 0, 1, 0, 0); dx.fillStyle = '#060e1a'; dx.fillRect(0, 0, dc.width, dc.height);
+  const scale = dc.width / CW; dx.setTransform(scale, 0, 0, scale, 0, (dc.height - CH * scale) / 2); bgBox(dx);
+  for (const p of L) { const outer = p.filter(q => !S.inside(q[0], q[1])); drawLine(dx, S, outer.length > 2 ? p : p, '#3fd6f2', 3); }
+  if (k === 0) { const pts = []; for (let i = 0; i <= 60; i++) { const t = i / 60; pts.push([0.04 - 0.08 * t, 0.0075 + 0.045 * Math.sin(Math.PI * t) + 0.012 * Math.sin(3 * Math.PI * t)]); } drawLine(dx, S, pts, '#3fd6f2', 3); arrowOn(dx, S, pts, 0.5); }
+  drawBodies(dx, S); if (k === 2) legend(dx, S);
+  L.forEach((p, i) => {
+    if (k === 2) { arrowOn(dx, S, p, (0.1 + 0.37 * i) % 1, '#ffb547', true, 16); return; }
+    const f = outsideFrac(S, p); const P = p[Math.floor(f * (p.length - 1))];
+    arrowOn(dx, S, p, f, '#ffb547', k === 1 && P && P[0] < 0, 16);
+  });
+  dx.setTransform(1, 0, 0, 1, 0, 0); SC = old;
+}
+function makeSceneFor(k) { const keep = kind, f = flip; flip = false; const s = makeScene(k); flip = f; return s; }
+$('det').onchange = () => { drawDet(+$('det').value); $('detTxt').classList.add('hidden'); };
+$('revealD').onclick = () => { const t = $('detTxt'); t.textContent = DET[+$('det').value]; t.classList.toggle('hidden'); };
+
+// ------------------------------------------------------------------ điều khiển
+$('srcBox').querySelectorAll('button').forEach(b => b.onclick = () => setScene(b.dataset.s));
+$('flip').onclick = () => { flip = !flip; const had = filings.length > 0; setScene(kind); if (had) { sprinkle(); } say(kind === 'sol' || kind === 'wire' ? 'Đã đổi chiều dòng điện. Rắc lại mạt sắt và quan sát kim thử: kim quay ngược lại.' : 'Đã đảo cực nam châm. Kim thử quay ngược lại; từ phổ giữ nguyên hình dạng.', 'ok'); };
+$('earth').onchange = () => { setScene(kind); };
+$('sprinkle').onclick = sprinkle; $('tap').onclick = tap; $('clearF').onclick = () => { filings = []; };
+$('addN').onclick = () => { addNeedle(CW * 0.5 + (Math.random() - 0.5) * 200, CH * 0.18 + Math.random() * 40, 70); say('Kéo kim thử tới chỗ cần xét. Cực Bắc (đỏ) của kim chỉ chiều cảm ứng từ.', 'ok'); };
+$('gridN').onclick = e => { gridOn = !gridOn; e.currentTarget.setAttribute('aria-pressed', String(gridOn)); if (gridOn) makeGrid(); else needles = needles.filter(n => !n.grid); };
+$('clearN').onclick = () => { needles = []; gridOn = false; $('gridN').setAttribute('aria-pressed', 'false'); };
+$('drawMode').onclick = e => { drawMode = !drawMode; e.currentTarget.setAttribute('aria-pressed', String(drawMode)); say(drawMode ? 'Bấm vào một điểm trên hình để vẽ đường sức đi qua điểm đó.' : 'Đã tắt chế độ vẽ đường sức.', 'hint'); };
+$('autoL').onclick = () => { autoLines(); say('Bộ đường sức: mỗi đường mang cùng một lượng từ thông qua mặt cắt giữa, nên nơi từ trường mạnh đường sức dày hơn.', 'ok'); };
+$('clearL').onclick = () => { lines = []; };
+$('snap').onclick = () => {
+  cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `TuPho_${{ bar: 'NamChamThang', khac: 'HaiCucKhacTen', cung: 'HaiCucCungTen', U: 'NamChamChuU', sol: 'OngDay', wire: 'DayDanThang' }[kind]}.png`;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); say('Đã lưu ảnh từ phổ. Mở ảnh, vẽ mũi tên chỉ chiều đường sức và ghi chú.', 'ok'); }, 'image/png');
+};
+$('tvBtn').onclick = e => { const on = document.body.classList.toggle('tv'); e.currentTarget.setAttribute('aria-pressed', String(on)); };
+
+// API nhỏ cho kiểm thử tự động
+window.__lab = { get SC() { return SC; }, setScene, sprinkle, tap, autoLines, get lines() { return lines; }, thetaOf, get mTh() { return mTh; }, addNeedle, get needles() { return needles; } };
+
+setScene('bar'); drawDet(0); renderM();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

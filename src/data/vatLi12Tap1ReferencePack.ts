@@ -3,6 +3,7 @@ import {
   createReferenceMaterialsChunked,
   type CreateReferenceMaterialInput,
 } from '../services/referenceBankService';
+import { VAT_LI_12_EXPERIMENT_QUESTIONS } from './vatLi12ExperimentBank';
 
 export const VAT_LI_12_TAP_1_SOURCE_FILE =
   'Nắm trọn kiến thức Vật lí 12 Tập 1 - Thầy Đỗ Ngọc Hà.pdf';
@@ -1738,6 +1739,38 @@ $$\\Delta U = A + Q$$
           '$\\Delta U = \\frac{3}{2}(p_B V_B - p_A V_A) = \\frac{3}{2}(3,0\\times 6 - 1,5\\times 2)\\cdot 10^5\\cdot 10^{-3} = 2250\\text{ J}$. Công khí thực hiện: $-A = \\frac{1}{2}(1,5 + 3,0)(6 - 2)\\cdot 10^5\\cdot 10^{-3} = 900\\text{ J} \\Rightarrow A = -900\\text{ J}$. Vậy $Q = \\Delta U - A = 2250 + 900 = 3150\\text{ J}$.',
       },
     ],
+  },
+  {
+    title: 'VL12 - Chương 1 - Chuyên đề Thực hành & Thí nghiệm Vật lí Nhiệt (31 câu chuẩn)',
+    subject: 'Vật lí',
+    topic: 'Thí nghiệm đo nhiệt dung riêng, nhiệt nóng chảy riêng, nhiệt hóa hơi riêng, truyền nhiệt & nội năng',
+    grade: 'Lớp 12',
+    sourceFileName: 'THÍ NGHIỆM VẬT LÝ (Phần Nhiệt học).pdf',
+    isActiveForAi: true,
+    knowledgeSummary: `1. Thí nghiệm đo nhiệt dung riêng của nước:
+- Dụng cụ: Biến áp nguồn, oát kế (tích hợp đo thời gian), nhiệt kế điện tử, nhiệt lượng kế (có vỏ cách nhiệt, dây điện trở, que khuấy), cân điện tử.
+- Công thức: $c = \\frac{P\\cdot\\Delta t}{m\\cdot\\Delta T} = \\frac{UIt}{m(T - T_0)}$.
+- Thực tế có hao phí nhiệt ra bình, que khuấy và môi trường nên $Q_{\\text{tỏa}} > Q_{\\text{nước thu}} \\Rightarrow c_{\\text{đo}} > c_{\\text{thực}}$.
+
+2. Thí nghiệm đo nhiệt nóng chảy riêng của nước đá:
+- Đang nóng chảy ở $0^\\circ\\text{C}$, nhiệt độ không đổi (đoạn nằm ngang trên đồ thị $T-t$).
+- Công thức chuẩn & bù trừ nhiệt môi trường: $\\lambda = \\frac{P\\cdot t}{\\Delta m_{\\text{điện}}}$ với $\\Delta m_{\\text{điện}} = m_A - m_B$ (2 phễu) hoặc $\\Delta m_{\\text{điện}} = (m_2 - m_1) - m_{\\text{mt}}$ (2 giai đoạn cùng thời gian $t$).
+
+3. Thí nghiệm đo nhiệt hóa hơi riêng của nước:
+- Đo ở trạng thái nước đang sôi ($100^\\circ\\text{C}$ không đổi, không dùng nhiệt kế).
+- Công thức: $L = \\frac{P(\\tau_Q - \\tau_P)}{m_P - m_Q}$. Nếu bỏ qua hao phí nhiệt ra môi trường thì $L_{\\text{đo}} > L_{\\text{thực}}$.`,
+    items: VAT_LI_12_EXPERIMENT_QUESTIONS.map((q) => ({
+      id: q.id,
+      type: q.type,
+      topicTag: q.topicTag,
+      difficulty: q.difficulty,
+      prompt: q.prompt,
+      ...(q.options ? { options: q.options } : {}),
+      ...(q.correctOption !== undefined ? { correctOption: q.correctOption } : {}),
+      ...(q.statements ? { statements: q.statements } : {}),
+      ...(q.correctAnswer !== undefined ? { correctAnswer: q.correctAnswer } : {}),
+      explanation: q.explanation,
+    })),
   },
 ];
 

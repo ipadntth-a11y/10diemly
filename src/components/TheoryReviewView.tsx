@@ -1,54 +1,47 @@
 import {
   AlertTriangle,
+  Award,
   BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Circle,
+  Compass,
   FileText,
+  FlaskConical,
   Layers,
+  Maximize2,
   Search,
   Sparkles,
+  Trophy,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import {
+  getChapterTheme,
+  getTopicIllustration,
+} from '../data/theoryVisualThemes';
 import {
   VAT_LI_12_THEORY_CHAPTERS,
   type TheoryChapter,
   type TheoryForm,
   type TheoryTopic,
 } from '../data/vatLi12TheoryData';
-import type { ReferenceMaterial } from '../types';
+import type { ReferenceMaterial, StudentJournalEntry } from '../types';
+import {
+  computeStudentProgression,
+  loadMasteredFormIds,
+  saveMasteredFormIds,
+  THEORY_UPDATED_EVENT,
+} from '../utils/studentGamification';
 import { MathText } from './MathText';
 import { TheoryDiagram } from './TheoryDiagramSvg';
 
 interface TheoryReviewViewProps {
   referenceMaterials?: ReferenceMaterial[];
   roleLabel?: 'teacher' | 'student';
-}
-
-const MASTERED_STORAGE_KEY = 'diem10_theory_mastered_forms_v1';
-
-function loadMasteredFormIds(): Set<string> {
-  try {
-    const raw = localStorage.getItem(MASTERED_STORAGE_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return new Set(parsed.filter((x): x is string => typeof x === 'string'));
-    }
-    return new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function saveMasteredFormIds(ids: Set<string>): void {
-  try {
-    localStorage.setItem(MASTERED_STORAGE_KEY, JSON.stringify(Array.from(ids)));
-  } catch {
-    // Ignore storage error
-  }
+  entries?: StudentJournalEntry[];
+  onOpenProgress?: () => void;
 }
 
 function formMatchesQuery(form: TheoryForm, query: string): boolean {
@@ -102,6 +95,8 @@ function topicMatchesQuery(topic: TheoryTopic, query: string): boolean {
 export function TheoryReviewView({
   referenceMaterials = [],
   roleLabel = 'teacher',
+  entries = [],
+  onOpenProgress,
 }: TheoryReviewViewProps) {
   const [selectedChapterId, setSelectedChapterId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -111,6 +106,36 @@ export function TheoryReviewView({
   const [activeFormFilterId, setActiveFormFilterId] = useState<string | null>(null);
   const [masteredIds, setMasteredIds] = useState<Set<string>>(() => loadMasteredFormIds());
   const [showRefSummaries, setShowRefSummaries] = useState(false);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [xpRewardBanner, setXpRewardBanner] = useState<{
+    xpGained: number;
+    formTitle: string;
+    newRankTitle?: string;
+    chapterBonus?: boolean;
+  } | null>(null);
+  const [zoomedIllustration, setZoomedIllustration] = useState<{
+    src: string;
+    alt: string;
+    title: string;
+    subtitle: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const syncMastered = () => {
+      setMasteredIds(loadMasteredFormIds());
+    };
+    window.addEventListener(THEORY_UPDATED_EVENT, syncMastered);
+    window.addEventListener('storage', syncMastered);
+    return () => {
+      window.removeEventListener(THEORY_UPDATED_EVENT, syncMastered);
+      window.removeEventListener('storage', syncMastered);
+    };
+  }, []);
+
+  const progression = useMemo(
+    () => computeStudentProgression(entries, masteredIds),
+    [entries, masteredIds]
+  );
 
   const allFormsCount = useMemo(
     () =>
@@ -178,6 +203,11 @@ export function TheoryReviewView({
       ? flatVisibleTopics[activeEntryIndex]
       : flatVisibleTopics[0] || null;
 
+  const activeTheme = getChapterTheme(activeEntry?.chapter.id || 'ch1_nhiet');
+  const activeIllustration = activeEntry
+    ? getTopicIllustration(activeEntry.topic.id, activeEntry.chapter.id)
+    : null;
+
   const visibleForms = useMemo(() => {
     if (!activeEntry) return [];
     if (!activeFormFilterId) return activeEntry.topic.forms;
@@ -185,17 +215,38 @@ export function TheoryReviewView({
     return single ? [single] : activeEntry.topic.forms;
   }, [activeEntry, activeFormFilterId]);
 
-  const toggleMastered = (formId: string) => {
-    setMasteredIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(formId)) {
-        next.delete(formId);
+  const toggleMastered = (formId: string, formTitle: string) => {
+    const wasMastered = masteredIds.has(formId);
+    const next = new Set(masteredIds);
+    if (wasMastered) {
+      next.delete(formId);
+    } else {
+      next.add(formId);
+    }
+    const prevProg = computeStudentProgression(entries, masteredIds);
+    const nextProg = computeStudentProgression(entries, next);
+    setMasteredIds(next);
+    saveMasteredFormIds(next);
+
+    if (roleLabel === 'student') {
+      if (!wasMastered) {
+        const xpGained = Math.max(25, nextProg.totalXp - prevProg.totalXp);
+        const chapterBonus =
+          nextProg.completedChaptersCount > prevProg.completedChaptersCount;
+        const newRankTitle =
+          nextProg.currentRank.level > prevProg.currentRank.level
+            ? nextProg.currentRank.title
+            : undefined;
+        setXpRewardBanner({
+          xpGained,
+          formTitle,
+          newRankTitle,
+          chapterBonus,
+        });
       } else {
-        next.add(formId);
+        setXpRewardBanner(null);
       }
-      saveMasteredFormIds(next);
-      return next;
-    });
+    }
   };
 
   // Optional pure-theory summaries from Teacher's Reference Bank (strictly knowledgeSummary only, NEVER questions)
@@ -207,40 +258,90 @@ export function TheoryReviewView({
     [referenceMaterials]
   );
 
+  const progressPct =
+    allFormsCount > 0 ? Math.round((masteredIds.size / allFormsCount) * 100) : 0;
+
   return (
     <div className="space-y-6">
-      {/* Editorial Header */}
-      <header className="bg-white border border-[#DAE5E0] rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs">
+      {/* Editorial Header with Vibrant Chapter Palette */}
+      <header className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="text-xs font-semibold uppercase tracking-[0.1em] text-[#8A630D]">
-              Ôn luyện kiến thức lí thuyết · Thuần lí thuyết &amp; công thức
+            <div className="text-xs font-bold uppercase tracking-[0.08em] text-sky-700">
+              Ôn luyện kiến thức lí thuyết · Hình minh họa &amp; sơ đồ trực quan
             </div>
-            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#0D221D]">
+            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-slate-900 text-balance">
               Hệ thống Lí thuyết theo Chủ đề &amp; Dạng bài
             </h1>
-            <p className="text-sm text-[#4A615A] max-w-3xl leading-relaxed">
+            <p className="text-sm text-slate-600 max-w-3xl leading-relaxed">
               {roleLabel === 'teacher'
-                ? 'Tài liệu trình chiếu & ôn tập lí thuyết thuần túy (không chứa câu hỏi bài tập), phân chia theo từng Chương, Chủ đề và Dạng kiến thức kèm đồ thị tương tác và lỗi sai cần tránh.'
-                : 'Học nhanh toàn bộ khái niệm, định luật, công thức chuẩn đơn vị SI, nhận dạng đồ thị và lỗi sai cần tránh theo từng Chủ đề & Dạng bài — không làm bài tập.'}
+                ? 'Tài liệu trình chiếu & ôn tập lí thuyết thuần túy (không chứa câu hỏi bài tập), phân màu theo từng Chương, kèm tranh minh họa khoa học và đồ thị tương tác.'
+                : 'Học nhanh toàn bộ khái niệm, định luật, công thức chuẩn đơn vị SI qua hình minh họa sinh động. Mỗi dạng nắm vững được cộng +25 XP (+50 XP khi trọn chương) để thăng cấp danh hiệu!'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <div className="px-4 py-2.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-right">
-              <div className="text-[11px] font-medium text-[#4A615A]">
-                Tiến độ ghi nhớ lí thuyết
+            {roleLabel === 'student' && (
+              <div
+                className={`px-4 py-2.5 rounded-xl border min-w-[220px] ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass}`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                  <span className={`inline-flex items-center gap-1 ${progression.currentRank.badgeTextClass}`}>
+                    <Award className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Cấp {progression.currentRank.level} · {progression.currentRank.title}
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2 mt-0.5">
+                  <div className="font-serif text-xl font-semibold text-slate-900 tabular-nums">
+                    {progression.totalXp} XP
+                  </div>
+                  {onOpenProgress && (
+                    <button
+                      type="button"
+                      onClick={onOpenProgress}
+                      className="text-[11px] font-semibold text-sky-800 hover:underline cursor-pointer"
+                    >
+                      Xem danh hiệu
+                    </button>
+                  )}
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-white/80 mt-1.5 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${progression.currentRank.barColorClass}`}
+                    style={{ width: `${progression.levelProgressPct}%` }}
+                  />
+                </div>
+                <div className="text-[10px] text-slate-600 mt-1 tabular-nums">
+                  {progression.nextRank
+                    ? `Còn ${progression.xpNeededForNext} XP lên "${progression.nextRank.title}"`
+                    : 'Đã đạt danh hiệu tối thượng!'}
+                </div>
               </div>
-              <div className="font-serif text-xl font-semibold text-[#0F4C3F] tabular-nums">
+            )}
+
+            <div className="px-4 py-2.5 rounded-xl bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 min-w-[180px]">
+              <div className="flex items-center justify-between gap-3 text-[11px] font-semibold text-emerald-800">
+                <span>Tiến độ ghi nhớ</span>
+                <span className="tabular-nums">{progressPct}%</span>
+              </div>
+              <div className="font-serif text-xl font-semibold text-emerald-950 tabular-nums mt-0.5">
                 {masteredIds.size}/{allFormsCount} dạng
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-emerald-200/70 mt-1.5 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                  style={{ width: `${progressPct}%` }}
+                />
               </div>
             </div>
           </div>
         </div>
 
         {/* Chapter Filter + Search Bar */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-4 border-t border-[#EDF3F0]">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-4 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -249,8 +350,8 @@ export function TheoryReviewView({
               }}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 selectedChapterId === 'all'
-                  ? 'bg-[#0F4C3F] border-[#0F4C3F] text-[#F7E5A9]'
-                  : 'bg-[#F8FAF9] border-[#CEDCD6] text-[#3A524A] hover:bg-[#EFF7F3]'
+                  ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
               }`}
             >
               Tất cả ({VAT_LI_12_THEORY_CHAPTERS.length} chương)
@@ -258,6 +359,7 @@ export function TheoryReviewView({
 
             {VAT_LI_12_THEORY_CHAPTERS.map((ch) => {
               const active = selectedChapterId === ch.id;
+              const chTheme = getChapterTheme(ch.id);
               return (
                 <button
                   key={ch.id}
@@ -268,8 +370,8 @@ export function TheoryReviewView({
                   }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     active
-                      ? 'bg-[#0F4C3F] border-[#0F4C3F] text-[#F7E5A9]'
-                      : 'bg-[#F8FAF9] border-[#CEDCD6] text-[#3A524A] hover:bg-[#EFF7F3]'
+                      ? chTheme.activeTabClass
+                      : `${chTheme.softBgClass} ${chTheme.softBorderClass} ${chTheme.titleColorClass} hover:opacity-90`
                   }`}
                 >
                   {ch.code}: {ch.title}
@@ -279,20 +381,20 @@ export function TheoryReviewView({
           </div>
 
           <div className="relative w-full md:w-72 shrink-0">
-            <Search className="w-4 h-4 text-[#698078] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm định luật, công thức, dạng..."
-              className="w-full pl-9 pr-8 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F] focus:bg-white"
+              className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-sky-600 focus:bg-white"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Xóa từ khóa tìm kiếm"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#698078] hover:text-[#0D221D] cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-900 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -301,151 +403,280 @@ export function TheoryReviewView({
         </div>
       </header>
 
+      {/* XP & Level-Up Celebration Banner for Students */}
+      {roleLabel === 'student' && xpRewardBanner && (
+        <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-white to-emerald-50 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
+              <Trophy className="w-5 h-5" />
+            </div>
+            <div className="space-y-0.5 text-xs">
+              <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                <span className="text-emerald-700 tabular-nums">
+                  +{xpRewardBanner.xpGained} XP thăng cấp
+                </span>
+                <span>· Đã ghi nhớ "{xpRewardBanner.formTitle}"</span>
+                {xpRewardBanner.chapterBonus && (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold">
+                    +50 XP thưởng trọn chương!
+                  </span>
+                )}
+              </div>
+              {xpRewardBanner.newRankTitle ? (
+                <div className="text-amber-900 font-semibold">
+                  Chúc mừng bạn đã thăng cấp danh hiệu mới: {xpRewardBanner.newRankTitle}!
+                </div>
+              ) : (
+                <div className="text-slate-600 tabular-nums">
+                  Tổng kinh nghiệm hiện tại: <strong>{progression.totalXp} XP</strong>
+                  {progression.nextRank
+                    ? ` · Còn ${progression.xpNeededForNext} XP lên "${progression.nextRank.title}"`
+                    : ''}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenProgress && (
+              <button
+                type="button"
+                onClick={onOpenProgress}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 cursor-pointer"
+              >
+                Xem bảng danh hiệu
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setXpRewardBanner(null)}
+              aria-label="Đóng thông báo cộng điểm"
+              className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Split Workspace */}
       {flatVisibleTopics.length === 0 ? (
-        <div className="bg-white border border-[#DAE5E0] rounded-2xl p-10 text-center space-y-2">
-          <BookOpen className="w-8 h-8 text-[#8BB5A8] mx-auto" />
-          <div className="font-serif text-lg font-semibold text-[#0D221D]">
+        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+          <BookOpen className="w-8 h-8 text-sky-500 mx-auto" />
+          <div className="font-serif text-lg font-semibold text-slate-900">
             Không tìm thấy chủ đề lí thuyết phù hợp
           </div>
-          <p className="text-xs text-[#4A615A]">
+          <p className="text-xs text-slate-600">
             Thử nhập từ khóa ngắn hơn (ví dụ: Boyle, Charles, nhiệt dung, động năng, phóng xạ) hoặc chọn Tất cả chương.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* LEFT NAVIGATION RAIL: Chương -> Chủ đề -> Dạng bài */}
-          <aside className="lg:col-span-4 bg-white border border-[#DAE5E0] rounded-2xl p-4 space-y-4 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto">
-            <div className="flex items-center justify-between pb-2.5 border-b border-[#EDF3F0]">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#0F4C3F]">
-                <Layers className="w-4 h-4 text-[#C89B2B]" />
+          <aside className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 space-y-4 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto shadow-2xs">
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-800">
+                <Layers className="w-4 h-4 text-sky-600" />
                 <span>Mục lục Chủ đề &amp; Dạng</span>
               </div>
-              <span className="text-[11px] text-[#597169] tabular-nums">
+              <span className="text-[11px] font-medium text-slate-500 tabular-nums">
                 {flatVisibleTopics.length} chủ đề
               </span>
             </div>
 
             <div className="space-y-4">
-              {filteredChapters.map((chapter) => (
-                <div key={chapter.id} className="space-y-2">
-                  <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#8A630D]">
-                    {chapter.code} · {chapter.title}
+              {filteredChapters.map((chapter) => {
+                const chTheme = getChapterTheme(chapter.id);
+                return (
+                  <div key={chapter.id} className="space-y-2">
+                    <div className={`px-2 text-[11px] font-bold uppercase tracking-wider ${chTheme.kickerColorClass}`}>
+                      {chapter.code} · {chapter.title}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {chapter.topics.map((topic) => {
+                        const isTopicSelected = activeEntry?.topic.id === topic.id;
+                        const doneInTopic = topic.forms.filter((f) =>
+                          masteredIds.has(f.id)
+                        ).length;
+
+                        return (
+                          <div key={topic.id} className="space-y-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedTopicId(topic.id);
+                                setActiveFormFilterId(null);
+                              }}
+                              className={`w-full text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer ${
+                                isTopicSelected
+                                  ? chTheme.activeTopicCardClass
+                                  : 'bg-slate-50/75 border-slate-200/80 text-slate-700 hover:bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                                <span
+                                  className={
+                                    isTopicSelected ? chTheme.kickerColorClass : 'text-slate-500'
+                                  }
+                                >
+                                  {topic.order}
+                                </span>
+                                <span className="tabular-nums text-slate-500">
+                                  {doneInTopic}/{topic.forms.length} dạng
+                                </span>
+                              </div>
+                              <div className="text-xs font-semibold mt-0.5 leading-snug">
+                                {topic.title}
+                              </div>
+                            </button>
+
+                            {/* Nested Forms inside active Topic */}
+                            {isTopicSelected && (
+                              <div className="pl-3 space-y-1 pt-0.5">
+                                {topic.forms.map((form) => {
+                                  const isFormDone = masteredIds.has(form.id);
+                                  const isFormFocused = activeFormFilterId === form.id;
+                                  return (
+                                    <button
+                                      key={form.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setActiveFormFilterId((prev) =>
+                                          prev === form.id ? null : form.id
+                                        )
+                                      }
+                                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[11px] transition-colors cursor-pointer ${
+                                        isFormFocused
+                                          ? chTheme.activeFormRowClass
+                                          : 'text-slate-700 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      <span className="truncate">
+                                        <strong className="mr-1">{form.code}:</strong>
+                                        {form.title}
+                                      </span>
+                                      {isFormDone && (
+                                        <CheckCircle2
+                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                            isFormFocused ? 'text-white' : 'text-emerald-600'
+                                          }`}
+                                        />
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-
-                  <div className="space-y-1.5">
-                    {chapter.topics.map((topic) => {
-                      const isTopicSelected = activeEntry?.topic.id === topic.id;
-                      const doneInTopic = topic.forms.filter((f) =>
-                        masteredIds.has(f.id)
-                      ).length;
-
-                      return (
-                        <div key={topic.id} className="space-y-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedTopicId(topic.id);
-                              setActiveFormFilterId(null);
-                            }}
-                            className={`w-full text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer ${
-                              isTopicSelected
-                                ? 'bg-[#EFF7F3] border-[#0F4C3F] text-[#0D221D]'
-                                : 'bg-[#F8FAF9] border-[#EBF1EE] text-[#3A524A] hover:bg-white hover:border-[#CEDCD6]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
-                              <span
-                                className={
-                                  isTopicSelected ? 'text-[#0F4C3F]' : 'text-[#597169]'
-                                }
-                              >
-                                {topic.order}
-                              </span>
-                              <span className="tabular-nums text-[#597169]">
-                                {doneInTopic}/{topic.forms.length} dạng
-                              </span>
-                            </div>
-                            <div className="text-xs font-semibold mt-0.5 leading-snug">
-                              {topic.title}
-                            </div>
-                          </button>
-
-                          {/* Nested Forms inside active Topic */}
-                          {isTopicSelected && (
-                            <div className="pl-3 space-y-1 pt-0.5">
-                              {topic.forms.map((form) => {
-                                const isFormDone = masteredIds.has(form.id);
-                                const isFormFocused = activeFormFilterId === form.id;
-                                return (
-                                  <button
-                                    key={form.id}
-                                    type="button"
-                                    onClick={() =>
-                                      setActiveFormFilterId((prev) =>
-                                        prev === form.id ? null : form.id
-                                      )
-                                    }
-                                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[11px] transition-colors cursor-pointer ${
-                                      isFormFocused
-                                        ? 'bg-[#0F4C3F] text-[#F7E5A9] font-semibold'
-                                        : 'text-[#3A524A] hover:bg-[#EFF7F3]'
-                                    }`}
-                                  >
-                                    <span className="truncate">
-                                      <strong className="mr-1">{form.code}:</strong>
-                                      {form.title}
-                                    </span>
-                                    {isFormDone && (
-                                      <CheckCircle2
-                                        className={`w-3.5 h-3.5 shrink-0 ${
-                                          isFormFocused ? 'text-[#E5C665]' : 'text-[#0F6D4F]'
-                                        }`}
-                                      />
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </aside>
 
-          {/* RIGHT READING CANVAS: Selected Topic & its Theory Forms */}
+          {/* RIGHT READING CANVAS: Selected Topic Banner + Custom Illustration + Theory Forms */}
           {activeEntry && (
             <section className="lg:col-span-8 space-y-5 min-w-0">
-              {/* Topic Banner */}
-              <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 sm:p-6 space-y-3 shadow-2xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-[#8A630D]">
-                    {activeEntry.chapter.code}: {activeEntry.chapter.title} ·{' '}
-                    {activeEntry.topic.order} · {activeEntry.topic.forms.length} dạng kiến thức
-                  </div>
-                  {activeFormFilterId && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveFormFilterId(null)}
-                      className="text-xs font-semibold text-[#0F4C3F] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Hiện toàn bộ {activeEntry.topic.forms.length} dạng của chủ đề
-                    </button>
-                  )}
-                </div>
+              {/* Topic Hero Banner with Scientific Illustration */}
+              <div
+                className={`rounded-2xl border ${activeTheme.softBorderClass} ${activeTheme.heroWashClass} p-5 sm:p-6 shadow-2xs`}
+              >
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+                  <div className="xl:col-span-7 flex flex-col justify-between space-y-3">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className={`text-xs font-bold ${activeTheme.kickerColorClass}`}>
+                          {activeEntry.chapter.code}: {activeEntry.chapter.title} ·{' '}
+                          {activeEntry.topic.order} · {activeEntry.topic.forms.length} dạng kiến thức
+                        </div>
+                        {activeFormFilterId && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveFormFilterId(null)}
+                            className={`text-xs font-bold hover:underline whitespace-nowrap shrink-0 cursor-pointer ${activeTheme.kickerColorClass}`}
+                          >
+                            Hiện toàn bộ {activeEntry.topic.forms.length} dạng
+                          </button>
+                        )}
+                      </div>
 
-                <h2 className="font-serif text-2xl font-semibold text-[#0D221D]">
-                  {activeEntry.topic.title}
-                </h2>
-                <p className="text-sm text-[#4A615A] leading-relaxed">
-                  {activeEntry.topic.summary}
-                </p>
-                <div className="text-[11px] text-[#597169] pt-1 border-t border-[#EDF3F0]">
-                  Nguồn biên soạn: {activeEntry.chapter.sourceNote}
+                      <h2 className="font-serif text-2xl sm:text-[26px] font-semibold text-slate-900 leading-snug text-balance">
+                        {activeEntry.topic.title}
+                      </h2>
+                      <p className="text-sm text-slate-700 leading-relaxed">
+                        {activeEntry.topic.summary}
+                      </p>
+                    </div>
+
+                    <div className="text-[11px] text-slate-600 pt-2.5 border-t border-slate-900/10">
+                      Nguồn biên soạn: {activeEntry.chapter.sourceNote}
+                    </div>
+                  </div>
+
+                  {/* Topic Scientific Illustration Card */}
+                  {activeIllustration && (
+                    <div className="xl:col-span-5 flex flex-col">
+                      <div
+                        className={`relative flex-1 min-h-[190px] rounded-xl overflow-hidden border ${activeTheme.illustrationFrameClass} group`}
+                      >
+                        {!failedImages[activeIllustration.imageSrc] ? (
+                          <img
+                            src={activeIllustration.imageSrc}
+                            alt={activeIllustration.alt}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedImages((prev) => ({
+                                ...prev,
+                                [activeIllustration.imageSrc]: true,
+                              }))
+                            }
+                            className="w-full h-full object-cover min-h-[190px] max-h-[240px] xl:max-h-full transition-transform duration-300 group-hover:scale-[1.02]"
+                          />
+                        ) : (
+                          <div
+                            className={`w-full h-full min-h-[190px] bg-gradient-to-br ${activeTheme.fallbackGradientClass} flex flex-col items-center justify-center p-5 text-white text-center`}
+                          >
+                            <FlaskConical className="w-9 h-9 mb-2 opacity-90" />
+                            <div className="font-serif text-sm font-semibold">
+                              {activeIllustration.captionTitle}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/60 to-transparent p-3.5 text-white">
+                          <div className="text-xs font-bold leading-snug">
+                            {activeIllustration.captionTitle}
+                          </div>
+                          <div className="text-[11px] text-slate-200 leading-snug line-clamp-2 mt-0.5">
+                            {activeIllustration.captionSubtitle}
+                          </div>
+                        </div>
+
+                        {!failedImages[activeIllustration.imageSrc] && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoomedIllustration({
+                                src: activeIllustration.imageSrc,
+                                alt: activeIllustration.alt,
+                                title: activeIllustration.captionTitle,
+                                subtitle: activeIllustration.captionSubtitle,
+                              })
+                            }
+                            aria-label="Phóng to hình minh họa bài học"
+                            className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-slate-950/90 text-white text-[11px] font-semibold backdrop-blur-xs cursor-pointer transition-colors"
+                          >
+                            <Maximize2 className="w-3 h-3" />
+                            <span>Phóng to</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -455,54 +686,67 @@ export function TheoryReviewView({
                 return (
                   <article
                     key={form.id}
-                    className="bg-white border border-[#DAE5E0] rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs"
+                    className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs"
                   >
                     {/* Form Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-[#EDF3F0]">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100">
                       <div className="space-y-1">
-                        <div className="text-xs font-semibold text-[#0F4C3F]">
+                        <div className={`text-xs font-bold ${activeTheme.kickerColorClass}`}>
                           {form.code} · {form.sourceLabel}
                         </div>
-                        <h3 className="font-serif text-xl font-semibold text-[#0D221D]">
+                        <h3 className="font-serif text-xl font-semibold text-slate-900">
                           {form.title}
                         </h3>
                       </div>
 
                       <button
                         type="button"
-                        onClick={() => toggleMastered(form.id)}
+                        onClick={() => toggleMastered(form.id, form.title)}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                           isMastered
-                            ? 'bg-[#EFF7F3] border-[#0F6D4F] text-[#0F6D4F]'
-                            : 'bg-[#F8FAF9] border-[#CEDCD6] text-[#4A615A] hover:border-[#0F4C3F] hover:text-[#0F4C3F]'
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-emerald-600 hover:text-emerald-700'
                         }`}
                       >
                         {isMastered ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
                         ) : (
                           <Circle className="w-4 h-4 shrink-0" />
                         )}
-                        <span>{isMastered ? 'Đã nắm lí thuyết' : 'Đánh dấu đã nắm'}</span>
+                        <span>
+                          {isMastered
+                            ? roleLabel === 'student'
+                              ? 'Đã nắm (+25 XP)'
+                              : 'Đã nắm lí thuyết'
+                            : roleLabel === 'student'
+                              ? 'Đánh dấu đã nắm (+25 XP)'
+                              : 'Đánh dấu đã nắm'}
+                        </span>
                       </button>
                     </div>
 
                     {/* Dấu hiệu nhận dạng */}
-                    <div className="p-3.5 rounded-xl bg-[#FDF8EB] border border-[#EAD8A6] text-xs sm:text-sm text-[#4F3B0B] leading-relaxed">
-                      <span className="font-bold text-[#8A630D] mr-1.5">
-                        Nhận dạng &amp; trọng tâm:
-                      </span>
-                      <MathText text={form.recognition} inline />
+                    <div className="p-3.5 rounded-xl bg-amber-50/85 border border-amber-200 text-xs sm:text-sm text-amber-950 leading-relaxed flex items-start gap-2.5">
+                      <Compass className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold text-amber-900 mr-1.5">
+                          Nhận dạng &amp; trọng tâm:
+                        </span>
+                        <MathText text={form.recognition} inline />
+                      </div>
                     </div>
 
                     {/* Kiến thức lí thuyết cốt lõi */}
-                    <div className="space-y-2.5">
-                      <div className="text-xs font-bold uppercase tracking-wider text-[#0F4C3F]">
+                    <div className="space-y-3">
+                      <div className={`text-xs font-bold uppercase tracking-wider ${activeTheme.kickerColorClass}`}>
                         1. Nội dung lí thuyết trọng tâm
                       </div>
-                      <ul className="space-y-2.5 text-sm text-[#0D221D] leading-relaxed">
+                      <ul className="space-y-2.5 text-sm text-slate-800 leading-relaxed">
                         {form.corePoints.map((pt, idx) => (
                           <li key={idx} className="flex items-start gap-2.5">
-                            <span className="w-5 h-5 rounded-md bg-[#EFF7F3] text-[#0F4C3F] font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                            <span
+                              className={`w-6 h-6 rounded-lg font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums ${activeTheme.numberBadgeClass}`}
+                            >
                               {idx + 1}
                             </span>
                             <MathText text={pt} className="flex-1 leading-relaxed" />
@@ -514,29 +758,29 @@ export function TheoryReviewView({
                     {/* Hệ thống công thức & Đơn vị */}
                     {form.formulas.length > 0 && (
                       <div className="space-y-3">
-                        <div className="text-xs font-bold uppercase tracking-wider text-[#0F4C3F]">
+                        <div className={`text-xs font-bold uppercase tracking-wider ${activeTheme.kickerColorClass}`}>
                           2. Công thức &amp; Đơn vị chuẩn
                         </div>
                         <div className="space-y-2.5">
                           {form.formulas.map((f, fIdx) => (
                             <div
                               key={fIdx}
-                              className="p-4 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-2"
+                              className={`p-4 rounded-xl border ${activeTheme.softBorderClass} ${activeTheme.softBgClass} space-y-2`}
                             >
-                              <div className="text-xs font-semibold text-[#0F4C3F]">
+                              <div className={`text-xs font-bold ${activeTheme.titleColorClass}`}>
                                 {f.label}
                               </div>
-                              <div className="p-3 rounded-lg bg-white border border-[#E5ECE9] overflow-x-auto text-[#0D221D]">
+                              <div className="p-3 rounded-lg bg-white border border-slate-200/90 overflow-x-auto text-slate-950">
                                 <MathText text={`$$${f.latex}$$`} />
                               </div>
-                              <div className="text-xs text-[#3A524A] space-y-0.5 leading-relaxed">
+                              <div className="text-xs text-slate-700 space-y-1 leading-relaxed">
                                 <div>
-                                  <strong className="text-[#0D221D]">Đại lượng &amp; đơn vị:</strong>{' '}
+                                  <strong className="text-sky-800">Đại lượng &amp; đơn vị:</strong>{' '}
                                   <MathText text={f.variables} inline />
                                 </div>
                                 {f.condition && (
                                   <div>
-                                    <strong className="text-[#8A630D]">Điều kiện áp dụng:</strong>{' '}
+                                    <strong className="text-amber-800">Điều kiện áp dụng:</strong>{' '}
                                     <MathText text={f.condition} inline />
                                   </div>
                                 )}
@@ -547,35 +791,42 @@ export function TheoryReviewView({
                       </div>
                     )}
 
-                    {/* Interactive Diagram */}
+                    {/* Interactive Colorful Physics Diagram */}
                     {form.diagram && <TheoryDiagram kind={form.diagram} />}
 
                     {/* Tables */}
                     {form.tables &&
                       form.tables.map((tb, tIdx) => (
                         <div key={tIdx} className="space-y-2">
-                          <div className="text-xs font-bold uppercase tracking-wider text-[#0F4C3F]">
+                          <div className={`text-xs font-bold uppercase tracking-wider ${activeTheme.kickerColorClass}`}>
                             {tb.title}
                           </div>
-                          <div className="overflow-x-auto border border-[#DAE5E0] rounded-xl">
+                          <div className="overflow-x-auto border border-slate-200 rounded-xl">
                             <table className="w-full text-left border-collapse text-xs">
                               <thead>
-                                <tr className="bg-[#EFF7F3] text-[#0A362C] border-b border-[#DAE5E0]">
+                                <tr className={activeTheme.tableHeaderClass}>
                                   {tb.headers.map((h, hIdx) => (
-                                    <th key={hIdx} className="px-3.5 py-2.5 font-semibold">
+                                    <th key={hIdx} className="px-3.5 py-2.5 font-bold">
                                       {h}
                                     </th>
                                   ))}
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-[#EDF3F0] bg-white">
+                              <tbody className="divide-y divide-slate-100 bg-white">
                                 {tb.rows.map((row, rIdx) => (
-                                  <tr key={rIdx} className="hover:bg-[#F8FAF9]">
+                                  <tr
+                                    key={rIdx}
+                                    className={
+                                      rIdx % 2 === 1
+                                        ? 'bg-slate-50/70 hover:bg-slate-100/70'
+                                        : 'hover:bg-slate-50/80'
+                                    }
+                                  >
                                     {row.map((cell, cIdx) => (
                                       <td
                                         key={cIdx}
-                                        className={`px-3.5 py-2.5 text-[#0D221D] leading-relaxed ${
-                                          cIdx === 0 ? 'font-semibold' : ''
+                                        className={`px-3.5 py-2.5 text-slate-800 leading-relaxed ${
+                                          cIdx === 0 ? 'font-semibold text-slate-950' : ''
                                         }`}
                                       >
                                         <MathText text={cell} inline />
@@ -591,12 +842,12 @@ export function TheoryReviewView({
 
                     {/* Lỗi sai hay gặp */}
                     {form.pitfalls.length > 0 && (
-                      <div className="p-4 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#92400E]">
-                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <div className="p-4 rounded-xl bg-rose-50/85 border border-rose-200 space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-800">
+                          <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
                           <span>Lỗi sai hay gặp &amp; Cách tránh</span>
                         </div>
-                        <ul className="space-y-1.5 text-xs text-[#78350F] leading-relaxed list-disc pl-5">
+                        <ul className="space-y-1.5 text-xs text-rose-950 leading-relaxed list-disc pl-5">
                           {form.pitfalls.map((p, pIdx) => (
                             <li key={pIdx}>
                               <MathText text={p} inline />
@@ -621,13 +872,13 @@ export function TheoryReviewView({
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] hover:bg-[#EFF7F3] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-900 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                   <span>Chủ đề trước</span>
                 </button>
 
-                <div className="text-xs text-[#597169] tabular-nums hidden sm:block">
+                <div className="text-xs font-medium text-slate-500 tabular-nums hidden sm:block">
                   Chủ đề {activeEntryIndex + 1} / {flatVisibleTopics.length}
                 </div>
 
@@ -647,10 +898,10 @@ export function TheoryReviewView({
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold border disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer ${activeTheme.activeTabClass}`}
                 >
                   <span>Chủ đề tiếp theo</span>
-                  <ChevronRight className="w-4 h-4 text-[#E5C665]" />
+                  <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </section>
@@ -658,17 +909,17 @@ export function TheoryReviewView({
         </div>
       )}
 
-      {/* Optional Supplementary Theory Notes from Teacher's Reference Bank (strictly knowledgeSummary only, no exercises) */}
+      {/* Optional Supplementary Theory Notes from Teacher's Reference Bank */}
       {theorySummariesFromBank.length > 0 && (
-        <section className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-3">
+        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#C89B2B] shrink-0" />
+              <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
               <div>
-                <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+                <h2 className="font-serif text-lg font-semibold text-slate-900">
                   Ghi chú lí thuyết bổ sung từ Kho chuẩn của Giáo viên ({theorySummariesFromBank.length})
                 </h2>
-                <p className="text-xs text-[#597169]">
+                <p className="text-xs text-slate-600">
                   Chỉ hiển thị phần tóm tắt kiến thức lí thuyết cốt lõi từ tài liệu đã nạp (đã ẩn toàn bộ câu hỏi bài tập).
                 </p>
               </div>
@@ -676,7 +927,7 @@ export function TheoryReviewView({
             <button
               type="button"
               onClick={() => setShowRefSummaries((v) => !v)}
-              className="px-3.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {showRefSummaries ? 'Thu gọn ghi chú' : 'Xem ghi chú kho chuẩn'}
             </button>
@@ -687,28 +938,66 @@ export function TheoryReviewView({
               {theorySummariesFromBank.map((mat) => (
                 <div
                   key={mat.id}
-                  className="p-4 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-2"
+                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
                 >
                   <div className="flex items-start gap-2">
-                    <FileText className="w-4 h-4 text-[#0F4C3F] shrink-0 mt-0.5" />
+                    <FileText className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[#0D221D] truncate">
+                      <div className="text-sm font-semibold text-slate-900 truncate">
                         {mat.title}
                       </div>
-                      <div className="text-[11px] text-[#597169]">
+                      <div className="text-[11px] text-slate-500">
                         {mat.subject} · {mat.topic}
                       </div>
                     </div>
                   </div>
                   <MathText
                     text={mat.knowledgeSummary}
-                    className="text-xs text-[#3A524A] leading-relaxed whitespace-pre-line"
+                    className="text-xs text-slate-700 leading-relaxed whitespace-pre-line"
                   />
                 </div>
               ))}
             </div>
           )}
         </section>
+      )}
+
+      {/* Lightbox Modal for Zooming Topic Illustration */}
+      {zoomedIllustration && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setZoomedIllustration(null)}
+        >
+          <div
+            className="max-w-4xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200">
+              <div>
+                <div className="font-serif text-base font-semibold text-slate-900">
+                  {zoomedIllustration.title}
+                </div>
+                <div className="text-xs text-slate-600">{zoomedIllustration.subtitle}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedIllustration(null)}
+                aria-label="Đóng hình minh họa"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="bg-slate-900">
+              <img
+                src={zoomedIllustration.src}
+                alt={zoomedIllustration.alt}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[75vh] object-contain mx-auto"
+              />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

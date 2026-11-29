@@ -168,6 +168,7 @@ export type TeacherNavTab =
   | 'exams'
   | 'reference_bank'
   | 'theory_review'
+  | 'lab_sim'
   | 'messages';
 
 export type ReferenceDifficulty = 'nhan_biet' | 'thong_hieu' | 'van_dung';
