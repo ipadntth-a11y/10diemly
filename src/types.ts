@@ -163,6 +163,7 @@ export interface ClassRoster {
 export type TeacherNavTab =
   | 'overview'
   | 'classes'
+  | 'insights'
   | 'homework_check'
   | 'oral_ai_check'
   | 'exams'

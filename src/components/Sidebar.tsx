@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  BarChart3,
   BookMarked,
   BookOpen,
   Camera,
@@ -27,6 +28,7 @@ interface SidebarProps {
 const NAV_ITEMS: { id: TeacherNavTab; label: string; icon: typeof LayoutGrid }[] = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutGrid },
   { id: 'classes', label: 'Lớp & học sinh', icon: GraduationCap },
+  { id: 'insights', label: 'Thống kê & Điểm cột', icon: BarChart3 },
   { id: 'homework_check', label: 'Kiểm tra bài tập', icon: ClipboardCheck },
   { id: 'oral_ai_check', label: 'Khảo bài AI', icon: Camera },
   { id: 'exams', label: 'Đề & bài chấm', icon: BookOpen },

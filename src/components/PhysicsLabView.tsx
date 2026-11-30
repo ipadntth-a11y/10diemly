@@ -1,11 +1,14 @@
 import {
   Award,
+  Box,
   CheckCircle2,
   FlaskConical,
   HelpCircle,
   Microscope,
   MonitorPlay,
+  Plus,
   Sparkles,
+  Trash2,
   Trophy,
   X,
   XCircle,
@@ -17,7 +20,15 @@ import {
   type ExperimentCategoryId,
   type ExperimentQuestionItem,
 } from '../data/vatLi12ExperimentBank';
+import { normalizeShortNumeric } from '../services/firestoreService';
 import type { QuestionType, StudentJournalEntry } from '../types';
+import {
+  CUSTOM_LABS_UPDATED_EVENT,
+  deleteCustomVirtualLab,
+  loadCustomVirtualLabs,
+  normalizeCustomLabKind,
+  type CustomVirtualLabRecord,
+} from '../utils/customVirtualLabs';
 import {
   computeStudentProgression,
   LAB_UPDATED_EVENT,
@@ -27,8 +38,21 @@ import {
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
 import { MathText } from './MathText';
-import { PhysicsLabSimulators, type LabSimId } from './PhysicsLabSimulators';
-import { VirtualHtmlLabSection, type VirtualHtmlSimItem } from './VirtualHtmlLabSection';
+import {
+  LAB_SIM_META,
+  PhysicsLabSimStage,
+  type LabSimId,
+} from './PhysicsLabSimulators';
+import {
+  CustomHtmlLabUploadForm,
+  getVirtualHtmlIcon,
+  HTML_SIMULATIONS,
+  HTML_VIRTUAL_LABS,
+  HtmlLabStageFrame,
+  mapCustomLabToItem,
+  VirtualHtmlLabSection,
+  type VirtualHtmlSimItem,
+} from './VirtualHtmlLabSection';
 
 interface PhysicsLabViewProps {
   roleLabel?: 'teacher' | 'student';
@@ -37,7 +61,7 @@ interface PhysicsLabViewProps {
 }
 
 function normalizeShortCompare(raw: string): string {
-  return raw.trim().replace(/\s+/g, '').replace(',', '.').toLowerCase();
+  return normalizeShortNumeric(raw);
 }
 
 function ExperimentChartPreview({
@@ -118,8 +142,11 @@ export function PhysicsLabView({
   entries = [],
   onOpenProgress,
 }: PhysicsLabViewProps) {
-  const [labTab, setLabTab] = useState<'virtual' | 'sim' | 'practice'>('virtual');
-  const [activeSim, setActiveSim] = useState<LabSimId>('specific_heat');
+  const [labTab, setLabTab] = useState<'sim' | 'virtual' | 'practice'>('sim');
+  const [activeSimId, setActiveSimId] = useState<string>('virtual_sim_flux_3d');
+  const [customRecords, setCustomRecords] = useState<CustomVirtualLabRecord[]>([]);
+  const [showSimUploadPanel, setShowSimUploadPanel] = useState(false);
+  const [confirmDeleteSimId, setConfirmDeleteSimId] = useState<string | null>(null);
 
   const [categoryFilter, setCategoryFilter] = useState<ExperimentCategoryId>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | Exclude<QuestionType, 'essay'>>('all');
@@ -152,6 +179,53 @@ export function PhysicsLabView({
       window.removeEventListener('storage', sync);
     };
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchCustom = () => {
+      loadCustomVirtualLabs()
+        .then((rows) => {
+          if (mounted) setCustomRecords(rows);
+        })
+        .catch(() => {
+          // Safe fallback
+        });
+    };
+    fetchCustom();
+    window.addEventListener(CUSTOM_LABS_UPDATED_EVENT, fetchCustom);
+    return () => {
+      mounted = false;
+      window.removeEventListener(CUSTOM_LABS_UPDATED_EVENT, fetchCustom);
+    };
+  }, []);
+
+  const customSimItems = useMemo(
+    () =>
+      customRecords
+        .filter((r) => normalizeCustomLabKind(r) === 'simulation')
+        .map(mapCustomLabToItem),
+    [customRecords]
+  );
+
+  const customVirtualLabCount = useMemo(
+    () =>
+      customRecords.filter((r) => normalizeCustomLabKind(r) === 'virtual_lab').length,
+    [customRecords]
+  );
+
+  const totalSimCount =
+    HTML_SIMULATIONS.length + LAB_SIM_META.length + customSimItems.length;
+  const totalVirtualLabCount = HTML_VIRTUAL_LABS.length + customVirtualLabCount;
+
+  const activeHtmlSim = useMemo(() => {
+    const allHtmlSims = [...HTML_SIMULATIONS, ...customSimItems];
+    return allHtmlSims.find((s) => s.id === activeSimId) || null;
+  }, [activeSimId, customSimItems]);
+
+  const activeReactSimId = useMemo<LabSimId | null>(() => {
+    const found = LAB_SIM_META.find((m) => m.id === activeSimId);
+    return found ? found.id : null;
+  }, [activeSimId]);
 
   const progression = useMemo(
     () => computeStudentProgression(entries, masteredTheoryIds, solvedLabIds),
@@ -257,15 +331,15 @@ export function PhysicsLabView({
           <div className="space-y-1.5">
             <div className="text-xs font-bold uppercase tracking-[0.08em] text-[#0F4C3F] flex items-center gap-1.5">
               <Microscope className="w-4 h-4 text-[#C89B2B]" />
-              <span>Phòng Thí Nghiệm Ảo &amp; Thực Hành Vật Lí 12</span>
+              <span>Mô Phỏng, Phòng Thí Nghiệm Ảo &amp; Thực Hành Vật Lí 12</span>
             </div>
             <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-slate-900 text-balance">
-              Thí nghiệm, Thực hành &amp; Mô phỏng Trực quan
+              Mô Phỏng Trực Quan &amp; Phòng Thí Nghiệm Ảo
             </h1>
             <p className="text-sm text-slate-600 max-w-3xl leading-relaxed">
               {roleLabel === 'teacher'
-                ? 'Trực quan hóa 3 phòng thí nghiệm ảo tương tác 3D/Canvas (Từ thông 3D, Từ phổ & Đường sức từ, Chất khí & Brown), 5 bộ thí nghiệm Nhiệt học đo số liệu và 31 câu hỏi thí nghiệm chuẩn SGK để trình chiếu giảng dạy.'
-                : 'Khám phá 3 phòng thí nghiệm ảo 3D/Canvas, tự tay đo số liệu với 5 thí nghiệm Nhiệt học và giải 31 câu thực hành thí nghiệm (+15 XP mỗi mục hoàn thành) để thăng cấp danh hiệu!'}
+                ? `Tách biệt rõ ràng ${totalSimCount} mô phỏng trực quan (Từ thông 3D & Nhiệt học – Khí lí tưởng), ${totalVirtualLabCount} phòng thí nghiệm ảo tương tác (Chất khí & Từ trường) và ${VAT_LI_12_EXPERIMENT_QUESTIONS.length} câu hỏi thí nghiệm chuẩn SGK để trình chiếu giảng dạy.`
+                : `Khám phá ${totalSimCount} mô phỏng trực quan, thực nghiệm trong ${totalVirtualLabCount} phòng thí nghiệm ảo và giải ${VAT_LI_12_EXPERIMENT_QUESTIONS.length} câu thực hành thí nghiệm (+15 XP mỗi mục hoàn thành) để thăng cấp danh hiệu!`}
             </p>
           </div>
 
@@ -321,21 +395,9 @@ export function PhysicsLabView({
           </div>
         </div>
 
-        {/* Sub-mode switcher: Virtual HTML 3D/Canvas Sims, Thermal Lab Sims, Practice Questions */}
+        {/* Sub-mode switcher: Mô phỏng riêng, PTN Ảo riêng, Thực hành bài tập riêng */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
           <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
-            <button
-              type="button"
-              onClick={() => setLabTab('virtual')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                labTab === 'virtual'
-                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
-                  : 'text-slate-700 hover:text-slate-950'
-              }`}
-            >
-              <MonitorPlay className="w-3.5 h-3.5" />
-              <span>Phòng Thí Nghiệm Ảo 3D &amp; Tương Tác (3 bài)</span>
-            </button>
             <button
               type="button"
               onClick={() => setLabTab('sim')}
@@ -345,8 +407,20 @@ export function PhysicsLabView({
                   : 'text-slate-700 hover:text-slate-950'
               }`}
             >
+              <MonitorPlay className="w-3.5 h-3.5" />
+              <span>Mô Phỏng Trực Quan ({totalSimCount} bài)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLabTab('virtual')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                labTab === 'virtual'
+                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-slate-700 hover:text-slate-950'
+              }`}
+            >
               <FlaskConical className="w-3.5 h-3.5" />
-              <span>Thí Nghiệm Nhiệt Học &amp; Số Liệu (5 bài)</span>
+              <span>Phòng Thí Nghiệm Ảo · PTN Ảo ({totalVirtualLabCount} bài)</span>
             </button>
             <button
               type="button"
@@ -415,14 +489,236 @@ export function PhysicsLabView({
         </div>
       )}
 
-      {labTab === 'virtual' ? (
+      {labTab === 'sim' ? (
+        <div className="space-y-4">
+          {/* Top Action Bar for Simulations */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-slate-600">
+              Đang có <strong className="text-slate-900">{totalSimCount}</strong> mô phỏng trực quan ({HTML_SIMULATIONS.length + LAB_SIM_META.length} bài chuẩn + {customSimItems.length} bài tự thêm)
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowSimUploadPanel((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                showSimUploadPanel
+                  ? 'bg-slate-100 border-slate-300 text-slate-800'
+                  : 'bg-[#FDF8EB] border-[#D9BA64] text-[#7D580A] hover:bg-[#FAF0D4]'
+              }`}
+            >
+              {showSimUploadPanel ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>
+                {showSimUploadPanel ? 'Đóng khung thêm mô phỏng' : 'Thêm mô phỏng từ file HTML'}
+              </span>
+            </button>
+          </div>
+
+          {showSimUploadPanel && (
+            <CustomHtmlLabUploadForm
+              defaultKind="simulation"
+              onCancel={() => setShowSimUploadPanel(false)}
+              onSaved={(record) => {
+                setShowSimUploadPanel(false);
+                if (normalizeCustomLabKind(record) === 'virtual_lab') {
+                  setLabTab('virtual');
+                } else {
+                  setActiveSimId(record.id);
+                }
+              }}
+            />
+          )}
+
+          {/* Unified Selector Cards for all Simulations */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {/* Built-in HTML 3D Simulation + Custom HTML Simulations */}
+            {[...HTML_SIMULATIONS, ...customSimItems].map((sim) => {
+              const active = sim.id === activeSimId;
+              const done = solvedLabIds.has(sim.id);
+              return (
+                <div
+                  key={sim.id}
+                  className={`rounded-2xl border transition-all flex flex-col justify-between ${
+                    active
+                      ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white shadow-sm'
+                      : 'bg-white border-slate-200 text-slate-800 hover:border-[#0F4C3F]/50 hover:bg-slate-50/70'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setActiveSimId(sim.id)}
+                    className="text-left p-4 flex-1 flex flex-col justify-between gap-2 cursor-pointer w-full"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 font-bold text-xs sm:text-sm leading-snug">
+                        {getVirtualHtmlIcon(sim)}
+                        <span>{sim.shortTitle}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {sim.isCustom ? (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              active
+                                ? 'bg-amber-400/20 text-amber-200 border border-amber-300/40'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            Tự thêm
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              active
+                                ? 'bg-sky-400/20 text-sky-100 border border-sky-300/40'
+                                : 'bg-sky-50 text-sky-800 border border-sky-200'
+                            }`}
+                          >
+                            <Box className="w-2.5 h-2.5" />
+                            <span>3D HTML</span>
+                          </span>
+                        )}
+                        {roleLabel === 'student' && done && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                              active
+                                ? 'bg-emerald-400/20 text-emerald-100 border border-emerald-300/40'
+                                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>+15 XP</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className={`text-[11px] font-mono truncate ${
+                        active ? 'text-[#E5C665]' : 'text-slate-500'
+                      }`}
+                    >
+                      {sim.formula}
+                    </div>
+                  </button>
+
+                  {sim.isCustom && (
+                    <div
+                      className={`px-4 py-2 border-t flex items-center justify-end gap-2 text-[11px] ${
+                        active ? 'border-white/15' : 'border-slate-100'
+                      }`}
+                    >
+                      {confirmDeleteSimId === sim.id ? (
+                        <>
+                          <span className={active ? 'text-rose-200' : 'text-rose-700'}>
+                            Xoá mô phỏng này?
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteCustomVirtualLab(sim.id);
+                              setConfirmDeleteSimId(null);
+                              if (activeSimId === sim.id) {
+                                setActiveSimId('virtual_sim_flux_3d');
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+                          >
+                            Xác nhận
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSimId(null)}
+                            className={`px-2 py-0.5 rounded cursor-pointer ${
+                              active
+                                ? 'text-slate-200 hover:bg-white/10'
+                                : 'text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            Huỷ
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSimId(sim.id)}
+                          className={`inline-flex items-center gap-1 cursor-pointer ${
+                            active
+                              ? 'text-slate-200 hover:text-rose-200'
+                              : 'text-slate-500 hover:text-rose-700'
+                          }`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Xoá mô phỏng</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Built-in Thermal & Gas Law Interactive Simulations (2..6) */}
+            {LAB_SIM_META.map((sim) => {
+              const active = sim.id === activeSimId;
+              return (
+                <button
+                  key={sim.id}
+                  type="button"
+                  onClick={() => setActiveSimId(sim.id)}
+                  className={`text-left p-4 rounded-2xl border transition-all flex flex-col justify-between gap-2 cursor-pointer ${
+                    active
+                      ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white shadow-sm'
+                      : 'bg-white border-slate-200 text-slate-800 hover:border-[#0F4C3F]/50 hover:bg-slate-50/70'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold text-xs sm:text-sm leading-snug">
+                      <FlaskConical className="w-4 h-4 shrink-0" />
+                      <span>{sim.shortTitle}</span>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                        active
+                          ? 'bg-emerald-400/20 text-emerald-100 border border-emerald-300/40'
+                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                      }`}
+                    >
+                      Nhiệt · Khí
+                    </span>
+                  </div>
+                  <div
+                    className={`text-[11px] font-mono truncate ${
+                      active ? 'text-[#E5C665]' : 'text-slate-500'
+                    }`}
+                  >
+                    {sim.formulaLabel}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Simulation Stage */}
+          {activeHtmlSim ? (
+            <HtmlLabStageFrame
+              item={activeHtmlSim}
+              roleLabel={roleLabel}
+              isCompleted={solvedLabIds.has(activeHtmlSim.id)}
+              onMarkVirtualDone={handleMarkVirtualDone}
+              resetLabel="Đặt lại mô phỏng"
+            />
+          ) : (
+            <PhysicsLabSimStage activeSim={activeReactSimId || 'specific_heat'} />
+          )}
+        </div>
+      ) : labTab === 'virtual' ? (
         <VirtualHtmlLabSection
           roleLabel={roleLabel}
           solvedLabIds={solvedLabIds}
           onMarkVirtualDone={handleMarkVirtualDone}
+          onSwitchedToSimulation={(savedId) => {
+            setActiveSimId(savedId);
+            setLabTab('sim');
+          }}
         />
-      ) : labTab === 'sim' ? (
-        <PhysicsLabSimulators activeSim={activeSim} onSelectSim={setActiveSim} />
       ) : (
         <div className="space-y-5">
           {/* Category & Type Filter Bar */}
@@ -500,7 +796,7 @@ export function PhysicsLabView({
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveSim(simByCategory(q.category));
+                        setActiveSimId(simByCategory(q.category));
                         setLabTab('sim');
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}

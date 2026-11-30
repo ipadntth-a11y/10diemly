@@ -1283,12 +1283,16 @@ export function normalizeShortNumeric(val: string): string {
   const cleaned = val
     .trim()
     .toLowerCase()
-    .replace(/,/g, '.')
+    .replace(/[\u2212\u2012\u2013\u2014\u2015\uFE63\uFF0D]/g, '-')
+    .replace(/[,，،]/g, '.')
+    .replace(/\uFF0E/g, '.')
     .replace(/\s+/g, '')
-    .replace(/(v|j|kj|l|lít|n|t|wb|k|°c|m|cm|mm|kg|g|s|hz|a|ω|ohm|w|kw|pa|atm)$/i, '');
+    .replace(/(v|j|kj|l|lít|n|t|wb|k|°c|m|cm|mm|kg|g|s|hz|a|ω|ohm|w|kw|pa|atm)$/i, '')
+    .replace(/^\./, '0.')
+    .replace(/^-\./, '-0.');
   if (/^-?\d+(\.\d+)?$/.test(cleaned)) {
     const num = Number(cleaned);
-    return Number.isFinite(num) ? String(num) : cleaned;
+    return Number.isFinite(num) ? (Object.is(num, -0) ? '0' : String(num)) : cleaned;
   }
   return cleaned;
 }

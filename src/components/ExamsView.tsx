@@ -2930,7 +2930,7 @@ export function ExamsView({
                                     </span>
                                     <input
                                       type="text"
-                                      maxLength={4}
+                                      maxLength={6}
                                       value={q.correctAnswer || ''}
                                       onChange={(e) =>
                                         updateWordQuestion(qIdx, (prev) => ({
@@ -2939,7 +2939,7 @@ export function ExamsView({
                                           needsReview: !e.target.value.trim(),
                                         }))
                                       }
-                                      placeholder="VD: 2,5"
+                                      placeholder="VD: -2,5"
                                       className="w-24 px-2.5 py-1 rounded-lg border border-[#CEDCD6] font-mono text-xs font-semibold text-[#0F4C3F]"
                                     />
                                   </div>

@@ -20,43 +20,49 @@ export const LAB_SIM_META: Array<{
   id: LabSimId;
   shortTitle: string;
   title: string;
+  tag: string;
   formulaLabel: string;
   goal: string;
 }> = [
   {
     id: 'specific_heat',
-    shortTitle: 'TN 1 · Nhiệt dung riêng',
-    title: 'Thí nghiệm 1: Đo nhiệt dung riêng của nước',
+    shortTitle: 'Mô phỏng 2 · Nhiệt dung riêng',
+    title: 'Mô phỏng 2: Đo nhiệt dung riêng của nước',
+    tag: 'Vật lí 12 · Vật lí nhiệt',
     formulaLabel: 'c = P·Δt / (m·ΔT)',
-    goal: 'Khảo sát sự tăng nhiệt độ của nước theo thời gian khi đun bằng dây điện trở và tính nhiệt dung riêng c.',
+    goal: 'Khảo sát sự tăng nhiệt độ của nước theo thời gian khi đun bằng dây điện trở, ghi bảng số liệu và tính nhiệt dung riêng c.',
   },
   {
     id: 'latent_fusion',
-    shortTitle: 'TN 2 · Nhiệt nóng chảy riêng',
-    title: 'Thí nghiệm 2: Đo nhiệt nóng chảy riêng của nước đá',
+    shortTitle: 'Mô phỏng 3 · Nhiệt nóng chảy riêng',
+    title: 'Mô phỏng 3: Đo nhiệt nóng chảy riêng của nước đá',
+    tag: 'Vật lí 12 · Vật lí nhiệt',
     formulaLabel: 'λ = P·Δt / Δm',
-    goal: 'Quan sát giai đoạn đẳng nhiệt 0 °C khi đá tan và phương pháp 2 phễu A/B bù trừ nhiệt lượng từ môi trường.',
+    goal: 'Quan sát giai đoạn đẳng nhiệt 0 °C khi đá tan và phương pháp hai phễu A/B bù trừ nhiệt lượng từ môi trường.',
   },
   {
     id: 'latent_vapor',
-    shortTitle: 'TN 3 · Nhiệt hóa hơi riêng',
-    title: 'Thí nghiệm 3: Đo nhiệt hoá hơi riêng của nước',
+    shortTitle: 'Mô phỏng 4 · Nhiệt hoá hơi riêng',
+    title: 'Mô phỏng 4: Đo nhiệt hoá hơi riêng của nước',
+    tag: 'Vật lí 12 · Vật lí nhiệt',
     formulaLabel: 'L = P·(τQ − τP) / (mP − mQ)',
-    goal: 'Đo độ giảm khối lượng nước trên cân điện tử khi nước đang sôi ở 100 °C để xác định L.',
+    goal: 'Đo độ giảm khối lượng nước trên cân điện tử khi nước đang sôi ở 100 °C để xác định nhiệt hoá hơi riêng L.',
   },
   {
     id: 'internal_energy',
-    shortTitle: 'TN 4 · Đèn cồn & Nút bấc',
-    title: 'Thí nghiệm 4: Biến thiên nội năng & Định luật I NĐLH',
+    shortTitle: 'Mô phỏng 5 · Nội năng & Nút bấc',
+    title: 'Mô phỏng 5: Biến thiên nội năng & Định luật I NĐLH',
+    tag: 'Vật lí 12 · Định luật I Nhiệt động lực học',
     formulaLabel: 'ΔU = Q + A',
-    goal: 'Hơ nóng ống nghiệm kín để quan sát động năng phân tử tăng, áp suất tăng làm nút bấc bật ra.',
+    goal: 'Hơ nóng ống nghiệm kín bằng đèn cồn để quan sát động năng phân tử tăng và áp suất khí đẩy bật nút bấc.',
   },
   {
     id: 'gas_laws',
-    shortTitle: 'TN 5 · Định luật Boyle / Charles',
-    title: 'Thí nghiệm 5: Kiểm chứng Định luật Boyle & Charles',
+    shortTitle: 'Mô phỏng 6 · Định luật Boyle & Charles',
+    title: 'Mô phỏng 6: Kiểm chứng Định luật Boyle & Charles',
+    tag: 'Vật lí 12 · Khí lí tưởng',
     formulaLabel: 'p·V = const (Đẳng nhiệt) · V/T = const (Đẳng áp)',
-    goal: 'Thay đổi thể tích hoặc nhiệt độ xi-lanh pít-tông để vẽ trực tiếp đường đẳng nhiệt và đẳng áp.',
+    goal: 'Thay đổi thể tích hoặc nhiệt độ xi-lanh pít-tông để vẽ trực tiếp đường đẳng nhiệt và đường đẳng áp.',
   },
 ];
 
@@ -1843,8 +1849,49 @@ function GasLawsSim() {
 }
 
 /* -------------------------------------------------------------------------- */
-/* EXPORTED SIMULATOR SWITCHER                                                */
+/* EXPORTED SIMULATOR STAGE & SWITCHER                                        */
 /* -------------------------------------------------------------------------- */
+export function PhysicsLabSimStage({ activeSim }: { activeSim: LabSimId }) {
+  const currentMeta =
+    LAB_SIM_META.find((m) => m.id === activeSim) || LAB_SIM_META[0];
+
+  return (
+    <div className="space-y-4">
+      {/* Selected Sim Banner */}
+      <div className="rounded-2xl border border-[#C5DDD3] bg-gradient-to-r from-[#EFF7F3] via-white to-[#FDF8EB] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#0F4C3F]">
+            <Gauge className="w-4 h-4 text-[#C89B2B]" />
+            <span className="px-2 py-0.5 rounded-md bg-white border border-[#C5DDD3] text-[11px]">
+              {currentMeta.tag}
+            </span>
+            <span className="font-serif text-base sm:text-lg font-semibold text-slate-900">
+              {currentMeta.title}
+            </span>
+          </div>
+          <p className="text-xs text-slate-700 leading-relaxed">{currentMeta.goal}</p>
+        </div>
+        <div className="px-3.5 py-2 rounded-xl bg-white border border-[#EAD8A6] font-mono text-xs font-bold text-[#8A630D] shrink-0">
+          {currentMeta.formulaLabel}
+        </div>
+      </div>
+
+      {/* Active Interactive Lab Stage */}
+      {activeSim === 'specific_heat' ? (
+        <SpecificHeatSim />
+      ) : activeSim === 'latent_fusion' ? (
+        <LatentFusionSim />
+      ) : activeSim === 'latent_vapor' ? (
+        <LatentVaporSim />
+      ) : activeSim === 'internal_energy' ? (
+        <InternalEnergyTubeSim />
+      ) : (
+        <GasLawsSim />
+      )}
+    </div>
+  );
+}
+
 export function PhysicsLabSimulators({
   activeSim,
   onSelectSim,
@@ -1852,9 +1899,6 @@ export function PhysicsLabSimulators({
   activeSim: LabSimId;
   onSelectSim: (id: LabSimId) => void;
 }) {
-  const currentMeta =
-    LAB_SIM_META.find((m) => m.id === activeSim) || LAB_SIM_META[0];
-
   return (
     <div className="space-y-5">
       {/* Experiment Selector Strip */}
@@ -1878,32 +1922,7 @@ export function PhysicsLabSimulators({
         })}
       </div>
 
-      {/* Selected Sim Banner */}
-      <div className="rounded-2xl border border-[#C5DDD3] bg-gradient-to-r from-[#EFF7F3] via-white to-[#FDF8EB] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#0F4C3F]">
-            <Gauge className="w-4 h-4 text-[#C89B2B]" />
-            <span>{currentMeta.title}</span>
-          </div>
-          <p className="text-xs text-slate-700 leading-relaxed">{currentMeta.goal}</p>
-        </div>
-        <div className="px-3.5 py-2 rounded-xl bg-white border border-[#EAD8A6] font-mono text-xs font-bold text-[#8A630D] shrink-0">
-          {currentMeta.formulaLabel}
-        </div>
-      </div>
-
-      {/* Active Interactive Lab Stage */}
-      {activeSim === 'specific_heat' ? (
-        <SpecificHeatSim />
-      ) : activeSim === 'latent_fusion' ? (
-        <LatentFusionSim />
-      ) : activeSim === 'latent_vapor' ? (
-        <LatentVaporSim />
-      ) : activeSim === 'internal_energy' ? (
-        <InternalEnergyTubeSim />
-      ) : (
-        <GasLawsSim />
-      )}
+      <PhysicsLabSimStage activeSim={activeSim} />
     </div>
   );
 }

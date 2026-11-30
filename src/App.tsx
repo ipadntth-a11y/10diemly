@@ -13,6 +13,7 @@ import { PhysicsLabView } from './components/PhysicsLabView';
 import { ReferenceBankView } from './components/ReferenceBankView';
 import { Sidebar } from './components/Sidebar';
 import { StudentExamView } from './components/StudentExamView';
+import { SubmissionAnalyticsView } from './components/SubmissionAnalyticsView';
 import { SubmissionDetailView } from './components/SubmissionDetailView';
 import { TheoryReviewView } from './components/TheoryReviewView';
 import { auth, buildGoogleProvider, testConnection } from './firebase';
@@ -465,6 +466,19 @@ function AppShell() {
               onOpenSubmission={handleOpenSubmission}
               openCreateModalSignal={openClassModalSignal}
               onConsumeCreateSignal={() => setOpenClassModalSignal(0)}
+            />
+          ) : activeTab === 'insights' ? (
+            <SubmissionAnalyticsView
+              teacherId={user.uid}
+              classes={classes}
+              exams={exams}
+              submissions={submissions}
+              onOpenSubmission={handleOpenSubmission}
+              onOpenExam={(examId) => {
+                setSelectedExamId(examId);
+                setSelectedSubmissionId(null);
+                setActiveTab('exams');
+              }}
             />
           ) : activeTab === 'homework_check' ? (
             <HomeworkCheckView

@@ -1,0 +1,1816 @@
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  MoreHorizontal,
+  Search,
+  Sparkles,
+  TrendingUp,
+  UserCheck,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { useEffect, useMemo, useState } from 'react';
+import { db } from '../firebase';
+import type { Classroom, Exam, StudentRecord, Submission } from '../types';
+import {
+  getSubmissionScore10,
+  resolveClassForSubmission,
+} from '../utils/classStats';
+import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
+import { formatDurationMMSS, formatScore } from '../utils/formatters';
+
+interface SubmissionAnalyticsViewProps {
+  teacherId: string;
+  classes: Classroom[];
+  exams: Exam[];
+  submissions: Submission[];
+  onOpenSubmission: (submissionId: string) => void;
+  onOpenExam: (examId: string) => void;
+}
+
+type AnalyticsSubTab = 'submissions_stats' | 'gradebook_matrix' | 'insights';
+type MatrixDisplayMode = 'score_and_status' | 'score_only' | 'status_only';
+
+function toTimestampMs(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+  if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  if (typeof ts === 'object') {
+    const rec = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof rec.toMillis === 'function') {
+      try {
+        return rec.toMillis();
+      } catch {
+        return 0;
+      }
+    }
+    if (typeof rec.seconds === 'number') {
+      return rec.seconds * 1000;
+    }
+  }
+  return 0;
+}
+
+function formatShortViDate(ts: unknown): string {
+  const ms = toTimestampMs(ts);
+  if (!ms) return 'Gần đây';
+  const d = new Date(ms);
+  return `${d.getDate()} thg ${d.getMonth() + 1}`;
+}
+
+function normalizeStr(val: string | undefined | null): string {
+  return (val ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function normalizeCode(val: string | undefined | null): string {
+  return (val ?? '').trim().toUpperCase();
+}
+
+function getInitials(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'HS';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+}
+
+const AVATAR_PALETTES = [
+  'bg-rose-100 text-rose-800 border-rose-200',
+  'bg-emerald-100 text-emerald-800 border-emerald-200',
+  'bg-sky-100 text-sky-800 border-sky-200',
+  'bg-amber-100 text-amber-800 border-amber-200',
+  'bg-indigo-100 text-indigo-800 border-indigo-200',
+  'bg-teal-100 text-teal-800 border-teal-200',
+  'bg-violet-100 text-violet-800 border-violet-200',
+];
+
+function avatarClassForName(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
+}
+
+function matchSubmissionToStudent(
+  sub: Submission,
+  student: StudentRecord,
+  classroom: Classroom
+): boolean {
+  const resolved = resolveClassForSubmission(sub, [classroom]);
+  const sameClass =
+    Boolean(resolved && resolved.id === classroom.id) ||
+    normalizeStr(sub.className) === normalizeStr(classroom.name);
+  if (!sameClass) return false;
+
+  const stuCode = normalizeCode(student.studentCode);
+  const subCode = normalizeCode(sub.studentCode);
+  if (stuCode && subCode) {
+    return stuCode === subCode;
+  }
+  return normalizeStr(sub.studentName) === normalizeStr(student.fullName);
+}
+
+function downloadCsv(filename: string, lines: string[]) {
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function SubmissionAnalyticsView({
+  teacherId,
+  classes,
+  exams,
+  submissions,
+  onOpenSubmission,
+  onOpenExam,
+}: SubmissionAnalyticsViewProps) {
+  const [subTab, setSubTab] = useState<AnalyticsSubTab>('submissions_stats');
+  const [selectedClassId, setSelectedClassId] = useState<string>(
+    classes[0]?.id || 'all'
+  );
+  const [statsClassFilter, setStatsClassFilter] = useState<string>('all');
+  const [sortDateDesc, setSortDateDesc] = useState(true);
+  const [showAllRows, setShowAllRows] = useState(false);
+
+  // Matrix gradebook state
+  const [studentSearch, setStudentSearch] = useState('');
+  const [matrixDisplayMode, setMatrixDisplayMode] =
+    useState<MatrixDisplayMode>('score_and_status');
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+
+  // Insight target mode: either inspect a student or inspect an exam
+  const [insightMode, setInsightMode] = useState<'student' | 'exam'>('student');
+  const [insightExamId, setInsightExamId] = useState<string>(exams[0]?.id || '');
+
+  // All class rosters loaded from Firestore subcollections
+  const [studentsByClass, setStudentsByClass] = useState<
+    Record<string, StudentRecord[]>
+  >({});
+  const [loadingRosters, setLoadingRosters] = useState(false);
+
+  useEffect(() => {
+    if (
+      classes.length > 0 &&
+      (selectedClassId === 'all' || !classes.some((c) => c.id === selectedClassId))
+    ) {
+      setSelectedClassId(classes[0].id);
+    }
+  }, [classes, selectedClassId]);
+
+  useEffect(() => {
+    if (exams.length > 0 && !exams.some((e) => e.id === insightExamId)) {
+      setInsightExamId(exams[0].id);
+    }
+  }, [exams, insightExamId]);
+
+  useEffect(() => {
+    let active = true;
+    async function fetchAllClassRosters() {
+      if (!teacherId || classes.length === 0) {
+        setStudentsByClass({});
+        return;
+      }
+      setLoadingRosters(true);
+      try {
+        const entries = await Promise.all(
+          classes.map(async (cls) => {
+            try {
+              const snap = await getDocs(
+                query(
+                  collection(db, 'classes', cls.id, 'students'),
+                  where('teacherId', '==', teacherId)
+                )
+              );
+              const list = snap.docs.map((d) => d.data() as StudentRecord);
+              list.sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+              return [cls.id, list] as const;
+            } catch {
+              return [cls.id, [] as StudentRecord[]] as const;
+            }
+          })
+        );
+        if (!active) return;
+        const map: Record<string, StudentRecord[]> = {};
+        for (const [cid, list] of entries) {
+          map[cid] = list;
+        }
+        setStudentsByClass(map);
+      } finally {
+        if (active) setLoadingRosters(false);
+      }
+    }
+    void fetchAllClassRosters();
+    return () => {
+      active = false;
+    };
+  }, [teacherId, classes]);
+
+  const sortedExams = useMemo(() => {
+    const arr = [...exams];
+    arr.sort((a, b) => {
+      const ma = toTimestampMs(a.createdAt || a.updatedAt);
+      const mb = toTimestampMs(b.createdAt || b.updatedAt);
+      return sortDateDesc ? mb - ma : ma - mb;
+    });
+    return arr;
+  }, [exams, sortDateDesc]);
+
+  // ---------------------------------------------------------------------------
+  // 1. SUBMISSION STATISTICS ROWS (Image 1 style)
+  // ---------------------------------------------------------------------------
+  const examStatsRows = useMemo(() => {
+    const filterClass =
+      statsClassFilter === 'all'
+        ? null
+        : classes.find((c) => c.id === statsClassFilter) || null;
+
+    return sortedExams
+      .filter((ex) => {
+        if (!filterClass) return true;
+        if (!ex.assignedClassIds || ex.assignedClassIds.length === 0) return true;
+        return ex.assignedClassIds.includes(filterClass.id);
+      })
+      .map((ex) => {
+        const targetClasses = filterClass
+          ? [filterClass]
+          : ex.assignedClassIds && ex.assignedClassIds.length > 0
+            ? classes.filter((c) => ex.assignedClassIds!.includes(c.id))
+            : classes;
+
+        const assignedRosterTotal = targetClasses.reduce((sum, cls) => {
+          const loadedCount = studentsByClass[cls.id]?.length;
+          return sum + (loadedCount !== undefined ? loadedCount : cls.studentCount || 0);
+        }, 0);
+
+        const exSubs = submissions.filter((s) => {
+          if (s.examId !== ex.id) return false;
+          if (!filterClass) return true;
+          const resolved = resolveClassForSubmission(s, [filterClass]);
+          return (
+            Boolean(resolved && resolved.id === filterClass.id) ||
+            normalizeStr(s.className) === normalizeStr(filterClass.name)
+          );
+        });
+
+        const uniqueStudentKeys = new Set<string>();
+        const gradedKeys = new Set<string>();
+        const pendingKeys = new Set<string>();
+        let sum10 = 0;
+
+        for (const s of exSubs) {
+          const key =
+            normalizeCode(s.studentCode) ||
+            `${normalizeStr(s.className)}_${normalizeStr(s.studentName)}` ||
+            s.id;
+          uniqueStudentKeys.add(key);
+          sum10 += getSubmissionScore10(s);
+          if (s.status === 'pending_essay') {
+            pendingKeys.add(key);
+          } else {
+            gradedKeys.add(key);
+          }
+        }
+
+        const assignedCount = Math.max(assignedRosterTotal, uniqueStudentKeys.size);
+        const submittedUniqueCount = uniqueStudentKeys.size;
+        const missingCount = Math.max(0, assignedCount - submittedUniqueCount);
+        const pendingCount = pendingKeys.size;
+        const returnedCount = gradedKeys.size;
+        const avg10 = exSubs.length > 0 ? sum10 / exSubs.length : null;
+
+        return {
+          exam: ex,
+          dateLabel: formatShortViDate(ex.createdAt || ex.updatedAt),
+          assignedCount,
+          submittedUniqueCount,
+          totalAttemptCount: exSubs.length,
+          missingCount,
+          pendingCount,
+          returnedCount,
+          avg10,
+        };
+      });
+  }, [sortedExams, statsClassFilter, classes, studentsByClass, submissions]);
+
+  const visibleExamStatsRows = showAllRows
+    ? examStatsRows
+    : examStatsRows.slice(0, 10);
+
+  // ---------------------------------------------------------------------------
+  // 2. GRADEBOOK MATRIX (Image 2 style: Students x Exam Columns)
+  // ---------------------------------------------------------------------------
+  const activeClass = useMemo(
+    () => classes.find((c) => c.id === selectedClassId) || classes[0] || null,
+    [classes, selectedClassId]
+  );
+
+  const classExams = useMemo(() => {
+    if (!activeClass) return sortedExams;
+    return sortedExams.filter((ex) => {
+      const isAssigned =
+        !ex.assignedClassIds ||
+        ex.assignedClassIds.length === 0 ||
+        ex.assignedClassIds.includes(activeClass.id);
+      if (isAssigned) return true;
+      // Also include if class already has submissions for this exam
+      return submissions.some(
+        (s) =>
+          s.examId === ex.id &&
+          (resolveClassForSubmission(s, [activeClass])?.id === activeClass.id ||
+            normalizeStr(s.className) === normalizeStr(activeClass.name))
+      );
+    });
+  }, [activeClass, sortedExams, submissions]);
+
+  const classRoster = useMemo(() => {
+    if (!activeClass) return [];
+    const roster = studentsByClass[activeClass.id] || [];
+    // Include any guest/non-roster submitters from this class so no submission is hidden
+    const knownKeys = new Set(
+      roster.map(
+        (st) => normalizeCode(st.studentCode) || normalizeStr(st.fullName)
+      )
+    );
+    const extras: StudentRecord[] = [];
+    for (const s of submissions) {
+      const sameClass =
+        resolveClassForSubmission(s, [activeClass])?.id === activeClass.id ||
+        normalizeStr(s.className) === normalizeStr(activeClass.name);
+      if (!sameClass) continue;
+      const key = normalizeCode(s.studentCode) || normalizeStr(s.studentName);
+      if (key && !knownKeys.has(key)) {
+        knownKeys.add(key);
+        extras.push({
+          id: `extra_${s.id}`,
+          classId: activeClass.id,
+          teacherId,
+          fullName: s.studentName,
+          studentCode: s.studentCode || '',
+          parentPhone: s.parentPhone || '',
+          parentName: '',
+        });
+      }
+    }
+    return [...roster, ...extras];
+  }, [activeClass, studentsByClass, submissions, teacherId]);
+
+  interface MatrixCell {
+    exam: Exam;
+    submission: Submission | null;
+    score10: number | null;
+    attemptCount: number;
+  }
+
+  interface MatrixStudentRow {
+    student: StudentRecord;
+    cellsByExamId: Record<string, MatrixCell>;
+    overallAvg10: number | null;
+    submittedExamCount: number;
+    missingExamCount: number;
+    allSubmissions: Submission[];
+  }
+
+  const matrixData = useMemo(() => {
+    if (!activeClass) {
+      return {
+        rows: [] as MatrixStudentRow[],
+        classExamAvg: {} as Record<string, number | null>,
+        classOverallAvg10: null as number | null,
+      };
+    }
+
+    const rows: MatrixStudentRow[] = classRoster.map((stu) => {
+      const stuSubs = submissions.filter((sub) =>
+        matchSubmissionToStudent(sub, stu, activeClass)
+      );
+      const cellsByExamId: Record<string, MatrixCell> = {};
+      const scoresForAvg: number[] = [];
+
+      for (const ex of classExams) {
+        const exSubs = stuSubs
+          .filter((s) => s.examId === ex.id)
+          .sort(
+            (a, b) =>
+              toTimestampMs(b.submittedAt) - toTimestampMs(a.submittedAt)
+          );
+        const latest = exSubs[0] || null;
+        const score10 = latest ? getSubmissionScore10(latest) : null;
+        if (latest && score10 !== null && latest.status === 'graded') {
+          scoresForAvg.push(score10);
+        } else if (latest && score10 !== null && latest.totalScore > 0) {
+          scoresForAvg.push(score10);
+        }
+        cellsByExamId[ex.id] = {
+          exam: ex,
+          submission: latest,
+          score10,
+          attemptCount: exSubs.length,
+        };
+      }
+
+      const submittedExamCount = Object.values(cellsByExamId).filter(
+        (c) => c.submission !== null
+      ).length;
+      const missingExamCount = Math.max(0, classExams.length - submittedExamCount);
+      const overallAvg10 =
+        scoresForAvg.length > 0
+          ? Number(
+              (
+                scoresForAvg.reduce((a, b) => a + b, 0) / scoresForAvg.length
+              ).toFixed(2)
+            )
+          : null;
+
+      return {
+        student: stu,
+        cellsByExamId,
+        overallAvg10,
+        submittedExamCount,
+        missingExamCount,
+        allSubmissions: stuSubs.sort(
+          (a, b) => toTimestampMs(b.submittedAt) - toTimestampMs(a.submittedAt)
+        ),
+      };
+    });
+
+    const classExamAvg: Record<string, number | null> = {};
+    const allClassScores: number[] = [];
+    for (const ex of classExams) {
+      const colScores: number[] = [];
+      for (const row of rows) {
+        const cell = row.cellsByExamId[ex.id];
+        if (cell?.submission && cell.score10 !== null) {
+          colScores.push(cell.score10);
+          allClassScores.push(cell.score10);
+        }
+      }
+      classExamAvg[ex.id] =
+        colScores.length > 0
+          ? Number(
+              (colScores.reduce((a, b) => a + b, 0) / colScores.length).toFixed(
+                2
+              )
+            )
+          : null;
+    }
+
+    const classOverallAvg10 =
+      allClassScores.length > 0
+        ? Number(
+            (
+              allClassScores.reduce((a, b) => a + b, 0) / allClassScores.length
+            ).toFixed(2)
+          )
+        : null;
+
+    return { rows, classExamAvg, classOverallAvg10 };
+  }, [activeClass, classRoster, classExams, submissions]);
+
+  const filteredMatrixRows = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    if (!q) return matrixData.rows;
+    return matrixData.rows.filter(
+      (r) =>
+        r.student.fullName.toLowerCase().includes(q) ||
+        r.student.studentCode.toLowerCase().includes(q)
+    );
+  }, [matrixData.rows, studentSearch]);
+
+  useEffect(() => {
+    if (
+      matrixData.rows.length > 0 &&
+      (!selectedStudentId ||
+        !matrixData.rows.some((r) => r.student.id === selectedStudentId))
+    ) {
+      setSelectedStudentId(matrixData.rows[0].student.id);
+    }
+  }, [matrixData.rows, selectedStudentId]);
+
+  const selectedStudentRow = useMemo(
+    () =>
+      matrixData.rows.find((r) => r.student.id === selectedStudentId) ||
+      matrixData.rows[0] ||
+      null,
+    [matrixData.rows, selectedStudentId]
+  );
+
+  // ---------------------------------------------------------------------------
+  // 3. INDIVIDUAL INSIGHTS (Student + Exam)
+  // ---------------------------------------------------------------------------
+  const studentInsightDetail = useMemo(() => {
+    if (!selectedStudentRow) return null;
+    const rankedRows = [...matrixData.rows]
+      .filter((r) => r.overallAvg10 !== null)
+      .sort((a, b) => (b.overallAvg10 || 0) - (a.overallAvg10 || 0));
+    const rankPos =
+      rankedRows.findIndex(
+        (r) => r.student.id === selectedStudentRow.student.id
+      ) + 1;
+
+    // Breakdown across question types from all submissions
+    const typeTotals: Record<
+      'mcq' | 'true_false' | 'short_answer' | 'essay',
+      { earned: number; max: number; count: number }
+    > = {
+      mcq: { earned: 0, max: 0, count: 0 },
+      true_false: { earned: 0, max: 0, count: 0 },
+      short_answer: { earned: 0, max: 0, count: 0 },
+      essay: { earned: 0, max: 0, count: 0 },
+    };
+
+    let seriousCount = 0;
+    let watchCount = 0;
+    let perfunctoryCount = 0;
+    let totalDuration = 0;
+    let totalViolations = 0;
+
+    for (const sub of selectedStudentRow.allSubmissions) {
+      const ex = exams.find((e) => e.id === sub.examId);
+      const eff = analyzeSubmissionEffort(sub, ex);
+      if (eff.level === 'serious') seriousCount++;
+      else if (eff.level === 'watch') watchCount++;
+      else perfunctoryCount++;
+
+      totalDuration += sub.durationSeconds || 0;
+      totalViolations += sub.violationCount || 0;
+
+      for (const ans of sub.answers || []) {
+        const bucket = typeTotals[ans.type];
+        if (bucket) {
+          bucket.earned += Number(ans.score || 0);
+          bucket.max += Number(ans.maxScore || 0);
+          bucket.count += 1;
+        }
+      }
+    }
+
+    const typeBreakdown = (
+      [
+        { key: 'mcq', label: 'Trắc nghiệm' },
+        { key: 'true_false', label: 'Đúng / Sai' },
+        { key: 'short_answer', label: 'Trả lời ngắn' },
+        { key: 'essay', label: 'Tự luận' },
+      ] as const
+    )
+      .map((t) => {
+        const b = typeTotals[t.key];
+        const pct = b.max > 0 ? Math.round((b.earned / b.max) * 100) : null;
+        return { ...t, ...b, pct };
+      })
+      .filter((t) => t.count > 0);
+
+    const weakestType = [...typeBreakdown]
+      .filter((t) => t.pct !== null)
+      .sort((a, b) => (a.pct || 0) - (b.pct || 0))[0];
+    const strongestType = [...typeBreakdown]
+      .filter((t) => t.pct !== null)
+      .sort((a, b) => (b.pct || 0) - (a.pct || 0))[0];
+
+    const missingExams = classExams.filter(
+      (ex) => !selectedStudentRow.cellsByExamId[ex.id]?.submission
+    );
+
+    const chronologicalAttempts = [...classExams]
+      .reverse()
+      .map((ex) => ({
+        exam: ex,
+        cell: selectedStudentRow.cellsByExamId[ex.id],
+        classAvg: matrixData.classExamAvg[ex.id] ?? null,
+      }));
+
+    const avgTime =
+      selectedStudentRow.allSubmissions.length > 0
+        ? Math.round(totalDuration / selectedStudentRow.allSubmissions.length)
+        : 0;
+
+    return {
+      rankPos: rankPos > 0 ? rankPos : null,
+      rankedTotal: rankedRows.length,
+      typeBreakdown,
+      weakestType,
+      strongestType,
+      missingExams,
+      chronologicalAttempts,
+      effortSummary: { seriousCount, watchCount, perfunctoryCount },
+      avgTime,
+      totalViolations,
+    };
+  }, [selectedStudentRow, matrixData.rows, matrixData.classExamAvg, exams, classExams]);
+
+  const examInsightDetail = useMemo(() => {
+    const targetExam = exams.find((e) => e.id === insightExamId) || exams[0];
+    if (!targetExam) return null;
+
+    const exSubs = submissions.filter((s) => s.examId === targetExam.id);
+    const targetClasses =
+      targetExam.assignedClassIds && targetExam.assignedClassIds.length > 0
+        ? classes.filter((c) => targetExam.assignedClassIds!.includes(c.id))
+        : classes;
+
+    const missingStudents: Array<{ student: StudentRecord; className: string }> =
+      [];
+    for (const cls of targetClasses) {
+      const roster = studentsByClass[cls.id] || [];
+      for (const stu of roster) {
+        const hasSub = exSubs.some((s) =>
+          matchSubmissionToStudent(s, stu, cls)
+        );
+        if (!hasSub) {
+          missingStudents.push({ student: stu, className: cls.name });
+        }
+      }
+    }
+
+    const tiers = { excellent: 0, good: 0, average: 0, weak: 0 };
+    let sum10 = 0;
+    let max10 = -Infinity;
+    let min10 = Infinity;
+    let sumTime = 0;
+
+    const questionPerf = new Map<
+      string,
+      { index: number; prompt: string; wrongOrPartial: number; total: number; type: string }
+    >();
+
+    for (const q of targetExam.questions || []) {
+      questionPerf.set(q.id, {
+        index: q.index,
+        prompt: q.prompt,
+        wrongOrPartial: 0,
+        total: 0,
+        type: q.type,
+      });
+    }
+
+    for (const s of exSubs) {
+      const s10 = getSubmissionScore10(s);
+      sum10 += s10;
+      if (s10 > max10) max10 = s10;
+      if (s10 < min10) min10 = s10;
+      sumTime += s.durationSeconds || 0;
+
+      if (s10 >= 8) tiers.excellent++;
+      else if (s10 >= 6.5) tiers.good++;
+      else if (s10 >= 5) tiers.average++;
+      else tiers.weak++;
+
+      for (const ans of s.answers || []) {
+        const qp = questionPerf.get(ans.questionId);
+        if (qp) {
+          qp.total += 1;
+          if (!ans.isCorrect && ans.score < ans.maxScore) {
+            qp.wrongOrPartial += 1;
+          }
+        }
+      }
+    }
+
+    const hardestQuestions = Array.from(questionPerf.values())
+      .filter((q) => q.total > 0)
+      .map((q) => ({
+        ...q,
+        errorRate: Math.round((q.wrongOrPartial / q.total) * 100),
+      }))
+      .sort((a, b) => b.errorRate - a.errorRate)
+      .slice(0, 5);
+
+    return {
+      exam: targetExam,
+      submissions: exSubs,
+      missingStudents,
+      tiers,
+      avg10: exSubs.length > 0 ? Number((sum10 / exSubs.length).toFixed(2)) : null,
+      max10: max10 > -Infinity ? Number(max10.toFixed(2)) : null,
+      min10: min10 < Infinity ? Number(min10.toFixed(2)) : null,
+      avgTime: exSubs.length > 0 ? Math.round(sumTime / exSubs.length) : 0,
+      hardestQuestions,
+    };
+  }, [exams, insightExamId, submissions, classes, studentsByClass]);
+
+  const handleExportSubmissionStatsCsv = () => {
+    const header =
+      'Ngày tạo,Tiêu đề đề,Được giao cho học viên,Đã nộp (HS),Thiếu bài nộp,Chờ chấm,Đã trả kết quả,Điểm TB (/10)';
+    const lines = examStatsRows.map((r) =>
+      [
+        `"${r.dateLabel}"`,
+        `"${r.exam.title.replace(/"/g, '""')}"`,
+        r.assignedCount,
+        r.submittedUniqueCount,
+        r.missingCount,
+        r.pendingCount,
+        r.returnedCount,
+        r.avg10 !== null ? r.avg10.toFixed(2) : '',
+      ].join(',')
+    );
+    downloadCsv('thong_ke_nop_bai.csv', [header, ...lines]);
+  };
+
+  const handleExportGradebookCsv = () => {
+    if (!activeClass) return;
+    const headerCells = [
+      'Mã HS',
+      'Họ và tên',
+      'Điểm TB',
+      ...classExams.map((ex) => `"${ex.title.replace(/"/g, '""')}"`),
+    ];
+    const avgRowCells = [
+      '""',
+      '"Lớp trung bình"',
+      matrixData.classOverallAvg10 !== null
+        ? matrixData.classOverallAvg10.toFixed(2)
+        : '',
+      ...classExams.map((ex) => {
+        const v = matrixData.classExamAvg[ex.id];
+        return v !== null && v !== undefined ? v.toFixed(2) : '';
+      }),
+    ];
+    const bodyLines = filteredMatrixRows.map((row) =>
+      [
+        `"${row.student.studentCode}"`,
+        `"${row.student.fullName.replace(/"/g, '""')}"`,
+        row.overallAvg10 !== null ? row.overallAvg10.toFixed(2) : '',
+        ...classExams.map((ex) => {
+          const cell = row.cellsByExamId[ex.id];
+          if (!cell?.submission) return '"Chưa nộp"';
+          if (cell.submission.status === 'pending_essay') return '"Chờ chấm"';
+          return cell.score10 !== null ? cell.score10.toFixed(2) : '';
+        }),
+      ].join(',')
+    );
+    downloadCsv(
+      `bang_diem_cot_${activeClass.name.replace(/\s+/g, '_')}.csv`,
+      [headerCells.join(','), avgRowCells.join(','), ...bodyLines]
+    );
+  };
+
+  const openStudentInsight = (studentId: string) => {
+    setSelectedStudentId(studentId);
+    setInsightMode('student');
+    setSubTab('insights');
+  };
+
+  const openExamInsight = (examId: string) => {
+    setInsightExamId(examId);
+    setInsightMode('exam');
+    setSubTab('insights');
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header + Sub-tab Switcher */}
+      <header className="bg-white border border-[#DAE5E0] rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs font-bold uppercase tracking-[0.08em] text-[#0F4C3F] flex items-center gap-1.5">
+              <BarChart3 className="w-4 h-4 text-[#C89B2B]" />
+              <span>Báo Cáo Nộp Bài · Sổ Điểm Ma Trận &amp; Insights</span>
+            </div>
+            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#0D221D]">
+              Thống kê nộp bài &amp; Bảng điểm theo cột
+            </h1>
+            <p className="text-sm text-[#4A615A] max-w-3xl">
+              Theo dõi sĩ số thiếu bài theo từng đề, xem bảng điểm ma trận từng học sinh qua từng cột kiểm tra và mở Insight phân tích chuyên sâu từng cá nhân.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={
+                subTab === 'gradebook_matrix'
+                  ? handleExportGradebookCsv
+                  : handleExportSubmissionStatsCsv
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] hover:bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] cursor-pointer transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-[#8A630D]" />
+              <span>
+                {subTab === 'gradebook_matrix'
+                  ? 'Xuất sổ điểm cột (.csv)'
+                  : 'Báo cáo bài tập (.csv)'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* 3 Clear Sub-Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#EBF1EE]">
+          <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#F2F6F4] border border-[#DAE5E0] gap-1">
+            <button
+              type="button"
+              onClick={() => setSubTab('submissions_stats')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                subTab === 'submissions_stats'
+                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-[#3A524A] hover:text-[#0D221D]'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Thống kê đã nộp ({examStatsRows.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubTab('gradebook_matrix')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                subTab === 'gradebook_matrix'
+                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-[#3A524A] hover:text-[#0D221D]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Điểm theo từng cột</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubTab('insights')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                subTab === 'insights'
+                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-[#3A524A] hover:text-[#0D221D]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
+              <span>Insight phân tích riêng</span>
+            </button>
+          </div>
+
+          {loadingRosters && (
+            <span className="text-xs text-[#597169]">
+              Đang đồng bộ danh sách lớp...
+            </span>
+          )}
+        </div>
+      </header>
+
+      {/* ===================================================================== */}
+      {/* TAB 1: THỐNG KÊ ĐÃ NỘP (Inspired by Screenshot 1)                      */}
+      {/* ===================================================================== */}
+      {subTab === 'submissions_stats' && (
+        <section className="bg-white border border-[#DAE5E0] rounded-2xl overflow-hidden shadow-2xs">
+          <div className="px-5 py-4 border-b border-[#EBF1EE] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-xl font-semibold text-[#0D221D]">
+                Thống kê đã nộp
+              </h2>
+              <p className="text-xs text-[#597169] mt-0.5">
+                Bấm vào bất kỳ hàng đề nào để mở Insight chi tiết câu sai &amp; danh sách học sinh chưa nộp
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-xs font-medium text-[#4A615A]">Lớp:</label>
+              <select
+                value={statsClassFilter}
+                onChange={(e) => setStatsClassFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+              >
+                <option value="all">Tất cả lớp ({classes.length})</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({studentsByClass[c.id]?.length ?? c.studentCount} HS)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {examStatsRows.length === 0 ? (
+            <div className="p-10 text-center text-sm text-[#597169]">
+              Chưa có đề kiểm tra nào để thống kê.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#EBF1EE] bg-[#F8FAF9] text-xs font-semibold text-[#4A615A]">
+                    <th className="py-3 px-4 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setSortDateDesc((v) => !v)}
+                        className="inline-flex items-center gap-1 hover:text-[#0D221D] cursor-pointer"
+                      >
+                        <span>Ngày tạo</span>
+                        {sortDateDesc ? (
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </th>
+                    <th className="py-3 px-4 min-w-[230px]">Tiêu đề</th>
+                    <th className="py-3 px-4 whitespace-nowrap">
+                      Được giao cho học viên
+                    </th>
+                    <th className="py-3 px-4 min-w-[180px]">Thiếu bài nộp</th>
+                    <th className="py-3 px-4 min-w-[155px]">
+                      Chờ chấm tự luận
+                    </th>
+                    <th className="py-3 px-4 min-w-[155px]">
+                      Đã trả kết quả
+                    </th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">
+                      Điểm TB
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EEF3F0] text-sm">
+                  {visibleExamStatsRows.map((row) => {
+                    const denom = Math.max(1, row.assignedCount);
+                    const missingPct = Math.round((row.missingCount / denom) * 100);
+                    const pendingPct = Math.round((row.pendingCount / denom) * 100);
+                    const returnedPct = Math.round((row.returnedCount / denom) * 100);
+
+                    return (
+                      <tr
+                        key={row.exam.id}
+                        onClick={() => openExamInsight(row.exam.id)}
+                        className="hover:bg-[#EFF7F3]/70 transition-colors cursor-pointer group"
+                      >
+                        <td className="py-3.5 px-4 text-xs text-[#4A615A] whitespace-nowrap tabular-nums">
+                          {row.dateLabel}
+                        </td>
+                        <td className="py-3.5 px-4 font-medium text-[#0D221D] group-hover:text-[#0F4C3F]">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate max-w-[300px]" title={row.exam.title}>
+                              {row.exam.title}
+                            </span>
+                            {!row.exam.isPublished && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-semibold text-slate-600">
+                                Nháp
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-[#0D221D] font-medium tabular-nums">
+                          {row.assignedCount}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3">
+                            <span className="w-7 text-xs font-semibold text-[#0D221D] tabular-nums">
+                              {row.missingCount}
+                            </span>
+                            <div className="flex-1 h-3 bg-[#F1F5F3] rounded-xs overflow-hidden max-w-[140px]">
+                              {row.missingCount > 0 && (
+                                <div
+                                  className="h-full bg-[#C95B49] transition-all duration-300"
+                                  style={{ width: `${Math.max(4, missingPct)}%` }}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3">
+                            <span className="w-7 text-xs font-semibold text-[#0D221D] tabular-nums">
+                              {row.pendingCount}
+                            </span>
+                            <div className="flex-1 h-3 bg-[#F1F5F3] rounded-xs overflow-hidden max-w-[110px]">
+                              {row.pendingCount > 0 && (
+                                <div
+                                  className="h-full bg-[#D9B44A] transition-all duration-300"
+                                  style={{ width: `${Math.max(5, pendingPct)}%` }}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3">
+                            <span className="w-7 text-xs font-semibold text-[#0D221D] tabular-nums">
+                              {row.returnedCount}
+                            </span>
+                            <div className="flex-1 h-3 bg-[#F1F5F3] rounded-xs overflow-hidden max-w-[110px]">
+                              {row.returnedCount > 0 && (
+                                <div
+                                  className="h-full bg-[#0F766E] transition-all duration-300"
+                                  style={{ width: `${Math.max(5, returnedPct)}%` }}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-mono text-xs font-bold tabular-nums text-[#0F4C3F]">
+                          {row.avg10 !== null ? formatScore(row.avg10) : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {examStatsRows.length > 10 && (
+            <div className="px-5 py-3 border-t border-[#EBF1EE] bg-[#FAFCFB]">
+              <button
+                type="button"
+                onClick={() => setShowAllRows((v) => !v)}
+                className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 hover:underline cursor-pointer"
+              >
+                {showAllRows
+                  ? 'Thu gọn danh sách'
+                  : `Hiện thêm (${examStatsRows.length - 10} đề nữa)`}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 2: ĐIỂM THEO TỪNG CỘT / GRADEBOOK MATRIX (Inspired by Screenshot 2) */}
+      {/* ===================================================================== */}
+      {subTab === 'gradebook_matrix' && (
+        <section className="space-y-4">
+          {/* Toolbar */}
+          <div className="bg-white border border-[#DAE5E0] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-[#4A615A]">Lớp:</span>
+              {classes.map((cls) => (
+                <button
+                  key={cls.id}
+                  type="button"
+                  onClick={() => setSelectedClassId(cls.id)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                    activeClass?.id === cls.id
+                      ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
+                      : 'bg-[#F8FAF9] border-[#CEDCD6] text-[#3A524A] hover:bg-[#EFF7F3]'
+                  }`}
+                >
+                  {cls.name}
+                </button>
+              ))}
+            </div>
+
+            <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#F2F6F4] border border-[#DAE5E0] gap-1 text-xs">
+              {(
+                [
+                  { id: 'score_and_status', label: 'Điểm & Trạng thái' },
+                  { id: 'score_only', label: 'Chỉ điểm số' },
+                  { id: 'status_only', label: 'Đã nộp / Chưa nộp' },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setMatrixDisplayMode(mode.id)}
+                  className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                    matrixDisplayMode === mode.id
+                      ? 'bg-white text-[#0F4C3F] shadow-2xs'
+                      : 'text-[#597169]'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Sticky-Left Gradebook Matrix Table */}
+          {!activeClass ? (
+            <div className="bg-white border border-[#DAE5E0] rounded-2xl p-10 text-center text-sm text-[#597169]">
+              Chưa có lớp học nào. Hãy tạo lớp học trước để xem sổ điểm theo cột.
+            </div>
+          ) : (
+            <div className="bg-white border border-[#DAE5E0] rounded-2xl overflow-hidden shadow-2xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E2EAE6] bg-[#FAFCFB]">
+                      {/* Sticky Left Search Cell */}
+                      <th className="sticky left-0 z-20 bg-[#FAFCFB] min-w-[260px] w-[260px] p-3 border-r border-[#E2EAE6] align-bottom">
+                        <div className="relative">
+                          <input
+                            type="text"
+                            value={studentSearch}
+                            onChange={(e) => setStudentSearch(e.target.value)}
+                            placeholder="Tìm kiếm người học"
+                            className="w-full pl-3 pr-8 py-2 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                          />
+                          <Search className="w-3.5 h-3.5 text-[#597169] absolute right-2.5 top-1/2 -translate-y-1/2" />
+                        </div>
+                      </th>
+
+                      {/* Overall Avg Column */}
+                      <th className="min-w-[110px] p-3 border-r border-[#E2EAE6] bg-[#EEF0FA]/70 text-center align-top">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-900">
+                          Điểm TB
+                        </div>
+                        <div className="text-[11px] text-indigo-700 mt-1">
+                          Tất cả cột
+                        </div>
+                      </th>
+
+                      {/* One Column Per Exam */}
+                      {classExams.map((ex) => (
+                        <th
+                          key={ex.id}
+                          className="min-w-[175px] max-w-[210px] p-3 border-r border-[#EEF3F0] align-top hover:bg-[#EFF7F3]/60 transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openExamInsight(ex.id)}
+                            className="text-left w-full group cursor-pointer space-y-1.5"
+                            title="Bấm để xem Insight riêng của đề này"
+                          >
+                            <div className="text-xs font-bold text-[#0D221D] group-hover:text-[#0F4C3F] line-clamp-2 leading-snug">
+                              {ex.title}
+                            </div>
+                            <div className="text-[11px] font-normal text-[#597169]">
+                              {formatShortViDate(ex.createdAt || ex.updatedAt)}
+                            </div>
+                          </button>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+
+                  <tbody className="divide-y divide-[#EEF3F0] text-xs">
+                    {/* Summary Row: Lớp trung bình (like Screenshot 2) */}
+                    <tr className="bg-[#F8FAF9] font-semibold text-[#0D221D] border-b border-[#DCE5E0]">
+                      <td className="sticky left-0 z-10 bg-[#F8FAF9] p-3.5 border-r border-[#E2EAE6]">
+                        <div className="flex items-center gap-2.5">
+                          <Users className="w-4 h-4 text-[#4A615A] shrink-0" />
+                          <span>Lớp trung bình</span>
+                        </div>
+                      </td>
+                      <td className="p-3.5 border-r border-[#E2EAE6] bg-[#E8EAF8]/80 text-center font-mono text-sm font-bold text-indigo-950 tabular-nums">
+                        {matrixData.classOverallAvg10 !== null
+                          ? formatScore(matrixData.classOverallAvg10)
+                          : '—'}
+                      </td>
+                      {classExams.map((ex) => {
+                        const avgVal = matrixData.classExamAvg[ex.id];
+                        return (
+                          <td
+                            key={ex.id}
+                            className="p-3.5 border-r border-[#EEF3F0] text-center font-mono font-bold text-[#0F4C3F] tabular-nums"
+                          >
+                            {avgVal !== null && avgVal !== undefined
+                              ? formatScore(avgVal)
+                              : '—'}
+                          </td>
+                        );
+                      })}
+                    </tr>
+
+                    {/* Student Rows */}
+                    {filteredMatrixRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={2 + classExams.length}
+                          className="p-8 text-center text-sm text-[#597169]"
+                        >
+                          Không tìm thấy học sinh phù hợp.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredMatrixRows.map((row) => {
+                        const isSelected = selectedStudentId === row.student.id;
+                        return (
+                          <tr
+                            key={row.student.id}
+                            onClick={() => setSelectedStudentId(row.student.id)}
+                            className={`transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#E5E7FA]/65'
+                                : 'hover:bg-[#F5F8F6]'
+                            }`}
+                          >
+                            {/* Sticky Student Name + Avatar */}
+                            <td
+                              className={`sticky left-0 z-10 p-3 border-r border-[#E2EAE6] ${
+                                isSelected ? 'bg-[#EAEBF9]' : 'bg-white'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className={`w-8 h-8 rounded-full border text-[11px] font-bold flex items-center justify-center shrink-0 ${avatarClassForName(
+                                      row.student.fullName
+                                    )}`}
+                                  >
+                                    {getInitials(row.student.fullName)}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="font-medium text-[#0D221D] truncate max-w-[160px]">
+                                      {row.student.fullName}
+                                    </div>
+                                    {row.student.studentCode && (
+                                      <div className="text-[10px] font-mono text-[#597169]">
+                                        {row.student.studentCode}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openStudentInsight(row.student.id);
+                                  }}
+                                  title="Mở Insight phân tích riêng học sinh này"
+                                  className="px-2 py-1 rounded-md bg-indigo-600 text-white hover:bg-indigo-700 text-[10px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                >
+                                  <MoreHorizontal className="w-3 h-3" />
+                                  <span>Insight</span>
+                                </button>
+                              </div>
+                            </td>
+
+                            {/* Overall Student Average */}
+                            <td
+                              className={`p-3 border-r border-[#E2EAE6] text-center font-mono text-sm font-bold tabular-nums ${
+                                isSelected ? 'bg-[#D9DCF7]' : 'bg-[#F0F2FC]'
+                              }`}
+                            >
+                              {row.overallAvg10 !== null ? (
+                                <span
+                                  className={
+                                    row.overallAvg10 >= 8
+                                      ? 'text-emerald-800'
+                                      : row.overallAvg10 >= 6.5
+                                        ? 'text-sky-800'
+                                        : row.overallAvg10 >= 5
+                                          ? 'text-amber-800'
+                                          : 'text-rose-700'
+                                  }
+                                >
+                                  {formatScore(row.overallAvg10)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 font-normal">—</span>
+                              )}
+                            </td>
+
+                            {/* Score / Status per Exam Column */}
+                            {classExams.map((ex) => {
+                              const cell = row.cellsByExamId[ex.id];
+                              const sub = cell?.submission;
+                              return (
+                                <td
+                                  key={ex.id}
+                                  className="p-3 border-r border-[#EEF3F0] text-center"
+                                >
+                                  {!sub ? (
+                                    matrixDisplayMode === 'score_only' ? (
+                                      <span className="text-slate-300">—</span>
+                                    ) : (
+                                      <span className="text-[11px] text-slate-400">
+                                        Chưa nộp
+                                      </span>
+                                    )
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenSubmission(sub.id);
+                                      }}
+                                      title="Bấm để xem chi tiết bài làm"
+                                      className="inline-flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-lg hover:bg-white/90 transition-colors cursor-pointer"
+                                    >
+                                      {matrixDisplayMode !== 'status_only' && (
+                                        <span
+                                          className={`font-mono text-sm font-bold tabular-nums ${
+                                            sub.status === 'pending_essay'
+                                              ? 'text-amber-700'
+                                              : (cell.score10 || 0) >= 8
+                                                ? 'text-emerald-700'
+                                                : (cell.score10 || 0) >= 6.5
+                                                  ? 'text-sky-700'
+                                                  : (cell.score10 || 0) >= 5
+                                                    ? 'text-amber-700'
+                                                    : 'text-rose-700'
+                                          }`}
+                                        >
+                                          {cell.score10 !== null
+                                            ? formatScore(cell.score10)
+                                            : '—'}
+                                        </span>
+                                      )}
+                                      {matrixDisplayMode !== 'score_only' && (
+                                        <span
+                                          className={`text-[10px] font-medium ${
+                                            sub.status === 'pending_essay'
+                                              ? 'text-amber-700'
+                                              : 'text-[#4A615A]'
+                                          }`}
+                                        >
+                                          {sub.status === 'pending_essay'
+                                            ? 'Chờ chấm'
+                                            : 'Đã nộp bài'}
+                                        </span>
+                                      )}
+                                    </button>
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Quick Inline Preview Bar when a Student Row is clicked */}
+          {selectedStudentRow && (
+            <div className="bg-white border border-indigo-200 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
+              <div className="flex items-center gap-3">
+                <span
+                  className={`w-10 h-10 rounded-full border text-xs font-bold flex items-center justify-center shrink-0 ${avatarClassForName(
+                    selectedStudentRow.student.fullName
+                  )}`}
+                >
+                  {getInitials(selectedStudentRow.student.fullName)}
+                </span>
+                <div>
+                  <div className="font-serif text-base font-semibold text-[#0D221D]">
+                    {selectedStudentRow.student.fullName}
+                  </div>
+                  <div className="text-xs text-[#4A615A] tabular-nums">
+                    Đã nộp{' '}
+                    <strong>
+                      {selectedStudentRow.submittedExamCount}/{classExams.length}
+                    </strong>{' '}
+                    cột đề · Điểm trung bình:{' '}
+                    <strong className="text-[#0F4C3F]">
+                      {selectedStudentRow.overallAvg10 !== null
+                        ? `${formatScore(selectedStudentRow.overallAvg10)}/10`
+                        : 'Chưa có điểm'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openStudentInsight(selectedStudentRow.student.id)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
+                <span>Mở Insight phân tích riêng em này</span>
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 3: INSIGHT PHÂN TÍCH RIÊNG (Student Deep-Dive & Exam Deep-Dive)   */}
+      {/* ===================================================================== */}
+      {subTab === 'insights' && (
+        <section className="space-y-5">
+          {/* Insight Mode Switcher + Target Picker */}
+          <div className="bg-white border border-[#DAE5E0] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-2xs">
+            <div className="inline-flex p-1 rounded-xl bg-[#F2F6F4] border border-[#DAE5E0] gap-1 self-start">
+              <button
+                type="button"
+                onClick={() => setInsightMode('student')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                  insightMode === 'student'
+                    ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                    : 'text-[#3A524A]'
+                }`}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>Insight từng Học sinh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInsightMode('exam')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
+                  insightMode === 'exam'
+                    ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                    : 'text-[#3A524A]'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Insight từng Đề / Cột bài tập</span>
+              </button>
+            </div>
+
+            {insightMode === 'student' ? (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <select
+                  value={selectedClassId}
+                  onChange={(e) => setSelectedClassId(e.target.value)}
+                  aria-label="Chọn lớp"
+                  className="px-3 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0D221D]"
+                >
+                  {classes.map((cls) => (
+                    <option key={cls.id} value={cls.id}>
+                      Lớp {cls.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={selectedStudentRow?.student.id || ''}
+                  onChange={(e) => setSelectedStudentId(e.target.value)}
+                  aria-label="Chọn học sinh"
+                  className="px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] min-w-[210px]"
+                >
+                  {matrixData.rows.map((r) => (
+                    <option key={r.student.id} value={r.student.id}>
+                      {r.student.fullName}
+                      {r.student.studentCode ? ` (${r.student.studentCode})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <select
+                value={insightExamId}
+                onChange={(e) => setInsightExamId(e.target.value)}
+                aria-label="Chọn đề kiểm tra"
+                className="px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] min-w-[260px]"
+              >
+                {sortedExams.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* A. INDIVIDUAL STUDENT INSIGHT */}
+          {insightMode === 'student' &&
+            selectedStudentRow &&
+            studentInsightDetail && (
+              <div className="space-y-5">
+                {/* KPI Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="bg-white border border-[#DAE5E0] rounded-2xl p-4 space-y-1">
+                    <div className="text-xs text-[#597169] font-medium">
+                      Điểm trung bình tích luỹ
+                    </div>
+                    <div className="font-serif text-3xl font-semibold text-[#0F4C3F] tabular-nums">
+                      {selectedStudentRow.overallAvg10 !== null
+                        ? `${formatScore(selectedStudentRow.overallAvg10)}/10`
+                        : '—'}
+                    </div>
+                    <div className="text-[11px] text-[#4A615A] tabular-nums">
+                      Trung bình lớp:{' '}
+                      <strong>
+                        {matrixData.classOverallAvg10 !== null
+                          ? `${formatScore(matrixData.classOverallAvg10)}`
+                          : '—'}
+                      </strong>
+                      {studentInsightDetail.rankPos &&
+                        ` · Hạng #${studentInsightDetail.rankPos}/${studentInsightDetail.rankedTotal}`}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-[#DAE5E0] rounded-2xl p-4 space-y-1">
+                    <div className="text-xs text-[#597169] font-medium">
+                      Chuyên cần nộp bài
+                    </div>
+                    <div className="font-serif text-3xl font-semibold text-[#0D221D] tabular-nums">
+                      {selectedStudentRow.submittedExamCount}/{classExams.length}
+                    </div>
+                    <div className="text-[11px] text-[#4A615A]">
+                      {selectedStudentRow.missingExamCount === 0 ? (
+                        <span className="text-emerald-700 font-semibold">
+                          Đủ 100% bài tập được giao
+                        </span>
+                      ) : (
+                        <span className="text-rose-700 font-semibold">
+                          Còn thiếu {selectedStudentRow.missingExamCount} bài chưa nộp
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-[#DAE5E0] rounded-2xl p-4 space-y-1">
+                    <div className="text-xs text-[#597169] font-medium">
+                      Thái độ &amp; Tốc độ làm bài
+                    </div>
+                    <div className="font-serif text-2xl font-semibold text-[#0D221D] tabular-nums">
+                      {studentInsightDetail.avgTime > 0
+                        ? formatDurationMMSS(studentInsightDetail.avgTime)
+                        : '—'}
+                    </div>
+                    <div className="text-[11px] text-[#4A615A]">
+                      Nghiêm túc: <strong>{studentInsightDetail.effortSummary.seriousCount}</strong> · Đối phó:{' '}
+                      <strong className={studentInsightDetail.effortSummary.perfunctoryCount > 0 ? 'text-rose-700' : ''}>
+                        {studentInsightDetail.effortSummary.perfunctoryCount}
+                      </strong>{' '}
+                      · Thoát màn hình: <strong>{studentInsightDetail.totalViolations}</strong>
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-[#EFF7F3] to-[#FDF8EB] border border-[#C5DDD3] rounded-2xl p-4 space-y-1">
+                    <div className="text-xs text-[#0F4C3F] font-bold flex items-center gap-1">
+                      <TrendingUp className="w-3.5 h-3.5 text-[#C89B2B]" />
+                      <span>Điểm mạnh / Điểm cần bồi dưỡng</span>
+                    </div>
+                    <div className="text-xs text-[#0D221D] pt-1 space-y-1">
+                      <div>
+                        Mạnh nhất:{' '}
+                        <strong>
+                          {studentInsightDetail.strongestType
+                            ? `${studentInsightDetail.strongestType.label} (${studentInsightDetail.strongestType.pct}%)`
+                            : 'Chưa đủ dữ liệu'}
+                        </strong>
+                      </div>
+                      <div>
+                        Cần cải thiện:{' '}
+                        <strong className="text-rose-800">
+                          {studentInsightDetail.weakestType
+                            ? `${studentInsightDetail.weakestType.label} (${studentInsightDetail.weakestType.pct}%)`
+                            : 'Chưa đủ dữ liệu'}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Comparison Column Chart + Question Type Breakdown */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7 bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-serif text-lg font-semibold text-[#0D221D]">
+                        So sánh từng cột điểm với Trung bình lớp
+                      </h3>
+                      <div className="flex items-center gap-3 text-[11px] text-[#4A615A]">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-2.5 h-2.5 rounded-xs bg-[#0F4C3F] inline-block" />
+                          <span>Điểm em {selectedStudentRow.student.fullName.split(' ').slice(-1)[0]}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-2.5 h-2.5 rounded-xs bg-[#CBD5E1] inline-block" />
+                          <span>TB lớp</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    {studentInsightDetail.chronologicalAttempts.length === 0 ? (
+                      <div className="text-xs text-[#597169] py-6 text-center">
+                        Chưa có bài kiểm tra nào trong lớp này.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {studentInsightDetail.chronologicalAttempts.map(
+                          ({ exam, cell, classAvg }) => {
+                            const stuPct =
+                              cell?.score10 !== null && cell?.score10 !== undefined
+                                ? Math.round((cell.score10 / 10) * 100)
+                                : 0;
+                            const clsPct =
+                              classAvg !== null ? Math.round((classAvg / 10) * 100) : 0;
+                            return (
+                              <div key={exam.id} className="space-y-1">
+                                <div className="flex items-center justify-between text-xs gap-2">
+                                  <span className="font-medium text-[#0D221D] truncate">
+                                    {exam.title}
+                                  </span>
+                                  <span className="font-mono text-[11px] shrink-0 tabular-nums">
+                                    {cell?.submission ? (
+                                      <strong className="text-[#0F4C3F]">
+                                        {formatScore(cell.score10 || 0)}
+                                      </strong>
+                                    ) : (
+                                      <span className="text-rose-600">Chưa nộp</span>
+                                    )}{' '}
+                                    / TB:{' '}
+                                    {classAvg !== null ? formatScore(classAvg) : '—'}
+                                  </span>
+                                </div>
+                                <div className="space-y-1">
+                                  <div className="w-full h-2.5 rounded-full bg-[#F1F5F3] overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full bg-[#0F4C3F]"
+                                      style={{ width: `${stuPct}%` }}
+                                    />
+                                  </div>
+                                  <div className="w-full h-1.5 rounded-full bg-[#F1F5F3] overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full bg-slate-300"
+                                      style={{ width: `${clsPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          }
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Column: Skill by Question Type & Missing Exams */}
+                  <div className="lg:col-span-5 space-y-5">
+                    <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-3.5">
+                      <h3 className="font-serif text-lg font-semibold text-[#0D221D]">
+                        Năng lực theo dạng câu hỏi
+                      </h3>
+                      {studentInsightDetail.typeBreakdown.length === 0 ? (
+                        <p className="text-xs text-[#597169]">
+                          Học sinh chưa có dữ liệu trả lời bài thi nào.
+                        </p>
+                      ) : (
+                        <div className="space-y-3">
+                          {studentInsightDetail.typeBreakdown.map((t) => (
+                            <div key={t.key} className="space-y-1">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-semibold text-[#0D221D]">
+                                  {t.label}{' '}
+                                  <span className="text-[#597169] font-normal">
+                                    ({t.count} lượt câu)
+                                  </span>
+                                </span>
+                                <span className="font-mono font-bold text-[#0F4C3F] tabular-nums">
+                                  {t.pct ?? 0}%
+                                </span>
+                              </div>
+                              <div className="w-full h-2 rounded-full bg-[#EEF3F0] overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    (t.pct || 0) >= 75
+                                      ? 'bg-emerald-600'
+                                      : (t.pct || 0) >= 50
+                                        ? 'bg-amber-500'
+                                        : 'bg-rose-500'
+                                  }`}
+                                  style={{ width: `${t.pct ?? 0}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-3">
+                      <h3 className="font-serif text-base font-semibold text-[#0D221D] flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 text-[#C89B2B]" />
+                        <span>
+                          Bài tập chưa nộp ({studentInsightDetail.missingExams.length})
+                        </span>
+                      </h3>
+                      {studentInsightDetail.missingExams.length === 0 ? (
+                        <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium">
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Em đã hoàn thành đầy đủ tất cả bài kiểm tra.</span>
+                        </div>
+                      ) : (
+                        <ul className="space-y-1.5 text-xs">
+                          {studentInsightDetail.missingExams.map((ex) => (
+                            <li
+                              key={ex.id}
+                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-rose-50/70 border border-rose-200/80 text-rose-950"
+                            >
+                              <span className="font-medium truncate">{ex.title}</span>
+                              <span className="text-[11px] text-rose-700 shrink-0">
+                                {formatShortViDate(ex.createdAt || ex.updatedAt)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+          {/* B. INDIVIDUAL EXAM / ASSIGNMENT COLUMN INSIGHT */}
+          {insightMode === 'exam' && examInsightDetail && (
+            <div className="space-y-5">
+              <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#0F4C3F]">
+                    Insight chi tiết đề kiểm tra
+                  </div>
+                  <h2 className="font-serif text-xl font-semibold text-[#0D221D]">
+                    {examInsightDetail.exam.title}
+                  </h2>
+                  <p className="text-xs text-[#597169]">
+                    Mã đề: <span className="font-mono font-bold">{examInsightDetail.exam.examCode}</span> ·{' '}
+                    {examInsightDetail.submissions.length} bài đã nộp ·{' '}
+                    {examInsightDetail.missingStudents.length} học sinh chưa nộp
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenExam(examInsightDetail.exam.id)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#E5C665]" />
+                  <span>Mở đề &amp; danh sách bài chấm</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* Hardest Questions in Exam */}
+                <div className="lg:col-span-7 bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-serif text-lg font-semibold text-[#0D221D]">
+                      Top câu hỏi học sinh sai nhiều nhất
+                    </h3>
+                    <span className="text-xs text-[#597169] tabular-nums">
+                      TB đề: <strong>{examInsightDetail.avg10 ?? '—'}</strong> · Cao nhất:{' '}
+                      <strong>{examInsightDetail.max10 ?? '—'}</strong>
+                    </span>
+                  </div>
+
+                  {examInsightDetail.hardestQuestions.length === 0 ? (
+                    <p className="text-xs text-[#597169] py-4">
+                      Chưa đủ dữ liệu bài làm để thống kê tỉ lệ sai theo câu.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {examInsightDetail.hardestQuestions.map((hq) => (
+                        <div
+                          key={hq.index}
+                          className="p-3.5 rounded-xl border border-[#E2EAE6] bg-[#F8FAF9] space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-[#0F4C3F]">
+                              Câu {hq.index}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 font-bold text-[11px] tabular-nums">
+                              Sai/chưa đạt: {hq.errorRate}% ({hq.wrongOrPartial}/{hq.total})
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#0D221D] line-clamp-2 leading-relaxed">
+                            {hq.prompt}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Missing Students Roster */}
+                <div className="lg:col-span-5 bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-serif text-lg font-semibold text-[#0D221D]">
+                      Học sinh thiếu bài nộp ({examInsightDetail.missingStudents.length})
+                    </h3>
+                    <span className="text-xs text-[#597169] tabular-nums">
+                      <Clock className="w-3.5 h-3.5 inline mr-1" />
+                      TB {formatDurationMMSS(examInsightDetail.avgTime)}
+                    </span>
+                  </div>
+
+                  {examInsightDetail.missingStudents.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Tất cả học sinh được giao đã nộp bài đầy đủ.</span>
+                    </div>
+                  ) : (
+                    <div className="max-h-80 overflow-y-auto divide-y divide-[#EEF3F0] border border-[#E2EAE6] rounded-xl">
+                      {examInsightDetail.missingStudents.map(({ student, className }) => (
+                        <div
+                          key={student.id}
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-[#FAFCFB]"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <XCircle className="w-3.5 h-3.5 text-[#C95B49] shrink-0" />
+                            <span className="font-medium text-[#0D221D] truncate">
+                              {student.fullName}
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] shrink-0">
+                            {className}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

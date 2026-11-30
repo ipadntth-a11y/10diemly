@@ -913,11 +913,11 @@ export function ExamEditorModal({
                     {q.type === 'short_answer' && (
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-medium text-[#3A524A]">
-                          Đáp số đúng (tối đa 4 ký tự):
+                          Đáp số đúng (hỗ trợ dấu -, dấu phẩy):
                         </span>
                         <input
                           type="text"
-                          maxLength={4}
+                          maxLength={6}
                           value={q.correctAnswer || ''}
                           onChange={(e) =>
                             updateQuestionAt(idx, (prev) => ({
@@ -925,7 +925,7 @@ export function ExamEditorModal({
                               correctAnswer: e.target.value,
                             }))
                           }
-                          placeholder="VD: 2,5"
+                          placeholder="VD: -2,5"
                           className="w-24 px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white font-mono font-semibold text-[#0F4C3F] focus:outline-none focus:border-[#0F4C3F]"
                         />
                         <span className="text-[11px] text-[#597169]">

@@ -122,6 +122,23 @@ function buildFallbackSampleExam(): Exam {
 
 const VALID_SHORT_CHAR = /^[0-9\-,.]$/;
 
+function normalizeShortInputChar(ch: string): string {
+  if (/^[\u2212\u2012\u2013\u2014\u2015\uFE63\uFF0D]$/.test(ch)) return '-';
+  if (/^[,，،]$/.test(ch)) return ',';
+  if (/^[\uFF0E·]$/.test(ch)) return '.';
+  return ch;
+}
+
+function normalizeShortInputString(raw: string, maxChars = 6): string {
+  return raw
+    .replace(/\s+/g, '')
+    .split('')
+    .map(normalizeShortInputChar)
+    .filter((ch) => VALID_SHORT_CHAR.test(ch))
+    .slice(0, maxChars)
+    .join('');
+}
+
 export function StudentExamView({
   user,
   initialExamCode,
@@ -247,6 +264,7 @@ export function StudentExamView({
   const [needsPhotoReturnFullscreen, setNeedsPhotoReturnFullscreen] = useState(false);
 
   const shortBoxRefs = useRef<Record<string, (HTMLInputElement | null)[]>>({});
+  const activeShortBoxIdxRef = useRef<Record<string, number>>({});
   const currentQRef = useRef<string>('');
   const violationCountRef = useRef(0);
   const photoExemptRef = useRef(false);
@@ -1061,7 +1079,7 @@ export function StudentExamView({
         }
 
         const boxArr = shortBoxes[q.id];
-        const textAns = boxArr ? boxArr.join('').trim() : shortAnswers[q.id] || '';
+        const textAns = (shortAnswers[q.id] ?? (boxArr ? boxArr.join('') : '')).trim();
         const normStudent = normalizeShortNumeric(textAns);
         const normKey = normalizeShortNumeric(q.correctAnswer || '');
         const isExactNumeric =
@@ -2303,7 +2321,9 @@ export function StudentExamView({
                       {q.type === 'short_answer' && (() => {
                         const boxes: [string, string, string, string] =
                           shortBoxes[q.id] || ['', '', '', ''];
-                        const joinedVal = boxes.join('').trim();
+                        const joinedVal = (
+                          shortAnswers[q.id] ?? boxes.join('')
+                        ).trim();
 
                         const updateBoxes = (
                           nextBoxes: [string, string, string, string]
@@ -2318,21 +2338,88 @@ export function StudentExamView({
                           }));
                         };
 
+                        const syncFromContinuousString = (rawVal: string) => {
+                          const normalized = normalizeShortInputString(rawVal, 6);
+                          const chars = normalized.split('');
+                          const nextBoxes: [string, string, string, string] = [
+                            chars[0] || '',
+                            chars[1] || '',
+                            chars[2] || '',
+                            chars[3] || '',
+                          ];
+                          setShortBoxes((prev) => ({
+                            ...prev,
+                            [q.id]: nextBoxes,
+                          }));
+                          setShortAnswers((prev) => ({
+                            ...prev,
+                            [q.id]: normalized,
+                          }));
+                        };
+
+                        const insertQuickChar = (ch: string) => {
+                          const targetIdxRaw = activeShortBoxIdxRef.current[q.id];
+                          const firstEmpty = boxes.findIndex((b) => !b);
+                          const targetIdx =
+                            typeof targetIdxRaw === 'number' &&
+                            targetIdxRaw >= 0 &&
+                            targetIdxRaw <= 3
+                              ? targetIdxRaw
+                              : firstEmpty >= 0
+                                ? firstEmpty
+                                : 3;
+                          const next = [...boxes] as [
+                            string,
+                            string,
+                            string,
+                            string,
+                          ];
+                          next[targetIdx] = ch;
+                          updateBoxes(next);
+                          const nextFocus = Math.min(3, targetIdx + 1);
+                          activeShortBoxIdxRef.current[q.id] = nextFocus;
+                          shortBoxRefs.current[q.id]?.[nextFocus]?.focus();
+                        };
+
+                        const handleQuickBackspace = () => {
+                          const targetIdxRaw = activeShortBoxIdxRef.current[q.id];
+                          let idx =
+                            typeof targetIdxRaw === 'number' &&
+                            targetIdxRaw >= 0 &&
+                            targetIdxRaw <= 3
+                              ? targetIdxRaw
+                              : 3;
+                          const next = [...boxes] as [
+                            string,
+                            string,
+                            string,
+                            string,
+                          ];
+                          if (!next[idx] && idx > 0) {
+                            idx = idx - 1;
+                          }
+                          next[idx] = '';
+                          updateBoxes(next);
+                          activeShortBoxIdxRef.current[q.id] = idx;
+                          shortBoxRefs.current[q.id]?.[idx]?.focus();
+                        };
+
                         return (
-                          <div className="p-5 rounded-2xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-3">
+                          <div className="p-5 rounded-2xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <label className="text-xs font-semibold text-[#0D221D] uppercase tracking-wider">
                                 Phiếu điền số (4 ô)
                               </label>
                               <span className="text-xs text-[#4A615A]">
-                                Cho phép nhập chữ số{' '}
-                                <span className="font-mono font-semibold">0–9</span>, dấu{' '}
-                                <span className="font-mono font-semibold">-</span> và dấu{' '}
-                                <span className="font-mono font-semibold">,</span>
+                                Hỗ trợ chữ số{' '}
+                                <span className="font-mono font-semibold">0–9</span>, dấu trừ{' '}
+                                <span className="font-mono font-semibold">-</span> và dấu phẩy{' '}
+                                <span className="font-mono font-semibold">,</span> (hoặc{' '}
+                                <span className="font-mono font-semibold">.</span>)
                               </span>
                             </div>
 
-                            <div className="flex items-center gap-3">
+                            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                               {[0, 1, 2, 3].map((boxIdx) => (
                                 <input
                                   key={boxIdx}
@@ -2348,81 +2435,188 @@ export function StudentExamView({
                                     shortBoxRefs.current[q.id][boxIdx] = el;
                                   }}
                                   type="text"
-                                  inputMode="decimal"
-                                  maxLength={1}
+                                  inputMode="text"
+                                  autoComplete="off"
+                                  autoCorrect="off"
+                                  spellCheck={false}
                                   aria-label={`Ô số ${boxIdx + 1} câu ${q.index}`}
                                   value={boxes[boxIdx]}
+                                  onFocus={(e) => {
+                                    activeShortBoxIdxRef.current[q.id] = boxIdx;
+                                    e.currentTarget.select();
+                                  }}
                                   onChange={(e) => {
-                                    const rawChar = e.target.value.slice(-1);
-                                    if (rawChar && !VALID_SHORT_CHAR.test(rawChar)) {
+                                    const rawVal = e.target.value.replace(/\s+/g, '');
+                                    if (!rawVal) {
+                                      const next = [...boxes] as [
+                                        string,
+                                        string,
+                                        string,
+                                        string,
+                                      ];
+                                      next[boxIdx] = '';
+                                      updateBoxes(next);
                                       return;
                                     }
-                                    const next: [string, string, string, string] = [
-                                      ...boxes,
-                                    ] as [string, string, string, string];
-                                    next[boxIdx] = rawChar;
-                                    updateBoxes(next);
-                                    if (rawChar && boxIdx < 3) {
-                                      shortBoxRefs.current[q.id]?.[boxIdx + 1]?.focus();
+
+                                    const prevChar = boxes[boxIdx];
+                                    if (prevChar && rawVal.length === 2) {
+                                      const candidate =
+                                        rawVal[0] === prevChar
+                                          ? rawVal[1]
+                                          : rawVal[1] === prevChar
+                                            ? rawVal[0]
+                                            : rawVal.slice(-1);
+                                      const norm = normalizeShortInputChar(candidate);
+                                      if (!VALID_SHORT_CHAR.test(norm)) {
+                                        return;
+                                      }
+                                      const next = [...boxes] as [
+                                        string,
+                                        string,
+                                        string,
+                                        string,
+                                      ];
+                                      next[boxIdx] = norm;
+                                      updateBoxes(next);
+                                      if (boxIdx < 3) {
+                                        activeShortBoxIdxRef.current[q.id] = boxIdx + 1;
+                                        shortBoxRefs.current[q.id]?.[boxIdx + 1]?.focus();
+                                      }
+                                      return;
                                     }
+
+                                    const validChars = rawVal
+                                      .split('')
+                                      .map(normalizeShortInputChar)
+                                      .filter((ch) => VALID_SHORT_CHAR.test(ch));
+                                    if (validChars.length === 0) {
+                                      return;
+                                    }
+
+                                    const next = [...boxes] as [
+                                      string,
+                                      string,
+                                      string,
+                                      string,
+                                    ];
+                                    let lastFilled = boxIdx;
+                                    validChars
+                                      .slice(0, 4 - boxIdx)
+                                      .forEach((ch, offset) => {
+                                        next[boxIdx + offset] = ch;
+                                        lastFilled = boxIdx + offset;
+                                      });
+                                    updateBoxes(next);
+                                    const nextFocus = Math.min(3, lastFilled + 1);
+                                    activeShortBoxIdxRef.current[q.id] = nextFocus;
+                                    shortBoxRefs.current[q.id]?.[nextFocus]?.focus();
                                   }}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Backspace') {
                                       e.preventDefault();
-                                      const next: [string, string, string, string] = [
-                                        ...boxes,
-                                      ] as [string, string, string, string];
+                                      const next = [...boxes] as [
+                                        string,
+                                        string,
+                                        string,
+                                        string,
+                                      ];
                                       if (next[boxIdx]) {
                                         next[boxIdx] = '';
                                         updateBoxes(next);
                                       } else if (boxIdx > 0) {
                                         next[boxIdx - 1] = '';
                                         updateBoxes(next);
+                                        activeShortBoxIdxRef.current[q.id] = boxIdx - 1;
                                         shortBoxRefs.current[q.id]?.[boxIdx - 1]?.focus();
                                       }
+                                    } else if (e.key === 'Delete') {
+                                      e.preventDefault();
+                                      const next = [...boxes] as [
+                                        string,
+                                        string,
+                                        string,
+                                        string,
+                                      ];
+                                      next[boxIdx] = '';
+                                      updateBoxes(next);
                                     } else if (e.key === 'ArrowLeft' && boxIdx > 0) {
                                       e.preventDefault();
+                                      activeShortBoxIdxRef.current[q.id] = boxIdx - 1;
                                       shortBoxRefs.current[q.id]?.[boxIdx - 1]?.focus();
                                     } else if (e.key === 'ArrowRight' && boxIdx < 3) {
                                       e.preventDefault();
+                                      activeShortBoxIdxRef.current[q.id] = boxIdx + 1;
                                       shortBoxRefs.current[q.id]?.[boxIdx + 1]?.focus();
                                     }
                                   }}
                                   onPaste={(e) => {
                                     e.preventDefault();
-                                    const pasted = e.clipboardData
-                                      .getData('text')
-                                      .replace(/\s+/g, '')
-                                      .split('')
-                                      .filter((ch) => VALID_SHORT_CHAR.test(ch))
-                                      .slice(0, 4);
-                                    const next: [string, string, string, string] = [
-                                      '',
-                                      '',
-                                      '',
-                                      '',
-                                    ];
-                                    pasted.forEach((ch, idx) => {
-                                      next[idx] = ch;
-                                    });
-                                    updateBoxes(next);
+                                    const pasted = normalizeShortInputString(
+                                      e.clipboardData.getData('text'),
+                                      6
+                                    );
+                                    if (!pasted) return;
+                                    syncFromContinuousString(pasted);
                                     const focusIdx = Math.min(3, pasted.length);
+                                    activeShortBoxIdxRef.current[q.id] = focusIdx;
                                     shortBoxRefs.current[q.id]?.[focusIdx]?.focus();
                                   }}
                                   placeholder="·"
-                                  className="w-14 h-14 rounded-xl border-2 border-[#CEDCD6] bg-white text-center font-mono text-2xl font-bold text-[#0D221D] tabular-nums focus:outline-none focus:border-[#0F4C3F] focus:ring-2 focus:ring-[#C89B2B]/30 transition-all"
+                                  className="w-13 h-13 sm:w-14 sm:h-14 rounded-xl border-2 border-[#CEDCD6] bg-white text-center font-mono text-2xl font-bold text-[#0D221D] tabular-nums focus:outline-none focus:border-[#0F4C3F] focus:ring-2 focus:ring-[#C89B2B]/30 transition-all"
                                 />
                               ))}
 
                               {joinedVal && (
                                 <button
                                   type="button"
-                                  onClick={() => updateBoxes(['', '', '', ''])}
+                                  onClick={() => syncFromContinuousString('')}
                                   className="px-2.5 py-1.5 rounded-lg text-xs text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
                                 >
-                                  Xoá
+                                  Xoá hết
                                 </button>
                               )}
+                            </div>
+
+                            {/* Quick-tap symbols & continuous fallback input (immune to mobile/IME limits) */}
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <span className="text-[11px] font-medium text-[#597169]">
+                                Chèn nhanh:
+                              </span>
+                              {[
+                                { ch: '-', label: 'Dấu trừ (-)' },
+                                { ch: ',', label: 'Dấu phẩy (,)' },
+                                { ch: '.', label: 'Dấu chấm (.)' },
+                              ].map((btn) => (
+                                <button
+                                  key={btn.ch}
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => insertQuickChar(btn.ch)}
+                                  className="px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] hover:border-[#0F4C3F] text-xs font-mono font-bold text-[#0D221D] cursor-pointer transition-colors"
+                                >
+                                  {btn.label}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={handleQuickBackspace}
+                                className="px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white hover:bg-rose-50 hover:border-rose-300 text-xs font-semibold text-[#597169] hover:text-rose-700 cursor-pointer transition-colors"
+                              >
+                                Lùi ⌫
+                              </button>
+
+                              <input
+                                type="text"
+                                inputMode="text"
+                                autoComplete="off"
+                                value={joinedVal}
+                                onChange={(e) => syncFromContinuousString(e.target.value)}
+                                placeholder="Hoặc gõ liền mạch (VD: -2,5)"
+                                aria-label={`Ô nhập nhanh liền mạch câu ${q.index}`}
+                                className="sm:ml-auto w-full sm:w-52 px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white font-mono text-xs font-semibold text-[#0F4C3F] focus:outline-none focus:border-[#0F4C3F]"
+                              />
                             </div>
 
                             <div className="text-xs text-[#3A524A] tabular-nums">

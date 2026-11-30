@@ -8,6 +8,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { normalizeShortNumeric } from '../services/firestoreService';
 import { MathText } from './MathText';
 
 export interface PracticeStatement {
@@ -50,17 +51,7 @@ const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 const TF_LETTERS = ['a', 'b', 'c', 'd'];
 
 function normalizeNumeric(val: string): string {
-  const cleaned = val
-    .trim()
-    .toLowerCase()
-    .replace(/,/g, '.')
-    .replace(/\s+/g, '')
-    .replace(/(v|j|kj|l|lít|n|t|wb|k|°c|m|cm|mm|kg|g|s|hz|a|ω|ohm|w|kw|pa|atm)$/i, '');
-  if (/^-?\d+(\.\d+)?$/.test(cleaned)) {
-    const num = Number(cleaned);
-    return Number.isFinite(num) ? String(num) : cleaned;
-  }
-  return cleaned;
+  return normalizeShortNumeric(val);
 }
 
 export function RemedialPracticePanel({
