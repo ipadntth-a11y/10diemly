@@ -270,7 +270,13 @@ function AppShell() {
       pendingRoleRef.current = null;
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Không thể đăng nhập tài khoản Giáo viên bằng Google. Vui lòng thử lại.');
+        if (msg.includes('unauthorized-domain')) {
+          setAuthError(
+            `Tên miền "${window.location.hostname}" chưa được thêm vào Authorized domains trong Firebase Authentication.`
+          );
+        } else {
+          setAuthError('Không thể đăng nhập tài khoản Giáo viên bằng Google. Vui lòng thử lại.');
+        }
       }
     } finally {
       setAuthLoading(false);
@@ -294,7 +300,13 @@ function AppShell() {
       pendingRoleRef.current = null;
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Không thể đăng nhập tài khoản Học sinh bằng Google. Vui lòng thử lại.');
+        if (msg.includes('unauthorized-domain')) {
+          setAuthError(
+            `Tên miền "${window.location.hostname}" chưa được thêm vào Authorized domains trong Firebase Authentication.`
+          );
+        } else {
+          setAuthError('Không thể đăng nhập tài khoản Học sinh bằng Google. Vui lòng thử lại.');
+        }
       }
     } finally {
       setAuthLoading(false);
