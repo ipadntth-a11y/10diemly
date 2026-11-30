@@ -57,6 +57,7 @@ import {
 interface PhysicsLabViewProps {
   roleLabel?: 'teacher' | 'student';
   entries?: StudentJournalEntry[];
+  initialLabTab?: 'sim' | 'virtual' | 'practice';
   onOpenProgress?: () => void;
 }
 
@@ -140,10 +141,15 @@ function ExperimentChartPreview({
 export function PhysicsLabView({
   roleLabel = 'teacher',
   entries = [],
+  initialLabTab = 'sim',
   onOpenProgress,
 }: PhysicsLabViewProps) {
-  const [labTab, setLabTab] = useState<'sim' | 'virtual' | 'practice'>('sim');
+  const [labTab, setLabTab] = useState<'sim' | 'virtual' | 'practice'>(initialLabTab);
   const [activeSimId, setActiveSimId] = useState<string>('virtual_sim_flux_3d');
+
+  useEffect(() => {
+    setLabTab(initialLabTab);
+  }, [initialLabTab]);
   const [customRecords, setCustomRecords] = useState<CustomVirtualLabRecord[]>([]);
   const [showSimUploadPanel, setShowSimUploadPanel] = useState(false);
   const [confirmDeleteSimId, setConfirmDeleteSimId] = useState<string | null>(null);
@@ -326,17 +332,41 @@ export function PhysicsLabView({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <header className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs">
+      <header
+        className={`rounded-3xl p-5 sm:p-6 space-y-5 ${
+          roleLabel === 'student'
+            ? 'bg-gradient-to-br from-[#D8F3FF]/90 via-[#E8EAFF]/90 to-[#EAE0FF]/90 border-2 border-white shadow-[0_14px_34px_-14px_rgba(79,70,229,0.24)]'
+            : 'bg-white border border-slate-200 rounded-2xl shadow-2xs'
+        }`}
+      >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="text-xs font-bold uppercase tracking-[0.08em] text-[#0F4C3F] flex items-center gap-1.5">
-              <Microscope className="w-4 h-4 text-[#C89B2B]" />
+            <div
+              className={`text-xs font-extrabold uppercase tracking-[0.08em] flex items-center gap-1.5 ${
+                roleLabel === 'student' ? 'text-[#6D28D9]' : 'text-[#0F4C3F]'
+              }`}
+            >
+              <Microscope
+                className={`w-4 h-4 ${
+                  roleLabel === 'student' ? 'text-[#FF5500]' : 'text-[#C89B2B]'
+                }`}
+              />
               <span>Mô Phỏng, Phòng Thí Nghiệm Ảo &amp; Thực Hành Vật Lí 12</span>
             </div>
-            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-slate-900 text-balance">
+            <h1
+              className={`text-2xl sm:text-3xl text-balance ${
+                roleLabel === 'student'
+                  ? 'font-extrabold text-[#1E1B4B]'
+                  : 'font-serif font-semibold text-slate-900'
+              }`}
+            >
               Mô Phỏng Trực Quan &amp; Phòng Thí Nghiệm Ảo
             </h1>
-            <p className="text-sm text-slate-600 max-w-3xl leading-relaxed">
+            <p
+              className={`text-sm max-w-3xl leading-relaxed ${
+                roleLabel === 'student' ? 'text-[#312E81]/85 font-medium' : 'text-slate-600'
+              }`}
+            >
               {roleLabel === 'teacher'
                 ? `Tách biệt rõ ràng ${totalSimCount} mô phỏng trực quan (Từ thông 3D & Nhiệt học – Khí lí tưởng), ${totalVirtualLabCount} phòng thí nghiệm ảo tương tác (Chất khí & Từ trường) và ${VAT_LI_12_EXPERIMENT_QUESTIONS.length} câu hỏi thí nghiệm chuẩn SGK để trình chiếu giảng dạy.`
                 : `Khám phá ${totalSimCount} mô phỏng trực quan, thực nghiệm trong ${totalVirtualLabCount} phòng thí nghiệm ảo và giải ${VAT_LI_12_EXPERIMENT_QUESTIONS.length} câu thực hành thí nghiệm (+15 XP mỗi mục hoàn thành) để thăng cấp danh hiệu!`}
@@ -345,49 +375,71 @@ export function PhysicsLabView({
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             {roleLabel === 'student' && (
-              <div
-                className={`px-4 py-2.5 rounded-xl border min-w-[215px] ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass}`}
-              >
-                <div className="flex items-center gap-1.5 text-[11px] font-bold">
-                  <Award className="w-3.5 h-3.5 shrink-0" />
-                  <span className={progression.currentRank.badgeTextClass}>
+              <div className="px-4 py-2.5 rounded-2xl border border-white bg-white/90 min-w-[215px] shadow-2xs">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#6D28D9]">
+                  <Award className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
+                  <span>
                     Cấp {progression.currentRank.level} · {progression.currentRank.title}
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between gap-2 mt-0.5">
-                  <div className="font-serif text-xl font-semibold text-slate-900 tabular-nums">
+                  <div className="text-xl font-extrabold text-[#FF5500] tabular-nums">
                     {progression.totalXp} XP
                   </div>
                   {onOpenProgress && (
                     <button
                       type="button"
                       onClick={onOpenProgress}
-                      className="text-[11px] font-semibold text-sky-800 hover:underline cursor-pointer"
+                      className="text-[11px] font-bold text-[#5B21B6] hover:underline cursor-pointer"
                     >
                       Xem danh hiệu
                     </button>
                   )}
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-white/80 mt-1.5 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-indigo-50 mt-1.5 overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all duration-300 ${progression.currentRank.barColorClass}`}
+                    className="h-full rounded-full bg-gradient-to-r from-[#FF8A00] to-[#6D28D9] transition-all duration-300"
                     style={{ width: `${progression.levelProgressPct}%` }}
                   />
                 </div>
               </div>
             )}
 
-            <div className="px-4 py-2.5 rounded-xl bg-gradient-to-br from-[#EFF7F3] to-[#FDF8EB] border border-[#C5DDD3] min-w-[185px]">
-              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#0F4C3F]">
+            <div
+              className={`px-4 py-2.5 rounded-2xl border min-w-[185px] ${
+                roleLabel === 'student'
+                  ? 'bg-white/90 border-white shadow-2xs'
+                  : 'bg-gradient-to-br from-[#EFF7F3] to-[#FDF8EB] border-[#C5DDD3]'
+              }`}
+            >
+              <div
+                className={`flex items-center justify-between gap-2 text-[11px] font-bold ${
+                  roleLabel === 'student' ? 'text-[#4338CA]' : 'text-[#0F4C3F]'
+                }`}
+              >
                 <span>Thực hành đã vượt qua</span>
                 <span className="tabular-nums">{solvedPct}%</span>
               </div>
-              <div className="font-serif text-xl font-semibold text-[#0A362C] tabular-nums mt-0.5">
+              <div
+                className={`text-xl tabular-nums mt-0.5 ${
+                  roleLabel === 'student'
+                    ? 'font-extrabold text-[#1E1B4B]'
+                    : 'font-serif font-semibold text-[#0A362C]'
+                }`}
+              >
                 {solvedQuestionCount}/{VAT_LI_12_EXPERIMENT_QUESTIONS.length} câu
               </div>
-              <div className="w-full h-1.5 rounded-full bg-[#DCECE4] mt-1.5 overflow-hidden">
+              <div
+                className={`w-full h-1.5 rounded-full mt-1.5 overflow-hidden ${
+                  roleLabel === 'student' ? 'bg-indigo-100' : 'bg-[#DCECE4]'
+                }`}
+              >
                 <div
-                  className="h-full rounded-full bg-[#0F4C3F] transition-all duration-300"
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    roleLabel === 'student'
+                      ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5]'
+                      : 'bg-[#0F4C3F]'
+                  }`}
                   style={{ width: `${solvedPct}%` }}
                 />
               </div>
@@ -396,15 +448,27 @@ export function PhysicsLabView({
         </div>
 
         {/* Sub-mode switcher: Mô phỏng riêng, PTN Ảo riêng, Thực hành bài tập riêng */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
-          <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 pt-4 border-t ${
+            roleLabel === 'student' ? 'border-white/70' : 'border-slate-100'
+          }`}
+        >
+          <div
+            className={`inline-flex flex-wrap p-1 rounded-2xl border gap-1 ${
+              roleLabel === 'student'
+                ? 'bg-white/80 border-white shadow-2xs'
+                : 'bg-slate-100 border-slate-200'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setLabTab('sim')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 labTab === 'sim'
-                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
-                  : 'text-slate-700 hover:text-slate-950'
+                  ? roleLabel === 'student'
+                    ? 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white shadow-sm'
+                    : 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-[#312E81] hover:bg-indigo-50/80'
               }`}
             >
               <MonitorPlay className="w-3.5 h-3.5" />
@@ -413,10 +477,12 @@ export function PhysicsLabView({
             <button
               type="button"
               onClick={() => setLabTab('virtual')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 labTab === 'virtual'
-                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
-                  : 'text-slate-700 hover:text-slate-950'
+                  ? roleLabel === 'student'
+                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white shadow-sm'
+                    : 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-[#312E81] hover:bg-indigo-50/80'
               }`}
             >
               <FlaskConical className="w-3.5 h-3.5" />
@@ -425,10 +491,12 @@ export function PhysicsLabView({
             <button
               type="button"
               onClick={() => setLabTab('practice')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 labTab === 'practice'
-                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
-                  : 'text-slate-700 hover:text-slate-950'
+                  ? roleLabel === 'student'
+                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white shadow-sm'
+                    : 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-[#312E81] hover:bg-indigo-50/80'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -539,8 +607,12 @@ export function PhysicsLabView({
                   key={sim.id}
                   className={`rounded-2xl border transition-all flex flex-col justify-between ${
                     active
-                      ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white shadow-sm'
-                      : 'bg-white border-slate-200 text-slate-800 hover:border-[#0F4C3F]/50 hover:bg-slate-50/70'
+                      ? roleLabel === 'student'
+                        ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] border-transparent text-white shadow-sm'
+                        : 'bg-[#0F4C3F] border-[#0F4C3F] text-white shadow-sm'
+                      : roleLabel === 'student'
+                        ? 'bg-white border-indigo-100 text-[#1E1B4B] hover:border-[#7C3AED]/50 hover:bg-[#F6F8FF]'
+                        : 'bg-white border-slate-200 text-slate-800 hover:border-[#0F4C3F]/50 hover:bg-slate-50/70'
                   }`}
                 >
                   <button
@@ -592,7 +664,11 @@ export function PhysicsLabView({
                     </div>
                     <div
                       className={`text-[11px] font-mono truncate ${
-                        active ? 'text-[#E5C665]' : 'text-slate-500'
+                        active
+                          ? roleLabel === 'student'
+                            ? 'text-amber-200'
+                            : 'text-[#E5C665]'
+                          : 'text-slate-500'
                       }`}
                     >
                       {sim.formula}
@@ -655,7 +731,7 @@ export function PhysicsLabView({
               );
             })}
 
-            {/* Built-in Thermal & Gas Law Interactive Simulations (2..6) */}
+            {/* Built-in Thermal & Gas Law Interactive 3D Simulations (2..7) */}
             {LAB_SIM_META.map((sim) => {
               const active = sim.id === activeSimId;
               return (
@@ -665,28 +741,37 @@ export function PhysicsLabView({
                   onClick={() => setActiveSimId(sim.id)}
                   className={`text-left p-4 rounded-2xl border transition-all flex flex-col justify-between gap-2 cursor-pointer ${
                     active
-                      ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white shadow-sm'
-                      : 'bg-white border-slate-200 text-slate-800 hover:border-[#0F4C3F]/50 hover:bg-slate-50/70'
+                      ? roleLabel === 'student'
+                        ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] border-transparent text-white shadow-sm'
+                        : 'bg-[#0F4C3F] border-[#0F4C3F] text-white shadow-sm'
+                      : roleLabel === 'student'
+                        ? 'bg-white border-indigo-100 text-[#1E1B4B] hover:border-[#7C3AED]/50 hover:bg-[#F6F8FF]'
+                        : 'bg-white border-slate-200 text-slate-800 hover:border-[#0F4C3F]/50 hover:bg-slate-50/70'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 font-bold text-xs sm:text-sm leading-snug">
-                      <FlaskConical className="w-4 h-4 shrink-0" />
+                      <Box className="w-4 h-4 shrink-0" />
                       <span>{sim.shortTitle}</span>
                     </div>
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                         active
-                          ? 'bg-emerald-400/20 text-emerald-100 border border-emerald-300/40'
-                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          ? 'bg-sky-400/20 text-sky-100 border border-sky-300/40'
+                          : 'bg-sky-50 text-sky-800 border border-sky-200'
                       }`}
                     >
-                      Nhiệt · Khí
+                      <Box className="w-2.5 h-2.5" />
+                      <span>3D Three.js</span>
                     </span>
                   </div>
                   <div
                     className={`text-[11px] font-mono truncate ${
-                      active ? 'text-[#E5C665]' : 'text-slate-500'
+                      active
+                        ? roleLabel === 'student'
+                          ? 'text-amber-200'
+                          : 'text-[#E5C665]'
+                        : 'text-slate-500'
                     }`}
                   >
                     {sim.formulaLabel}
@@ -722,7 +807,11 @@ export function PhysicsLabView({
       ) : (
         <div className="space-y-5">
           {/* Category & Type Filter Bar */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div
+            className={`bg-white border rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+              roleLabel === 'student' ? 'border-indigo-100' : 'border-slate-200'
+            }`}
+          >
             <div className="flex flex-wrap gap-1.5">
               {(Object.keys(EXPERIMENT_CATEGORY_LABELS) as ExperimentCategoryId[]).map(
                 (cat) => (
@@ -730,10 +819,14 @@ export function PhysicsLabView({
                     key={cat}
                     type="button"
                     onClick={() => setCategoryFilter(cat)}
-                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                    className={`px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer transition-colors ${
                       categoryFilter === cat
-                        ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
-                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        ? roleLabel === 'student'
+                          ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] border-transparent text-white shadow-2xs'
+                          : 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
+                        : roleLabel === 'student'
+                          ? 'bg-[#F5F7FF] border-indigo-100 text-[#312E81] hover:bg-indigo-50'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     {EXPERIMENT_CATEGORY_LABELS[cat]}
@@ -742,7 +835,13 @@ export function PhysicsLabView({
               )}
             </div>
 
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1 text-xs shrink-0">
+            <div
+              className={`inline-flex p-1 rounded-xl border gap-1 text-xs shrink-0 ${
+                roleLabel === 'student'
+                  ? 'bg-[#F5F7FF] border-indigo-100'
+                  : 'bg-slate-100 border-slate-200'
+              }`}
+            >
               {(
                 [
                   { id: 'all', label: 'Tất cả dạng' },
@@ -755,9 +854,11 @@ export function PhysicsLabView({
                   key={t.id}
                   type="button"
                   onClick={() => setTypeFilter(t.id)}
-                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
                     typeFilter === t.id
-                      ? 'bg-white text-[#0F4C3F] shadow-2xs'
+                      ? roleLabel === 'student'
+                        ? 'bg-white text-[#5B21B6] shadow-2xs'
+                        : 'bg-white text-[#0F4C3F] shadow-2xs'
                       : 'text-slate-600'
                   }`}
                 >
@@ -962,9 +1063,17 @@ export function PhysicsLabView({
                     <button
                       type="button"
                       onClick={() => handleCheckQuestion(q)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-white text-xs font-bold cursor-pointer ${
+                        roleLabel === 'student'
+                          ? 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 shadow-2xs'
+                          : 'bg-[#0F4C3F] hover:bg-[#0A362C]'
+                      }`}
                     >
-                      <HelpCircle className="w-3.5 h-3.5 text-[#E5C665]" />
+                      <HelpCircle
+                        className={`w-3.5 h-3.5 ${
+                          roleLabel === 'student' ? 'text-white' : 'text-[#E5C665]'
+                        }`}
+                      />
                       <span>
                         {roleLabel === 'student'
                           ? 'Kiểm tra đáp án (+15 XP nếu đúng)'

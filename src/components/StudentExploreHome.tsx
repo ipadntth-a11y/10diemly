@@ -1,0 +1,725 @@
+import {
+  ArrowRight,
+  Award,
+  BookOpen,
+  Box,
+  Check,
+  Clock,
+  Flame,
+  FlaskConical,
+  Lightbulb,
+  Play,
+  Search,
+  Sparkles,
+  Star,
+  X,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { PHYSICS_SHOWCASE_IMAGES } from '../data/physicsShowcaseAssets';
+import { VAT_LI_12_EXPERIMENT_QUESTIONS } from '../data/vatLi12ExperimentBank';
+import type { Exam, StudentJournalEntry } from '../types';
+import type { DailyStreakSummary } from '../utils/dailyStreak';
+import type { StudentProgressionSummary } from '../utils/studentGamification';
+
+interface StudentExploreHomeProps {
+  studentName: string;
+  availableExams: Exam[];
+  journalEntries: StudentJournalEntry[];
+  progression: StudentProgressionSummary;
+  streak: DailyStreakSummary;
+  onSelectExamToStart: (exam: Exam) => void;
+  onGoToExamRoom: () => void;
+  onGoToTheory: () => void;
+  onGoToLab: (tab: 'sim' | 'virtual' | 'practice') => void;
+  onGoToProgress: () => void;
+}
+
+type ExploreMode = 'sim' | 'virtual' | 'practice';
+type DomainFilter = 'all' | 'thermal' | 'em' | 'nuclear';
+
+export function StudentExploreHome({
+  studentName,
+  availableExams,
+  journalEntries,
+  progression,
+  streak,
+  onSelectExamToStart,
+  onGoToExamRoom,
+  onGoToTheory,
+  onGoToLab,
+  onGoToProgress,
+}: StudentExploreHomeProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [exploreMode, setExploreMode] = useState<ExploreMode>('sim');
+  const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
+  const [failedImgs, setFailedImgs] = useState<Record<string, boolean>>({});
+
+  const markFailed = (key: string) => {
+    setFailedImgs((prev) => ({ ...prev, [key]: true }));
+  };
+
+  const totalPracticeQuestions = VAT_LI_12_EXPERIMENT_QUESTIONS.length;
+  const solvedCount = progression.solvedLabCount;
+  const practiceRingPct = Math.min(
+    100,
+    Math.round((solvedCount / Math.max(1, totalPracticeQuestions)) * 100)
+  );
+  const ringCircumference = 2 * Math.PI * 16;
+  const ringDashOffset =
+    ringCircumference - (practiceRingPct / 100) * ringCircumference;
+
+  const showcaseItems: Array<{
+    id: string;
+    domain: Exclude<DomainFilter, 'all'>;
+    mode: ExploreMode;
+    tag: string;
+    title: string;
+    description: string;
+    xpText: string;
+    ctaLabel: string;
+    imgKey: keyof typeof PHYSICS_SHOWCASE_IMAGES;
+    onOpen: () => void;
+  }> = [
+    {
+      id: 'flux_3d',
+      domain: 'em',
+      mode: 'sim',
+      tag: '3D tương tác · Từ trường',
+      title: 'Từ thông 3D qua khung dây',
+      description:
+        'Khám phá từ trường qua khung dây, thay đổi góc nghiêng α và diện tích vòng dây.',
+      xpText: '+15 XP',
+      ctaLabel: 'Khám phá',
+      imgKey: 'simFlux3d',
+      onOpen: () => onGoToLab('sim'),
+    },
+    {
+      id: 'specific_heat_3d',
+      domain: 'thermal',
+      mode: 'sim',
+      tag: '3D tương tác · Vật lí nhiệt',
+      title: 'Nhiệt dung riêng (Q = mcΔT)',
+      description:
+        'Đo nhiệt lượng cấp vào nước và kim loại bằng nhiệt lượng kế 3D và đồ thị T(t).',
+      xpText: '+15 XP',
+      ctaLabel: 'Khám phá',
+      imgKey: 'simCalorimeter3d',
+      onOpen: () => onGoToLab('sim'),
+    },
+    {
+      id: 'latent_fusion_3d',
+      domain: 'thermal',
+      mode: 'sim',
+      tag: '3D tương tác · Chuyển thể',
+      title: 'Nhiệt nóng chảy riêng (Q = λm)',
+      description:
+        'Quan sát nước đá chuyển pha ở 0°C với đường đẳng nhiệt và cảm biến nhiệt độ 3D.',
+      xpText: '+15 XP',
+      ctaLabel: 'Khám phá',
+      imgKey: 'simFusion3d',
+      onOpen: () => onGoToLab('sim'),
+    },
+    {
+      id: 'ideal_gas_3d',
+      domain: 'thermal',
+      mode: 'virtual',
+      tag: 'PTN Ảo · Khí lí tưởng',
+      title: 'Định luật Boyle, Charles & Brown',
+      description:
+        'Điều chỉnh p, V, T trực tiếp trên xi-lanh 3D và thực hành PTN Ảo Bài 8 SGK.',
+      xpText: '+15 XP',
+      ctaLabel: 'Thực hành',
+      imgKey: 'idealGas',
+      onOpen: () => onGoToLab('virtual'),
+    },
+    {
+      id: 'nuclear_theory',
+      domain: 'nuclear',
+      mode: 'practice',
+      tag: 'Chuyên đề · Vật lí hạt nhân',
+      title: 'Hạt nhân, Phóng xạ & Luyện đề',
+      description: `Hệ thống ${progression.totalFormsCount} dạng lí thuyết trọng tâm và ${totalPracticeQuestions} câu thực hành chuẩn SGK.`,
+      xpText: '+25 XP',
+      ctaLabel: 'Ôn luyện',
+      imgKey: 'nuclear',
+      onOpen: onGoToTheory,
+    },
+  ];
+
+  const visibleShowcase = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return showcaseItems.filter((item) => {
+      if (domainFilter !== 'all' && item.domain !== domainFilter) return false;
+      if (q) {
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.description.toLowerCase().includes(q) ||
+          item.tag.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [domainFilter, searchQuery]);
+
+  const filteredExams = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return availableExams.slice(0, 6);
+    return availableExams.filter(
+      (ex) =>
+        ex.title.toLowerCase().includes(q) ||
+        ex.examCode.toLowerCase().includes(q) ||
+        ex.subject.toLowerCase().includes(q)
+    );
+  }, [availableExams, searchQuery]);
+
+  const greetingName = studentName.trim() || 'bạn';
+
+  return (
+    <div className="space-y-6">
+      {/* Top Search Bar & Rank Quick Link */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative w-full sm:max-w-md">
+          <Search className="w-4 h-4 text-[#6D28D9]/70 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Tìm mô phỏng 3D, chuyên đề, mã đề kiểm tra..."
+            className="w-full h-11 pl-10 pr-10 rounded-full bg-white border border-indigo-100 text-sm text-[#1E1B4B] placeholder:text-slate-400 focus:outline-none focus:border-[#6D28D9] shadow-2xs"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Xóa từ khóa tìm kiếm"
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={onGoToProgress}
+          className="inline-flex items-center gap-2 self-start sm:self-auto px-4 py-2 rounded-full bg-white border border-indigo-100 hover:border-[#6D28D9] text-xs font-bold text-[#1E1B4B] shadow-2xs cursor-pointer transition-colors tabular-nums whitespace-nowrap shrink-0"
+        >
+          <Award className="w-4 h-4 text-[#FF7A00] shrink-0" />
+          <span>
+            Chào {greetingName} · Cấp {progression.currentRank.level} · {progression.totalXp} XP
+          </span>
+        </button>
+      </div>
+
+      {/* Radiant Outer-Cover-Matched Hero Banner */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#D8F3FF] via-[#E8EAFF] to-[#EAE0FF] border-2 border-white shadow-[0_18px_42px_-16px_rgba(79,70,229,0.28)] grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        <div className="lg:col-span-6 p-6 sm:p-8 flex flex-col justify-center space-y-3.5 z-10">
+          <div className="text-[11px] font-extrabold tracking-[0.08em] uppercase text-[#6D28D9]">
+            HỌC QUA TRẢI NGHIỆM · VẬT LÍ 12
+          </div>
+          <h1 className="text-2xl sm:text-4xl font-extrabold leading-[1.15] text-balance">
+            <span className="text-[#1E1B4B]">Chạm vào khoa học, </span>
+            <span className="text-[#FF5500]">hiểu sâu Vật lí!</span>
+          </h1>
+          <p className="text-xs sm:text-sm text-[#312E81]/85 max-w-lg leading-relaxed font-medium">
+            Quan sát mô phỏng 3D trực quan · Thực hành PTN Ảo · Vận dụng làm bài kiểm tra tích lũy XP và nâng cấp danh hiệu mỗi ngày.
+          </p>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => onGoToLab('sim')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs sm:text-sm font-extrabold shadow-[0_8px_20px_-6px_rgba(255,85,0,0.5)] transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Play className="w-3.5 h-3.5 fill-white" />
+              <span>Bắt đầu khám phá</span>
+            </button>
+            <button
+              type="button"
+              onClick={onGoToExamRoom}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/95 border border-[#C4B5FD] hover:border-[#6D28D9] text-[#4C1D95] text-xs sm:text-sm font-bold shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <BookOpen className="w-4 h-4 text-[#6D28D9]" />
+              <span>Vào phòng thi</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="lg:col-span-6 relative min-h-[210px]">
+          {!failedImgs.studentBanner ? (
+            <img
+              src={PHYSICS_SHOWCASE_IMAGES.studentBanner}
+              alt="Mô phỏng nam châm và cuộn dây Vật lí 3D"
+              referrerPolicy="no-referrer"
+              onError={() => markFailed('studentBanner')}
+              className="w-full h-full object-cover block"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center p-8 text-[#5B21B6]">
+              <FlaskConical className="w-14 h-14" />
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 3-Card Progress Strip (Rank / XP Bar / Practice Ring) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <button
+          type="button"
+          onClick={onGoToProgress}
+          className="text-left rounded-2xl bg-white border border-indigo-100 hover:border-[#7C3AED]/50 px-5 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5 transition-colors cursor-pointer"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] border border-amber-200 flex items-center justify-center shrink-0">
+            <Award className="w-6 h-6 text-[#D97706]" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold text-[#6D28D9] uppercase tracking-wider">
+              Danh hiệu hiện tại
+            </div>
+            <div className="text-sm sm:text-base font-extrabold text-[#1E1B4B] truncate">
+              Cấp {progression.currentRank.level} · {progression.currentRank.title}
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={onGoToProgress}
+          className="text-left rounded-2xl bg-white border border-indigo-100 hover:border-[#7C3AED]/50 px-5 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5 transition-colors cursor-pointer"
+        >
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FFEDD5] to-[#FED7AA] border border-orange-200 flex items-center justify-center shrink-0">
+            <Star className="w-6 h-6 text-[#FF5500] fill-[#FF8A00]" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-base font-extrabold text-[#1E1B4B] tabular-nums">
+                {progression.totalXp} XP
+              </span>
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums truncate">
+                {progression.nextRank
+                  ? `Còn ${progression.xpNeededForNext} XP lên cấp ${progression.nextRank.level}`
+                  : 'Cấp tối đa'}
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-indigo-50 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#FF8A00] to-[#6D28D9] transition-all duration-300"
+                style={{ width: `${Math.max(6, progression.levelProgressPct)}%` }}
+              />
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onGoToLab('practice')}
+          className="text-left rounded-2xl bg-white border border-indigo-100 hover:border-[#7C3AED]/50 px-5 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5 transition-colors cursor-pointer"
+        >
+          <svg viewBox="0 0 40 40" className="w-11 h-11 shrink-0" aria-hidden="true">
+            <circle
+              cx="20"
+              cy="20"
+              r="16"
+              fill="none"
+              stroke="#E0E7FF"
+              strokeWidth="4.5"
+            />
+            <circle
+              cx="20"
+              cy="20"
+              r="16"
+              fill="none"
+              stroke="#6D28D9"
+              strokeWidth="4.5"
+              strokeLinecap="round"
+              strokeDasharray={ringCircumference}
+              strokeDashoffset={ringDashOffset}
+              transform="rotate(-90 20 20)"
+            />
+          </svg>
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold text-[#6D28D9] uppercase tracking-wider">
+              Thực hành thí nghiệm
+            </div>
+            <div className="text-sm sm:text-base font-extrabold text-[#1E1B4B] tabular-nums">
+              {solvedCount}/{totalPracticeQuestions} câu đã đạt
+            </div>
+          </div>
+        </button>
+      </div>
+
+      {/* Main 2-Column Interactive Workspace + Right Companion Rail */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Main Area (8 cols) */}
+        <div className="lg:col-span-8 space-y-5">
+          {/* Interactive Mode Bar matching cover buttons */}
+          <div className="rounded-2xl bg-white border border-indigo-100 p-1.5 shadow-2xs flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                {
+                  id: 'sim' as const,
+                  label: 'Mô phỏng 3D (8)',
+                  icon: Box,
+                  onClick: () => setExploreMode('sim'),
+                },
+                {
+                  id: 'virtual' as const,
+                  label: 'Phòng thí nghiệm ảo (2)',
+                  icon: FlaskConical,
+                  onClick: () => setExploreMode('virtual'),
+                },
+                {
+                  id: 'practice' as const,
+                  label: `Thực hành (${totalPracticeQuestions} câu)`,
+                  icon: Lightbulb,
+                  onClick: () => setExploreMode('practice'),
+                },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = exploreMode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    tab.onClick();
+                    onGoToLab(tab.id);
+                  }}
+                  className={`flex-1 min-w-[150px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white shadow-sm'
+                      : 'text-[#312E81] hover:bg-indigo-50/70'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Section Heading + Domain Filter Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#1E1B4B] flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-[#FF7A00] shrink-0" />
+              <span>Khám phá mô phỏng &amp; chuyên đề</span>
+            </h2>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'thermal', label: 'Nhiệt & Khí' },
+                  { id: 'em', label: 'Điện từ học' },
+                  { id: 'nuclear', label: 'Hạt nhân' },
+                ] as const
+              ).map((f) => {
+                const active = domainFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setDomainFilter(f.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white shadow-2xs'
+                        : 'bg-white border border-indigo-100 text-[#312E81] hover:border-indigo-300'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3D Showcase Cards Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+            {visibleShowcase.map((card) => (
+              <div
+                key={card.id}
+                className="group rounded-3xl bg-white border border-indigo-100 hover:border-[#7C3AED]/50 shadow-[0_12px_26px_-14px_rgba(79,70,229,0.22)] hover:-translate-y-0.5 transition-all duration-200 p-3.5 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2.5">
+                  <div className="rounded-2xl overflow-hidden bg-gradient-to-br from-[#D8F3FF] to-[#EAE0FF] aspect-[4/3]">
+                    {!failedImgs[card.imgKey] ? (
+                      <img
+                        src={PHYSICS_SHOWCASE_IMAGES[card.imgKey]}
+                        alt={card.title}
+                        referrerPolicy="no-referrer"
+                        onError={() => markFailed(card.imgKey)}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 block"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[#5B21B6]">
+                        <Box className="w-9 h-9" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1 px-0.5">
+                    <div className="text-[11px] font-bold text-[#6D28D9]">
+                      {card.tag}
+                    </div>
+                    <h3 className="text-sm font-extrabold text-[#1E1B4B] leading-snug group-hover:text-[#5B21B6] transition-colors">
+                      {card.title}
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">
+                      {card.description}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1 px-0.5">
+                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#B45309] tabular-nums">
+                    <Star className="w-3.5 h-3.5 text-[#F59E0B] fill-[#FBBF24]" />
+                    <span>{card.xpText}</span>
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={card.onOpen}
+                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs font-extrabold shadow-2xs cursor-pointer whitespace-nowrap"
+                  >
+                    <span>{card.ctaLabel}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right Companion Sidebar (4 cols): Daily Challenge + Discovery Roadmap + 7-Day Streak */}
+        <aside className="lg:col-span-4 space-y-4">
+          {/* Today's Challenge Card */}
+          <div className="rounded-3xl bg-gradient-to-br from-[#FFF9DB] via-[#FEF3C7] to-[#FDE68A] border-2 border-white shadow-[0_14px_30px_-14px_rgba(245,158,11,0.35)] p-5 space-y-3.5 text-center">
+            <div className="flex items-center justify-center">
+              <div className="w-24 h-24 rounded-2xl overflow-hidden border-2 border-white/90 bg-[#FEF3C7] shadow-[0_10px_22px_-8px_rgba(217,119,6,0.4)] flex items-center justify-center">
+                {!failedImgs.trophy3d ? (
+                  <img
+                    src={PHYSICS_SHOWCASE_IMAGES.trophy3d}
+                    alt="Cúp vàng 3D thử thách hôm nay"
+                    referrerPolicy="no-referrer"
+                    onError={() => markFailed('trophy3d')}
+                    className="w-full h-full object-cover scale-110 block"
+                  />
+                ) : (
+                  <Star className="w-10 h-10 text-[#F59E0B] fill-[#FBBF24]" />
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#9A3412]">
+                Thử thách hôm nay
+              </div>
+              <h3 className="text-lg font-extrabold text-[#1E1B4B]">
+                Chinh phục mục tiêu +15 XP
+              </h3>
+              <p className="text-xs text-[#4338CA]/85 leading-relaxed">
+                Hoàn thành 1 mô phỏng trực quan hoặc 1 câu thực hành để giữ chuỗi học tập hôm nay.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onGoToLab('sim')}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+            >
+              <span>Tham gia ngay</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Discovery Roadmap Card */}
+          <div className="rounded-3xl bg-white border border-indigo-100 p-5 shadow-[0_12px_26px_-14px_rgba(79,70,229,0.2)] space-y-3.5">
+            <h3 className="text-base font-extrabold text-[#1E1B4B]">
+              Lộ trình khám phá hiệu quả
+            </h3>
+            <div className="space-y-2.5">
+              {[
+                {
+                  step: '1',
+                  title: 'Quan sát mô phỏng 3D',
+                  sub: 'Kéo thanh trượt & xem đồ thị trực tiếp',
+                  onClick: () => onGoToLab('sim'),
+                },
+                {
+                  step: '2',
+                  title: 'Thực hành PTN Ảo',
+                  sub: 'Thí nghiệm Chất khí & Từ trường',
+                  onClick: () => onGoToLab('virtual'),
+                },
+                {
+                  step: '3',
+                  title: 'Ôn lí thuyết & Thi thử',
+                  sub: 'Ghi nhớ công thức & luyện đề chuẩn',
+                  onClick: onGoToTheory,
+                },
+              ].map((item) => (
+                <button
+                  key={item.step}
+                  type="button"
+                  onClick={item.onClick}
+                  className="w-full text-left p-2.5 rounded-2xl bg-[#F6F8FF] hover:bg-[#EDE9FE]/70 border border-indigo-50 flex items-center gap-3 transition-colors cursor-pointer"
+                >
+                  <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                    {item.step}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
+                      {item.title}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {item.sub}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 7-Day Streak Mini Card */}
+          <div className="rounded-3xl bg-white border border-indigo-100 p-5 shadow-[0_12px_26px_-14px_rgba(79,70,229,0.2)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Flame
+                  className={`w-5 h-5 ${
+                    streak.streakCount > 0
+                      ? 'text-[#FF5500] fill-[#FF8A00]'
+                      : 'text-amber-500 fill-amber-400'
+                  }`}
+                />
+                <span className="text-sm font-extrabold text-[#1E1B4B] tabular-nums">
+                  Chuỗi {streak.streakCount} ngày
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold text-[#6D28D9]">
+                {streak.todayCompleted ? 'Đã học hôm nay' : 'Học ngay'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1.5">
+              {streak.days.map((d) => (
+                <div key={d.isoDate} className="flex flex-col items-center gap-1">
+                  <div
+                    className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                      d.completed
+                        ? 'bg-gradient-to-br from-emerald-500 to-teal-500 text-white'
+                        : d.isToday
+                        ? 'bg-[#EDE9FE] border-2 border-[#6D28D9] text-[#6D28D9]'
+                        : 'bg-slate-100 text-slate-400'
+                    }`}
+                  >
+                    {d.completed ? (
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                    ) : d.isToday ? (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#6D28D9]" />
+                    ) : (
+                      <X className="w-3 h-3" />
+                    )}
+                  </div>
+                  <span
+                    className={`text-[10px] font-bold ${
+                      d.isToday ? 'text-[#6D28D9]' : 'text-slate-500'
+                    }`}
+                  >
+                    {d.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* Section: Bài kiểm tra nổi bật */}
+      <section className="space-y-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg sm:text-xl font-extrabold text-[#1E1B4B] flex items-center gap-2">
+            <Flame className="w-5 h-5 text-[#FF5500] fill-[#FF8A00] shrink-0" />
+            <span>Bài kiểm tra nổi bật</span>
+          </h2>
+          <button
+            type="button"
+            onClick={onGoToExamRoom}
+            className="text-xs font-extrabold text-[#6D28D9] hover:underline cursor-pointer whitespace-nowrap"
+          >
+            Vào phòng thi đầy đủ →
+          </button>
+        </div>
+
+        {filteredExams.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-indigo-100 p-6 text-center text-sm text-slate-500">
+            Không tìm thấy bài kiểm tra nào khớp với từ khóa &ldquo;{searchQuery}&rdquo;.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {filteredExams.map((exam) => {
+              const latestAttempt = journalEntries.find((j) => j.examId === exam.id);
+              return (
+                <div
+                  key={exam.id}
+                  className="rounded-2xl bg-white border border-indigo-100 p-4 flex flex-col justify-between gap-3 hover:border-[#7C3AED]/50 transition-colors shadow-[0_10px_24px_-14px_rgba(79,70,229,0.18)]"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="font-bold text-[#6D28D9]">{exam.subject}</span>
+                      <span className="font-mono text-slate-500">Mã: {exam.examCode}</span>
+                    </div>
+                    <h3 className="font-extrabold text-sm text-[#1E1B4B] leading-snug line-clamp-2">
+                      {exam.title}
+                    </h3>
+                    <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        <span>{exam.durationMinutes} phút</span>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{exam.questions.length || exam.questionCount} câu</span>
+                      {latestAttempt && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-bold text-emerald-700">
+                            Đã làm ({latestAttempt.score10.toFixed(1)}đ)
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectExamToStart(exam)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#EDE9FE] hover:bg-[#DDD6FE] text-[#5B21B6] text-xs font-extrabold cursor-pointer transition-colors"
+                  >
+                    <span>{latestAttempt ? 'Làm lại đề này' : 'Bắt đầu làm bài'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Bottom Friendly Study Coaching Strip */}
+      <div className="rounded-2xl bg-gradient-to-r from-[#E0F2FE] via-[#EDE9FE] to-[#FEF3C7]/80 border border-indigo-100 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#1E1B4B]">
+          <Sparkles className="w-4 h-4 text-[#FF5500] shrink-0" />
+          <span>
+            <strong>Mẹo học 10diemly:</strong> Hãy thay đổi từng đại lượng trong mô phỏng 3D và đối chiếu ngay với đồ thị biến thiên để nhớ công thức lâu hơn nhé!
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onGoToTheory}
+          className="text-xs font-extrabold text-[#5B21B6] hover:underline cursor-pointer whitespace-nowrap"
+        >
+          Xem tóm tắt công thức →
+        </button>
+      </div>
+    </div>
+  );
+}

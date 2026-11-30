@@ -1,5 +1,6 @@
 import { VAT_LI_12_THEORY_CHAPTERS } from '../data/vatLi12TheoryData';
 import type { StudentJournalEntry } from '../types';
+import { markStreakActivityToday } from './dailyStreak';
 
 export const MASTERED_THEORY_STORAGE_KEY = 'diem10_theory_mastered_forms_v1';
 export const THEORY_UPDATED_EVENT = 'diem10-theory-updated';
@@ -149,6 +150,9 @@ export function loadMasteredFormIds(): Set<string> {
 export function saveMasteredFormIds(ids: Set<string>): void {
   try {
     localStorage.setItem(MASTERED_THEORY_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+    if (ids.size > 0) {
+      markStreakActivityToday();
+    }
     window.dispatchEvent(new CustomEvent(THEORY_UPDATED_EVENT));
   } catch {
     // Ignore storage error
@@ -172,6 +176,9 @@ export function loadSolvedLabIds(): Set<string> {
 export function saveSolvedLabIds(ids: Set<string>): void {
   try {
     localStorage.setItem(SOLVED_LAB_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+    if (ids.size > 0) {
+      markStreakActivityToday();
+    }
     window.dispatchEvent(new CustomEvent(LAB_UPDATED_EVENT));
   } catch {
     // Ignore storage error

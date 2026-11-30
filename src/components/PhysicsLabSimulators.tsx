@@ -8,6 +8,11 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { GasLaws3DStage } from './labs3d/GasLaws3DStage';
+import { InternalEnergyTube3DStage } from './labs3d/InternalEnergyTube3DStage';
+import { LatentFusion3DStage } from './labs3d/LatentFusion3DStage';
+import { LatentVapor3DStage } from './labs3d/LatentVapor3DStage';
+import { SpecificHeat3DStage } from './labs3d/SpecificHeat3DStage';
 
 export type LabSimId =
   | 'specific_heat'
@@ -26,43 +31,43 @@ export const LAB_SIM_META: Array<{
 }> = [
   {
     id: 'specific_heat',
-    shortTitle: 'Mô phỏng 2 · Nhiệt dung riêng',
-    title: 'Mô phỏng 2: Đo nhiệt dung riêng của nước',
-    tag: 'Vật lí 12 · Vật lí nhiệt',
+    shortTitle: 'Mô phỏng 2 · Nhiệt dung riêng (3D)',
+    title: 'Mô phỏng 2: Đo nhiệt dung riêng của nước (3D)',
+    tag: 'Vật lí 12 · Vật lí nhiệt · 3D Three.js',
     formulaLabel: 'c = P·Δt / (m·ΔT)',
-    goal: 'Khảo sát sự tăng nhiệt độ của nước theo thời gian khi đun bằng dây điện trở, ghi bảng số liệu và tính nhiệt dung riêng c.',
+    goal: 'Xoay mô hình 3D nhiệt lượng kế cắt lớp, biến áp và cân điện tử; khảo sát sự tăng nhiệt độ theo thời gian, ghi số liệu và tính nhiệt dung riêng c.',
   },
   {
     id: 'latent_fusion',
-    shortTitle: 'Mô phỏng 3 · Nhiệt nóng chảy riêng',
-    title: 'Mô phỏng 3: Đo nhiệt nóng chảy riêng của nước đá',
-    tag: 'Vật lí 12 · Vật lí nhiệt',
+    shortTitle: 'Mô phỏng 3 · Nhiệt nóng chảy riêng (3D)',
+    title: 'Mô phỏng 3: Đo nhiệt nóng chảy riêng của nước đá (3D)',
+    tag: 'Vật lí 12 · Vật lí nhiệt · 3D Three.js',
     formulaLabel: 'λ = P·Δt / Δm',
-    goal: 'Quan sát giai đoạn đẳng nhiệt 0 °C khi đá tan và phương pháp hai phễu A/B bù trừ nhiệt lượng từ môi trường.',
+    goal: 'Quan sát mô hình 3D khối đá tan đẳng nhiệt 0 °C trong nhiệt lượng kế và thí nghiệm hai phễu A/B bù trừ nhiệt lượng từ môi trường.',
   },
   {
     id: 'latent_vapor',
-    shortTitle: 'Mô phỏng 4 · Nhiệt hoá hơi riêng',
-    title: 'Mô phỏng 4: Đo nhiệt hoá hơi riêng của nước',
-    tag: 'Vật lí 12 · Vật lí nhiệt',
+    shortTitle: 'Mô phỏng 4 · Nhiệt hoá hơi riêng (3D)',
+    title: 'Mô phỏng 4: Đo nhiệt hoá hơi riêng của nước (3D)',
+    tag: 'Vật lí 12 · Vật lí nhiệt · 3D Three.js',
     formulaLabel: 'L = P·(τQ − τP) / (mP − mQ)',
-    goal: 'Đo độ giảm khối lượng nước trên cân điện tử khi nước đang sôi ở 100 °C để xác định nhiệt hoá hơi riêng L.',
+    goal: 'Quan sát cốc nước sôi 100 °C bay hơi trên cân điện tử 3D và đo độ giảm khối lượng theo thời gian để xác định nhiệt hoá hơi riêng L.',
   },
   {
     id: 'internal_energy',
-    shortTitle: 'Mô phỏng 5 · Nội năng & Nút bấc',
-    title: 'Mô phỏng 5: Biến thiên nội năng & Định luật I NĐLH',
-    tag: 'Vật lí 12 · Định luật I Nhiệt động lực học',
+    shortTitle: 'Mô phỏng 5 · Nội năng & Nút bấc (3D)',
+    title: 'Mô phỏng 5: Biến thiên nội năng & Định luật I NĐLH (3D)',
+    tag: 'Vật lí 12 · Định luật I NĐLH · 3D Three.js',
     formulaLabel: 'ΔU = Q + A',
-    goal: 'Hơ nóng ống nghiệm kín bằng đèn cồn để quan sát động năng phân tử tăng và áp suất khí đẩy bật nút bấc.',
+    goal: 'Hơ nóng ống nghiệm thủy tinh 3D bằng đèn cồn để quan sát chuyển động phân tử khí tăng tốc và áp suất đẩy bật nút bấc.',
   },
   {
     id: 'gas_laws',
-    shortTitle: 'Mô phỏng 6 · Định luật Boyle & Charles',
-    title: 'Mô phỏng 6: Kiểm chứng Định luật Boyle & Charles',
-    tag: 'Vật lí 12 · Khí lí tưởng',
+    shortTitle: 'Mô phỏng 6 · Định luật Boyle & Charles (3D)',
+    title: 'Mô phỏng 6: Kiểm chứng Định luật Boyle & Charles (3D)',
+    tag: 'Vật lí 12 · Khí lí tưởng · 3D Three.js',
     formulaLabel: 'p·V = const (Đẳng nhiệt) · V/T = const (Đẳng áp)',
-    goal: 'Thay đổi thể tích hoặc nhiệt độ xi-lanh pít-tông để vẽ trực tiếp đường đẳng nhiệt và đường đẳng áp.',
+    goal: 'Kéo pít-tông 3D hoặc thay đổi nhiệt độ xi-lanh chứa phân tử khí và áp kế Bourdon để vẽ trực tiếp đường đẳng nhiệt và đường đẳng áp.',
   },
 ];
 
@@ -175,11 +180,9 @@ function SpecificHeatSim() {
     return { w, h, padL, padR, padT, padB, maxT, minY, maxY, pts: pts.join(' ') };
   }, [history, elapsedSec, initTemp, tempC]);
 
-  const coilGlow = running ? Math.min(1, powerW / 40) : 0;
-
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-      {/* Left Interactive Lab Stage */}
+      {/* Left Interactive 3D Lab Stage */}
       <div className="xl:col-span-7 space-y-4">
         <div className="rounded-2xl border border-slate-200 bg-gradient-to-b from-slate-50 to-white p-4 space-y-3">
           {/* Live Readout Badges */}
@@ -210,149 +213,15 @@ function SpecificHeatSim() {
             </div>
           </div>
 
-          {/* Interactive SVG Bench */}
-          <svg
-            viewBox="0 0 640 285"
-            className="w-full h-auto rounded-xl border border-slate-200/80 bg-[#F8FAFC]"
-            role="img"
-            aria-label="Mô phỏng bộ thí nghiệm đo nhiệt dung riêng của nước"
-          >
-            {/* Lab bench */}
-            <rect x="0" y="248" width="640" height="37" fill="#E2E8F0" />
-            <line x1="0" y1="248" x2="640" y2="248" stroke="#94A3B8" strokeWidth="2" />
-
-            {/* (1) Power Supply */}
-            <g transform="translate(26, 128)">
-              <rect x="0" y="0" width="136" height="120" rx="10" fill="#F1F5F9" stroke="#475569" strokeWidth="2" />
-              <rect x="12" y="14" width="112" height="22" rx="4" fill="#0F172A" />
-              <text x="68" y="29" textAnchor="middle" fill="#38BDF8" fontSize="11" fontFamily="monospace" fontWeight="bold">
-                AC-DC {powerW}W
-              </text>
-              <circle cx="44" cy="70" r="18" fill="#CBD5E1" stroke="#334155" strokeWidth="2" />
-              <line
-                x1="44"
-                y1="70"
-                x2={44 + Math.cos(((powerW - 10) / 40) * 2.4 - 2.1) * 14}
-                y2={70 + Math.sin(((powerW - 10) / 40) * 2.4 - 2.1) * 14}
-                stroke="#0F172A"
-                strokeWidth="3"
-                strokeLinecap="round"
-              />
-              <circle cx="102" cy="68" r="8" fill={running ? '#10B981' : '#EF4444'} />
-              <text x="102" y="88" textAnchor="middle" fill="#334155" fontSize="10" fontWeight="600">
-                {running ? 'BẬT' : 'TẮT'}
-              </text>
-              <text x="68" y="110" textAnchor="middle" fill="#475569" fontSize="10" fontWeight="bold">
-                (1) Biến áp nguồn
-              </text>
-            </g>
-
-            {/* (2) Wattmeter */}
-            <g transform="translate(186, 152)">
-              <rect x="0" y="0" width="122" height="96" rx="10" fill="#FFFBEB" stroke="#B45309" strokeWidth="2" />
-              <rect x="12" y="12" width="98" height="36" rx="5" fill="#1E293B" />
-              <text x="61" y="27" textAnchor="middle" fill="#FBBF24" fontSize="11" fontFamily="monospace" fontWeight="bold">
-                {running ? `${powerW.toFixed(1)} W` : '0.0 W'}
-              </text>
-              <text x="61" y="42" textAnchor="middle" fill="#E2E8F0" fontSize="10" fontFamily="monospace">
-                t = {Math.round(elapsedSec)} s
-              </text>
-              <text x="61" y="84" textAnchor="middle" fill="#92400E" fontSize="10" fontWeight="bold">
-                (2) Oát kế &amp; t
-              </text>
-            </g>
-
-            {/* Connecting wires */}
-            <path d="M 162 204 C 174 204, 174 204, 186 204" fill="none" stroke="#DC2626" strokeWidth="3" />
-            <path d="M 308 190 C 365 190, 365 100, 412 100" fill="none" stroke="#DC2626" strokeWidth="2.5" />
-            <path d="M 308 212 C 378 212, 378 100, 488 100" fill="none" stroke="#2563EB" strokeWidth="2.5" />
-
-            {/* (5) Electronic Scale under calorimeter */}
-            <g transform="translate(364, 224)">
-              <rect x="0" y="0" width="172" height="24" rx="6" fill="#CBD5E1" stroke="#475569" strokeWidth="1.8" />
-              <rect x="46" y="4" width="80" height="16" rx="3" fill="#0F172A" />
-              <text x="86" y="15.5" textAnchor="middle" fill="#34D399" fontSize="10" fontFamily="monospace" fontWeight="bold">
-                {massGrams.toFixed(1)} g
-              </text>
-            </g>
-
-            {/* (4) Calorimeter cutaway */}
-            <g transform="translate(378, 86)">
-              {/* Foam outer shell */}
-              <rect x="0" y="16" width="144" height="122" rx="12" fill="#FEF08A" stroke="#CA8A04" strokeWidth="2" />
-              {/* Inner cup */}
-              <rect x="14" y="22" width="116" height="106" rx="6" fill="#E0F2FE" stroke="#0284C7" strokeWidth="1.5" />
-              {/* Water level scales softly with mass */}
-              <rect
-                x="15"
-                y={Math.max(36, 95 - (massGrams / 300) * 52)}
-                width="114"
-                height={127 - Math.max(36, 95 - (massGrams / 300) * 52)}
-                rx="4"
-                fill={tempC > 60 ? '#FCA5A5' : '#38BDF8'}
-                fillOpacity="0.45"
-              />
-              {/* Heating resistor coil */}
-              <path
-                d="M 34 14 L 34 108 L 46 98 L 58 112 L 70 98 L 82 112 L 94 98 L 106 108 L 106 14"
-                fill="none"
-                stroke={coilGlow > 0 ? '#EA580C' : '#475569'}
-                strokeWidth={running ? 3.5 : 2.5}
-              />
-              {running && (
-                <>
-                  <circle cx="52" cy="86" r="2.5" fill="#FFFFFF" fillOpacity="0.8">
-                    <animate attributeName="cy" values="98;56" dur="1.1s" repeatCount="indefinite" />
-                  </circle>
-                  <circle cx="78" cy="78" r="2" fill="#FFFFFF" fillOpacity="0.8">
-                    <animate attributeName="cy" values="96;52" dur="0.9s" repeatCount="indefinite" />
-                  </circle>
-                </>
-              )}
-              {/* Lid */}
-              <rect x="-4" y="8" width="152" height="14" rx="4" fill="#334155" />
-
-              {/* Stirrer rod */}
-              <g>
-                <line x1="102" y1="-16" x2="102" y2="96" stroke="#0F172A" strokeWidth="2.5" />
-                <ellipse cx="102" cy="96" rx="14" ry="4" fill="none" stroke="#0F172A" strokeWidth="2" />
-                {running && stirring && (
-                  <animateTransform
-                    attributeName="transform"
-                    type="translate"
-                    values="0,0; 0,-10; 0,0"
-                    dur="0.7s"
-                    repeatCount="indefinite"
-                  />
-                )}
-              </g>
-
-              {/* (3) Digital Thermometer */}
-              <line x1="46" y1="-26" x2="46" y2="92" stroke="#0F172A" strokeWidth="3" />
-              <rect x="20" y="-66" width="62" height="42" rx="6" fill="#0F172A" stroke="#64748B" strokeWidth="1.5" />
-              <text x="51" y="-42" textAnchor="middle" fill="#FB7185" fontSize="12" fontFamily="monospace" fontWeight="bold">
-                {tempC.toFixed(1)}°C
-              </text>
-              <text x="51" y="-30" textAnchor="middle" fill="#94A3B8" fontSize="8">
-                (3) Nhiệt kế
-              </text>
-
-              <text x="72" y="154" textAnchor="middle" fill="#854D0E" fontSize="10" fontWeight="bold">
-                (4) Nhiệt lượng kế · (5) Cân
-              </text>
-            </g>
-
-            {/* Heat loss visual arrows if enabled */}
-            {running && heatLossEnabled && (
-              <g fill="none" stroke="#F97316" strokeWidth="1.6" strokeDasharray="3 2" opacity="0.8">
-                <path d="M 526 140 Q 550 132 560 118" />
-                <path d="M 372 150 Q 350 142 340 128" />
-                <text x="546" y="112" fill="#C2410C" fontSize="9" fontWeight="bold" stroke="none">
-                  Hao phí ~8%
-                </text>
-              </g>
-            )}
-          </svg>
+          <SpecificHeat3DStage
+            massGrams={massGrams}
+            powerW={powerW}
+            tempC={tempC}
+            elapsedSec={elapsedSec}
+            running={running}
+            stirring={stirring}
+            heatLossEnabled={heatLossEnabled}
+          />
 
           {/* Live T-t Graph */}
           <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
@@ -829,178 +698,85 @@ function LatentFusionSim() {
             </div>
           </div>
 
+          {mode === 'calorimeter' && (
+            <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-950 flex items-center justify-between gap-2">
+              <span>{caloState.phaseText}</span>
+              <span className="font-mono tabular-nums">
+                Tan: {caloState.meltedPct.toFixed(0)}%
+              </span>
+            </div>
+          )}
+
+          <LatentFusion3DStage
+            mode={mode}
+            powerW={powerW}
+            tempC={caloState.temp}
+            meltedPct={caloState.meltedPct}
+            elapsedSec={elapsedSec}
+            cupA={cupA}
+            cupB={cupB}
+            running={running}
+          />
+
           {mode === 'calorimeter' ? (
-            <>
-              <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-950 flex items-center justify-between gap-2">
-                <span>{caloState.phaseText}</span>
-                <span className="font-mono tabular-nums">
-                  Tan: {caloState.meltedPct.toFixed(0)}%
+            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-sky-600" />
+                  Đồ thị thực nghiệm T(°C) — t(s)
+                </span>
+                <span className="font-mono font-bold text-sky-700 tabular-nums">
+                  {caloState.temp.toFixed(1)} °C
                 </span>
               </div>
-
-              <svg
-                viewBox="0 0 600 220"
-                className="w-full h-auto rounded-xl border border-slate-200 bg-[#F8FAFC]"
-                role="img"
-                aria-label="Mô phỏng nước đá nóng chảy trong nhiệt lượng kế"
-              >
-                {/* Calorimeter */}
-                <rect x="70" y="34" width="160" height="156" rx="14" fill="#FEF3C7" stroke="#D97706" strokeWidth="2" />
-                <rect x="86" y="42" width="128" height="136" rx="8" fill="#E0F2FE" stroke="#0284C7" strokeWidth="1.5" />
-
-                {/* Liquid water grows as ice melts */}
-                <rect
-                  x="87"
-                  y={177 - Math.max(18, caloState.meltedPct * 0.9)}
-                  width="126"
-                  height={Math.max(18, caloState.meltedPct * 0.9)}
-                  rx="4"
-                  fill="#38BDF8"
-                  fillOpacity="0.48"
+              <svg viewBox={`0 0 ${caloGraphPoints.w} ${caloGraphPoints.h}`} className="w-full h-36">
+                <line
+                  x1={caloGraphPoints.padL}
+                  y1={caloGraphPoints.padT}
+                  x2={caloGraphPoints.padL}
+                  y2={caloGraphPoints.h - caloGraphPoints.padB}
+                  stroke="#64748B"
+                  strokeWidth="1.2"
                 />
-
-                {/* Shrinking ice block */}
-                {caloState.meltedPct < 100 && (
-                  <g
-                    transform={`translate(150, ${118}) scale(${Math.max(0.18, 1 - caloState.meltedPct / 115)})`}
-                  >
-                    <rect
-                      x="-32"
-                      y="-32"
-                      width="64"
-                      height="64"
-                      rx="10"
-                      fill="#FFFFFF"
-                      stroke="#38BDF8"
-                      strokeWidth="2.5"
-                    />
-                    <text x="0" y="4" textAnchor="middle" fontSize="11" fill="#0369A1" fontWeight="bold">
-                      ĐÁ
-                    </text>
-                  </g>
-                )}
-
-                {/* Heater coil */}
-                <path
-                  d="M 105 26 L 105 162 L 195 162 L 195 26"
+                <line
+                  x1={caloGraphPoints.padL}
+                  y1={caloGraphPoints.yZero}
+                  x2={caloGraphPoints.w - caloGraphPoints.padR}
+                  y2={caloGraphPoints.yZero}
+                  stroke="#94A3B8"
+                  strokeDasharray="3 3"
+                />
+                <text x={caloGraphPoints.padL - 5} y={caloGraphPoints.yZero + 3} textAnchor="end" fontSize="9" fill="#475569">
+                  0°C
+                </text>
+                <polyline
                   fill="none"
-                  stroke={running ? '#EA580C' : '#64748B'}
-                  strokeWidth="3"
+                  stroke="#0284C7"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  points={caloGraphPoints.polyline}
                 />
-
-                {/* Thermometer box */}
-                <rect x="275" y="45" width="290" height="142" rx="12" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1.5" />
-                <text x="292" y="68" fontSize="12" fontWeight="bold" fill="#0F172A">
-                  Đồ thị thực nghiệm T(°C) — t(s)
-                </text>
-                <g transform="translate(268, 56)">
-                  <line
-                    x1={caloGraphPoints.padL}
-                    y1={caloGraphPoints.padT}
-                    x2={caloGraphPoints.padL}
-                    y2={caloGraphPoints.h - caloGraphPoints.padB}
-                    stroke="#64748B"
-                    strokeWidth="1.2"
-                  />
-                  <line
-                    x1={caloGraphPoints.padL}
-                    y1={caloGraphPoints.yZero}
-                    x2={caloGraphPoints.w - caloGraphPoints.padR}
-                    y2={caloGraphPoints.yZero}
-                    stroke="#94A3B8"
-                    strokeDasharray="3 3"
-                  />
-                  <text x={caloGraphPoints.padL - 5} y={caloGraphPoints.yZero + 3} textAnchor="end" fontSize="9" fill="#475569">
-                    0°C
-                  </text>
-                  <polyline
-                    fill="none"
-                    stroke="#0284C7"
-                    strokeWidth="2.8"
-                    strokeLinecap="round"
-                    points={caloGraphPoints.polyline}
-                  />
-                </g>
-                <text x="292" y="176" fontSize="12" fontFamily="monospace" fontWeight="bold" fill="#0369A1">
-                  Nhiệt độ hiện tại: {caloState.temp.toFixed(1)} °C
-                </text>
               </svg>
-            </>
+            </div>
           ) : (
-            <svg
-              viewBox="0 0 600 245"
-              className="w-full h-auto rounded-xl border border-slate-200 bg-[#F8FAFC]"
-              role="img"
-              aria-label="Thí nghiệm hai phễu A và B đo nhiệt nóng chảy riêng"
-            >
-              {/* Funnel A (Heater ON) */}
-              <g transform="translate(80, 22)">
-                <text x="85" y="12" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#0F4C3F">
-                  Bộ (1) Có máy đun {powerW}W
-                </text>
-                <polygon points="35,24 135,24 95,88 75,88" fill="#E0F2FE" stroke="#0284C7" strokeWidth="2" />
-                {/* Ice cubes */}
-                <rect x="58" y="30" width="24" height="22" rx="4" fill="#FFFFFF" stroke="#38BDF8" />
-                <rect x="85" y="34" width="22" height="20" rx="4" fill="#FFFFFF" stroke="#38BDF8" />
-                {/* Immersion heater */}
-                <line x1="85" y1="16" x2="85" y2="72" stroke={running ? '#EA580C' : '#64748B'} strokeWidth="4" />
-                {/* Falling droplet */}
-                {running && (
-                  <circle cx="85" cy="100" r="3.5" fill="#0284C7">
-                    <animate attributeName="cy" values="92;140" dur="0.45s" repeatCount="indefinite" />
-                  </circle>
-                )}
-                {/* Beaker A */}
-                <rect x="52" y="124" width="66" height="58" rx="4" fill="#FFFFFF" stroke="#475569" strokeWidth="2" />
-                <rect
-                  x="54"
-                  y={180 - Math.min(50, cupA * 0.5)}
-                  width="62"
-                  height={Math.min(50, cupA * 0.5)}
-                  fill="#38BDF8"
-                  fillOpacity="0.55"
-                />
-                <text x="85" y="156" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#0F172A">
-                  Cốc A
-                </text>
-                {/* Scale A */}
-                <rect x="30" y="184" width="110" height="28" rx="6" fill="#1E293B" />
-                <text x="85" y="202" textAnchor="middle" fill="#34D399" fontSize="12" fontFamily="monospace" fontWeight="bold">
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-white border border-emerald-200">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  Cốc A (Có máy đun {powerW}W)
+                </div>
+                <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums">
                   m₁ = {cupA.toFixed(1)} g
-                </text>
-              </g>
-
-              {/* Funnel B (Control - Ambient only) */}
-              <g transform="translate(340, 22)">
-                <text x="85" y="12" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#475569">
-                  Bộ (2) Đối chứng (Không bật nguồn)
-                </text>
-                <polygon points="35,24 135,24 95,88 75,88" fill="#E0F2FE" stroke="#64748B" strokeWidth="2" />
-                <rect x="58" y="30" width="24" height="22" rx="4" fill="#FFFFFF" stroke="#94A3B8" />
-                <rect x="85" y="34" width="22" height="20" rx="4" fill="#FFFFFF" stroke="#94A3B8" />
-                {running && (
-                  <circle cx="85" cy="100" r="2.8" fill="#64748B">
-                    <animate attributeName="cy" values="92;140" dur="1.3s" repeatCount="indefinite" />
-                  </circle>
-                )}
-                <rect x="52" y="124" width="66" height="58" rx="4" fill="#FFFFFF" stroke="#475569" strokeWidth="2" />
-                <rect
-                  x="54"
-                  y={180 - Math.min(50, cupB * 0.5)}
-                  width="62"
-                  height={Math.min(50, cupB * 0.5)}
-                  fill="#94A3B8"
-                  fillOpacity="0.45"
-                />
-                <text x="85" y="156" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#0F172A">
-                  Cốc B
-                </text>
-                <rect x="30" y="184" width="110" height="28" rx="6" fill="#1E293B" />
-                <text x="85" y="202" textAnchor="middle" fill="#FBBF24" fontSize="12" fontFamily="monospace" fontWeight="bold">
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-white border border-amber-200">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  Cốc B (Đối chứng môi trường)
+                </div>
+                <div className="font-mono text-lg font-bold text-amber-700 tabular-nums">
                   m₂ = {cupB.toFixed(1)} g
-                </text>
-              </g>
-            </svg>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -1192,85 +968,48 @@ function LatentVaporSim() {
             </div>
           </div>
 
-          <svg
-            viewBox="0 0 600 245"
-            className="w-full h-auto rounded-xl border border-slate-200 bg-[#F8FAFC]"
-            role="img"
-            aria-label="Mô phỏng đo nhiệt hóa hơi riêng của nước đang sôi trên cân điện tử"
-          >
-            {/* Lab table */}
-            <rect x="0" y="216" width="600" height="29" fill="#E2E8F0" />
+          <LatentVapor3DStage
+            powerW={powerW}
+            initMassG={initMassG}
+            massG={massG}
+            elapsedSec={elapsedSec}
+            running={running}
+            efficiencyPct={efficiencyPct}
+          />
 
-            {/* Steam particles rising when boiling */}
-            {running && (
-              <g fill="#CBD5E1" opacity="0.75">
-                <circle cx="145" cy="56" r="8">
-                  <animate attributeName="cy" values="70;18" dur="1.4s" repeatCount="indefinite" />
-                  <animate attributeName="opacity" values="0.8;0" dur="1.4s" repeatCount="indefinite" />
-                </circle>
-                <circle cx="172" cy="60" r="10">
-                  <animate attributeName="cy" values="72;14" dur="1.8s" repeatCount="indefinite" />
-                  <animate attributeName="opacity" values="0.7;0" dur="1.8s" repeatCount="indefinite" />
-                </circle>
-                <circle cx="196" cy="52" r="7">
-                  <animate attributeName="cy" values="68;16" dur="1.2s" repeatCount="indefinite" />
-                  <animate attributeName="opacity" values="0.8;0" dur="1.2s" repeatCount="indefinite" />
-                </circle>
-              </g>
-            )}
-
-            {/* Open Beaker on Electronic Scale */}
-            <g transform="translate(88, 68)">
-              {/* Beaker */}
-              <path d="M 20 8 L 20 118 L 140 118 L 140 8" fill="#E0F2FE" fillOpacity="0.4" stroke="#0284C7" strokeWidth="2.5" />
-              {/* Boiling water height */}
-              <rect
-                x="22"
-                y={116 - Math.max(16, (massG / initMassG) * 84)}
-                width="116"
-                height={Math.max(16, (massG / initMassG) * 84)}
-                fill="#0EA5E9"
-                fillOpacity="0.45"
-              />
-              {/* Immersion heater */}
-              <path d="M 62 0 L 62 104 L 98 104 L 98 0" fill="none" stroke={running ? '#EA580C' : '#475569'} strokeWidth="4" />
-              {/* Scale base */}
-              <rect x="6" y="120" width="148" height="28" rx="6" fill="#1E293B" />
-              <text x="80" y="138" textAnchor="middle" fill="#34D399" fontSize="13" fontFamily="monospace" fontWeight="bold">
-                {massG.toFixed(1)} g
-              </text>
-            </g>
-
-            {/* Right panel: m(t) Linear drop chart */}
-            <g transform="translate(278, 32)">
-              <rect x="0" y="0" width="295" height="168" rx="12" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1.5" />
-              <text x="16" y="24" fontSize="12" fontWeight="bold" fill="#0F172A">
+          <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-sky-600" />
                 Đồ thị m(g) giảm đều theo thời gian τ(s)
-              </text>
-              <line x1="42" y1="42" x2="42" y2="140" stroke="#64748B" strokeWidth="1.3" />
-              <line x1="42" y1="140" x2="275" y2="140" stroke="#64748B" strokeWidth="1.3" />
-
+              </span>
+              <span className="text-[11px] text-slate-500 tabular-nums">
+                Δm = {(initMassG - massG).toFixed(2)} g
+              </span>
+            </div>
+            <svg viewBox="0 0 320 140" className="w-full h-36">
+              <line x1="38" y1="16" x2="38" y2="116" stroke="#64748B" strokeWidth="1.3" />
+              <line x1="38" y1="116" x2="300" y2="116" stroke="#64748B" strokeWidth="1.3" />
               <line
-                x1="42"
-                y1="52"
-                x2={Math.min(265, 42 + elapsedSec * 0.45)}
-                y2={Math.min(134, 52 + (initMassG - massG) * 0.75)}
+                x1="38"
+                y1="26"
+                x2={Math.min(290, 38 + elapsedSec * 0.5)}
+                y2={Math.min(110, 26 + (initMassG - massG) * 0.78)}
                 stroke="#0284C7"
                 strokeWidth="2.8"
                 strokeLinecap="round"
               />
-
               {pointP && (
                 <g>
                   <circle
-                    cx={Math.min(265, 42 + pointP.t * 0.45)}
-                    cy={Math.min(134, 52 + (initMassG - pointP.m) * 0.75)}
+                    cx={Math.min(290, 38 + pointP.t * 0.5)}
+                    cy={Math.min(110, 26 + (initMassG - pointP.m) * 0.78)}
                     r="4.5"
                     fill="#D97706"
                   />
                   <text
-                    x={Math.min(265, 42 + pointP.t * 0.45)}
-                    y={Math.min(134, 52 + (initMassG - pointP.m) * 0.75) - 8}
+                    x={Math.min(290, 38 + pointP.t * 0.5)}
+                    y={Math.min(110, 26 + (initMassG - pointP.m) * 0.78) - 7}
                     fontSize="10"
                     fontWeight="bold"
                     fill="#B45309"
@@ -1279,18 +1018,17 @@ function LatentVaporSim() {
                   </text>
                 </g>
               )}
-
               {pointQ && (
                 <g>
                   <circle
-                    cx={Math.min(265, 42 + pointQ.t * 0.45)}
-                    cy={Math.min(134, 52 + (initMassG - pointQ.m) * 0.75)}
+                    cx={Math.min(290, 38 + pointQ.t * 0.5)}
+                    cy={Math.min(110, 26 + (initMassG - pointQ.m) * 0.78)}
                     r="4.5"
                     fill="#059669"
                   />
                   <text
-                    x={Math.min(265, 42 + pointQ.t * 0.45)}
-                    y={Math.min(134, 52 + (initMassG - pointQ.m) * 0.75) - 8}
+                    x={Math.min(290, 38 + pointQ.t * 0.5)}
+                    y={Math.min(110, 26 + (initMassG - pointQ.m) * 0.78) - 7}
                     fontSize="10"
                     fontWeight="bold"
                     fill="#047857"
@@ -1299,8 +1037,8 @@ function LatentVaporSim() {
                   </text>
                 </g>
               )}
-            </g>
-          </svg>
+            </svg>
+          </div>
         </div>
       </div>
 
@@ -1432,25 +1170,18 @@ function InternalEnergyTubeSim() {
   const [heating, setHeating] = useState(false);
   const [tempC, setTempC] = useState(25);
   const [popped, setPopped] = useState(false);
-  const [corkOffset, setCorkOffset] = useState(0);
-  const [tickPhase, setTickPhase] = useState(0);
 
   useEffect(() => {
+    if (!heating || popped) return;
     const timer = window.setInterval(() => {
-      setTickPhase((p) => p + 1);
-      if (heating && !popped) {
-        setTempC((prev) => {
-          const next = prev + 1.8;
-          if (next >= 115) {
-            setPopped(true);
-            return 115;
-          }
-          return next;
-        });
-      }
-      if (popped) {
-        setCorkOffset((off) => Math.min(130, off + 9));
-      }
+      setTempC((prev) => {
+        const next = prev + 1.8;
+        if (next >= 115) {
+          setPopped(true);
+          return 115;
+        }
+        return next;
+      });
     }, 60);
 
     return () => window.clearInterval(timer);
@@ -1461,7 +1192,6 @@ function InternalEnergyTubeSim() {
   const resetTube = () => {
     setHeating(false);
     setPopped(false);
-    setCorkOffset(0);
     setTempC(25);
   };
 
@@ -1490,73 +1220,12 @@ function InternalEnergyTubeSim() {
             </div>
           </div>
 
-          <svg
-            viewBox="0 0 600 265"
-            className="w-full h-auto rounded-xl border border-slate-200 bg-[#F8FAFC]"
-            role="img"
-            aria-label="Thí nghiệm đun nóng ống nghiệm làm nút bấc bật ra"
-          >
-            {/* Lab Stand */}
-            <rect x="70" y="232" width="170" height="14" rx="4" fill="#334155" />
-            <rect x="115" y="45" width="10" height="190" fill="#475569" />
-            <rect x="125" y="102" width="82" height="8" rx="3" fill="#64748B" />
-
-            {/* Tilted Test Tube */}
-            <g transform="translate(260, 128) rotate(-24)">
-              <rect
-                x="-105"
-                y="-22"
-                width="210"
-                height="44"
-                rx="22"
-                fill={tempC > 70 ? '#FEE2E2' : '#E0F2FE'}
-                fillOpacity="0.55"
-                stroke="#0284C7"
-                strokeWidth="2.5"
-              />
-              {/* Animated air molecules */}
-              {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
-                const speed = 0.08 + ((tempC - 20) / 100) * 0.25;
-                const cx = -75 + ((i * 23 + Math.sin(tickPhase * speed + i) * 18) % 155);
-                const cy = Math.cos(tickPhase * (speed * 1.3) + i * 2) * 12;
-                return (
-                  <circle
-                    key={i}
-                    cx={cx}
-                    cy={cy}
-                    r="3.8"
-                    fill={tempC > 75 ? '#DC2626' : '#0284C7'}
-                  />
-                );
-              })}
-
-              {/* Cork Stopper (pops out along tube axis!) */}
-              <polygon
-                points={`${96 + corkOffset},-19 ${124 + corkOffset},-23 ${124 + corkOffset},23 ${96 + corkOffset},19`}
-                fill="#B45309"
-                stroke="#78350F"
-                strokeWidth="2"
-              />
-            </g>
-
-            {/* Alcohol Lamp */}
-            <g transform="translate(178, 178)">
-              <path d="M 8 54 L 56 54 L 48 18 L 16 18 Z" fill="#E2E8F0" stroke="#475569" strokeWidth="2" />
-              <rect x="26" y="8" width="12" height="10" rx="2" fill="#94A3B8" />
-              {heating && (
-                <g>
-                  <path
-                    d={`M 32 -28 Q ${46 + (tickPhase % 3)} -6 32 8 Q ${18 - (tickPhase % 3)} -6 32 -28 Z`}
-                    fill="#F97316"
-                  />
-                  <path d="M 32 -16 Q 38 -3 32 8 Q 26 -3 32 -16 Z" fill="#FDE047" />
-                </g>
-              )}
-              <text x="32" y="70" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#334155">
-                (3) Đèn cồn
-              </text>
-            </g>
-          </svg>
+          <InternalEnergyTube3DStage
+            heating={heating}
+            tempC={tempC}
+            popped={popped}
+            pressureAtm={pressureAtm}
+          />
         </div>
       </div>
 
@@ -1606,20 +1275,12 @@ function GasLawsSim() {
   const [volumeL, setVolumeL] = useState(4.0);
   const [tempK, setTempK] = useState(300);
   const [logged, setLogged] = useState<Array<{ v: number; p: number; t: number }>>([]);
-  const [tick, setTick] = useState(0);
-
-  useEffect(() => {
-    const t = window.setInterval(() => setTick((x) => x + 1), 65);
-    return () => window.clearInterval(t);
-  }, []);
 
   // Boyle: T = 300K fixed, p * V = 4.0 atm·L
   // Charles: p = 1.0 atm fixed, V = 4.0 * (T / 300)
   const effectiveVolume = law === 'boyle' ? volumeL : Number(((4.0 * tempK) / 300).toFixed(2));
   const effectivePressure = law === 'boyle' ? Number((4.0 / volumeL).toFixed(2)) : 1.0;
   const effectiveTempK = law === 'boyle' ? 300 : tempK;
-
-  const pistonX = 60 + ((effectiveVolume - 1.5) / 6.5) * 180;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -1660,52 +1321,28 @@ function GasLawsSim() {
             </div>
           </div>
 
-          <svg
-            viewBox="0 0 600 220"
-            className="w-full h-auto rounded-xl border border-slate-200 bg-[#F8FAFC]"
-            role="img"
-            aria-label="Mô phỏng xi lanh pít tông khảo sát định luật chất khí"
-          >
-            {/* Cylinder */}
-            <rect x="40" y="55" width="250" height="94" rx="6" fill="#E0F2FE" fillOpacity="0.45" stroke="#334155" strokeWidth="2.5" />
-            {/* Confined gas area */}
-            <rect
-              x="42"
-              y="57"
-              width={Math.max(20, pistonX - 42)}
-              height="90"
-              fill={effectiveTempK > 380 ? '#FCA5A5' : '#38BDF8'}
-              fillOpacity="0.35"
-            />
-            {/* Gas molecules */}
-            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => {
-              const span = Math.max(25, pistonX - 56);
-              const speed = (effectiveTempK / 300) * 0.12;
-              const cx = 50 + Math.abs(Math.sin(tick * speed + i * 1.7)) * span;
-              const cy = 68 + Math.abs(Math.cos(tick * (speed * 1.1) + i * 2.1)) * 68;
-              return <circle key={i} cx={cx} cy={cy} r="3.5" fill="#0369A1" />;
-            })}
+          <GasLaws3DStage
+            law={law}
+            volumeL={effectiveVolume}
+            pressureAtm={effectivePressure}
+            tempK={effectiveTempK}
+          />
 
-            {/* Piston */}
-            <rect x={pistonX} y="57" width="16" height="90" fill="#475569" />
-            <rect x={pistonX + 16} y="96" width="84" height="12" fill="#64748B" />
-
-            {/* Pressure & Temp Readouts */}
-            <rect x="40" y="168" width="250" height="36" rx="8" fill="#0F172A" />
-            <text x="165" y="190" textAnchor="middle" fill="#38BDF8" fontSize="12" fontFamily="monospace" fontWeight="bold">
-              V={effectiveVolume.toFixed(2)}L | p={effectivePressure.toFixed(2)}atm | T={effectiveTempK}K
-            </text>
-
-            {/* Right Live Plot */}
-            <g transform="translate(320, 22)">
-              <rect x="0" y="0" width="255" height="175" rx="10" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1.5" />
-              <text x="14" y="22" fontSize="11" fontWeight="bold" fill="#0F172A">
+          <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-rose-600" />
                 {law === 'boyle' ? 'Đồ thị p(atm) — V(L)' : 'Đồ thị V(L) — T(K)'}
-              </text>
-              <line x1="36" y1="36" x2="36" y2="148" stroke="#64748B" strokeWidth="1.3" />
-              <line x1="36" y1="148" x2="238" y2="148" stroke="#64748B" strokeWidth="1.3" />
+              </span>
+              <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+                V={effectiveVolume.toFixed(2)}L · p={effectivePressure.toFixed(2)}atm · T={effectiveTempK}K
+              </span>
+            </div>
 
-              {/* Theoretical curve */}
+            <svg viewBox="0 0 320 140" className="w-full h-36">
+              <line x1="36" y1="16" x2="36" y2="120" stroke="#64748B" strokeWidth="1.3" />
+              <line x1="36" y1="120" x2="295" y2="120" stroke="#64748B" strokeWidth="1.3" />
+
               {law === 'boyle' ? (
                 <polyline
                   fill="none"
@@ -1714,44 +1351,42 @@ function GasLawsSim() {
                   strokeWidth="1.8"
                   points={[1.5, 2, 2.5, 3, 4, 5, 6, 7.5]
                     .map((v) => {
-                      const x = 36 + ((v - 1) / 7) * 195;
+                      const x = 36 + ((v - 1) / 7) * 250;
                       const p = 4 / v;
-                      const y = 148 - (p / 3.0) * 104;
+                      const y = 120 - (p / 3.0) * 98;
                       return `${x.toFixed(1)},${y.toFixed(1)}`;
                     })
                     .join(' ')}
                 />
               ) : (
-                <line x1="36" y1="148" x2="230" y2="42" stroke="#94A3B8" strokeDasharray="4 3" strokeWidth="1.8" />
+                <line x1="36" y1="120" x2="285" y2="20" stroke="#94A3B8" strokeDasharray="4 3" strokeWidth="1.8" />
               )}
 
-              {/* Current live dot */}
               {(() => {
                 const cx =
                   law === 'boyle'
-                    ? 36 + ((effectiveVolume - 1) / 7) * 195
-                    : 36 + (effectiveTempK / 600) * 194;
+                    ? 36 + ((effectiveVolume - 1) / 7) * 250
+                    : 36 + (effectiveTempK / 600) * 248;
                 const cy =
                   law === 'boyle'
-                    ? 148 - (effectivePressure / 3.0) * 104
-                    : 148 - (effectiveVolume / 8.0) * 106;
+                    ? 120 - (effectivePressure / 3.0) * 98
+                    : 120 - (effectiveVolume / 8.0) * 98;
                 return <circle cx={cx} cy={cy} r="5.5" fill="#DC2626" />;
               })()}
 
-              {/* Logged dots */}
               {logged.map((pt, idx) => {
                 const cx =
                   law === 'boyle'
-                    ? 36 + ((pt.v - 1) / 7) * 195
-                    : 36 + (pt.t / 600) * 194;
+                    ? 36 + ((pt.v - 1) / 7) * 250
+                    : 36 + (pt.t / 600) * 248;
                 const cy =
                   law === 'boyle'
-                    ? 148 - (pt.p / 3.0) * 104
-                    : 148 - (pt.v / 8.0) * 106;
+                    ? 120 - (pt.p / 3.0) * 98
+                    : 120 - (pt.v / 8.0) * 98;
                 return <circle key={idx} cx={cx} cy={cy} r="3.5" fill="#0F4C3F" />;
               })}
-            </g>
-          </svg>
+            </svg>
+          </div>
         </div>
       </div>
 

@@ -50,17 +50,16 @@ export function Sidebar({
   const navContent = (
     <div className="flex flex-col justify-between h-full py-6 px-4 text-white">
       <div>
-        <div className="flex items-center gap-3 px-2 mb-8 pb-5 border-b border-[#C89B2B]/25">
-          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#E5C665] via-[#C89B2B] to-[#9E7514] text-[#082B23] font-serif font-bold text-base flex items-center justify-center shrink-0 ring-1 ring-[#F4DE96]/50">
-            10
+        <div className="flex flex-col gap-1.5 px-1 mb-7 pb-5 border-b border-[#C89B2B]/25">
+          <div className="bg-[#FFFDF7] rounded-xl px-2.5 py-1.5 inline-flex items-center justify-center shadow-xs w-fit">
+            <img
+              src="/assets/aistudio/image_fe8d2b1f.png"
+              alt="10diemly"
+              className="h-9 w-auto object-contain"
+            />
           </div>
-          <div className="min-w-0">
-            <div className="font-serif font-semibold text-base text-white leading-tight">
-              Điểm 10
-            </div>
-            <div className="text-[11px] font-semibold tracking-[0.1em] text-[#E5C665] mt-0.5 uppercase">
-              Giáo viên
-            </div>
+          <div className="text-[11px] font-semibold tracking-[0.1em] text-[#E5C665] px-1 uppercase">
+            Cổng Giáo viên
           </div>
         </div>
 
@@ -128,12 +127,13 @@ export function Sidebar({
       {/* Mobile compact header */}
       <div className="lg:hidden flex items-center justify-between px-4 py-3 bg-[#0A362C] border-b border-[#C89B2B]/30 sticky top-0 z-30 text-white">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#E5C665] via-[#C89B2B] to-[#9E7514] text-[#082B23] font-serif font-bold text-sm flex items-center justify-center">
-            10
+          <div className="bg-[#FFFDF7] rounded-lg px-2 py-1 inline-flex items-center">
+            <img
+              src="/assets/aistudio/image_fe8d2b1f.png"
+              alt="10diemly"
+              className="h-7 w-auto object-contain"
+            />
           </div>
-          <span className="font-serif font-semibold text-base text-white">
-            Điểm 10
-          </span>
         </div>
         <button
           type="button"

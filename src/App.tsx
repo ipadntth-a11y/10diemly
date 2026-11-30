@@ -103,8 +103,8 @@ function AppShell() {
     initialHints.classCode
   );
   const [studentInitialPage, setStudentInitialPage] = useState<
-    'exam' | 'theory' | 'lab' | 'progress'
-  >('exam');
+    'home' | 'exam' | 'theory' | 'lab' | 'progress'
+  >(() => (initialHints.hasStudentEntryParams ? 'exam' : 'home'));
   const [activeTab, setActiveTab] = useState<TeacherNavTab>('overview');
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(null);
@@ -339,7 +339,7 @@ function AppShell() {
         <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#E5C665] via-[#C89B2B] to-[#9E7514] text-[#093027] font-serif font-bold text-base flex items-center justify-center shadow-sm">
           10
         </div>
-        <div className="text-sm font-medium text-[#4A615A]">Đang khởi tạo Điểm 10...</div>
+        <div className="text-sm font-medium text-[#4A615A]">Đang khởi tạo 10diemly...</div>
       </div>
     );
   }
@@ -358,7 +358,7 @@ function AppShell() {
         teacherReferenceMaterials={isTeacherPreview ? referenceMaterials : undefined}
         isTeacherPreview={isTeacherPreview}
         onExit={() => {
-          setStudentInitialPage('exam');
+          setStudentInitialPage('home');
           setRoute(isTeacherPreview ? 'teacher' : 'landing');
         }}
         onSignInRequest={() => handleStudentSignIn(studentExamCode)}
@@ -383,7 +383,9 @@ function AppShell() {
           setStudentExamCode(code);
           setStudentCodeHint(stuCode);
           setStudentClassCodeHint(clsCode);
-          setStudentInitialPage(initialPage || 'exam');
+          setStudentInitialPage(
+            initialPage || (code || stuCode || clsCode ? 'exam' : 'home')
+          );
           setRoute('student');
         }}
         onSignOut={handleSignOut}
@@ -453,6 +455,7 @@ function AppShell() {
               }}
               onOpenStudentMode={() => {
                 setStudentExamCode(exams[0]?.examCode);
+                setStudentInitialPage('home');
                 setRoute('student');
               }}
               onOpenTheoryReview={() => setActiveTab('theory_review')}

@@ -264,16 +264,36 @@ export function TheoryReviewView({
   return (
     <div className="space-y-6">
       {/* Editorial Header with Vibrant Chapter Palette */}
-      <header className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs">
+      <header
+        className={`rounded-3xl p-5 sm:p-6 space-y-5 ${
+          roleLabel === 'student'
+            ? 'bg-gradient-to-br from-[#D8F3FF]/85 via-[#E8EAFF]/90 to-[#EAE0FF]/85 border-2 border-white shadow-[0_14px_32px_-14px_rgba(79,70,229,0.22)]'
+            : 'bg-white border border-slate-200 rounded-2xl shadow-2xs'
+        }`}
+      >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="text-xs font-bold uppercase tracking-[0.08em] text-sky-700">
+            <div
+              className={`text-xs font-extrabold uppercase tracking-[0.08em] ${
+                roleLabel === 'student' ? 'text-[#6D28D9]' : 'text-sky-700'
+              }`}
+            >
               Ôn luyện kiến thức lí thuyết · Hình minh họa &amp; sơ đồ trực quan
             </div>
-            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-slate-900 text-balance">
+            <h1
+              className={`text-2xl sm:text-3xl text-balance ${
+                roleLabel === 'student'
+                  ? 'font-extrabold text-[#1E1B4B]'
+                  : 'font-serif font-semibold text-slate-900'
+              }`}
+            >
               Hệ thống Lí thuyết theo Chủ đề &amp; Dạng bài
             </h1>
-            <p className="text-sm text-slate-600 max-w-3xl leading-relaxed">
+            <p
+              className={`text-sm max-w-3xl leading-relaxed ${
+                roleLabel === 'student' ? 'text-[#312E81]/85 font-medium' : 'text-slate-600'
+              }`}
+            >
               {roleLabel === 'teacher'
                 ? 'Tài liệu trình chiếu & ôn tập lí thuyết thuần túy (không chứa câu hỏi bài tập), phân màu theo từng Chương, kèm tranh minh họa khoa học và đồ thị tương tác.'
                 : 'Học nhanh toàn bộ khái niệm, định luật, công thức chuẩn đơn vị SI qua hình minh họa sinh động. Mỗi dạng nắm vững được cộng +25 XP (+50 XP khi trọn chương) để thăng cấp danh hiệu!'}
@@ -282,34 +302,32 @@ export function TheoryReviewView({
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             {roleLabel === 'student' && (
-              <div
-                className={`px-4 py-2.5 rounded-xl border min-w-[220px] ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass}`}
-              >
+              <div className="px-4 py-2.5 rounded-2xl border border-white bg-white/90 min-w-[220px] shadow-2xs">
                 <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-                  <span className={`inline-flex items-center gap-1 ${progression.currentRank.badgeTextClass}`}>
-                    <Award className="w-3.5 h-3.5 shrink-0" />
+                  <span className="inline-flex items-center gap-1 text-[#6D28D9]">
+                    <Award className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
                     <span>
                       Cấp {progression.currentRank.level} · {progression.currentRank.title}
                     </span>
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between gap-2 mt-0.5">
-                  <div className="font-serif text-xl font-semibold text-slate-900 tabular-nums">
+                  <div className="text-xl font-extrabold text-[#FF5500] tabular-nums">
                     {progression.totalXp} XP
                   </div>
                   {onOpenProgress && (
                     <button
                       type="button"
                       onClick={onOpenProgress}
-                      className="text-[11px] font-semibold text-sky-800 hover:underline cursor-pointer"
+                      className="text-[11px] font-bold text-[#5B21B6] hover:underline cursor-pointer"
                     >
                       Xem danh hiệu
                     </button>
                   )}
                 </div>
-                <div className="w-full h-1.5 rounded-full bg-white/80 mt-1.5 overflow-hidden">
+                <div className="w-full h-1.5 rounded-full bg-indigo-50 mt-1.5 overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all duration-300 ${progression.currentRank.barColorClass}`}
+                    className="h-full rounded-full bg-gradient-to-r from-[#FF8A00] to-[#6D28D9] transition-all duration-300"
                     style={{ width: `${progression.levelProgressPct}%` }}
                   />
                 </div>
@@ -321,17 +339,41 @@ export function TheoryReviewView({
               </div>
             )}
 
-            <div className="px-4 py-2.5 rounded-xl bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 min-w-[180px]">
-              <div className="flex items-center justify-between gap-3 text-[11px] font-semibold text-emerald-800">
+            <div
+              className={`px-4 py-2.5 rounded-2xl border min-w-[180px] ${
+                roleLabel === 'student'
+                  ? 'bg-white/90 border-white shadow-2xs'
+                  : 'bg-gradient-to-br from-emerald-50 to-teal-50 border-emerald-200'
+              }`}
+            >
+              <div
+                className={`flex items-center justify-between gap-3 text-[11px] font-bold ${
+                  roleLabel === 'student' ? 'text-[#4338CA]' : 'text-emerald-800'
+                }`}
+              >
                 <span>Tiến độ ghi nhớ</span>
                 <span className="tabular-nums">{progressPct}%</span>
               </div>
-              <div className="font-serif text-xl font-semibold text-emerald-950 tabular-nums mt-0.5">
+              <div
+                className={`text-xl tabular-nums mt-0.5 ${
+                  roleLabel === 'student'
+                    ? 'font-extrabold text-[#1E1B4B]'
+                    : 'font-serif font-semibold text-emerald-950'
+                }`}
+              >
                 {masteredIds.size}/{allFormsCount} dạng
               </div>
-              <div className="w-full h-1.5 rounded-full bg-emerald-200/70 mt-1.5 overflow-hidden">
+              <div
+                className={`w-full h-1.5 rounded-full mt-1.5 overflow-hidden ${
+                  roleLabel === 'student' ? 'bg-indigo-100' : 'bg-emerald-200/70'
+                }`}
+              >
                 <div
-                  className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    roleLabel === 'student'
+                      ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5]'
+                      : 'bg-emerald-600'
+                  }`}
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -340,7 +382,11 @@ export function TheoryReviewView({
         </div>
 
         {/* Chapter Filter + Search Bar */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-4 border-t border-slate-100">
+        <div
+          className={`flex flex-col md:flex-row md:items-center justify-between gap-3 pt-4 border-t ${
+            roleLabel === 'student' ? 'border-white/70' : 'border-slate-100'
+          }`}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -348,10 +394,12 @@ export function TheoryReviewView({
                 setSelectedChapterId('all');
                 setActiveFormFilterId(null);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`px-3 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 selectedChapterId === 'all'
-                  ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  ? roleLabel === 'student'
+                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] border-transparent text-white shadow-xs'
+                    : 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                  : 'bg-white/90 border-indigo-100 text-[#312E81] hover:bg-white'
               }`}
             >
               Tất cả ({VAT_LI_12_THEORY_CHAPTERS.length} chương)
