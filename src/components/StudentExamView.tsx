@@ -77,6 +77,7 @@ import {
 } from './RemedialPracticePanel';
 import { PhysicsLabView } from './PhysicsLabView';
 import { StudentExploreHome } from './StudentExploreHome';
+import { StudentPracticeView } from './StudentPracticeView';
 import { StudentProgressView } from './StudentProgressView';
 import { TheoryReviewView } from './TheoryReviewView';
 import {
@@ -165,6 +166,7 @@ export function StudentExamView({
   const [loadingExams, setLoadingExams] = useState(false);
 
   const [selectedExam, setSelectedExam] = useState<Exam | null>(null);
+  const [isPracticeMode, setIsPracticeMode] = useState(false);
   const [examCodeInput, setExamCodeInput] = useState(initialExamCode || '');
   const [entryMode, setEntryMode] = useState<'class' | 'code' | 'manual'>(() => {
     if (initialClassCode) return 'class';
@@ -237,7 +239,7 @@ export function StudentExamView({
 
   // Student learning overview, theory review & journal state
   const [studentPage, setStudentPage] = useState<
-    'home' | 'exam' | 'theory' | 'lab' | 'progress'
+    'home' | 'practice' | 'exam' | 'theory' | 'lab' | 'progress'
   >(initialStudentPage);
   const [labTabIntent, setLabTabIntent] = useState<'sim' | 'virtual' | 'practice'>('sim');
   const [journalEntries, setJournalEntries] = useState<StudentJournalEntry[]>([]);
@@ -1227,7 +1229,7 @@ export function StudentExamView({
         loadedRoster!.teacherId === selectedExam.teacherId;
 
       let finalResult: Submission;
-      if ((user && selectedExam.id !== 'sample_vl12') || canPersistByCode || canPersistByClass) {
+      if (!isPracticeMode && ((user && selectedExam.id !== 'sample_vl12') || canPersistByCode || canPersistByClass)) {
         const cleanRosterStuId = selectedRosterEntry
           ? selectedRosterEntry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
           : 'stu';
@@ -1426,11 +1428,12 @@ export function StudentExamView({
   handleSubmitRef.current = handleSubmitExam;
 
   const studentNavItems: Array<{
-    id: 'home' | 'theory' | 'lab' | 'exam' | 'progress';
+    id: 'home' | 'practice' | 'theory' | 'lab' | 'exam' | 'progress';
     label: string;
     icon: typeof Home;
   }> = [
     { id: 'home', label: 'Khám phá', icon: Home },
+    { id: 'practice', label: 'Luyện tập', icon: BookOpen },
     { id: 'theory', label: 'Ôn luyện lí thuyết', icon: Lightbulb },
     { id: 'lab', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
     { id: 'exam', label: 'Phòng thi', icon: BookOpen },
@@ -1696,6 +1699,22 @@ export function StudentExamView({
               setStudentPage('lab');
             }}
             onGoToProgress={() => setStudentPage('progress')}
+          />
+        ) : phase !== 'taking' && studentPage === 'practice' ? (
+          <StudentPracticeView
+            availableExams={availableExams}
+            journalEntries={journalEntries}
+            onSelectExamToStart={(exam, isPractice) => {
+              setSelectedExam(exam);
+              setIsPracticeMode(isPractice);
+              setStudentPage('exam');
+              setPhase('taking');
+            }}
+            onGoToExamRoom={() => {
+              setIsPracticeMode(false);
+              setStudentPage('exam');
+              setPhase('setup');
+            }}
           />
         ) : phase !== 'taking' && studentPage === 'theory' ? (
           <TheoryReviewView

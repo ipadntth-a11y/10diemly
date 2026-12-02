@@ -257,8 +257,8 @@ service cloud.firestore {
 
     // /classes/{classId}
     match /classes/{classId} {
-      allow get: if isVerified() && isValidId(classId) && existing().teacherId == request.auth.uid;
-      allow list: if isVerified() && existing().teacherId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(classId) && existing().teacherId == request.auth.uid;
+      allow list: if isSignedIn() && existing().teacherId == request.auth.uid;
       allow create: if isVerified() && isValidId(classId)
         && isValidClassroom(incoming())
         && incoming().id == classId
@@ -276,10 +276,10 @@ service cloud.firestore {
 
       // /classes/{classId}/students/{studentId}
       match /students/{studentId} {
-        allow get: if isVerified() && isValidId(classId) && isValidId(studentId)
+        allow get: if isSignedIn() && isValidId(classId) && isValidId(studentId)
           && existing().teacherId == request.auth.uid
           && get(/databases/$(database)/documents/classes/$(classId)).data.teacherId == request.auth.uid;
-        allow list: if isVerified() && existing().teacherId == request.auth.uid;
+        allow list: if isSignedIn() && existing().teacherId == request.auth.uid;
         allow create: if isVerified() && isValidId(classId) && isValidId(studentId)
           && isValidStudentRecord(incoming())
           && incoming().id == studentId
@@ -307,7 +307,7 @@ service cloud.firestore {
     // /studentCodes/{codeId}
     match /studentCodes/{codeId} {
       allow get: if isValidId(codeId);
-      allow list: if isVerified() && existing().teacherId == request.auth.uid;
+      allow list: if isSignedIn() && existing().teacherId == request.auth.uid;
       allow create: if isVerified() && isValidId(codeId)
         && isValidStudentCodeIndex(incoming())
         && incoming().id == codeId
@@ -329,7 +329,7 @@ service cloud.firestore {
     // /classRosters/{joinCode}
     match /classRosters/{joinCode} {
       allow get: if isValidId(joinCode);
-      allow list: if isVerified() && existing().teacherId == request.auth.uid;
+      allow list: if existing().joinCode >= '';
       allow create: if isVerified() && isValidId(joinCode)
         && isValidClassRoster(incoming())
         && incoming().id == joinCode

@@ -2274,6 +2274,30 @@ export function ExamsView({
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    onClick={() => {
+                      const link = `${window.location.origin}${window.location.pathname}?exam=${encodeURIComponent(exam.examCode)}`;
+                      navigator.clipboard.writeText(link);
+                      setCopiedCode(`link_${exam.id}`);
+                      setTimeout(() => setCopiedCode(null), 1800);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/70 text-xs font-semibold text-[#6D28D9] hover:bg-indigo-100 cursor-pointer"
+                    title="Sao chép liên kết rút gọn cho học sinh làm trực tiếp"
+                  >
+                    {copiedCode === `link_${exam.id}` ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Đã chép link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#7C3AED]" />
+                        <span>Chép link làm trực tiếp</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleCopyCode(exam.examCode)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-mono font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer"
                   >

@@ -353,9 +353,9 @@ function AppShell() {
         initialStudentCode={studentCodeHint}
         initialClassCode={studentClassCodeHint}
         initialStudentPage={studentInitialPage}
-        teacherExams={isTeacherPreview ? exams : []}
-        teacherClasses={isTeacherPreview ? classes : []}
-        teacherReferenceMaterials={isTeacherPreview ? referenceMaterials : undefined}
+        teacherExams={exams}
+        teacherClasses={classes}
+        teacherReferenceMaterials={referenceMaterials}
         isTeacherPreview={isTeacherPreview}
         onExit={() => {
           setStudentInitialPage('home');

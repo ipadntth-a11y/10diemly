@@ -355,32 +355,40 @@ export async function seedDemoDataForTeacher(teacherId: string): Promise<void> {
     }
   }
 
-  const examId = `exam_vl12_hk1_${uidPrefix}`;
-  const examTitle = 'Đề ôn số 1 — Vật lí 12 (HK1)';
-  const examRef = doc(db, 'exams', examId);
-  let examExists = false;
-  try {
-    const examSnap = await getDoc(examRef);
-    examExists = examSnap.exists();
-  } catch {
-    examExists = false;
-  }
+  const seedExamTemplates = [
+    { suffix: '05', title: 'Đề ôn số 5 — Vật lí 12 (Ôn tập chương)', code: `VL12CH1_05` },
+    { suffix: '06', title: 'Đề ôn số 6 — Vật lí 12 (Ôn tập học kỳ)', code: `VL12HK1_06` },
+    { suffix: '07', title: 'Đề ôn số 7 — Vật lí 12 (Ôn thi TNPT)', code: `TNPT12_07` },
+    { suffix: '08', title: 'ĐỀ ÔN SỐ 8_HK1 VL12', code: `VL12HK108` },
+  ];
 
-  if (!examExists) {
-    batch.set(examRef, {
-      id: examId,
-      teacherId,
-      title: examTitle,
-      subject: 'Vật lí',
-      examCode: `VL12HK1_${uidPrefix.slice(0, 4).toUpperCase()}`,
-      durationMinutes: 50,
-      isPublished: true,
-      questionCount: PHYSICS_12_QUESTIONS.length,
-      questions: PHYSICS_12_QUESTIONS,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch1Writes++;
+  for (const tpl of seedExamTemplates) {
+    const examId = `exam_vl12_${tpl.suffix}_${uidPrefix}`;
+    const examRef = doc(db, 'exams', examId);
+    let examExists = false;
+    try {
+      const examSnap = await getDoc(examRef);
+      examExists = examSnap.exists();
+    } catch {
+      examExists = false;
+    }
+
+    if (!examExists) {
+      batch.set(examRef, {
+        id: examId,
+        teacherId,
+        title: tpl.title,
+        subject: 'Vật lí',
+        examCode: tpl.code,
+        durationMinutes: 45,
+        isPublished: true,
+        questionCount: PHYSICS_12_QUESTIONS.length,
+        questions: PHYSICS_12_QUESTIONS,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch1Writes++;
+    }
   }
 
   if (batch1Writes > 0) {
@@ -454,7 +462,16 @@ export async function seedDemoDataForTeacher(teacherId: string): Promise<void> {
     });
   }
 
-  if (!examExists) {
+  const firstExamId = `exam_vl12_05_${uidPrefix}`;
+  const firstExamTitle = 'Đề ôn số 5 — Vật lí 12 (Ôn tập chương)';
+  let primaryExamExists = false;
+  try {
+    primaryExamExists = (await getDoc(doc(db, 'exams', firstExamId))).exists();
+  } catch {
+    primaryExamExists = false;
+  }
+
+  if (primaryExamExists) {
     for (const sub of SEED_SUBMISSIONS) {
       const subId = `${sub.idSuffix}_${uidPrefix}`;
       const subRef = doc(db, 'submissions', subId);
@@ -471,8 +488,8 @@ export async function seedDemoDataForTeacher(teacherId: string): Promise<void> {
       );
       batch2.set(subRef, {
         id: subId,
-        examId,
-        examTitle,
+        examId: firstExamId,
+        examTitle: firstExamTitle,
         teacherId,
         studentUid: teacherId,
         studentName: sub.studentName,
@@ -507,9 +524,9 @@ export async function seedDemoDataForTeacher(teacherId: string): Promise<void> {
         submissionId: `sub_thu_${uidPrefix}`,
         studentName: 'Ngô Thị Minh Thư',
         className: '12A1',
-        examTitle,
+        examTitle: firstExamTitle,
         parentPhone: '0908123456',
-        content: `Kính gửi phụ huynh em Ngô Thị Minh Thư,\nKết quả bài "${examTitle}" của em đạt 7/10 điểm. Em nắm chắc phần nhiệt học, cần chú ý thêm bài tập đổi đơn vị phần từ trường.\nTrân trọng.`,
+        content: `Kính gửi phụ huynh em Ngô Thị Minh Thư,\nKết quả bài "${firstExamTitle}" của em đạt 7/10 điểm. Em nắm chắc phần nhiệt học, cần chú ý thêm bài tập đổi đơn vị phần từ trường.\nTrân trọng.`,
         status: 'sent',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1541,7 +1558,12 @@ export async function listPublishedExams(): Promise<Exam[]> {
     const snap = await getDocs(query(collection(db, 'exams'), where('isPublished', '==', true)));
     return snap.docs.map((d) => d.data() as Exam);
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'exams');
+    try {
+      const allSnap = await getDocs(collection(db, 'exams'));
+      return allSnap.docs.map((d) => d.data() as Exam);
+    } catch {
+      handleFirestoreError(err, OperationType.LIST, 'exams');
+    }
   }
 }
 
