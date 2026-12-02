@@ -268,6 +268,15 @@ export function StudentExamView({
     };
   }, []);
 
+  const assignedClassesForExam = useMemo(() => {
+    if (!selectedExam) return [];
+    const ids = Array.isArray(selectedExam.assignedClassIds) ? selectedExam.assignedClassIds : [];
+    const names = Array.isArray(selectedExam.assignedClassNames) ? selectedExam.assignedClassNames : [];
+    return teacherClasses.filter(
+      (c) => ids.includes(c.id) || names.some((n) => n.trim().toLowerCase() === c.name.trim().toLowerCase())
+    );
+  }, [selectedExam, teacherClasses]);
+
   const studentProgression = useMemo(
     () => computeStudentProgression(journalEntries, masteredTheoryIds, solvedLabIds),
     [journalEntries, masteredTheoryIds, solvedLabIds]
@@ -1920,8 +1929,31 @@ export function StudentExamView({
                       </button>
                     </div>
 
-                    {/* Quick class shortcuts for teacher preview or demo */}
-                    {isTeacherPreview && teacherClasses.length > 0 ? (
+                    {/* Quick class shortcuts for assigned classes or teacher preview */}
+                    {assignedClassesForExam.length > 0 ? (
+                      <div className="mt-2.5 p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-1.5">
+                        <div className="text-[11px] font-bold text-[#4338CA] flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-[#6366F1]" />
+                          <span>Lớp đã được giao cho đề này (bấm để chọn nhanh):</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {assignedClassesForExam.map((cls) => (
+                            <button
+                              key={cls.id}
+                              type="button"
+                              onClick={() => void lookupClassByCode(cls.joinCode)}
+                              className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                                loadedRoster?.joinCode === cls.joinCode
+                                  ? 'bg-[#7C3AED] text-white border-[#7C3AED] shadow-sm'
+                                  : 'bg-white text-[#4338CA] border-indigo-200 hover:bg-indigo-100'
+                              }`}
+                            >
+                              Lớp {cls.name} ({cls.joinCode})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : isTeacherPreview && teacherClasses.length > 0 ? (
                       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span className="text-[#475569] font-medium">Lớp của thầy cô:</span>
                         {teacherClasses.slice(0, 6).map((cls) => (
