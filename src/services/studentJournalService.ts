@@ -530,7 +530,7 @@ export async function syncStudentJournalsForTeacher(
       const subParts = g.entries
         .map(
           (e) =>
-            `${e.submissionId}:${e.totalScore}:${e.status}:${e.teacherComment.length}:${e.effortLevel}`
+            `${e.submissionId}:${e.totalScore}:${e.maxScore}:${e.status}:${e.teacherComment.length}:${e.effortLevel}`
         )
         .sort()
         .join(',');
@@ -570,6 +570,7 @@ export async function syncStudentJournalsForTeacher(
             entries: prev.entries.map((e) => ({
               id: e.submissionId,
               score: e.totalScore,
+              maxScore: e.maxScore,
               status: e.status,
               comment: e.teacherComment,
               effort: e.effortLevel,
@@ -583,6 +584,7 @@ export async function syncStudentJournalsForTeacher(
         entries: sortedEntries.map((e) => ({
           id: e.submissionId,
           score: e.totalScore,
+          maxScore: e.maxScore,
           status: e.status,
           comment: e.teacherComment,
           effort: e.effortLevel,

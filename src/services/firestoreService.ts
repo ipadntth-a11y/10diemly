@@ -1125,7 +1125,7 @@ function sanitizeExamQuestions(rawQuestions: ExamQuestion[]): ExamQuestion[] {
           ? q.type
           : 'mcq',
       prompt: clampStr(q.prompt || `Câu ${idx + 1}`, 4000),
-      maxScore: Math.max(0.1, Number(q.maxScore || 0.25)),
+      maxScore: Math.max(0.05, Number(q.maxScore || 0.25)),
       explanation: clampStr(q.explanation || '', 4000),
     };
     if (Array.isArray(q.imageUrls) && q.imageUrls.length > 0) {
@@ -1314,107 +1314,256 @@ export function normalizeShortNumeric(val: string): string {
   return cleaned;
 }
 
-export async function regradeExamSubmissions(
-  submissionsToRegrade: Submission[],
+export function computeExamMaxScore(questions: ExamQuestion[]): number {
+  const sum = questions.reduce((acc, q) => acc + Number(q.maxScore || 0), 0);
+  return Number(Math.min(100, Math.max(0.1, sum)).toFixed(2));
+}
+
+function timestampLikeToMs(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+  if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (typeof ts === 'object') {
+    const obj = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      try {
+        return obj.toMillis();
+      } catch {
+        return 0;
+      }
+    }
+    if (typeof obj.seconds === 'number') {
+      return obj.seconds * 1000;
+    }
+  }
+  return 0;
+}
+
+export function rescoreSubmissionAgainstExam(
+  sub: Submission,
   updatedQuestions: ExamQuestion[]
-): Promise<number> {
+): {
+  answers: StudentAnswer[];
+  totalScore: number;
+  maxScore: number;
+  changed: boolean;
+} {
   const cleanQuestions = sanitizeExamQuestions(updatedQuestions);
-  const qMap = new Map<string, ExamQuestion>(cleanQuestions.map((q) => [q.id, q]));
-  let updatedCount = 0;
+  const examMaxScore = computeExamMaxScore(cleanQuestions);
+  const ansByQId = new Map<string, StudentAnswer>(
+    sub.answers.map((a) => [a.questionId, a])
+  );
+  const nextAnswers: StudentAnswer[] = [];
 
-  for (const sub of submissionsToRegrade) {
-    const nextAnswers: StudentAnswer[] = [];
-    for (const ans of sub.answers) {
-      const q = qMap.get(ans.questionId);
-      if (!q) continue;
+  for (const q of cleanQuestions) {
+    const ans = ansByQId.get(q.id);
+    if (!ans) {
+      nextAnswers.push({
+        questionId: q.id,
+        type: q.type,
+        timeSpentSeconds: 0,
+        score: 0,
+        maxScore: q.maxScore,
+        isCorrect: false,
+      });
+      continue;
+    }
 
-      if (q.type === 'mcq') {
-        const picked = ans.selectedOption ?? null;
-        const isRight = picked !== null && picked === q.correctOption;
+    if (q.type === 'mcq') {
+      const picked = ans.selectedOption ?? null;
+      const isRight = picked !== null && picked === q.correctOption;
+      nextAnswers.push({
+        ...ans,
+        type: 'mcq',
+        maxScore: q.maxScore,
+        score: isRight ? q.maxScore : 0,
+        isCorrect: isRight,
+      });
+    } else if (q.type === 'true_false') {
+      const picks = ans.statementAnswers || [null, null, null, null];
+      const statements = q.statements || [];
+      let rightCount = 0;
+      statements.forEach((st, idx) => {
+        if (picks[idx] === st.isTrue) rightCount++;
+      });
+      const ratio =
+        rightCount === 4
+          ? 1
+          : rightCount === 3
+            ? 0.5
+            : rightCount === 2
+              ? 0.25
+              : rightCount === 1
+                ? 0.1
+                : 0;
+      const score = Number((q.maxScore * ratio).toFixed(2));
+      nextAnswers.push({
+        ...ans,
+        type: 'true_false',
+        maxScore: q.maxScore,
+        score,
+        isCorrect: statements.length > 0 && rightCount === statements.length,
+      });
+    } else if (q.type === 'short_answer') {
+      const hasLongAiReview =
+        Boolean(ans.aiFeedback) &&
+        ((ans.textAnswer || '').trim().length > 25 || Boolean(ans.imageDataUrl));
+      if (hasLongAiReview) {
+        const prevMax = Number(ans.maxScore || 0);
+        const rawScore = Number(ans.score || 0);
+        const scaledScore =
+          prevMax > 0 && Math.abs(prevMax - q.maxScore) > 0.001
+            ? Number(((rawScore / prevMax) * q.maxScore).toFixed(2))
+            : rawScore;
+        const cappedScore = Number(
+          Math.min(Math.max(0, scaledScore), q.maxScore).toFixed(2)
+        );
         nextAnswers.push({
           ...ans,
-          type: 'mcq',
-          maxScore: q.maxScore,
-          score: isRight ? q.maxScore : 0,
-          isCorrect: isRight,
-        });
-      } else if (q.type === 'true_false') {
-        const picks = ans.statementAnswers || [null, null, null, null];
-        const statements = q.statements || [];
-        let rightCount = 0;
-        statements.forEach((st, idx) => {
-          if (picks[idx] === st.isTrue) rightCount++;
-        });
-        const ratio =
-          rightCount === 4
-            ? 1
-            : rightCount === 3
-              ? 0.5
-              : rightCount === 2
-                ? 0.25
-                : rightCount === 1
-                  ? 0.1
-                  : 0;
-        const score = Number((q.maxScore * ratio).toFixed(2));
-        nextAnswers.push({
-          ...ans,
-          type: 'true_false',
-          maxScore: q.maxScore,
-          score,
-          isCorrect: statements.length > 0 && rightCount === statements.length,
-        });
-      } else if (q.type === 'short_answer') {
-        const hasLongAiReview =
-          Boolean(ans.aiFeedback) &&
-          ((ans.textAnswer || '').trim().length > 25 || Boolean(ans.imageDataUrl));
-        if (hasLongAiReview) {
-          const cappedScore = Number(Math.min(ans.score || 0, q.maxScore).toFixed(2));
-          nextAnswers.push({
-            ...ans,
-            type: 'short_answer',
-            maxScore: q.maxScore,
-            score: cappedScore,
-            isCorrect: q.maxScore > 0 && cappedScore >= q.maxScore,
-          });
-        } else {
-          const normStudent = normalizeShortNumeric(ans.textAnswer || '');
-          const normKey = normalizeShortNumeric(q.correctAnswer || '');
-          const isExact =
-            normKey.length > 0 && normStudent.length > 0 && normStudent === normKey;
-          nextAnswers.push({
-            ...ans,
-            type: 'short_answer',
-            maxScore: q.maxScore,
-            score: isExact ? q.maxScore : 0,
-            isCorrect: isExact,
-          });
-        }
-      } else {
-        const cappedScore = Number(Math.min(ans.score || 0, q.maxScore).toFixed(2));
-        nextAnswers.push({
-          ...ans,
-          type: 'essay',
+          type: 'short_answer',
           maxScore: q.maxScore,
           score: cappedScore,
           isCorrect: q.maxScore > 0 && cappedScore >= q.maxScore,
         });
+      } else {
+        const normStudent = normalizeShortNumeric(ans.textAnswer || '');
+        const normKey = normalizeShortNumeric(q.correctAnswer || '');
+        const isExact =
+          normKey.length > 0 && normStudent.length > 0 && normStudent === normKey;
+        nextAnswers.push({
+          ...ans,
+          type: 'short_answer',
+          maxScore: q.maxScore,
+          score: isExact ? q.maxScore : 0,
+          isCorrect: isExact,
+        });
       }
+    } else {
+      const prevMax = Number(ans.maxScore || 0);
+      const rawScore = Number(ans.score || 0);
+      const scaleRatio =
+        prevMax > 0 && Math.abs(prevMax - q.maxScore) > 0.001
+          ? q.maxScore / prevMax
+          : 1;
+      const scaledScore =
+        scaleRatio !== 1 ? Number((rawScore * scaleRatio).toFixed(2)) : rawScore;
+      const cappedScore = Number(
+        Math.min(Math.max(0, scaledScore), q.maxScore).toFixed(2)
+      );
+      const scaledBreakdown: EssayCriterionResult[] | undefined =
+        ans.aiBreakdown && ans.aiBreakdown.length > 0 && scaleRatio !== 1
+          ? ans.aiBreakdown.map((b) => ({
+              ...b,
+              score: Number(
+                Math.min(Math.max(0, Number(b.score || 0) * scaleRatio), q.maxScore).toFixed(2)
+              ),
+              maxScore: Number((Number(b.maxScore || 0) * scaleRatio).toFixed(2)),
+            }))
+          : ans.aiBreakdown;
+      nextAnswers.push({
+        ...ans,
+        type: 'essay',
+        maxScore: q.maxScore,
+        score: cappedScore,
+        isCorrect: q.maxScore > 0 && cappedScore >= q.maxScore,
+        ...(scaledBreakdown !== undefined ? { aiBreakdown: scaledBreakdown } : {}),
+      });
     }
+  }
 
-    const totalScore = Number(
-      Math.min(
-        100,
-        Math.max(
-          0,
-          nextAnswers.reduce((acc, a) => acc + Number(a.score || 0), 0)
-        )
-      ).toFixed(2)
-    );
+  const totalScore = Number(
+    Math.min(
+      100,
+      Math.max(
+        0,
+        nextAnswers.reduce((acc, a) => acc + Number(a.score || 0), 0)
+      )
+    ).toFixed(2)
+  );
 
-    const fittedAnswers = await fitSubmissionAnswersToBudget(nextAnswers);
+  const answersChanged =
+    nextAnswers.length !== sub.answers.length ||
+    nextAnswers.some((na, idx) => {
+      const oa = sub.answers[idx];
+      if (!oa || oa.questionId !== na.questionId) return true;
+      return (
+        oa.type !== na.type ||
+        Math.abs(Number(oa.score || 0) - Number(na.score || 0)) > 0.001 ||
+        Math.abs(Number(oa.maxScore || 0) - Number(na.maxScore || 0)) > 0.001 ||
+        Boolean(oa.isCorrect) !== Boolean(na.isCorrect)
+      );
+    });
+
+  const changed =
+    answersChanged ||
+    Math.abs(Number(sub.totalScore || 0) - totalScore) > 0.001 ||
+    Math.abs(Number(sub.maxScore || 0) - examMaxScore) > 0.001;
+
+  return {
+    answers: nextAnswers,
+    totalScore,
+    maxScore: examMaxScore,
+    changed,
+  };
+}
+
+export function isSubmissionOutOfSyncWithExam(
+  sub: Submission,
+  exam: Pick<Exam, 'questions' | 'updatedAt'> | ExamQuestion[]
+): boolean {
+  const questions = Array.isArray(exam) ? exam : exam.questions;
+  const examUpdatedAt = Array.isArray(exam) ? undefined : exam.updatedAt;
+  const cleanQuestions = sanitizeExamQuestions(questions);
+  const examMaxScore = computeExamMaxScore(cleanQuestions);
+
+  if (Math.abs(Number(sub.maxScore || 0) - examMaxScore) > 0.01) {
+    return true;
+  }
+
+  const ansByQId = new Map<string, StudentAnswer>(
+    sub.answers.map((a) => [a.questionId, a])
+  );
+  if (cleanQuestions.length !== sub.answers.length) {
+    return true;
+  }
+
+  for (const q of cleanQuestions) {
+    const ans = ansByQId.get(q.id);
+    if (!ans) return true;
+    if (ans.type !== q.type) return true;
+    if (Math.abs(Number(ans.maxScore || 0) - Number(q.maxScore || 0)) > 0.01) {
+      return true;
+    }
+  }
+
+  const examUpdatedMs = timestampLikeToMs(examUpdatedAt);
+  const subUpdatedMs = Math.max(
+    timestampLikeToMs(sub.updatedAt),
+    timestampLikeToMs(sub.submittedAt)
+  );
+  if (examUpdatedMs > 0 && subUpdatedMs > 0 && examUpdatedMs - subUpdatedMs > 5000) {
+    return rescoreSubmissionAgainstExam(sub, cleanQuestions).changed;
+  }
+
+  return false;
+}
+
+export async function regradeExamSubmissions(
+  submissionsToRegrade: Submission[],
+  updatedQuestions: ExamQuestion[]
+): Promise<number> {
+  let updatedCount = 0;
+
+  for (const sub of submissionsToRegrade) {
+    const rescored = rescoreSubmissionAgainstExam(sub, updatedQuestions);
+    const fittedAnswers = await fitSubmissionAnswersToBudget(rescored.answers);
     try {
       await updateDoc(doc(db, 'submissions', sub.id), {
-        totalScore,
+        totalScore: rescored.totalScore,
+        maxScore: rescored.maxScore,
         answers: fittedAnswers,
         updatedAt: serverTimestamp(),
       });
@@ -1683,6 +1832,7 @@ export async function updateSubmissionGrading(
   submissionId: string,
   patch: {
     totalScore: number;
+    maxScore?: number;
     teacherComment: string;
     aiAnalysis: string;
     status: 'graded' | 'pending_essay';
@@ -1693,7 +1843,7 @@ export async function updateSubmissionGrading(
   const path = `submissions/${submissionId}`;
   try {
     const fittedAnswers = await fitSubmissionAnswersToBudget(patch.answers);
-    await updateDoc(doc(db, 'submissions', submissionId), {
+    const updatePayload: Record<string, unknown> = {
       totalScore: Number(Math.max(0, Math.min(100, patch.totalScore)).toFixed(2)),
       teacherComment: clampStr(patch.teacherComment, 2000),
       aiAnalysis: clampStr(patch.aiAnalysis, 4000),
@@ -1701,7 +1851,13 @@ export async function updateSubmissionGrading(
       answers: fittedAnswers,
       parentPhone: clampStr(patch.parentPhone, 30),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (patch.maxScore !== undefined && Number(patch.maxScore) > 0) {
+      updatePayload.maxScore = Number(
+        Math.min(100, Math.max(0.1, Number(patch.maxScore))).toFixed(2)
+      );
+    }
+    await updateDoc(doc(db, 'submissions', submissionId), updatePayload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }

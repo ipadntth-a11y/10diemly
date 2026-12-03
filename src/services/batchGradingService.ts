@@ -11,6 +11,7 @@ import {
   sanitizeConciseRemark,
 } from '../utils/formatters';
 import {
+  computeExamMaxScore,
   normalizeShortNumeric,
   saveParentMessage,
   updateParentMessageStatus,
@@ -322,6 +323,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
   const qMap = new Map<string, ExamQuestion>(
     exam.questions.map((q) => [q.id, q])
   );
+  const examMaxScore = computeExamMaxScore(exam.questions);
   const classStatsByQId = buildClassQuestionStatsMap(allExamSubmissions);
   const msgBySubId = new Map<string, ParentMessage>(
     existingMessages.map((m) => [m.submissionId, m])
@@ -344,12 +346,24 @@ export async function batchRegradeSubmissionsWithAi(options: {
       });
 
       try {
-        // 1. Re-score deterministic objective questions against latest exam keys
-        const rescoredAnswers = sub.answers.map((ans) => {
-          const q = qMap.get(ans.questionId);
-          if (!q) return ans;
+        // 1. Re-score deterministic objective questions against latest exam keys & point scale
+        const ansByQId = new Map<string, StudentAnswer>(
+          sub.answers.map((a) => [a.questionId, a])
+        );
+        const rescoredAnswers: StudentAnswer[] = exam.questions.map((q) => {
+          const ans = ansByQId.get(q.id);
+          if (!ans) {
+            return {
+              questionId: q.id,
+              type: q.type,
+              timeSpentSeconds: 0,
+              score: 0,
+              maxScore: q.maxScore,
+              isCorrect: false,
+            };
+          }
           if (isAiGradeableAnswer(ans, q)) {
-            return { ...ans, maxScore: q.maxScore };
+            return { ...ans, type: q.type, maxScore: q.maxScore };
           }
           return rescoreObjectiveAnswer(ans, q);
         });
@@ -423,6 +437,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
           const updatedSub: Submission = {
             ...sub,
             totalScore,
+            maxScore: examMaxScore,
             answers: finalAnswers,
             status: 'graded',
           };
@@ -431,7 +446,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
             studentName: sub.studentName,
             examTitle: exam.title,
             totalScore,
-            maxScore: sub.maxScore,
+            maxScore: examMaxScore,
             durationSeconds: sub.durationSeconds,
             violationCount: sub.violationCount,
             effortSummary: {
@@ -455,6 +470,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
 
         await updateSubmissionGrading(sub.id, {
           totalScore,
+          maxScore: examMaxScore,
           teacherComment: nextComment,
           aiAnalysis: nextAnalysis,
           status: 'graded',
@@ -467,11 +483,11 @@ export async function batchRegradeSubmissionsWithAi(options: {
             sub.studentName,
             exam.title,
             totalScore,
-            sub.maxScore,
+            examMaxScore,
             nextComment,
             {
               effortWarning: formatEffortWarning(
-                { ...sub, totalScore, answers: finalAnswers },
+                { ...sub, totalScore, maxScore: examMaxScore, answers: finalAnswers },
                 exam
               ),
             }

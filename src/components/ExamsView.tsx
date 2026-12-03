@@ -32,7 +32,9 @@ import {
   deleteSubmission,
   deleteSubmissionsBulk,
   extractFriendlyFirestoreError,
+  isSubmissionOutOfSyncWithExam,
   normalizeExamCode,
+  regradeExamSubmissions,
   toggleExamPublish,
   updateExam,
 } from '../services/firestoreService';
@@ -164,6 +166,8 @@ export function ExamsView({
   const [batchProgress, setBatchProgress] = useState<BatchAiProgress | null>(null);
   const [batchResult, setBatchResult] = useState<BatchAiResult | null>(null);
   const batchAbortRef = useRef(false);
+  const [syncingExamId, setSyncingExamId] = useState<string | null>(null);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (openCreateModalSignal > 0) {
@@ -601,6 +605,9 @@ export function ExamsView({
   // ---------------- EXAM ANALYTICS VIEW (Screenshot 2 + Deep Question/Timing Drilldown) ----------------
   if (activeExam) {
     const allExamSubs = submissions.filter((s) => s.examId === activeExam.id);
+    const outOfSyncSubs = allExamSubs.filter((s) =>
+      isSubmissionOutOfSyncWithExam(s, activeExam)
+    );
     const getSubClassLabel = (s: Submission) => {
       const resolved = resolveClassForSubmission(s, classes);
       return (resolved?.name || s.className || 'Chưa ghi lớp').trim();
@@ -946,6 +953,23 @@ export function ExamsView({
       }
     };
 
+    const handleSyncSubsWithExam = async (subsToSync: Submission[]) => {
+      if (subsToSync.length === 0 || syncingExamId) return;
+      setSyncingExamId(activeExam.id);
+      setSubActionError(null);
+      setSyncNotice(null);
+      try {
+        const count = await regradeExamSubmissions(subsToSync, activeExam.questions);
+        setSyncNotice(
+          `Đã cập nhật lại điểm & thang điểm cho ${count} bài đã nộp theo đáp án mới nhất của đề.`
+        );
+      } catch (err) {
+        setSubActionError(extractFriendlyFirestoreError(err));
+      } finally {
+        setSyncingExamId(null);
+      }
+    };
+
     return (
       <div className="space-y-6">
         {/* Top back link & actions */}
@@ -1078,6 +1102,54 @@ export function ExamsView({
             </div>
           )}
         </div>
+
+        {/* Sync alert if exam points/answers changed after students submitted */}
+        {outOfSyncSubs.length > 0 && (
+          <div className="p-4 rounded-2xl border border-[#EAD8A6] bg-[#FDF8EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-[#7A580B] space-y-0.5">
+              <div className="font-bold flex items-center gap-1.5 text-sm">
+                <AlertTriangle className="w-4 h-4 text-[#C89B2B] shrink-0" />
+                <span>
+                  Phát hiện {outOfSyncSubs.length} bài đã nộp chưa cập nhật theo đáp án hoặc thang điểm mới của đề
+                </span>
+              </div>
+              <p className="leading-relaxed">
+                Hệ thống sẽ tính lại điểm Trắc nghiệm, Đúng/Sai, Trả lời ngắn, tổng thang điểm bài thi và tự động quy đổi điểm Tự luận theo thang điểm hiện tại của đề.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={syncingExamId === activeExam.id}
+              onClick={() => void handleSyncSubsWithExam(outOfSyncSubs)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#E5C665] ${
+                  syncingExamId === activeExam.id ? 'animate-spin' : ''
+                }`}
+              />
+              <span>
+                {syncingExamId === activeExam.id
+                  ? 'Đang cập nhật...'
+                  : `Cập nhật điểm ${outOfSyncSubs.length} bài ngay`}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {syncNotice && (
+          <div className="p-3.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
+            <span className="font-semibold">{syncNotice}</span>
+            <button
+              type="button"
+              onClick={() => setSyncNotice(null)}
+              className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+              aria-label="Đóng thông báo"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* 4 KPI cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -1616,6 +1688,29 @@ export function ExamsView({
                 <>
                   <button
                     type="button"
+                    disabled={syncingExamId === activeExam.id || batchRunning}
+                    onClick={() => void handleSyncSubsWithExam(targetBatchSubs)}
+                    title="Tính lại điểm các bài đã nộp theo đáp án và thang điểm hiện tại của đề (không gọi AI)"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        syncingExamId === activeExam.id ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>
+                      {syncingExamId === activeExam.id
+                        ? 'Đang cập nhật...'
+                        : `Cập nhật điểm từ đề (${
+                            selectedSubIds.size > 0
+                              ? `${selectedSubIds.size} bài chọn`
+                              : `${filteredSubs.length} bài`
+                          })`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     disabled={batchRunning}
                     onClick={() => {
                       setBatchResult(null);
@@ -2133,7 +2228,7 @@ export function ExamsView({
           <ExamEditorModal
             exam={editingExam}
             classes={classes}
-            examSubmissions={examSubs}
+            examSubmissions={allExamSubs}
             initialFilter="all"
             initialQuestionId={editingQuestionId}
             onClose={() => {
@@ -2218,13 +2313,16 @@ export function ExamsView({
       ) : (
         <div className="grid grid-cols-1 gap-4">
           {exams.map((exam) => {
-            const subCount = submissions.filter((s) => s.examId === exam.id).length;
+            const examAllSubs = submissions.filter((s) => s.examId === exam.id);
+            const subCount = examAllSubs.length;
+            const outOfSyncForCard = examAllSubs.filter((s) =>
+              isSubmissionOutOfSyncWithExam(s, exam)
+            );
             const avg =
               subCount > 0
                 ? (
-                    submissions
-                      .filter((s) => s.examId === exam.id)
-                      .reduce((sum, s) => sum + s.totalScore, 0) / subCount
+                    examAllSubs.reduce((sum, s) => sum + getSubmissionScore10(s), 0) /
+                    subCount
                   ).toFixed(2)
                 : '—';
 
@@ -2248,6 +2346,33 @@ export function ExamsView({
                     >
                       {exam.isPublished ? 'Đang mở' : 'Đã khoá'}
                     </span>
+                    {outOfSyncForCard.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={syncingExamId === exam.id}
+                        onClick={async () => {
+                          setSyncingExamId(exam.id);
+                          try {
+                            await regradeExamSubmissions(outOfSyncForCard, exam.questions);
+                          } finally {
+                            setSyncingExamId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer disabled:opacity-60"
+                        title="Bấm để cập nhật lại điểm của các bài đã nộp theo thang điểm/đáp án mới của đề"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${
+                            syncingExamId === exam.id ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>
+                          {syncingExamId === exam.id
+                            ? 'Đang đồng bộ...'
+                            : `${outOfSyncForCard.length} bài chưa cập nhật điểm mới · Cập nhật ngay`}
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="text-xs text-[#597169] flex flex-wrap items-center gap-2 tabular-nums">

@@ -664,13 +664,20 @@ export function ExamEditorModal({
                         <input
                           type="number"
                           step="0.05"
-                          min={0.1}
-                          max={10}
-                          value={q.maxScore}
-                          onChange={(e) =>
+                          min={0.05}
+                          max={100}
+                          value={q.maxScore || ''}
+                          onChange={(e) => {
+                            const raw = e.target.value;
                             updateQuestionAt(idx, (prev) => ({
                               ...prev,
-                              maxScore: Number(e.target.value) || 0.25,
+                              maxScore: raw === '' ? 0 : Math.min(100, Math.max(0, Number(raw))),
+                            }));
+                          }}
+                          onBlur={() =>
+                            updateQuestionAt(idx, (prev) => ({
+                              ...prev,
+                              maxScore: Math.max(0.05, Number(prev.maxScore) || 0.25),
                             }))
                           }
                           className="w-16 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-center font-mono text-[#0D221D] tabular-nums focus:outline-none focus:border-[#0F4C3F]"
@@ -1075,7 +1082,7 @@ export function ExamEditorModal({
                   <RefreshCw className="w-3 h-3 text-[#C89B2B]" />
                   Tự động chấm lại điểm cho {examSubmissions.length} bài học sinh đã nộp
                 </strong>{' '}
-                theo đáp án &amp; thang điểm mới vừa sửa (áp dụng cho Trắc nghiệm, Đúng/Sai, Trả lời ngắn; giữ nguyên điểm &amp; nhận xét Tự luận đã chấm).
+                theo đáp án &amp; thang điểm mới vừa sửa (cập nhật lại toàn bộ Trắc nghiệm, Đúng/Sai, Trả lời ngắn, tổng thang điểm bài thi và tự động quy đổi điểm Tự luận theo thang điểm mới).
               </span>
             </label>
           )}

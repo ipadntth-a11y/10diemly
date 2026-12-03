@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   MessageSquare,
+  RefreshCw,
   Save,
   ShieldAlert,
   Sparkles,
@@ -18,8 +19,12 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  computeExamMaxScore,
   deleteSubmission,
   extractFriendlyFirestoreError,
+  isSubmissionOutOfSyncWithExam,
+  regradeExamSubmissions,
+  rescoreSubmissionAgainstExam,
   saveParentMessage,
   updateSubmissionGrading,
 } from '../services/firestoreService';
@@ -89,6 +94,7 @@ export function SubmissionDetailView({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deletingSub, setDeletingSub] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [syncingFromExam, setSyncingFromExam] = useState(false);
 
   const questionRefs = useRef<Record<string, HTMLElement | null>>({});
 
@@ -206,7 +212,19 @@ export function SubmissionDetailView({
   const computedTotal = Number(
     answers.reduce((sum, a) => sum + Number(a.score || 0), 0).toFixed(2)
   );
-  const tier = getScoreTier(computedTotal, submission.maxScore);
+  const effectiveMaxScore = useMemo(() => {
+    const sumFromAnswers = Number(
+      answers.reduce((sum, a) => sum + Number(a.maxScore || 0), 0).toFixed(2)
+    );
+    if (sumFromAnswers > 0) return sumFromAnswers;
+    if (exam) return computeExamMaxScore(exam.questions);
+    return submission.maxScore;
+  }, [answers, exam, submission.maxScore]);
+  const isOutOfSyncWithExam = useMemo(
+    () => Boolean(exam && isSubmissionOutOfSyncWithExam(submission, exam)),
+    [exam, submission]
+  );
+  const tier = getScoreTier(computedTotal, effectiveMaxScore);
   const fastGuessCount = analytics.fastGuesses.length;
   const effortAnalysis = useMemo(
     () =>
@@ -214,11 +232,12 @@ export function SubmissionDetailView({
         {
           ...submission,
           totalScore: computedTotal,
+          maxScore: effectiveMaxScore,
           answers,
         },
         exam
       ),
-    [submission, computedTotal, answers, exam]
+    [submission, computedTotal, effectiveMaxScore, answers, exam]
   );
 
   const handleScoreChange = (questionId: string, newScoreRaw: string, max: number) => {
@@ -266,6 +285,7 @@ export function SubmissionDetailView({
     try {
       await updateSubmissionGrading(submission.id, {
         totalScore: computedTotal,
+        maxScore: effectiveMaxScore,
         teacherComment,
         aiAnalysis,
         status: 'graded',
@@ -277,7 +297,7 @@ export function SubmissionDetailView({
           submission.studentName,
           submission.examTitle,
           computedTotal,
-          submission.maxScore,
+          effectiveMaxScore,
           teacherComment
         )
       );
@@ -285,6 +305,35 @@ export function SubmissionDetailView({
       setTimeout(() => setSavedNotice(false), 2200);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSyncSubmissionWithExam = async () => {
+    if (!exam || syncingFromExam) return;
+    setSyncingFromExam(true);
+    setAiError(null);
+    try {
+      const rescored = rescoreSubmissionAgainstExam(
+        { ...submission, answers },
+        exam.questions
+      );
+      await regradeExamSubmissions([{ ...submission, answers }], exam.questions);
+      setAnswers(rescored.answers);
+      setParentMessageText(
+        buildDefaultParentMessage(
+          submission.studentName,
+          submission.examTitle,
+          rescored.totalScore,
+          rescored.maxScore,
+          teacherComment
+        )
+      );
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2200);
+    } catch (err) {
+      setAiError(extractFriendlyFirestoreError(err));
+    } finally {
+      setSyncingFromExam(false);
     }
   };
 
@@ -559,6 +608,29 @@ export function SubmissionDetailView({
       {deleteError && (
         <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
           {deleteError}
+        </div>
+      )}
+
+      {isOutOfSyncWithExam && exam && (
+        <div className="p-4 rounded-2xl bg-[#FDF8EB] border border-[#EAD8A6] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#7A580B]">
+          <div className="space-y-0.5">
+            <div className="font-bold text-sm flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-[#C89B2B] shrink-0" />
+              <span>Thang điểm hoặc đáp án của đề thi đã thay đổi sau khi học sinh nộp bài</span>
+            </div>
+            <p className="leading-relaxed">
+              Bấm nút bên cạnh để tính lại điểm bài này theo thang điểm và đáp án hiện tại của đề.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={syncingFromExam}
+            onClick={() => void handleSyncSubmissionWithExam()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#E5C665] ${syncingFromExam ? 'animate-spin' : ''}`} />
+            <span>{syncingFromExam ? 'Đang cập nhật...' : 'Cập nhật điểm theo đề mới'}</span>
+          </button>
         </div>
       )}
 
@@ -1253,7 +1325,7 @@ export function SubmissionDetailView({
                   {formatScore(computedTotal)}
                 </span>
                 <span className="text-sm text-[#597169] ml-1 tabular-nums">
-                  /{formatScore(submission.maxScore)}
+                  /{formatScore(effectiveMaxScore)}
                 </span>
               </div>
 
