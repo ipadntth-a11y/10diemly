@@ -4,11 +4,14 @@ import {
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
+  Download,
   GraduationCap,
   Layers,
+  Loader2,
   ShieldAlert,
   Trash2,
   TrendingUp,
+  Upload,
 } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -32,6 +35,9 @@ interface OverviewViewProps {
   onQuickCreateExam: () => void;
   onOpenStudentMode: () => void;
   onOpenTheoryReview?: () => void;
+  exportingBackup?: boolean;
+  onExportBackup?: () => void;
+  onImportBackup?: () => void;
 }
 
 export function OverviewView({
@@ -45,6 +51,9 @@ export function OverviewView({
   onQuickCreateExam,
   onOpenStudentMode,
   onOpenTheoryReview,
+  exportingBackup = false,
+  onExportBackup,
+  onImportBackup,
 }: OverviewViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -100,16 +109,48 @@ export function OverviewView({
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div>
-        <div className="text-xs font-semibold tracking-[0.12em] text-[#8A630D] uppercase">
-          Tổng quan hệ thống
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <div className="text-xs font-semibold tracking-[0.12em] text-[#8A630D] uppercase">
+            Tổng quan hệ thống
+          </div>
+          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#0D221D] mt-1">
+            Chào thầy cô
+          </h1>
+          <p className="text-sm text-[#4A615A] mt-1.5">
+            Theo dõi lớp học, đề đang mở và những bài vừa nộp. Có thể xoá nhanh bài làm thử để giữ số liệu chuẩn.
+          </p>
         </div>
-        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#0D221D] mt-1">
-          Chào thầy cô
-        </h1>
-        <p className="text-sm text-[#4A615A] mt-1.5">
-          Theo dõi lớp học, đề đang mở và những bài vừa nộp. Có thể xoá nhanh bài làm thử để giữ số liệu chuẩn.
-        </p>
+
+        {(onExportBackup || onImportBackup) && (
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onExportBackup && (
+              <button
+                type="button"
+                disabled={exportingBackup}
+                onClick={onExportBackup}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FDE68A] to-[#FBBF24] hover:brightness-95 border border-[#D97706]/40 text-xs sm:text-sm font-bold text-[#451A03] shadow-2xs transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                {exportingBackup ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>{exportingBackup ? 'Đang sao lưu...' : 'Sao lưu (Export JSON)'}</span>
+              </button>
+            )}
+            {onImportBackup && (
+              <button
+                type="button"
+                onClick={onImportBackup}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#EFF7F3] border border-[#0F4C3F]/30 text-xs sm:text-sm font-bold text-[#0F4C3F] shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Khôi phục (Import JSON)</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 4 KPI Cards */}

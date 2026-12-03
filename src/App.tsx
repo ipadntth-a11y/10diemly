@@ -1,6 +1,9 @@
+import { ArrowRightLeft, Loader2 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import type { User } from 'firebase/auth';
+import type { ChangeEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
+import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { ClassesView } from './components/ClassesView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamsView } from './components/ExamsView';
@@ -18,8 +21,16 @@ import { SubmissionDetailView } from './components/SubmissionDetailView';
 import { TheoryReviewView } from './components/TheoryReviewView';
 import { auth, buildGoogleProvider, testConnection } from './firebase';
 import {
+  exportTeacherBackupJson,
+  parseBackupJsonFile,
+  type BackupSummary,
+  type TeacherBackupFile,
+} from './services/backupService';
+import { migrateLegacyProjectToDefault } from './services/legacyMigrationService';
+import {
   ensureStudentProfile,
   ensureTeacherProfileAndSeed,
+  extractFriendlyFirestoreError,
   getUserProfile,
   subscribeTeacherWorkspace,
 } from './services/firestoreService';
@@ -121,6 +132,21 @@ function AppShell() {
   const [referenceMaterials, setReferenceMaterials] = useState<ReferenceMaterial[]>([]);
   const [referencesLoaded, setReferencesLoaded] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
+
+  // Export / Import JSON backup state
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<{
+    fileName: string;
+    payload: TeacherBackupFile;
+    summary: BackupSummary;
+  } | null>(null);
+  const [migratingLegacy, setMigratingLegacy] = useState(false);
+  const [legacyMigrationProgress, setLegacyMigrationProgress] = useState('');
 
   const pendingRoleRef = useRef<PortalRole | null>(null);
   const autoImportedUidsRef = useRef<Set<string>>(new Set());
@@ -333,6 +359,93 @@ function AppShell() {
     setActiveTab('exams');
   };
 
+  const handleExportBackup = async () => {
+    if (!user || exportingBackup) return;
+    setExportingBackup(true);
+    setBackupNotice(null);
+    try {
+      const summary = await exportTeacherBackupJson({
+        teacherId: user.uid,
+        teacherEmail: user.email || undefined,
+        classes,
+        exams,
+        submissions,
+        referenceMaterials,
+        parentMessages,
+      });
+      setBackupNotice({
+        type: 'success',
+        text: `Đã tải file sao lưu JSON (${summary.classCount} lớp, ${summary.studentCount} học sinh, ${summary.examCount} đề thi, ${summary.submissionCount} bài nộp).`,
+      });
+    } catch (err) {
+      setBackupNotice({
+        type: 'error',
+        text: `Không thể xuất bản sao lưu JSON: ${extractFriendlyFirestoreError(err)}`,
+      });
+    } finally {
+      setExportingBackup(false);
+    }
+  };
+
+  const handleTriggerImportBackup = () => {
+    setBackupNotice(null);
+    backupFileInputRef.current?.click();
+  };
+
+  const handleBackupFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupNotice(null);
+    try {
+      const parsed = await parseBackupJsonFile(file);
+      setPendingBackup({
+        fileName: file.name,
+        payload: parsed.payload,
+        summary: parsed.summary,
+      });
+    } catch (err) {
+      setBackupNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không thể đọc file JSON sao lưu.',
+      });
+    }
+  };
+
+  const handleMigrateLegacyToDiem10Ly = async () => {
+    if (!user || migratingLegacy) return;
+    setMigratingLegacy(true);
+    setLegacyMigrationProgress('Đang kết nối sang dự án cũ...');
+    setBackupNotice(null);
+    try {
+      const res = await migrateLegacyProjectToDefault({
+        targetTeacherId: user.uid,
+        targetTeacherEmail: user.email || undefined,
+        onProgress: setLegacyMigrationProgress,
+      });
+      const c = res.counts;
+      const warnText =
+        res.warnings.length > 0
+          ? ` (Lưu ý ${res.warnings.length} mục: ${res.warnings[0]})`
+          : '';
+      setBackupNotice({
+        type: 'success',
+        text: `Hoàn tất chuyển dữ liệu từ bản cũ (${res.legacyEmail}) sang diem10-ly: ${c.classes} lớp, ${c.students} học sinh, ${c.classRosters} bảng mã lớp, ${c.exams} đề thi, ${c.submissions} bài nộp, ${c.referenceMaterials} học liệu chuẩn AI, ${c.studentJournals} nhật ký HS, ${c.users} hồ sơ.${warnText}`,
+      });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (!raw.includes('popup-closed-by-user')) {
+        setBackupNotice({
+          type: 'error',
+          text: `Chuyển dữ liệu chưa thành công: ${extractFriendlyFirestoreError(err)}`,
+        });
+      }
+    } finally {
+      setMigratingLegacy(false);
+      setLegacyMigrationProgress('');
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#F6F8F7] flex flex-col items-center justify-center gap-3">
@@ -403,6 +516,14 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-[#0D221D] flex flex-col lg:flex-row">
+      <input
+        ref={backupFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => void handleBackupFileSelected(e)}
+      />
+
       <Sidebar
         activeTab={activeTab}
         onSelectTab={(tab) => {
@@ -415,10 +536,57 @@ function AppShell() {
         userEmail={user.email || user.displayName || 'Giáo viên'}
         onBackHome={() => setRoute('landing')}
         onSignOut={handleSignOut}
+        exportingBackup={exportingBackup}
+        onExportBackup={() => void handleExportBackup()}
+        onImportBackup={handleTriggerImportBackup}
       />
 
-      <main className="flex-1 min-w-0 px-5 sm:px-8 lg:px-10 py-8">
+      <main className="flex-1 min-w-0 px-5 sm:px-8 lg:px-10 py-6">
         <div className="max-w-6xl mx-auto">
+          <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
+            {migratingLegacy && legacyMigrationProgress && (
+              <span className="text-xs font-medium text-[#78350F] bg-[#FFFBEB] border border-[#FDE68A] px-3 py-1.5 rounded-xl">
+                {legacyMigrationProgress}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={migratingLegacy}
+              onClick={() => void handleMigrateLegacyToDiem10Ly()}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FDE68A] to-[#FBBF24] hover:brightness-95 border border-[#D97706]/50 text-xs sm:text-sm font-bold text-[#451A03] shadow-xs transition-all disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              {migratingLegacy ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <ArrowRightLeft className="w-4 h-4 shrink-0 text-[#92400E]" />
+              )}
+              <span>
+                {migratingLegacy
+                  ? 'Đang chuyển dữ liệu sang diem10-ly...'
+                  : 'Chuyển dữ liệu từ bản cũ sang diem10-ly'}
+              </span>
+            </button>
+          </div>
+
+          {backupNotice && (
+            <div
+              className={`mb-5 px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-xs sm:text-sm ${
+                backupNotice.type === 'success'
+                  ? 'bg-[#EFF7F3] border-[#C5DDD3] text-[#0F4C3F]'
+                  : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+              }`}
+            >
+              <span className="font-medium">{backupNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setBackupNotice(null)}
+                className="text-xs font-semibold underline shrink-0 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          )}
+
           {workspaceLoading && classes.length === 0 && exams.length === 0 ? (
             <div className="space-y-4">
               <div className="h-8 w-48 bg-[#E4ECE8] rounded-lg animate-pulse" />
@@ -459,6 +627,9 @@ function AppShell() {
                 setRoute('student');
               }}
               onOpenTheoryReview={() => setActiveTab('theory_review')}
+              exportingBackup={exportingBackup}
+              onExportBackup={() => void handleExportBackup()}
+              onImportBackup={handleTriggerImportBackup}
             />
           ) : activeTab === 'classes' ? (
             <ClassesView
@@ -553,6 +724,19 @@ function AppShell() {
           )}
         </div>
       </main>
+
+      {pendingBackup && (
+        <BackupRestoreModal
+          teacherId={user.uid}
+          fileName={pendingBackup.fileName}
+          payload={pendingBackup.payload}
+          summary={pendingBackup.summary}
+          exporting={exportingBackup}
+          onExportNow={() => void handleExportBackup()}
+          onChooseAnotherFile={handleTriggerImportBackup}
+          onClose={() => setPendingBackup(null)}
+        />
+      )}
     </div>
   );
 }

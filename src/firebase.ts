@@ -1,15 +1,37 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported } from 'firebase/analytics';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
 
-export const FIRESTORE_DATABASE_ID = 'ai-studio-d8caac75-85a6-4f3d-a4ba-61536d119d05';
+const firebaseConfig = {
+  apiKey: "AIzaSyDaEwUWKiPzWf5piYSx8ZU1-zfFpGBkD7k",
+  authDomain: "diem10-ly.firebaseapp.com",
+  projectId: "diem10-ly",
+  storageBucket: "diem10-ly.firebasestorage.app",
+  messagingSenderId: "683254735176",
+  appId: "1:683254735176:web:ba17bfb2a5741eb4ae137d",
+  measurementId: "G-GQR7PQLSG3"
+};
+
+export const FIRESTORE_DATABASE_ID = '(default)';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, 'ai-studio-d8caac75-85a6-4f3d-a4ba-61536d119d05');
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+if (typeof window !== 'undefined') {
+  isSupported()
+    .then((supported) => {
+      if (supported) {
+        getAnalytics(app);
+      }
+    })
+    .catch(() => {
+      // Ignore analytics errors when cookies/storage are restricted
+    });
+}
 
 export function buildGoogleProvider(loginHint?: string): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();

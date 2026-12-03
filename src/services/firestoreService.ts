@@ -1106,7 +1106,7 @@ export async function deleteStudentRecord(
   }
 }
 
-function sanitizeExamQuestions(rawQuestions: ExamQuestion[]): ExamQuestion[] {
+export function sanitizeExamQuestions(rawQuestions: ExamQuestion[]): ExamQuestion[] {
   const usedIds = new Set<string>();
   return rawQuestions.slice(0, 100).map((q, idx) => {
     let candidateId = (q.id || `q${idx + 1}`).trim() || `q${idx + 1}`;
@@ -1716,7 +1716,7 @@ export async function listPublishedExams(): Promise<Exam[]> {
   }
 }
 
-async function fitSubmissionAnswersToBudget(
+export async function fitSubmissionAnswersToBudget(
   rawAnswers: StudentAnswer[]
 ): Promise<StudentAnswer[]> {
   const sliced = rawAnswers.slice(0, 100);
