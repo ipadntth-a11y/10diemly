@@ -206,6 +206,7 @@ export function OverviewView({
 
       {/* Class-by-class Score Statistics */}
       <ClassStatsSection
+        teacherId={teacherId}
         classes={classes}
         submissions={submissions}
         exams={exams}

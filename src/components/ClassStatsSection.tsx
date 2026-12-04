@@ -1,4 +1,17 @@
-import { BarChart3, Download, Filter, Trophy } from 'lucide-react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Download,
+  Filter,
+  Loader2,
+  Trash2,
+  Trophy,
+} from 'lucide-react';
+import { useState } from 'react';
+import {
+  deleteOrphanedClassData,
+  extractFriendlyFirestoreError,
+} from '../services/firestoreService';
 import type { Classroom, Exam, Submission } from '../types';
 import {
   computeClassScoreStats,
@@ -8,6 +21,7 @@ import {
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 
 interface ClassStatsSectionProps {
+  teacherId?: string;
   title?: string;
   subtitle?: string;
   classes: Classroom[];
@@ -21,6 +35,7 @@ interface ClassStatsSectionProps {
 }
 
 export function ClassStatsSection({
+  teacherId,
   title = 'Thống kê điểm theo từng lớp',
   subtitle = 'So sánh điểm trung bình (quy đổi thang 10), tỉ lệ đạt và phân bố mức độ giữa các lớp.',
   classes,
@@ -32,6 +47,15 @@ export function ClassStatsSection({
   onSelectClassFilter,
   exportPrefix = 'diem10',
 }: ClassStatsSectionProps) {
+  const [confirmCleanAll, setConfirmCleanAll] = useState(false);
+  const [cleaningAll, setCleaningAll] = useState(false);
+  const [confirmCleanRowKey, setConfirmCleanRowKey] = useState<string | null>(null);
+  const [cleaningRowKey, setCleaningRowKey] = useState<string | null>(null);
+  const [cleanupFeedback, setCleanupFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   const scopedSubmissions =
     selectedExamId && selectedExamId !== 'all'
       ? submissions.filter((s) => s.examId === selectedExamId)
@@ -42,8 +66,78 @@ export function ClassStatsSection({
   });
 
   const activeStats = stats.filter((s) => s.submissionCount > 0);
+  const orphanedNamedStats = activeStats.filter(
+    (s) => !s.classroomId && s.key !== 'unassigned'
+  );
+  const orphanedNamedTotal = orphanedNamedStats.reduce(
+    (sum, s) => sum + s.submissionCount,
+    0
+  );
+  const hasAnyOrphanRows = activeStats.some((s) => !s.classroomId);
+  const showActionColumn = Boolean(onSelectClassFilter || (teacherId && hasAnyOrphanRows));
   const topClass = activeStats[0] || null;
   const maxAvg10 = Math.max(10, ...activeStats.map((s) => s.avgScore10));
+
+  const formatRowHeading = (row: ClassScoreStat) =>
+    row.key === 'unassigned' ? row.className : `Lớp ${row.className}`;
+
+  const handleCleanupAllOrphans = async () => {
+    if (!teacherId) return;
+    setCleaningAll(true);
+    setCleanupFeedback(null);
+    try {
+      const res = await deleteOrphanedClassData({
+        teacherId,
+        classes,
+      });
+      setConfirmCleanAll(false);
+      setCleanupFeedback({
+        type: 'success',
+        text: `Đã xoá sạch ${res.deletedSubmissions} bài nộp, ${res.deletedHomeworkSessions} buổi kiểm tra BTVN và ${res.deletedMessages} tin nhắn phụ huynh của các lớp đã xoá.`,
+      });
+    } catch (err) {
+      setCleanupFeedback({
+        type: 'error',
+        text: extractFriendlyFirestoreError(err),
+      });
+    } finally {
+      setCleaningAll(false);
+    }
+  };
+
+  const handleCleanupSingleOrphanRow = async (row: ClassScoreStat) => {
+    if (!teacherId) return;
+    setCleaningRowKey(row.key);
+    setCleanupFeedback(null);
+    try {
+      const isUnassigned = row.key === 'unassigned';
+      const res = await deleteOrphanedClassData({
+        teacherId,
+        classes,
+        targetClassLabels: [isUnassigned ? '__unassigned__' : row.className],
+        includeUnassigned: isUnassigned,
+      });
+      setConfirmCleanRowKey(null);
+      if (
+        activeClassFilter &&
+        activeClassFilter !== 'all' &&
+        activeClassFilter.toLowerCase() === row.className.toLowerCase()
+      ) {
+        onSelectClassFilter?.('all');
+      }
+      setCleanupFeedback({
+        type: 'success',
+        text: `Đã xoá ${res.deletedSubmissions} bài nộp của ${formatRowHeading(row)}.`,
+      });
+    } catch (err) {
+      setCleanupFeedback({
+        type: 'error',
+        text: extractFriendlyFirestoreError(err),
+      });
+    } finally {
+      setCleaningRowKey(null);
+    }
+  };
 
   return (
     <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
@@ -89,6 +183,79 @@ export function ClassStatsSection({
         </div>
       </div>
 
+      {cleanupFeedback && (
+        <div
+          className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+            cleanupFeedback.type === 'success'
+              ? 'bg-[#EFF7F3] border-[#C5DDD3] text-[#0F4C3F]'
+              : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+          }`}
+        >
+          <span>{cleanupFeedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setCleanupFeedback(null)}
+            className="font-semibold underline shrink-0 cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {/* Orphaned deleted-class submissions cleanup banner */}
+      {teacherId && orphanedNamedStats.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-[#FEF2F2]/80 border border-[#FECACA] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-[#991B1B]">
+            <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold">
+                Còn {orphanedNamedTotal} bài nộp từ {orphanedNamedStats.length} lớp không còn trong danh sách lớp học:
+              </span>{' '}
+              <span>
+                {orphanedNamedStats
+                  .map((s) => `Lớp ${s.className} (${s.submissionCount} bài)`)
+                  .join(', ')}
+                .
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {confirmCleanAll ? (
+              <div className="inline-flex items-center gap-2 bg-white border border-[#FCA5A5] rounded-lg px-2.5 py-1 text-xs">
+                <button
+                  type="button"
+                  disabled={cleaningAll}
+                  onClick={() => void handleCleanupAllOrphans()}
+                  className="font-semibold text-[#B91C1C] hover:underline disabled:opacity-60 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  {cleaningAll && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>{cleaningAll ? 'Đang xoá...' : `Xác nhận xoá (${orphanedNamedTotal} bài)`}</span>
+                </button>
+                <span className="text-[#FCA5A5]">|</span>
+                <button
+                  type="button"
+                  disabled={cleaningAll}
+                  onClick={() => setConfirmCleanAll(false)}
+                  className="font-medium text-[#4A615A] hover:text-[#0D221D] cursor-pointer"
+                >
+                  Huỷ
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmCleanAll(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Dọn sạch dữ liệu lớp đã xoá</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {stats.length === 0 ? (
         <div className="py-10 text-center text-sm text-[#597169]">
           Chưa có lớp học hoặc bài nộp nào để thống kê điểm.
@@ -105,7 +272,7 @@ export function ClassStatsSection({
                     <span className="inline-flex items-center gap-1.5 text-[#8A630D]">
                       <Trophy className="w-3.5 h-3.5 text-[#C89B2B]" />
                       <span>
-                        Dẫn đầu: Lớp {topClass.className} ({topClass.avgScore10.toFixed(2)}/10)
+                        Dẫn đầu: {formatRowHeading(topClass)} ({topClass.avgScore10.toFixed(2)}/10)
                       </span>
                     </span>
                   )}
@@ -127,6 +294,7 @@ export function ClassStatsSection({
                       activeClassFilter &&
                       activeClassFilter !== 'all' &&
                       activeClassFilter.toLowerCase() === row.className.toLowerCase();
+                    const isOrphanRow = !row.classroomId;
 
                     return (
                       <div
@@ -134,13 +302,15 @@ export function ClassStatsSection({
                         className={`p-3 rounded-xl border transition-colors ${
                           isFiltered
                             ? 'bg-[#EFF7F3] border-[#0F4C3F]'
-                            : 'bg-[#F8FAF9] border-[#EBF1EE]'
+                            : isOrphanRow
+                              ? 'bg-[#FEF2F2]/40 border-[#FECACA]/80'
+                              : 'bg-[#F8FAF9] border-[#EBF1EE]'
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-1.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold text-[#0D221D]">
-                              Lớp {row.className}
+                              {formatRowHeading(row)}
                             </span>
                             <span className="text-[#597169] tabular-nums">
                               ({row.submissionCount} bài
@@ -149,6 +319,11 @@ export function ClassStatsSection({
                                 : ''}
                               )
                             </span>
+                            {isOrphanRow && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#FEE2E2] text-[#B91C1C] text-[10px] font-semibold">
+                                {row.key === 'unassigned' ? 'Chưa gắn lớp' : 'Lớp đã xoá'}
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-3 tabular-nums">
                             <span className="text-[#4A615A]">
@@ -255,16 +430,19 @@ export function ClassStatsSection({
                   <th className="py-3 pr-4">Tỉ lệ đạt (≥5)</th>
                   <th className="py-3 pr-4">Giỏi · Khá · TB · Yếu</th>
                   <th className="py-3 pr-4">TG trung bình</th>
-                  {onSelectClassFilter && <th className="py-3 text-right">Xem theo lớp</th>}
+                  {showActionColumn && <th className="py-3 text-right">Thao tác</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDF3F0] text-sm">
                 {stats.map((row) => {
                   const hasSubs = row.submissionCount > 0;
+                  const isOrphanRow = !row.classroomId && hasSubs;
                   const isFiltered =
                     activeClassFilter &&
                     activeClassFilter !== 'all' &&
                     activeClassFilter.toLowerCase() === row.className.toLowerCase();
+                  const isConfirmingRowClean = confirmCleanRowKey === row.key;
+                  const isCleaningThisRow = cleaningRowKey === row.key;
 
                   return (
                     <tr
@@ -274,7 +452,14 @@ export function ClassStatsSection({
                       }`}
                     >
                       <td className="py-3.5 pr-4 font-semibold text-[#0D221D]">
-                        <div>Lớp {row.className}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{formatRowHeading(row)}</span>
+                          {isOrphanRow && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#FEE2E2] text-[#B91C1C] text-[10px] font-semibold">
+                              {row.key === 'unassigned' ? 'Chưa gắn lớp' : 'Lớp đã xoá'}
+                            </span>
+                          )}
+                        </div>
                         {row.rosterCount > 0 && (
                           <div className="text-[11px] font-normal text-[#597169] tabular-nums">
                             {row.uniqueStudentCount}/{row.rosterCount} HS đã làm
@@ -364,26 +549,64 @@ export function ClassStatsSection({
                         {hasSubs ? formatDurationMMSS(row.avgDurationSeconds) : '—'}
                       </td>
 
-                      {onSelectClassFilter && (
+                      {showActionColumn && (
                         <td className="py-3.5 text-right">
-                          {hasSubs ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onSelectClassFilter(isFiltered ? 'all' : row.className)
-                              }
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                                isFiltered
-                                  ? 'bg-[#0F4C3F] text-white'
-                                  : 'border border-[#CEDCD6] bg-white text-[#0F4C3F] hover:bg-[#EFF7F3]'
-                              }`}
-                            >
-                              <Filter className="w-3 h-3" />
-                              <span>{isFiltered ? 'Đang lọc' : 'Lọc lớp'}</span>
-                            </button>
-                          ) : (
-                            <span className="text-xs text-[#8DA29B]">—</span>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {teacherId && isOrphanRow && (
+                              isConfirmingRowClean ? (
+                                <div className="inline-flex items-center gap-1.5 bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2 py-1 text-[11px]">
+                                  <button
+                                    type="button"
+                                    disabled={isCleaningThisRow}
+                                    onClick={() => void handleCleanupSingleOrphanRow(row)}
+                                    className="font-semibold text-[#B91C1C] hover:underline cursor-pointer whitespace-nowrap"
+                                  >
+                                    {isCleaningThisRow
+                                      ? 'Đang xoá...'
+                                      : `Xoá (${row.submissionCount} bài)`}
+                                  </button>
+                                  <span className="text-[#FCA5A5]">|</span>
+                                  <button
+                                    type="button"
+                                    disabled={isCleaningThisRow}
+                                    onClick={() => setConfirmCleanRowKey(null)}
+                                    className="font-medium text-[#4A615A] hover:text-[#0D221D] cursor-pointer"
+                                  >
+                                    Huỷ
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmCleanRowKey(row.key)}
+                                  title="Xoá toàn bộ bài nộp thuộc lớp đã xoá này"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-xs font-semibold text-[#B91C1C] hover:bg-[#FEE2E2] transition-colors whitespace-nowrap cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Xoá dữ liệu</span>
+                                </button>
+                              )
+                            )}
+
+                            {onSelectClassFilter && hasSubs && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSelectClassFilter(isFiltered ? 'all' : row.className)
+                                }
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                  isFiltered
+                                    ? 'bg-[#0F4C3F] text-white'
+                                    : 'border border-[#CEDCD6] bg-white text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                                }`}
+                              >
+                                <Filter className="w-3 h-3" />
+                                <span>{isFiltered ? 'Đang lọc' : 'Lọc lớp'}</span>
+                              </button>
+                            )}
+
+                            {!hasSubs && <span className="text-xs text-[#8DA29B]">—</span>}
+                          </div>
                         </td>
                       )}
                     </tr>

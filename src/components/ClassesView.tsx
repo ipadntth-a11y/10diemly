@@ -1,8 +1,10 @@
 import {
+  AlertTriangle,
   Check,
   Copy,
   Edit3,
   Link2,
+  Loader2,
   Plus,
   Search,
   Trash2,
@@ -15,6 +17,7 @@ import {
   addStudentsToClass,
   createClassroom,
   deleteClassroom,
+  deleteOrphanedClassData,
   deleteStudentRecord,
   extractFriendlyFirestoreError,
   normalizeJoinCode,
@@ -59,6 +62,11 @@ export function ClassesView({
   const [searchTerm, setSearchTerm] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [pageNotice, setPageNotice] = useState<string | null>(null);
+  const [confirmDeleteClassId, setConfirmDeleteClassId] = useState<string | null>(null);
+  const [deletingClassId, setDeletingClassId] = useState<string | null>(null);
+  const [confirmCleanOrphans, setConfirmCleanOrphans] = useState(false);
+  const [cleaningOrphans, setCleaningOrphans] = useState(false);
 
   // Create class modal
   const [showCreateClass, setShowCreateClass] = useState(false);
@@ -315,16 +323,44 @@ export function ClassesView({
     }
   };
 
-  const handleDeleteClass = async (clsId: string) => {
+  const handleDeleteClass = async (cls: Classroom) => {
     setPageError(null);
+    setPageNotice(null);
+    setDeletingClassId(cls.id);
     try {
-      if (selectedClassId === clsId) {
+      if (selectedClassId === cls.id) {
         pendingClassIdRef.current = null;
         setSelectedClassId('');
       }
-      await deleteClassroom(clsId, teacherId);
+      const res = await deleteClassroom(cls.id, teacherId);
+      setConfirmDeleteClassId(null);
+      setPageNotice(
+        `Đã xoá Lớp ${cls.name} cùng ${res.deletedSubmissions} bài nộp, ${res.deletedHomeworkSessions} buổi BTVN và dữ liệu liên quan.`
+      );
     } catch (err) {
       setPageError(extractFriendlyFirestoreError(err));
+    } finally {
+      setDeletingClassId(null);
+    }
+  };
+
+  const handleCleanupOrphansInClassesView = async () => {
+    setPageError(null);
+    setPageNotice(null);
+    setCleaningOrphans(true);
+    try {
+      const res = await deleteOrphanedClassData({
+        teacherId,
+        classes,
+      });
+      setConfirmCleanOrphans(false);
+      setPageNotice(
+        `Đã dọn sạch ${res.deletedSubmissions} bài nộp, ${res.deletedHomeworkSessions} buổi BTVN và ${res.deletedMessages} tin nhắn phụ huynh của các lớp đã xoá.`
+      );
+    } catch (err) {
+      setPageError(extractFriendlyFirestoreError(err));
+    } finally {
+      setCleaningOrphans(false);
     }
   };
 
@@ -382,6 +418,82 @@ export function ClassesView({
           </button>
         </div>
       )}
+
+      {pageNotice && (
+        <div className="p-3.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0F4C3F] flex items-center justify-between gap-3">
+          <span>{pageNotice}</span>
+          <button
+            type="button"
+            onClick={() => setPageNotice(null)}
+            className="font-semibold hover:underline shrink-0 cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {(() => {
+        const orphanedStats = computeClassScoreStats(submissions, classes, {
+          includeEmptyClasses: false,
+        }).filter((r) => !r.classroomId && r.submissionCount > 0 && r.key !== 'unassigned');
+        if (orphanedStats.length === 0) return null;
+        const totalOrphanSubs = orphanedStats.reduce((sum, r) => sum + r.submissionCount, 0);
+        return (
+          <div className="p-3.5 rounded-xl bg-[#FEF2F2]/80 border border-[#FECACA] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs text-[#991B1B]">
+              <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold">
+                  Còn {totalOrphanSubs} bài nộp từ lớp đã xoá trước đây:
+                </span>{' '}
+                <span>
+                  {orphanedStats
+                    .map((s) => `Lớp ${s.className} (${s.submissionCount} bài)`)
+                    .join(', ')}
+                  .
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {confirmCleanOrphans ? (
+                <div className="inline-flex items-center gap-2 bg-white border border-[#FCA5A5] rounded-lg px-2.5 py-1 text-xs">
+                  <button
+                    type="button"
+                    disabled={cleaningOrphans}
+                    onClick={() => void handleCleanupOrphansInClassesView()}
+                    className="font-semibold text-[#B91C1C] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    {cleaningOrphans && <Loader2 className="w-3 h-3 animate-spin" />}
+                    <span>
+                      {cleaningOrphans
+                        ? 'Đang dọn...'
+                        : `Xác nhận xoá (${totalOrphanSubs} bài)`}
+                    </span>
+                  </button>
+                  <span className="text-[#FCA5A5]">|</span>
+                  <button
+                    type="button"
+                    disabled={cleaningOrphans}
+                    onClick={() => setConfirmCleanOrphans(false)}
+                    className="font-medium text-[#4A615A] hover:text-[#0D221D] cursor-pointer"
+                  >
+                    Huỷ
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmCleanOrphans(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Dọn sạch dữ liệu lớp đã xoá</span>
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Class tabs */}
       {classes.length === 0 ? (
@@ -463,15 +575,47 @@ export function ClassesView({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleDeleteClass(cls.id);
+                        setConfirmDeleteClassId((prev) => (prev === cls.id ? null : cls.id));
                       }}
-                      title="Xoá lớp"
+                      title="Xoá lớp & toàn bộ dữ liệu lớp"
                       className="p-1.5 rounded-lg text-[#698078] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
+
+                {confirmDeleteClassId === cls.id && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-3 p-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] space-y-2 text-xs"
+                  >
+                    <p className="text-[#991B1B] font-medium leading-snug">
+                      Xoá lớp sẽ xoá toàn bộ học sinh, bài đã nộp và thống kê điểm của lớp này.
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={deletingClassId === cls.id}
+                        onClick={() => setConfirmDeleteClassId(null)}
+                        className="px-2.5 py-1 rounded-lg border border-[#DAE5E0] bg-white text-[#4A615A] hover:text-[#0D221D] cursor-pointer"
+                      >
+                        Huỷ
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingClassId === cls.id}
+                        onClick={() => void handleDeleteClass(cls)}
+                        className="px-2.5 py-1 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold inline-flex items-center gap-1 disabled:opacity-60 cursor-pointer"
+                      >
+                        {deletingClassId === cls.id && (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        )}
+                        <span>{deletingClassId === cls.id ? 'Đang xoá...' : 'Xoá hẳn'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-4 pt-3 border-t border-[#EBF1EE] flex items-center justify-between text-xs">
                   <span className="text-[#3A524A] font-medium tabular-nums">

@@ -1208,6 +1208,7 @@ export function ExamsView({
 
         {/* Class-by-class Score Breakdown for this Exam */}
         <ClassStatsSection
+          teacherId={teacherId}
           title={`Thống kê điểm theo từng lớp — ${activeExam.title}`}
           subtitle="Bấm «Lọc lớp» ở bất kỳ lớp nào để cập nhật toàn bộ biểu đồ, tỉ lệ từng câu và danh sách bài nộp bên dưới."
           classes={classes}

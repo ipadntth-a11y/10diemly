@@ -11,6 +11,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentReference,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -31,6 +32,7 @@ import type {
   Submission,
   UserProfile,
 } from '../types';
+import { resolveClassForSubmission } from '../utils/classStats';
 import { recompressDataUrlToBudget } from '../utils/imageUtils';
 import { syncStudentJournalsForTeacher } from './studentJournalService';
 
@@ -879,50 +881,479 @@ export async function updateClassroom(
   }
 }
 
-export async function deleteClassroom(classId: string, teacherId?: string): Promise<void> {
+function normalizeClassLabel(val: string | undefined | null): string {
+  return (val ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+async function commitDeletesInChunks(refs: DocumentReference[]): Promise<void> {
+  if (refs.length === 0) return;
+  const seen = new Set<string>();
+  const uniqueRefs = refs.filter((ref) => {
+    if (seen.has(ref.path)) return false;
+    seen.add(ref.path);
+    return true;
+  });
+  for (let i = 0; i < uniqueRefs.length; i += 350) {
+    const batch = writeBatch(db);
+    uniqueRefs.slice(i, i + 350).forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+}
+
+export async function deleteClassroom(
+  classId: string,
+  teacherId?: string
+): Promise<{
+  deletedSubmissions: number;
+  deletedHomeworkSessions: number;
+  deletedChecks: number;
+}> {
   const path = `classes/${classId}`;
   try {
     let joinCodeToDelete = '';
+    let clsName = '';
     try {
       const clsSnap = await getDoc(doc(db, 'classes', classId));
       if (clsSnap.exists()) {
-        joinCodeToDelete = normalizeJoinCode((clsSnap.data() as Classroom).joinCode);
+        const clsData = clsSnap.data() as Classroom;
+        joinCodeToDelete = normalizeJoinCode(clsData.joinCode);
+        clsName = (clsData.name || '').trim();
       }
     } catch {
       // Ignore pre-read issues
     }
 
+    const normTargetName = normalizeClassLabel(clsName);
+    let deletedSubmissions = 0;
+    let deletedHomeworkSessions = 0;
+    let deletedChecks = 0;
+    let otherHasSameJoin = false;
+
     if (teacherId) {
+      let remainingClasses: Classroom[] = [];
       try {
+        const allClsSnap = await getDocs(
+          query(collection(db, 'classes'), where('teacherId', '==', teacherId))
+        );
+        remainingClasses = allClsSnap.docs
+          .map((d) => d.data() as Classroom)
+          .filter((c) => c.id !== classId);
+      } catch {
+        remainingClasses = [];
+      }
+
+      const otherHasSameName = Boolean(
+        normTargetName &&
+          remainingClasses.some((c) => normalizeClassLabel(c.name) === normTargetName)
+      );
+      otherHasSameJoin = Boolean(
+        joinCodeToDelete.length >= 3 &&
+          remainingClasses.some((c) => normalizeJoinCode(c.joinCode) === joinCodeToDelete)
+      );
+
+      // 1. Delete students in subcollection + linked studentCodes (must run before deleting classes/{classId})
+      try {
+        const stuDeleteRefs: DocumentReference[] = [];
         const stuSnap = await getDocs(
           query(collection(db, 'classes', classId, 'students'), where('teacherId', '==', teacherId))
         );
-        if (!stuSnap.empty) {
-          const cleanupBatch = writeBatch(db);
-          stuSnap.docs.forEach((d) => {
-            cleanupBatch.delete(d.ref);
-            const stu = d.data() as StudentRecord;
-            const normCode = normalizeStudentCode(stu.studentCode);
-            if (normCode) {
-              cleanupBatch.delete(doc(db, 'studentCodes', buildStudentCodeDocId(teacherId, normCode)));
+        stuSnap.docs.forEach((d) => {
+          stuDeleteRefs.push(d.ref);
+          const stu = d.data() as StudentRecord;
+          const normCode = normalizeStudentCode(stu.studentCode);
+          if (normCode) {
+            stuDeleteRefs.push(doc(db, 'studentCodes', buildStudentCodeDocId(teacherId, normCode)));
+          }
+        });
+        try {
+          const codesSnap = await getDocs(
+            query(collection(db, 'studentCodes'), where('teacherId', '==', teacherId))
+          );
+          codesSnap.docs.forEach((d) => {
+            const sc = d.data() as { classId?: string };
+            if (sc.classId === classId) {
+              stuDeleteRefs.push(d.ref);
             }
           });
-          await cleanupBatch.commit();
+        } catch {
+          // Ignore secondary index lookup errors
         }
+        await commitDeletesInChunks(stuDeleteRefs);
       } catch (cleanupErr) {
         console.warn('Could not clean up student docs while deleting class:', cleanupErr);
       }
+
+      // 2. Delete homeworkSessions belonging to this class
+      const deletedSessionIds: string[] = [];
+      try {
+        const hwSnap = await getDocs(
+          query(collection(db, 'homeworkSessions'), where('teacherId', '==', teacherId))
+        );
+        const hwRefs: DocumentReference[] = [];
+        hwSnap.docs.forEach((d) => {
+          const item = d.data() as HomeworkSession;
+          if (item.classId === classId) {
+            hwRefs.push(d.ref);
+            deletedSessionIds.push(item.id || d.id);
+          }
+        });
+        await commitDeletesInChunks(hwRefs);
+        deletedHomeworkSessions = hwRefs.length;
+      } catch (hwErr) {
+        console.warn('Could not clean up homeworkSessions while deleting class:', hwErr);
+      }
+
+      // 3. Delete handwrittenChecks belonging to this class
+      const deletedCheckIds: string[] = [];
+      try {
+        const chkSnap = await getDocs(
+          query(collection(db, 'handwrittenChecks'), where('teacherId', '==', teacherId))
+        );
+        const chkRefs: DocumentReference[] = [];
+        chkSnap.docs.forEach((d) => {
+          const item = d.data() as HandwrittenCheck;
+          const matchById = item.classId === classId;
+          const matchByName =
+            !item.classId &&
+            Boolean(normTargetName) &&
+            !otherHasSameName &&
+            normalizeClassLabel(item.className) === normTargetName;
+          if (matchById || matchByName) {
+            chkRefs.push(d.ref);
+            deletedCheckIds.push(item.id || d.id);
+          }
+        });
+        await commitDeletesInChunks(chkRefs);
+        deletedChecks = chkRefs.length;
+      } catch (chkErr) {
+        console.warn('Could not clean up handwrittenChecks while deleting class:', chkErr);
+      }
+
+      // 4. Delete submissions belonging to this class
+      let allSubs: Submission[] = [];
+      const deletedSubIds = new Set<string>();
+      try {
+        const subsSnap = await getDocs(
+          query(collection(db, 'submissions'), where('teacherId', '==', teacherId))
+        );
+        allSubs = subsSnap.docs.map((d) => d.data() as Submission);
+        const subRefs: DocumentReference[] = [];
+        subsSnap.docs.forEach((d) => {
+          const sub = d.data() as Submission;
+          const matchByJoin =
+            joinCodeToDelete.length >= 3 &&
+            !otherHasSameJoin &&
+            normalizeJoinCode(sub.classJoinCode) === joinCodeToDelete;
+          const matchByName =
+            Boolean(normTargetName) &&
+            !otherHasSameName &&
+            normalizeClassLabel(sub.className) === normTargetName;
+          if (matchByJoin || matchByName) {
+            subRefs.push(d.ref);
+            deletedSubIds.add(sub.id || d.id);
+          }
+        });
+        await commitDeletesInChunks(subRefs);
+        deletedSubmissions = subRefs.length;
+      } catch (subErr) {
+        console.warn('Could not clean up submissions while deleting class:', subErr);
+      }
+
+      // 5. Delete parentMessages linked to deleted submissions, checks, homework sessions, or className
+      try {
+        const msgSnap = await getDocs(
+          query(collection(db, 'parentMessages'), where('teacherId', '==', teacherId))
+        );
+        const checkIdSet = new Set(deletedCheckIds);
+        const msgRefs: DocumentReference[] = [];
+        msgSnap.docs.forEach((d) => {
+          const msg = d.data() as ParentMessage;
+          const refId = String(msg.submissionId || '');
+          const linkedToSub = deletedSubIds.has(refId);
+          const linkedToCheck = checkIdSet.has(refId);
+          const linkedToHw = deletedSessionIds.some((sid) => refId.startsWith(`hw_${sid}_`));
+          const linkedByClass =
+            Boolean(normTargetName) &&
+            !otherHasSameName &&
+            normalizeClassLabel(msg.className) === normTargetName;
+          if (linkedToSub || linkedToCheck || linkedToHw || linkedByClass) {
+            msgRefs.push(d.ref);
+          }
+        });
+        await commitDeletesInChunks(msgRefs);
+      } catch (msgErr) {
+        console.warn('Could not clean up parentMessages while deleting class:', msgErr);
+      }
+
+      // 6. Remove deleted class from exams.assignedClassIds / assignedClassNames & sync studentJournals
+      let latestExams: Exam[] = [];
+      try {
+        const examsSnap = await getDocs(
+          query(collection(db, 'exams'), where('teacherId', '==', teacherId))
+        );
+        const classNameById = new Map<string, string>(
+          remainingClasses.map((c) => [c.id, c.name])
+        );
+        const examUpdates: Array<{
+          ref: DocumentReference;
+          assignedClassIds: string[];
+          assignedClassNames: string[];
+        }> = [];
+
+        latestExams = examsSnap.docs.map((d) => {
+          const ex = d.data() as Exam;
+          const prevIds = Array.isArray(ex.assignedClassIds) ? ex.assignedClassIds : [];
+          const prevNames = Array.isArray(ex.assignedClassNames) ? ex.assignedClassNames : [];
+          const hasId = prevIds.includes(classId);
+          const hasName =
+            Boolean(normTargetName) &&
+            !otherHasSameName &&
+            prevNames.some((n) => normalizeClassLabel(n) === normTargetName);
+
+          if (!hasId && !hasName) return ex;
+
+          const nextIds = prevIds.filter((id) => id !== classId);
+          const nextNames =
+            nextIds.length > 0
+              ? nextIds.map((id) => clampStr(classNameById.get(id) || id, 100))
+              : prevNames.filter((n) => normalizeClassLabel(n) !== normTargetName);
+
+          examUpdates.push({
+            ref: d.ref,
+            assignedClassIds: nextIds,
+            assignedClassNames: nextNames,
+          });
+          return {
+            ...ex,
+            assignedClassIds: nextIds,
+            assignedClassNames: nextNames,
+          };
+        });
+
+        for (let i = 0; i < examUpdates.length; i += 350) {
+          const batch = writeBatch(db);
+          examUpdates.slice(i, i + 350).forEach((u) => {
+            batch.update(u.ref, {
+              assignedClassIds: u.assignedClassIds,
+              assignedClassNames: u.assignedClassNames,
+              updatedAt: serverTimestamp(),
+            });
+          });
+          await batch.commit();
+        }
+      } catch (examSyncErr) {
+        console.warn('Could not clean up exam class assignments:', examSyncErr);
+      }
+
+      if (deletedSubIds.size > 0) {
+        const remainingSubs = allSubs.filter((s) => !deletedSubIds.has(s.id));
+        await syncStudentJournalsForTeacher(teacherId, remainingSubs, latestExams, {
+          force: true,
+        });
+      }
     }
+
     await deleteDoc(doc(db, 'classes', classId));
-    if (joinCodeToDelete.length >= 3) {
+    if (joinCodeToDelete.length >= 3 && !otherHasSameJoin) {
       try {
         await deleteDoc(doc(db, 'classRosters', joinCodeToDelete));
       } catch {
         // Ignore if roster doc wasn't created yet
       }
     }
+
+    return {
+      deletedSubmissions,
+      deletedHomeworkSessions,
+      deletedChecks,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteOrphanedClassData(input: {
+  teacherId: string;
+  classes: Classroom[];
+  targetClassLabels?: string[];
+  includeUnassigned?: boolean;
+}): Promise<{
+  deletedSubmissions: number;
+  deletedMessages: number;
+  deletedHomeworkSessions: number;
+  deletedChecks: number;
+}> {
+  const { teacherId, classes } = input;
+  const existingClassIds = new Set(classes.map((c) => c.id));
+  const normTargets = new Set(
+    (input.targetClassLabels || [])
+      .filter((lbl) => lbl !== '__unassigned__')
+      .map((lbl) => normalizeClassLabel(lbl))
+      .filter(Boolean)
+  );
+  const targetUnassigned = Boolean(
+    input.includeUnassigned || (input.targetClassLabels || []).includes('__unassigned__')
+  );
+  const hasSpecificTargets = normTargets.size > 0 || targetUnassigned;
+
+  try {
+    const [subsSnap, hwSnap, chkSnap, msgSnap, examsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'submissions'), where('teacherId', '==', teacherId))),
+      getDocs(query(collection(db, 'homeworkSessions'), where('teacherId', '==', teacherId))),
+      getDocs(query(collection(db, 'handwrittenChecks'), where('teacherId', '==', teacherId))),
+      getDocs(query(collection(db, 'parentMessages'), where('teacherId', '==', teacherId))),
+      getDocs(query(collection(db, 'exams'), where('teacherId', '==', teacherId))),
+    ]);
+
+    const allSubs = subsSnap.docs.map((d) => d.data() as Submission);
+    const allExams = examsSnap.docs.map((d) => d.data() as Exam);
+
+    // 1. Identify orphaned submissions
+    const orphanSubIds = new Set<string>();
+    const orphanSubRefs: DocumentReference[] = [];
+    const orphanedClassLabelsFound = new Set<string>();
+
+    subsSnap.docs.forEach((d) => {
+      const sub = d.data() as Submission;
+      if (resolveClassForSubmission(sub, classes)) return;
+
+      const normName = normalizeClassLabel(sub.className);
+      if (hasSpecificTargets) {
+        const matchesNamed = Boolean(normName && normTargets.has(normName));
+        const matchesUnassigned = !normName && targetUnassigned;
+        if (!matchesNamed && !matchesUnassigned) return;
+      } else {
+        if (!normName && !input.includeUnassigned) return;
+      }
+
+      orphanSubRefs.push(d.ref);
+      orphanSubIds.add(sub.id || d.id);
+      if (normName) orphanedClassLabelsFound.add(normName);
+    });
+
+    // 2. Identify orphaned homeworkSessions
+    const orphanSessionIds: string[] = [];
+    const orphanHwRefs: DocumentReference[] = [];
+    hwSnap.docs.forEach((d) => {
+      const item = d.data() as HomeworkSession;
+      if (existingClassIds.has(item.classId)) return;
+      const normName = normalizeClassLabel(item.className);
+      if (hasSpecificTargets) {
+        const matchesNamed = Boolean(normName && normTargets.has(normName));
+        if (!matchesNamed) return;
+      }
+      orphanHwRefs.push(d.ref);
+      orphanSessionIds.push(item.id || d.id);
+    });
+
+    // 3. Identify orphaned handwrittenChecks
+    const orphanCheckIds = new Set<string>();
+    const orphanChkRefs: DocumentReference[] = [];
+    chkSnap.docs.forEach((d) => {
+      const item = d.data() as HandwrittenCheck;
+      if (item.classId && existingClassIds.has(item.classId)) return;
+      const normName = normalizeClassLabel(item.className);
+      if (classes.some((c) => normName && normalizeClassLabel(c.name) === normName)) return;
+
+      if (hasSpecificTargets) {
+        const matchesNamed = Boolean(normName && normTargets.has(normName));
+        const matchesUnassigned = !normName && targetUnassigned;
+        if (!matchesNamed && !matchesUnassigned) return;
+      } else if (!item.classId && !normName) {
+        return;
+      }
+
+      orphanChkRefs.push(d.ref);
+      orphanCheckIds.add(item.id || d.id);
+    });
+
+    // 4. Identify orphaned parentMessages linked to removed subs/sessions/checks or deleted class names
+    const orphanMsgRefs: DocumentReference[] = [];
+    const activeClassNames = new Set(classes.map((c) => normalizeClassLabel(c.name)));
+    msgSnap.docs.forEach((d) => {
+      const msg = d.data() as ParentMessage;
+      const refId = String(msg.submissionId || '');
+      const normMsgClass = normalizeClassLabel(msg.className);
+      const linkedToDeleted =
+        orphanSubIds.has(refId) ||
+        orphanCheckIds.has(refId) ||
+        orphanSessionIds.some((sid) => refId.startsWith(`hw_${sid}_`));
+      const matchedDeletedClassName =
+        Boolean(normMsgClass) &&
+        !activeClassNames.has(normMsgClass) &&
+        (hasSpecificTargets
+          ? normTargets.has(normMsgClass)
+          : orphanedClassLabelsFound.has(normMsgClass) || !hasSpecificTargets);
+
+      if (linkedToDeleted || matchedDeletedClassName) {
+        orphanMsgRefs.push(d.ref);
+      }
+    });
+
+    await commitDeletesInChunks([
+      ...orphanMsgRefs,
+      ...orphanSubRefs,
+      ...orphanHwRefs,
+      ...orphanChkRefs,
+    ]);
+
+    // 5. Full cleanup also purges orphaned studentCodes & exam assignedClassIds pointing to deleted classes
+    if (!hasSpecificTargets) {
+      try {
+        const codesSnap = await getDocs(
+          query(collection(db, 'studentCodes'), where('teacherId', '==', teacherId))
+        );
+        const strayCodeRefs = codesSnap.docs
+          .filter((d) => {
+            const cid = String((d.data() as { classId?: string }).classId || '');
+            return cid && !existingClassIds.has(cid);
+          })
+          .map((d) => d.ref);
+        await commitDeletesInChunks(strayCodeRefs);
+      } catch {
+        // Ignore optional stray index cleanup error
+      }
+
+      try {
+        const classNameById = new Map<string, string>(classes.map((c) => [c.id, c.name]));
+        const examBatch = writeBatch(db);
+        let examUpdateCount = 0;
+        examsSnap.docs.forEach((d) => {
+          const ex = d.data() as Exam;
+          const prevIds = Array.isArray(ex.assignedClassIds) ? ex.assignedClassIds : [];
+          const nextIds = prevIds.filter((id) => existingClassIds.has(id));
+          if (nextIds.length !== prevIds.length) {
+            examBatch.update(d.ref, {
+              assignedClassIds: nextIds,
+              assignedClassNames: nextIds.map((id) => clampStr(classNameById.get(id) || id, 100)),
+              updatedAt: serverTimestamp(),
+            });
+            examUpdateCount++;
+          }
+        });
+        if (examUpdateCount > 0) {
+          await examBatch.commit();
+        }
+      } catch {
+        // Ignore optional exam assignment cleanup error
+      }
+    }
+
+    if (orphanSubIds.size > 0) {
+      const remainingSubs = allSubs.filter((s) => !orphanSubIds.has(s.id));
+      await syncStudentJournalsForTeacher(teacherId, remainingSubs, allExams, {
+        force: true,
+      });
+    }
+
+    return {
+      deletedSubmissions: orphanSubRefs.length,
+      deletedMessages: orphanMsgRefs.length,
+      deletedHomeworkSessions: orphanHwRefs.length,
+      deletedChecks: orphanChkRefs.length,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'submissions/orphanCleanup');
   }
 }
 
