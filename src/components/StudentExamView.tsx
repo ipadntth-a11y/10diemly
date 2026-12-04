@@ -65,6 +65,11 @@ import type {
 } from '../types';
 import { getSubmissionScore10 } from '../utils/classStats';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
+import {
+  getEssayPairInfo,
+  getVisibleQuestionGroup,
+  resolveEssayImageForAnswer,
+} from '../utils/essayPair';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 import { compressExamPhoto } from '../utils/imageUtils';
 import {
@@ -310,6 +315,7 @@ export function StudentExamView({
   const shortBoxRefs = useRef<Record<string, (HTMLInputElement | null)[]>>({});
   const activeShortBoxIdxRef = useRef<Record<string, number>>({});
   const currentQRef = useRef<string>('');
+  const visibleQIdsRef = useRef<string[]>([]);
   const violationCountRef = useRef(0);
   const photoExemptRef = useRef(false);
   const photoExemptTimerRef = useRef<number | null>(null);
@@ -327,6 +333,10 @@ export function StudentExamView({
   useEffect(() => {
     if (selectedExam && selectedExam.questions[currentIdx]) {
       currentQRef.current = selectedExam.questions[currentIdx].id;
+      const group = getVisibleQuestionGroup(selectedExam.questions, currentIdx);
+      visibleQIdsRef.current = group.map((item) => item.q.id);
+    } else {
+      visibleQIdsRef.current = [];
     }
   }, [selectedExam, currentIdx]);
 
@@ -754,9 +764,20 @@ export function StudentExamView({
         }
         return prev - 1;
       });
-      const qId = currentQRef.current;
-      if (qId) {
-        setQuestionSeconds((prev) => ({ ...prev, [qId]: (prev[qId] || 0) + 1 }));
+      const activeIds =
+        visibleQIdsRef.current.length > 0
+          ? visibleQIdsRef.current
+          : currentQRef.current
+            ? [currentQRef.current]
+            : [];
+      if (activeIds.length > 0) {
+        setQuestionSeconds((prev) => {
+          const next = { ...prev };
+          activeIds.forEach((id) => {
+            next[id] = (next[id] || 0) + 1;
+          });
+          return next;
+        });
       }
     }, 1000);
     return () => window.clearInterval(timer);
@@ -1147,11 +1168,18 @@ export function StudentExamView({
       let pendingEssayFailMsg: string | null = null;
 
       if (allEssayTargets.length > 0) {
-        const answeredCount = allEssayTargets.filter(
-          (q) =>
+        const answeredCount = allEssayTargets.filter((q) => {
+          const pairInfo = getEssayPairInfo(selectedExam.questions, q.id);
+          return (
             (shortAnswers[q.id] || '').trim().length > 0 ||
-            Boolean(shortAnswerImages[q.id] || essayAiImages[q.id])
-        ).length;
+            Boolean(
+              shortAnswerImages[q.id] ||
+                essayAiImages[q.id] ||
+                shortAnswerImages[pairInfo.primaryQuestionId] ||
+                essayAiImages[pairInfo.primaryQuestionId]
+            )
+          );
+        }).length;
         setSubmittingNote(
           answeredCount > 0
             ? `AI đang tự động chấm ${answeredCount} câu tự luận theo Barem 4 bước...`
@@ -1159,16 +1187,25 @@ export function StudentExamView({
         );
         try {
           const itemsPayload = allEssayTargets.map((q) => {
-            const aiImg = essayAiImages[q.id];
+            const pairInfo = getEssayPairInfo(selectedExam.questions, q.id);
+            const aiImg =
+              essayAiImages[q.id] || essayAiImages[pairInfo.primaryQuestionId];
+            const storageImg =
+              shortAnswerImages[q.id] ||
+              shortAnswerImages[pairInfo.primaryQuestionId];
             return {
               questionId: q.id,
+              questionIndex: q.index,
+              isSharedMultiQuestionImage: Boolean(
+                (aiImg || storageImg) && pairInfo.isPair
+              ),
               prompt: q.prompt,
               correctAnswer: q.correctAnswer || '',
               explanation: q.explanation || '',
               studentAnswer: shortAnswers[q.id] || '',
               imageBase64: aiImg?.base64,
               imageMimeType: aiImg?.mimeType,
-              imageDataUrl: !aiImg ? shortAnswerImages[q.id] : undefined,
+              imageDataUrl: !aiImg ? storageImg : undefined,
               maxScore: q.maxScore,
             };
           });
@@ -1351,16 +1388,31 @@ export function StudentExamView({
     try {
       const itemsPayload = ungradedEssays.map((q) => {
         const ans = submittedResult.answers.find((a) => a.questionId === q.id);
-        const aiImg = essayAiImages[q.id];
+        const pairInfo = getEssayPairInfo(selectedExam.questions, q.id);
+        const aiImg =
+          essayAiImages[q.id] || essayAiImages[pairInfo.primaryQuestionId];
+        const resolvedImg = ans
+          ? resolveEssayImageForAnswer(
+              ans,
+              submittedResult.answers,
+              selectedExam.questions
+            )
+          : { imageDataUrl: undefined };
+        const fallbackStorageUrl =
+          resolvedImg.imageDataUrl || shortAnswerImages[pairInfo.primaryQuestionId];
         return {
           questionId: q.id,
+          questionIndex: q.index,
+          isSharedMultiQuestionImage: Boolean(
+            (aiImg || fallbackStorageUrl) && pairInfo.isPair
+          ),
           prompt: q.prompt,
           correctAnswer: q.correctAnswer || '',
           explanation: q.explanation || '',
           studentAnswer: ans?.textAnswer || '',
           imageBase64: aiImg?.base64,
           imageMimeType: aiImg?.mimeType,
-          imageDataUrl: !aiImg ? ans?.imageDataUrl : undefined,
+          imageDataUrl: !aiImg ? fallbackStorageUrl : undefined,
           maxScore: q.maxScore,
         };
       });
@@ -2388,16 +2440,292 @@ export function StudentExamView({
               {/* Active Question Card */}
               <div className="lg:col-span-8 bg-white border border-indigo-100 rounded-2xl p-6 space-y-6 shadow-[0_8px_24px_rgba(79,70,229,0.06)]">
                 {(() => {
-                  const q = selectedExam.questions[currentIdx];
-                  if (!q) return null;
+                  const visibleGroup = getVisibleQuestionGroup(
+                    selectedExam.questions,
+                    currentIdx
+                  );
+                  if (visibleGroup.length === 0) return null;
+                  const firstEntry = visibleGroup[0];
+                  const lastEntry = visibleGroup[visibleGroup.length - 1];
+                  const q = firstEntry.q;
+
+                  if (q.type === 'essay') {
+                    const pairPrimaryId = firstEntry.q.id;
+                    const sharedPhotoUrl =
+                      visibleGroup.map((v) => shortAnswerImages[v.q.id]).find(Boolean) ||
+                      shortAnswerImages[pairPrimaryId];
+                    const isMultiEssayScreen = visibleGroup.length > 1;
+
+                    return (
+                      <>
+                        {isMultiEssayScreen && (
+                          <div className="p-3 rounded-xl bg-[#EEF2FF] border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs text-[#1E1B4B]">
+                            <span className="font-bold text-[#4F46E5]">
+                              Phần Tự luận · Hiển thị {visibleGroup.length} câu liền lúc (Câu{' '}
+                              {visibleGroup.map((v) => v.q.index).join(' & Câu ')})
+                            </span>
+                            <span className="text-[#475569]">
+                              Làm cả 2 câu ra giấy rồi chụp / tải lên{' '}
+                              <strong className="text-[#4F46E5]">1 ảnh chung</strong> ở bên dưới.
+                            </span>
+                          </div>
+                        )}
+
+                        <div className={isMultiEssayScreen ? 'space-y-5' : 'space-y-6'}>
+                          {visibleGroup.map(({ q: itemQ }) => {
+                            const itemFlagged = flaggedIds.has(itemQ.id);
+                            return (
+                              <div
+                                key={itemQ.id}
+                                className={
+                                  isMultiEssayScreen
+                                    ? 'p-4 sm:p-5 rounded-2xl border border-indigo-100 bg-[#FAFBFD] space-y-4'
+                                    : 'space-y-5'
+                                }
+                              >
+                                <div className="flex items-center justify-between gap-3 pb-3 border-b border-indigo-100">
+                                  <div className="text-xs font-semibold text-[#475569]">
+                                    <span className="font-bold text-[#4F46E5]">
+                                      Câu {itemQ.index}/{selectedExam.questions.length}
+                                    </span>{' '}
+                                    · Tự luận ·{' '}
+                                    <span className="tabular-nums text-[#B45309] font-bold">
+                                      {itemQ.maxScore} điểm
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFlaggedIds((prev) => {
+                                        const next = new Set(prev);
+                                        if (next.has(itemQ.id)) next.delete(itemQ.id);
+                                        else next.add(itemQ.id);
+                                        return next;
+                                      });
+                                    }}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                                      itemFlagged
+                                        ? 'bg-amber-50 border border-amber-200 text-[#B45309]'
+                                        : 'text-[#475569] hover:bg-[#F5F7FF]'
+                                    }`}
+                                  >
+                                    <Flag className="w-3.5 h-3.5" />
+                                    <span>{itemFlagged ? 'Đã đánh dấu' : 'Xem lại sau'}</span>
+                                  </button>
+                                </div>
+
+                                <MathText
+                                  text={itemQ.prompt}
+                                  className="text-base text-[#1E1B4B] leading-relaxed whitespace-pre-line"
+                                />
+
+                                {itemQ.imageUrls && itemQ.imageUrls.length > 0 && (
+                                  <div className="flex flex-wrap gap-3">
+                                    {itemQ.imageUrls.map((imgUrl, imgIdx) => (
+                                      <button
+                                        key={imgIdx}
+                                        type="button"
+                                        onClick={() => setZoomImgUrl(imgUrl)}
+                                        className="group relative rounded-xl border border-indigo-200 bg-[#F5F7FF] p-2 hover:border-[#4F46E5] transition-colors cursor-zoom-in"
+                                      >
+                                        <img
+                                          src={imgUrl}
+                                          alt={`Hình minh hoạ câu ${itemQ.index}`}
+                                          className="max-h-64 max-w-full rounded-lg object-contain bg-white"
+                                        />
+                                        <span className="block text-[11px] text-[#475569] mt-1 group-hover:text-[#4F46E5]">
+                                          Bấm để phóng to hình
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+
+                                <div>
+                                  <label className="block text-xs font-semibold text-[#475569] mb-1.5">
+                                    {isMultiEssayScreen
+                                      ? `Bài làm tự luận câu ${itemQ.index} (gõ chữ nếu không chụp ảnh)`
+                                      : 'Bài làm tự luận của bạn'}
+                                  </label>
+                                  <textarea
+                                    rows={isMultiEssayScreen ? 3 : 4}
+                                    value={shortAnswers[itemQ.id] || ''}
+                                    onChange={(e) =>
+                                      setShortAnswers((prev) => ({
+                                        ...prev,
+                                        [itemQ.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder={
+                                      isMultiEssayScreen
+                                        ? `Nhập lời giải câu ${itemQ.index} (hỗ trợ $công thức$ LaTeX) hoặc làm ra giấy để chụp 1 ảnh chung bên dưới...`
+                                        : 'Trình bày lời giải chi tiết (hỗ trợ $công thức$ LaTeX) hoặc chụp ảnh vở làm bài bên dưới...'
+                                    }
+                                    className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                                  />
+                                  {containsLatexFormula(shortAnswers[itemQ.id]) && (
+                                    <div className="mt-2 p-2.5 rounded-lg bg-white border border-indigo-100 text-xs text-[#1E1B4B]">
+                                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#5B21B6] mb-1">
+                                        Xem trước công thức đã nhập
+                                      </div>
+                                      <MathText
+                                        text={shortAnswers[itemQ.id]}
+                                        className="whitespace-pre-line leading-relaxed"
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Single shared handwritten photo upload for the essay group */}
+                        <div className="p-4 rounded-2xl border-2 border-dashed border-indigo-200 bg-[#F5F7FF] space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="space-y-0.5">
+                              <span className="text-xs font-bold text-[#1E1B4B] block">
+                                {isMultiEssayScreen
+                                  ? `Chụp / nộp 1 ảnh bài làm chung cho Câu ${visibleGroup
+                                      .map((v) => v.q.index)
+                                      .join(' & Câu ')}`
+                                  : 'Chụp / tải ảnh bài giải viết tay (AI chấm theo barem: công thức, thay số, đáp số, đơn vị)'}
+                              </span>
+                              <span className="text-[11px] text-[#4F46E5] font-semibold block">
+                                {isMultiEssayScreen
+                                  ? 'Chỉ cần 1 ảnh nén gọn (~70 KB), AI tự đọc tách từng câu để chấm và tiết kiệm dung lượng lưu trữ.'
+                                  : 'Ảnh được nén tự động gọn nhẹ (~70 KB/ảnh) tránh tràn dung lượng và miễn ghi nhận thoát màn hình khi mở camera.'}
+                              </span>
+                            </div>
+                            <label
+                              onClick={beginPhotoCaptureExemption}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-[#4F46E5] hover:bg-[#EDE9FE] cursor-pointer shrink-0 shadow-2xs"
+                            >
+                              <Camera className="w-3.5 h-3.5 text-[#F59E0B]" />
+                              <span>
+                                {sharedPhotoUrl
+                                  ? isMultiEssayScreen
+                                    ? 'Đổi ảnh bài làm chung'
+                                    : 'Đổi ảnh bài làm'
+                                  : isMultiEssayScreen
+                                    ? 'Chụp / chọn 1 ảnh nộp chung'
+                                    : 'Chụp / chọn ảnh'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (!file) {
+                                    endPhotoCaptureExemption();
+                                    return;
+                                  }
+                                  try {
+                                    const compressed = await compressExamPhoto(file);
+                                    setShortAnswerImages((prev) => {
+                                      const next = { ...prev };
+                                      visibleGroup.forEach((v) => {
+                                        if (v.q.id !== pairPrimaryId) {
+                                          delete next[v.q.id];
+                                        }
+                                      });
+                                      next[pairPrimaryId] = compressed.storageDataUrl;
+                                      return next;
+                                    });
+                                    setEssayAiImages((prev) => {
+                                      const next = { ...prev };
+                                      visibleGroup.forEach((v) => {
+                                        if (v.q.id !== pairPrimaryId) {
+                                          delete next[v.q.id];
+                                        }
+                                      });
+                                      next[pairPrimaryId] = {
+                                        base64: compressed.aiBase64,
+                                        mimeType: compressed.aiMimeType,
+                                      };
+                                      return next;
+                                    });
+                                  } finally {
+                                    endPhotoCaptureExemption();
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
+
+                          {sharedPhotoUrl && (
+                            <div className="flex items-start gap-3 pt-1">
+                              <img
+                                src={sharedPhotoUrl}
+                                alt="Ảnh bài làm đã chọn"
+                                onClick={() => setZoomImgUrl(sharedPhotoUrl)}
+                                className="max-h-44 rounded-lg border border-indigo-200 bg-white object-contain cursor-zoom-in"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShortAnswerImages((prev) => {
+                                    const next = { ...prev };
+                                    visibleGroup.forEach((v) => delete next[v.q.id]);
+                                    return next;
+                                  });
+                                  setEssayAiImages((prev) => {
+                                    const next = { ...prev };
+                                    visibleGroup.forEach((v) => delete next[v.q.id]);
+                                    return next;
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Xoá ảnh</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between pt-4 border-t border-indigo-100">
+                          <button
+                            type="button"
+                            disabled={firstEntry.idx === 0}
+                            onClick={() =>
+                              setCurrentIdx(Math.max(0, firstEntry.idx - 1))
+                            }
+                            className="px-4 py-2 rounded-xl border border-indigo-200 text-sm font-semibold text-[#4338CA] hover:bg-[#F5F7FF] disabled:opacity-40 cursor-pointer"
+                          >
+                            Câu trước
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              lastEntry.idx === selectedExam.questions.length - 1
+                            }
+                            onClick={() =>
+                              setCurrentIdx(
+                                Math.min(
+                                  selectedExam.questions.length - 1,
+                                  lastEntry.idx + 1
+                                )
+                              )
+                            }
+                            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-sm font-bold hover:opacity-95 disabled:opacity-40 cursor-pointer shadow-2xs"
+                          >
+                            Câu tiếp theo
+                          </button>
+                        </div>
+                      </>
+                    );
+                  }
+
                   const typeLabel =
                     q.type === 'mcq'
                       ? 'Trắc nghiệm'
                       : q.type === 'true_false'
                         ? 'Đúng / Sai'
-                        : q.type === 'short_answer'
-                          ? 'Trả lời ngắn'
-                          : 'Tự luận';
+                        : 'Trả lời ngắn';
                   const isFlagged = flaggedIds.has(q.id);
 
                   return (
@@ -2860,120 +3188,6 @@ export function StudentExamView({
                         );
                       })()}
 
-                      {q.type === 'essay' && (
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                              Bài làm tự luận của bạn
-                            </label>
-                            <textarea
-                              rows={4}
-                              value={shortAnswers[q.id] || ''}
-                              onChange={(e) =>
-                                setShortAnswers((prev) => ({
-                                  ...prev,
-                                  [q.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="Trình bày lời giải chi tiết (hỗ trợ $công thức$ LaTeX) hoặc chụp ảnh vở làm bài bên dưới..."
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                            />
-                            {containsLatexFormula(shortAnswers[q.id]) && (
-                              <div className="mt-2 p-2.5 rounded-lg bg-white border border-indigo-100 text-xs text-[#1E1B4B]">
-                                <div className="text-[10px] font-bold uppercase tracking-wider text-[#5B21B6] mb-1">
-                                  Xem trước công thức đã nhập
-                                </div>
-                                <MathText
-                                  text={shortAnswers[q.id]}
-                                  className="whitespace-pre-line leading-relaxed"
-                                />
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="p-3.5 rounded-xl border border-dashed border-indigo-200 bg-[#F5F7FF] space-y-2.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="space-y-0.5">
-                                <span className="text-xs text-[#475569] block">
-                                  Chụp / tải ảnh bài giải viết tay (AI chấm theo barem: công thức, thay số, đáp số, đơn vị)
-                                </span>
-                                <span className="text-[11px] text-[#4F46E5] font-semibold block">
-                                  Ảnh được nén tự động gọn nhẹ (~70 KB/ảnh) tránh tràn dung lượng và miễn ghi nhận thoát màn hình khi mở camera.
-                                </span>
-                              </div>
-                              <label
-                                onClick={beginPhotoCaptureExemption}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-indigo-200 text-xs font-bold text-[#4F46E5] hover:bg-[#EDE9FE] cursor-pointer shrink-0"
-                              >
-                                <Camera className="w-3.5 h-3.5 text-[#F59E0B]" />
-                                <span>
-                                  {shortAnswerImages[q.id] ? 'Đổi ảnh bài làm' : 'Chụp / chọn ảnh'}
-                                </span>
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  capture="environment"
-                                  onChange={async (e) => {
-                                    const file = e.target.files?.[0];
-                                    e.target.value = '';
-                                    if (!file) {
-                                      endPhotoCaptureExemption();
-                                      return;
-                                    }
-                                    try {
-                                      const compressed = await compressExamPhoto(file);
-                                      setShortAnswerImages((prev) => ({
-                                        ...prev,
-                                        [q.id]: compressed.storageDataUrl,
-                                      }));
-                                      setEssayAiImages((prev) => ({
-                                        ...prev,
-                                        [q.id]: {
-                                          base64: compressed.aiBase64,
-                                          mimeType: compressed.aiMimeType,
-                                        },
-                                      }));
-                                    } finally {
-                                      endPhotoCaptureExemption();
-                                    }
-                                  }}
-                                  className="hidden"
-                                />
-                              </label>
-                            </div>
-
-                            {shortAnswerImages[q.id] && (
-                              <div className="flex items-start gap-3 pt-1">
-                                <img
-                                  src={shortAnswerImages[q.id]}
-                                  alt="Ảnh bài làm đã chọn"
-                                  className="max-h-40 rounded-lg border border-indigo-200 bg-white object-contain"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setShortAnswerImages((prev) => {
-                                      const next = { ...prev };
-                                      delete next[q.id];
-                                      return next;
-                                    });
-                                    setEssayAiImages((prev) => {
-                                      const next = { ...prev };
-                                      delete next[q.id];
-                                      return next;
-                                    });
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Xoá ảnh</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
                       <div className="flex items-center justify-between pt-4 border-t border-indigo-100">
                         <button
                           type="button"
@@ -3014,36 +3228,51 @@ export function StudentExamView({
                 </div>
 
                 <div className="grid grid-cols-5 gap-2">
-                  {selectedExam.questions.map((q, idx) => {
-                    const isAnswered =
-                      q.type === 'mcq'
-                        ? mcqSelections[q.id] !== undefined
-                        : q.type === 'true_false'
-                          ? (tfSelections[q.id] || []).some((v) => v !== null)
-                          : (shortAnswers[q.id] || '').trim().length > 0 ||
-                            Boolean(shortAnswerImages[q.id]);
-                    const isCurrent = idx === currentIdx;
-                    const isFlagged = flaggedIds.has(q.id);
-
-                    return (
-                      <button
-                        key={q.id}
-                        type="button"
-                        onClick={() => setCurrentIdx(idx)}
-                        className={`h-9 rounded-lg text-xs font-bold tabular-nums border transition-colors cursor-pointer ${
-                          isCurrent
-                            ? 'border-[#5B21B6] ring-2 ring-amber-300/60 bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white'
-                            : isFlagged
-                              ? 'border-amber-300 bg-amber-50 text-[#B45309]'
-                              : isAnswered
-                                ? 'border-indigo-200 bg-[#EDE9FE] text-[#5B21B6]'
-                                : 'border-indigo-100 bg-[#F5F7FF] text-[#475569]'
-                        }`}
-                      >
-                        {q.index}
-                      </button>
+                  {(() => {
+                    const visibleSet = new Set(
+                      getVisibleQuestionGroup(selectedExam.questions, currentIdx).map(
+                        (v) => v.idx
+                      )
                     );
-                  })}
+                    return selectedExam.questions.map((q, idx) => {
+                      const pairPrimaryId =
+                        q.type === 'essay'
+                          ? getEssayPairInfo(selectedExam.questions, q.id)
+                              .primaryQuestionId
+                          : q.id;
+                      const isAnswered =
+                        q.type === 'mcq'
+                          ? mcqSelections[q.id] !== undefined
+                          : q.type === 'true_false'
+                            ? (tfSelections[q.id] || []).some((v) => v !== null)
+                            : (shortAnswers[q.id] || '').trim().length > 0 ||
+                              Boolean(shortAnswerImages[q.id]) ||
+                              Boolean(
+                                q.type === 'essay' && shortAnswerImages[pairPrimaryId]
+                              );
+                      const isCurrent = visibleSet.has(idx);
+                      const isFlagged = flaggedIds.has(q.id);
+
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => setCurrentIdx(idx)}
+                          className={`h-9 rounded-lg text-xs font-bold tabular-nums border transition-colors cursor-pointer ${
+                            isCurrent
+                              ? 'border-[#5B21B6] ring-2 ring-amber-300/60 bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white'
+                              : isFlagged
+                                ? 'border-amber-300 bg-amber-50 text-[#B45309]'
+                                : isAnswered
+                                  ? 'border-indigo-200 bg-[#EDE9FE] text-[#5B21B6]'
+                                  : 'border-indigo-100 bg-[#F5F7FF] text-[#475569]'
+                          }`}
+                        >
+                          {q.index}
+                        </button>
+                      );
+                    });
+                  })()}
                 </div>
 
                 <button
@@ -3329,19 +3558,35 @@ export function StudentExamView({
                 )}
 
                 {/* Essay student response & AI Barem breakdown */}
-                {q.type === 'essay' && (
+                {q.type === 'essay' && (() => {
+                  const resolvedImg = ans
+                    ? resolveEssayImageForAnswer(
+                        ans,
+                        submittedResult.answers,
+                        selectedExam.questions
+                      )
+                    : { imageDataUrl: undefined, isSharedFromPartner: false };
+                  const displayImg = resolvedImg.imageDataUrl;
+                  return (
                   <div className="space-y-2.5 text-xs text-[#334155]">
                     <div>
                       <span className="font-bold text-[#1E1B4B]">Bài làm của bạn: </span>
                       <span>{ans?.textAnswer?.trim() || '(Chưa nhập chữ)'}</span>
                     </div>
-                    {ans?.imageDataUrl && (
-                      <img
-                        src={ans.imageDataUrl}
-                        alt={`Ảnh bài tự luận câu ${q.index}`}
-                        onClick={() => setZoomImgUrl(ans.imageDataUrl!)}
-                        className="max-h-40 rounded-lg border border-indigo-100 object-contain bg-white cursor-zoom-in"
-                      />
+                    {displayImg && (
+                      <div className="space-y-1">
+                        {resolvedImg.isSharedFromPartner && (
+                          <div className="text-[11px] font-semibold text-[#4F46E5]">
+                            Dùng chung ảnh nộp ở Câu {resolvedImg.partnerQuestionIndex ?? 'trước'}
+                          </div>
+                        )}
+                        <img
+                          src={displayImg}
+                          alt={`Ảnh bài tự luận câu ${q.index}`}
+                          onClick={() => setZoomImgUrl(displayImg)}
+                          className="max-h-40 rounded-lg border border-indigo-100 object-contain bg-white cursor-zoom-in"
+                        />
+                      </div>
                     )}
                     {ans?.recognizedText && (
                       <div className="p-3 rounded-xl bg-[#F5F7FF] border border-indigo-100 space-y-1">
@@ -3386,7 +3631,8 @@ export function StudentExamView({
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
 
                 {(q.explanation ||
                   (q.explanationImageUrls && q.explanationImageUrls.length > 0)) && (

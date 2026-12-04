@@ -318,6 +318,8 @@ Hãy phân tích sâu bằng tiếng Việt chuẩn sư phạm và trả về JS
 // 2. Grade short-answer / essay responses by structured Barem (supports both typed text AND handwritten photo images)
 export interface GradeEssayItemInput {
   questionId: string;
+  questionIndex?: number;
+  isSharedMultiQuestionImage?: boolean;
   prompt: string;
   barem?: string;
   correctAnswer?: string;
@@ -420,11 +422,15 @@ export async function gradeEssayWithAi(
       .filter((v) => typeof v === 'string' && v.trim().length > 0)
       .join('\n');
 
+    const sharedImageNote = item.isSharedMultiQuestionImage
+      ? `\nLƯU Ý ĐẶC BIỆT (ẢNH CHỤP CHUNG NHIỀU CÂU): Học sinh nộp 1 ảnh chụp chung cho 2 câu tự luận trên cùng một trang giấy. Hãy đọc kỹ toàn bộ ảnh nhưng CHỈ trích xuất phần bài làm tương ứng với ${item.questionIndex ? `Câu ${item.questionIndex}` : 'câu hỏi này'} và đối chiếu đúng với đề bài bên dưới. TUYỆT ĐỐI không lấy lời giải hay điểm của câu khác chấm sang câu này. Nếu trong ảnh học sinh chỉ làm câu kia mà KHÔNG có lời giải cho câu này -> chấm 0 điểm và ghi rõ trong recognizedText là "(Không thấy bài làm cho câu này trong ảnh)".`
+      : '';
+
     const instruction = `Bạn là giáo viên THPT giàu kinh nghiệm chấm thi tự luận tại Việt Nam. Hãy chấm bài cho học sinh "${input.studentName}" trong đề "${input.examTitle || ''}" theo ĐÚNG BAREM CHI TIẾT.
-${imgInfo ? 'Học sinh CÓ đính kèm ảnh chụp bài làm viết tay ở trên. Hãy đọc thật kỹ từng dòng chữ viết tay, ký hiệu công thức, bước đổi đơn vị, phép thay số, kết quả số và ĐƠN VỊ ở cuối bài làm.' : ''}
+${imgInfo ? 'Học sinh CÓ đính kèm ảnh chụp bài làm viết tay ở trên. Hãy đọc thật kỹ từng dòng chữ viết tay, ký hiệu công thức, bước đổi đơn vị, phép thay số, kết quả số và ĐƠN VỊ ở cuối bài làm.' : ''}${sharedImageNote}
 
 Thông tin câu hỏi & Barem:
-- Mã câu: ${item.questionId}
+- Câu hỏi: ${item.questionIndex ? `Câu ${item.questionIndex}` : item.questionId}
 - Đề bài: ${item.prompt}
 - Đáp án chuẩn & Barem của giáo viên: ${baremText || '(Chưa nhập barem riêng — hãy chấm theo barem chuẩn 4 bước của SGK hiện hành)'}
 - Bài làm dạng văn bản của học sinh: ${item.studentAnswer || '(Không nhập văn bản — chấm theo ảnh chụp ở trên)'}

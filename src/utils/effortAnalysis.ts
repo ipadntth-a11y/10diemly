@@ -1,4 +1,5 @@
 import type { EffortLevel, Exam, Submission } from '../types';
+import { resolveEssayImageForAnswer } from './essayPair';
 import { formatDurationMMSS } from './formatters';
 
 export interface EffortMetrics {
@@ -44,14 +45,29 @@ export interface CohortEffortSummary {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 
-function isQuestionAnswered(ans: Submission['answers'][number]): boolean {
+function isQuestionAnswered(
+  ans: Submission['answers'][number],
+  allAnswers: Submission['answers'],
+  examQuestions?: Exam['questions']
+): boolean {
   if (ans.type === 'mcq') {
     return ans.selectedOption !== null && ans.selectedOption !== undefined;
   }
   if (ans.type === 'true_false') {
     return Array.isArray(ans.statementAnswers) && ans.statementAnswers.some((v) => v !== null && v !== undefined);
   }
-  return Boolean((ans.textAnswer || '').trim() || ans.imageDataUrl || ans.recognizedText);
+  const hasText = Boolean((ans.textAnswer || '').trim());
+  if (hasText) return true;
+  const recLower = (ans.recognizedText || '').trim().toLowerCase();
+  const explicitlyBlankInPhoto =
+    recLower.includes('không thấy bài làm') || recLower.includes('bỏ trống bài làm');
+  if (explicitlyBlankInPhoto) return false;
+  if (ans.imageDataUrl || ans.recognizedText) return true;
+  if (ans.type === 'essay') {
+    const shared = resolveEssayImageForAnswer(ans, allAnswers, examQuestions);
+    return Boolean(shared.imageDataUrl);
+  }
+  return false;
 }
 
 export function analyzeSubmissionEffort(
@@ -60,7 +76,9 @@ export function analyzeSubmissionEffort(
 ): EffortAnalysis {
   const answers = Array.isArray(submission.answers) ? submission.answers : [];
   const totalQuestions = Math.max(answers.length, exam?.questions.length || 0);
-  const answeredCount = answers.filter(isQuestionAnswered).length;
+  const answeredCount = answers.filter((a) =>
+    isQuestionAnswered(a, answers, exam?.questions)
+  ).length;
   const skippedCount = Math.max(0, totalQuestions - answeredCount);
 
   const fastGuessCount = answers.filter(
@@ -100,7 +118,9 @@ export function analyzeSubmissionEffort(
 
   const essayAnswers = answers.filter((a) => a.type === 'essay');
   const totalEssayCount = essayAnswers.length;
-  const skippedEssayCount = essayAnswers.filter((a) => !isQuestionAnswered(a)).length;
+  const skippedEssayCount = essayAnswers.filter(
+    (a) => !isQuestionAnswered(a, answers, exam?.questions)
+  ).length;
 
   const scoreRatio =
     submission.maxScore > 0 ? submission.totalScore / submission.maxScore : 0;

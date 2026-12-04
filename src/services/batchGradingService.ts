@@ -6,6 +6,7 @@ import type {
   Submission,
 } from '../types';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
+import { getEssayPairInfo, resolveEssayImageForAnswer } from '../utils/essayPair';
 import {
   buildDefaultParentMessage,
   sanitizeConciseRemark,
@@ -379,13 +380,23 @@ export async function batchRegradeSubmissionsWithAi(options: {
         if (aiTargets.length > 0) {
           const items: GradeEssayItemInput[] = aiTargets.map((ans) => {
             const q = qMap.get(ans.questionId);
+            const resolvedImg = resolveEssayImageForAnswer(
+              ans,
+              rescoredAnswers,
+              exam.questions
+            );
+            const pairInfo = getEssayPairInfo(exam.questions, ans.questionId);
             return {
               questionId: ans.questionId,
+              questionIndex: q?.index,
+              isSharedMultiQuestionImage: Boolean(
+                resolvedImg.imageDataUrl && pairInfo.isPair
+              ),
               prompt: q?.prompt || '',
               correctAnswer: q?.correctAnswer || '',
               explanation: q?.explanation || '',
               studentAnswer: ans.textAnswer || '',
-              imageDataUrl: ans.imageDataUrl,
+              imageDataUrl: resolvedImg.imageDataUrl,
               maxScore: ans.maxScore,
             };
           });

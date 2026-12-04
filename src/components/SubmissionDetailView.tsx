@@ -34,6 +34,7 @@ import {
 } from '../services/geminiService';
 import type { EssayCriterionResult, Exam, StudentAnswer, Submission } from '../types';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
+import { getEssayPairInfo, resolveEssayImageForAnswer } from '../utils/essayPair';
 import {
   buildDefaultParentMessage,
   formatDurationMMSS,
@@ -398,15 +399,26 @@ export function SubmissionDetailView({
     const items = targetAnswers.map((a) => {
       const q = exam?.questions.find((qq) => qq.id === a.questionId);
       const pendingImg = pendingAiImages[a.questionId];
+      const resolvedImg = resolveEssayImageForAnswer(a, answers, exam?.questions);
+      const pairInfo = exam ? getEssayPairInfo(exam.questions, a.questionId) : null;
+      const partnerPendingImg = pairInfo
+        ? pendingAiImages[pairInfo.primaryQuestionId]
+        : undefined;
+      const chosenPending = pendingImg || partnerPendingImg;
+      const effectiveUrl = !chosenPending ? resolvedImg.imageDataUrl : undefined;
       return {
         questionId: a.questionId,
+        questionIndex: q?.index,
+        isSharedMultiQuestionImage: Boolean(
+          (chosenPending || effectiveUrl) && pairInfo?.isPair
+        ),
         prompt: q?.prompt || '',
         correctAnswer: q?.correctAnswer || '',
         explanation: q?.explanation || '',
         studentAnswer: a.textAnswer || '',
-        imageBase64: pendingImg?.base64,
-        imageMimeType: pendingImg?.mimeType,
-        imageDataUrl: !pendingImg ? a.imageDataUrl : undefined,
+        imageBase64: chosenPending?.base64,
+        imageMimeType: chosenPending?.mimeType,
+        imageDataUrl: effectiveUrl,
         maxScore: a.maxScore,
       };
     });
@@ -1153,12 +1165,24 @@ export function SubmissionDetailView({
                 )}
 
                 {/* Essay + Photo Upload & Per-Question AI Grading */}
-                {ans.type === 'essay' && (
+                {ans.type === 'essay' && (() => {
+                  const resolvedImg = resolveEssayImageForAnswer(
+                    ans,
+                    answers,
+                    exam?.questions
+                  );
+                  const displayImgUrl = resolvedImg.imageDataUrl;
+                  return (
                   <div className="space-y-3">
                     <div className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] text-sm space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium text-[#597169]">
                           Bài làm tự luận của học sinh
+                          {resolvedImg.isSharedFromPartner && (
+                            <span className="ml-1.5 text-[11px] font-semibold text-[#0F4C3F]">
+                              (Dùng chung ảnh nộp ở Câu {resolvedImg.partnerQuestionIndex ?? 'trước'})
+                            </span>
+                          )}
                         </span>
                         <div className="flex items-center gap-2">
                           <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] hover:bg-[#EFF7F3] cursor-pointer">
@@ -1202,25 +1226,26 @@ export function SubmissionDetailView({
                           className="text-[#0D221D] whitespace-pre-line leading-relaxed"
                         />
                       ) : (
-                        !ans.imageDataUrl && (
+                        !displayImgUrl && (
                           <div className="italic text-[#698078]">(Bỏ trống)</div>
                         )
                       )}
 
-                      {ans.imageDataUrl && (
+                      {displayImgUrl && (
                         <div className="pt-1">
                           <button
                             type="button"
-                            onClick={() => setZoomImageUrl(ans.imageDataUrl || null)}
+                            onClick={() => setZoomImageUrl(displayImgUrl || null)}
                             className="block group cursor-zoom-in"
                           >
                             <img
-                              src={ans.imageDataUrl}
+                              src={displayImgUrl}
                               alt={`Ảnh bài làm câu ${question?.index ?? idx + 1}`}
                               className="max-h-52 rounded-xl border border-[#CEDCD6] object-contain bg-white"
                             />
                             <span className="text-[11px] text-[#0F4C3F] mt-1 inline-block group-hover:underline">
                               Nhấn để phóng to ảnh bài làm
+                              {resolvedImg.isSharedFromPartner ? ' (ảnh chụp chung 2 câu)' : ''}
                             </span>
                           </button>
                         </div>
@@ -1279,7 +1304,8 @@ export function SubmissionDetailView({
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* HƯỚNG DẪN GIẢI / LỜI GIẢI box */}
                 {(question?.explanation ||

@@ -89,8 +89,8 @@ export async function recompressDataUrlToBudget(
 
 export async function compressExamPhoto(file: File): Promise<CompressedExamImage> {
   const img = await loadImageElement(file);
-  // Crisp high-res JPEG for Gemini Vision OCR + formula/unit reading
-  const aiDataUrl = renderResizedJpeg(img, 1400, 0.85);
+  // Crisp high-res JPEG for Gemini Vision OCR + formula/unit reading (transient in memory, not stored in Firestore)
+  const aiDataUrl = renderResizedJpeg(img, 1600, 0.86);
   const aiBase64 = aiDataUrl.split(',')[1] || '';
 
   // Compact JPEG thumbnail for Firestore storage (~55-90KB)
