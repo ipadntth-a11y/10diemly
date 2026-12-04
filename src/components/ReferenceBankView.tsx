@@ -4,8 +4,10 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Download,
   Edit3,
   Eye,
+  FileJson,
   FileText,
   FolderOpen,
   Loader2,
@@ -40,11 +42,22 @@ import type {
   ReferenceMaterial,
   ReferenceQuestionItem,
 } from '../types';
-import { parseDocxForReferenceBank } from '../utils/docxParser';
+import {
+  type ParsedDocxQuestion,
+  parseDocxForReferenceBank,
+} from '../utils/docxParser';
+import {
+  parsedQuestionsToReferenceItems,
+  parseExamJsonText,
+} from '../utils/jsonExamImporter';
 import {
   inspectPdfFile,
   slicePdfPagesToBase64Chunks,
 } from '../utils/pdfExtractor';
+import {
+  auditParsedQuestions,
+  buildQuestionBankJson,
+} from '../utils/questionBankAudit';
 import {
   VAT_LI_12_TAP_1_PACKS,
   VAT_LI_12_TAP_1_PDF_URL,
@@ -123,7 +136,8 @@ export function ReferenceBankView({
 
   // Import / Create Modal state
   const [showImportModal, setShowImportModal] = useState(false);
-  const [importMode, setImportMode] = useState<'word' | 'pdf' | 'exam' | 'manual'>('word');
+  const [importMode, setImportMode] = useState<'word' | 'pdf' | 'json' | 'exam' | 'manual'>('word');
+  const [impJsonText, setImpJsonText] = useState('');
   const [impTitle, setImpTitle] = useState('');
   const [impSubject, setImpSubject] = useState('Vật lí');
   const [impTopic, setImpTopic] = useState('');
@@ -1108,6 +1122,67 @@ export function ReferenceBankView({
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      onClick={() => {
+                        const parsedQuestions: ParsedDocxQuestion[] = selectedMaterial.items.map(
+                          (it, idx) => ({
+                            id: it.id,
+                            index: idx + 1,
+                            type: it.type,
+                            questionFormat:
+                              it.type === 'true_false'
+                                ? 'true_false'
+                                : it.type === 'short_answer'
+                                  ? 'short_answer'
+                                  : it.type === 'essay'
+                                    ? 'essay'
+                                    : 'mcq',
+                            prompt: it.prompt,
+                            maxScore:
+                              it.type === 'true_false' || it.type === 'essay'
+                                ? 1
+                                : it.type === 'short_answer'
+                                  ? 0.5
+                                  : 0.25,
+                            options: it.options,
+                            correctOption: it.correctOption,
+                            statements: it.statements,
+                            correctAnswer: it.correctAnswer,
+                            explanation: it.explanation,
+                            topic: it.topicTag || selectedMaterial.topic,
+                            cognitiveLevel: it.difficulty,
+                            answerSource: 'explicit',
+                          })
+                        );
+                        const audited = auditParsedQuestions(parsedQuestions);
+                        const payload = buildQuestionBankJson({
+                          subject: selectedMaterial.subject,
+                          grade: selectedMaterial.grade || 'Lớp 12',
+                          title: selectedMaterial.title,
+                          durationMinutes: 45,
+                          sourceFileName:
+                            selectedMaterial.sourceFileName || `${selectedMaterial.title}.json`,
+                          questions: audited.auditedQuestions,
+                          auditReport: audited.report,
+                        });
+                        const jsonStr = JSON.stringify(payload, null, 2);
+                        const blob = new Blob([jsonStr], {
+                          type: 'application/json;charset=utf-8;',
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `${selectedMaterial.title.replace(/\s+/g, '_').slice(0, 40)}_ngan_hang.json`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Xuất JSON</span>
+                    </button>
+
+                    <button
+                      type="button"
                       disabled={generatingMissingExplanations}
                       onClick={() => void handleFillMissingExplanations()}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#8A630D] hover:bg-[#FAF0D2] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
@@ -1564,7 +1639,7 @@ export function ReferenceBankView({
                                   <label className="block space-y-1">
                                     <span className="font-semibold text-[#3A524A]">
                                       {item.type === 'short_answer'
-                                        ? 'Đáp số chuẩn (tối đa 4 ký tự)'
+                                        ? 'Đáp án / giá trị điền chuẩn'
                                         : 'Đáp án / ý chính barem'}
                                     </span>
                                     <input
@@ -1720,6 +1795,7 @@ export function ReferenceBankView({
                   [
                     { id: 'word', label: 'File Word (.docx)', icon: Upload },
                     { id: 'pdf', label: 'Sách / Tài liệu PDF', icon: BookOpen },
+                    { id: 'json', label: 'Dữ liệu JSON', icon: FileJson },
                     { id: 'exam', label: 'Từ đề có sẵn', icon: FileText },
                     { id: 'manual', label: 'Soạn thủ công', icon: Edit3 },
                   ] as const
@@ -1942,6 +2018,88 @@ export function ReferenceBankView({
                       )}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* JSON Import Area */}
+              {importMode === 'json' && (
+                <div className="space-y-3 p-4 rounded-2xl bg-[#F8FAF9] border border-[#DAE5E0]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-[#0D221D]">
+                      Nhập câu hỏi từ tệp JSON hoặc dán mã JSON vào ô bên dưới
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#E5C665]" />
+                      <span>Chọn file .json</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={async (ev) => {
+                          const f = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (!f) return;
+                          const txt = await f.text();
+                          setImpJsonText(txt);
+                          setImpSourceFile(f.name);
+                          try {
+                            const payload = parseExamJsonText(txt);
+                            if (!impTitle.trim() && payload.title) setImpTitle(payload.title);
+                            if (payload.subject) setImpSubject(payload.subject);
+                            if (payload.grade) setImpGrade(payload.grade);
+                            setImpItems(
+                              parsedQuestionsToReferenceItems(
+                                payload.questions,
+                                impTopic || payload.title
+                              )
+                            );
+                            setImpWarnings(payload.warnings);
+                            setImpParseMeta(`Đã đọc ${payload.questions.length} câu hỏi từ JSON.`);
+                            setImpError(null);
+                          } catch (err) {
+                            setImpError(
+                              err instanceof Error ? err.message : 'Dữ liệu JSON không hợp lệ.'
+                            );
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <textarea
+                    rows={5}
+                    value={impJsonText}
+                    onChange={(e) => setImpJsonText(e.target.value)}
+                    placeholder='VD: { "title": "Ngân hàng Nhiệt học", "subject": "Vật lí", "questions": [...] }'
+                    className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white font-mono text-[11px] text-[#0D221D]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        const payload = parseExamJsonText(impJsonText);
+                        if (!impTitle.trim() && payload.title) setImpTitle(payload.title);
+                        if (payload.subject) setImpSubject(payload.subject);
+                        if (payload.grade) setImpGrade(payload.grade);
+                        setImpItems(
+                          parsedQuestionsToReferenceItems(
+                            payload.questions,
+                            impTopic || payload.title
+                          )
+                        );
+                        setImpWarnings(payload.warnings);
+                        setImpParseMeta(`Đã đọc ${payload.questions.length} câu hỏi từ JSON.`);
+                        setImpError(null);
+                      } catch (err) {
+                        setImpError(
+                          err instanceof Error ? err.message : 'Dữ liệu JSON không hợp lệ.'
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#0F4C3F] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Phân tích &amp; Nạp câu hỏi JSON</span>
+                  </button>
                 </div>
               )}
 

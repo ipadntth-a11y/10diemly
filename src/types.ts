@@ -1,8 +1,28 @@
 export type QuestionType = 'mcq' | 'true_false' | 'short_answer' | 'essay';
 
+export type CognitiveLevel =
+  | 'nhan_biet'
+  | 'thong_hieu'
+  | 'van_dung'
+  | 'van_dung_cao'
+  | 'chua_xac_dinh';
+
+export type BankQuestionFormat =
+  | 'mcq'
+  | 'true_false'
+  | 'short_answer'
+  | 'fill_blank'
+  | 'essay';
+
 export interface TrueFalseStatement {
   text: string;
   isTrue: boolean;
+}
+
+export interface ExamDeliveryConfig {
+  shuffleQuestions?: boolean;
+  shuffleOptions?: boolean;
+  activeQuestionCount?: number;
 }
 
 export interface ExamQuestion {
@@ -18,6 +38,29 @@ export interface ExamQuestion {
   correctAnswer?: string;
   explanation: string;
   explanationImageUrls?: string[];
+  topic?: string;
+  cognitiveLevel?: CognitiveLevel;
+  questionFormat?: BankQuestionFormat;
+  deliveryConfig?: ExamDeliveryConfig;
+}
+
+export interface QuestionBankAuditIssue {
+  category: 'duplicate' | 'missing_data' | 'formula' | 'score_mismatch' | 'answer_unconfirmed';
+  severity: 'error' | 'warning';
+  questionIndices: number[];
+  message: string;
+}
+
+export interface QuestionBankAuditReport {
+  status: 'passed' | 'needs_review';
+  declaredTotalScore: number | null;
+  computedTotalScore: number;
+  hasScoreMismatch: boolean;
+  duplicateCount: number;
+  missingDataCount: number;
+  formulaWarningCount: number;
+  needsReviewCount: number;
+  issues: QuestionBankAuditIssue[];
 }
 
 export interface Classroom {
@@ -57,6 +100,9 @@ export interface Exam {
   questions: ExamQuestion[];
   assignedClassIds?: string[];
   assignedClassNames?: string[];
+  shuffleQuestions?: boolean;
+  shuffleOptions?: boolean;
+  activeQuestionCount?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -243,6 +289,14 @@ export interface StudentJournalEntry {
   effortRiskScore: number;
   effortReasons: string[];
   typeStats: StudentAttemptTypeStat[];
+  statsSummary?: {
+    totalQuestions: number;
+    correctCount: number;
+    partialCount: number;
+    wrongCount: number;
+    unansweredCount: number;
+    completionRate: number;
+  };
   aiReview?: StudentReviewSummary;
   submittedAtIso: string;
 }

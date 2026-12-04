@@ -22,6 +22,7 @@ import type {
   Classroom,
   EssayCriterionResult,
   Exam,
+  ExamDeliveryConfig,
   ExamQuestion,
   HandwrittenCheck,
   HomeworkSession,
@@ -33,6 +34,11 @@ import type {
   UserProfile,
 } from '../types';
 import { resolveClassForSubmission } from '../utils/classStats';
+import {
+  computeTrueFalseRatio,
+  isShortOrFillBlankCorrect,
+  normalizeNumericAnswer,
+} from '../utils/examScoring';
 import { recompressDataUrlToBudget } from '../utils/imageUtils';
 import { syncStudentJournalsForTeacher } from './studentJournalService';
 
@@ -587,7 +593,7 @@ export function subscribeTeacherWorkspace(
   const unsubExams = onSnapshot(
     query(collection(db, 'exams'), where('teacherId', '==', teacherId)),
     (snap) => {
-      const rows = snap.docs.map((d) => d.data() as Exam);
+      const rows = snap.docs.map((d) => hydrateExam(d.data() as Exam));
       latestExams = rows;
       examsReady = true;
       onExams(rows);
@@ -1537,9 +1543,70 @@ export async function deleteStudentRecord(
   }
 }
 
-export function sanitizeExamQuestions(rawQuestions: ExamQuestion[]): ExamQuestion[] {
+export function hydrateExam(raw: Exam): Exam {
+  const firstCfg = raw.questions?.[0]?.deliveryConfig;
+  const totalCount = Array.isArray(raw.questions) ? raw.questions.length : raw.questionCount || 0;
+  const shuffleQuestions =
+    typeof raw.shuffleQuestions === 'boolean'
+      ? raw.shuffleQuestions
+      : Boolean(firstCfg?.shuffleQuestions);
+  const shuffleOptions =
+    typeof raw.shuffleOptions === 'boolean'
+      ? raw.shuffleOptions
+      : Boolean(firstCfg?.shuffleOptions);
+  const rawLimit =
+    typeof raw.activeQuestionCount === 'number'
+      ? raw.activeQuestionCount
+      : firstCfg?.activeQuestionCount;
+  const activeQuestionCount =
+    typeof rawLimit === 'number' &&
+    Number.isFinite(rawLimit) &&
+    rawLimit >= 1 &&
+    totalCount > 0 &&
+    rawLimit < totalCount
+      ? Math.round(rawLimit)
+      : undefined;
+
+  return {
+    ...raw,
+    shuffleQuestions,
+    shuffleOptions,
+    ...(activeQuestionCount ? { activeQuestionCount } : {}),
+  };
+}
+
+function buildSanitizedDeliveryConfig(
+  cfg: ExamDeliveryConfig | undefined,
+  questionCount: number
+): ExamDeliveryConfig | undefined {
+  if (!cfg) return undefined;
+  const next: ExamDeliveryConfig = {};
+  if (cfg.shuffleQuestions) next.shuffleQuestions = true;
+  if (cfg.shuffleOptions) next.shuffleOptions = true;
+  if (
+    typeof cfg.activeQuestionCount === 'number' &&
+    Number.isFinite(cfg.activeQuestionCount) &&
+    cfg.activeQuestionCount >= 1 &&
+    cfg.activeQuestionCount < questionCount
+  ) {
+    next.activeQuestionCount = Math.round(cfg.activeQuestionCount);
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+export function sanitizeExamQuestions(
+  rawQuestions: ExamQuestion[],
+  overrideDeliveryConfig?: ExamDeliveryConfig | null
+): ExamQuestion[] {
   const usedIds = new Set<string>();
-  return rawQuestions.slice(0, 100).map((q, idx) => {
+  const sliced = rawQuestions.slice(0, 100);
+  const existingCfg =
+    overrideDeliveryConfig === undefined
+      ? rawQuestions[0]?.deliveryConfig
+      : overrideDeliveryConfig || undefined;
+  const normalizedCfg = buildSanitizedDeliveryConfig(existingCfg, sliced.length);
+
+  return sliced.map((q, idx) => {
     let candidateId = (q.id || `q${idx + 1}`).trim() || `q${idx + 1}`;
     if (usedIds.has(candidateId)) {
       candidateId = makeSafeId('q');
@@ -1559,6 +1626,9 @@ export function sanitizeExamQuestions(rawQuestions: ExamQuestion[]): ExamQuestio
       maxScore: Math.max(0.05, Number(q.maxScore || 0.25)),
       explanation: clampStr(q.explanation || '', 4000),
     };
+    if (idx === 0 && normalizedCfg) {
+      clean.deliveryConfig = normalizedCfg;
+    }
     if (Array.isArray(q.imageUrls) && q.imageUrls.length > 0) {
       clean.imageUrls = q.imageUrls
         .filter((u) => typeof u === 'string' && u.length > 0)
@@ -1568,6 +1638,28 @@ export function sanitizeExamQuestions(rawQuestions: ExamQuestion[]): ExamQuestio
       clean.explanationImageUrls = q.explanationImageUrls
         .filter((u) => typeof u === 'string' && u.length > 0)
         .slice(0, 4);
+    }
+    const cleanTopic = clampStr(q.topic, 160);
+    if (cleanTopic) {
+      clean.topic = cleanTopic;
+    }
+    if (
+      q.cognitiveLevel === 'nhan_biet' ||
+      q.cognitiveLevel === 'thong_hieu' ||
+      q.cognitiveLevel === 'van_dung' ||
+      q.cognitiveLevel === 'van_dung_cao' ||
+      q.cognitiveLevel === 'chua_xac_dinh'
+    ) {
+      clean.cognitiveLevel = q.cognitiveLevel;
+    }
+    if (
+      q.questionFormat === 'mcq' ||
+      q.questionFormat === 'true_false' ||
+      q.questionFormat === 'short_answer' ||
+      q.questionFormat === 'fill_blank' ||
+      q.questionFormat === 'essay'
+    ) {
+      clean.questionFormat = q.questionFormat;
     }
     if (clean.type === 'mcq') {
       clean.options =
@@ -1604,6 +1696,9 @@ export async function createExam(
     questions: ExamQuestion[];
     assignedClassIds?: string[];
     assignedClassNames?: string[];
+    shuffleQuestions?: boolean;
+    shuffleOptions?: boolean;
+    activeQuestionCount?: number;
   }
 ): Promise<string> {
   const id = makeSafeId('exam');
@@ -1628,7 +1723,11 @@ export async function createExam(
     );
   }
 
-  const questions = sanitizeExamQuestions(input.questions);
+  const questions = sanitizeExamQuestions(input.questions, {
+    shuffleQuestions: input.shuffleQuestions,
+    shuffleOptions: input.shuffleOptions,
+    activeQuestionCount: input.activeQuestionCount,
+  });
   const cleanClassIds = Array.from(
     new Set((input.assignedClassIds || []).map((v) => clampStr(v, 128)).filter(Boolean))
   ).slice(0, 100);
@@ -1669,19 +1768,68 @@ export async function updateExam(
     questions?: ExamQuestion[];
     assignedClassIds?: string[];
     assignedClassNames?: string[];
+    shuffleQuestions?: boolean;
+    shuffleOptions?: boolean;
+    activeQuestionCount?: number | null;
   }
 ): Promise<void> {
   const updatePayload: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
   };
 
+  const hasDeliveryPatch =
+    patch.shuffleQuestions !== undefined ||
+    patch.shuffleOptions !== undefined ||
+    patch.activeQuestionCount !== undefined;
+
   if (patch.questions !== undefined) {
-    const questions = sanitizeExamQuestions(patch.questions);
+    const existingCfg = patch.questions[0]?.deliveryConfig || {};
+    const nextCfg: ExamDeliveryConfig = hasDeliveryPatch
+      ? {
+          shuffleQuestions:
+            patch.shuffleQuestions !== undefined
+              ? patch.shuffleQuestions
+              : existingCfg.shuffleQuestions,
+          shuffleOptions:
+            patch.shuffleOptions !== undefined
+              ? patch.shuffleOptions
+              : existingCfg.shuffleOptions,
+          activeQuestionCount:
+            patch.activeQuestionCount === null
+              ? undefined
+              : patch.activeQuestionCount !== undefined
+                ? patch.activeQuestionCount
+                : existingCfg.activeQuestionCount,
+        }
+      : existingCfg;
+    const questions = sanitizeExamQuestions(patch.questions, nextCfg);
     if (questions.length === 0) {
       throw new Error('Đề thi phải có ít nhất 1 câu hỏi.');
     }
     updatePayload.questions = questions;
     updatePayload.questionCount = questions.length;
+  } else if (hasDeliveryPatch) {
+    const snap = await getDoc(doc(db, 'exams', examId));
+    if (snap.exists()) {
+      const existing = hydrateExam(snap.data() as Exam);
+      const nextCfg: ExamDeliveryConfig = {
+        shuffleQuestions:
+          patch.shuffleQuestions !== undefined
+            ? patch.shuffleQuestions
+            : existing.shuffleQuestions,
+        shuffleOptions:
+          patch.shuffleOptions !== undefined
+            ? patch.shuffleOptions
+            : existing.shuffleOptions,
+        activeQuestionCount:
+          patch.activeQuestionCount === null
+            ? undefined
+            : patch.activeQuestionCount !== undefined
+              ? patch.activeQuestionCount
+              : existing.activeQuestionCount,
+      };
+      updatePayload.questions = sanitizeExamQuestions(existing.questions, nextCfg);
+    }
   }
 
   if (patch.title !== undefined) {
@@ -1728,21 +1876,7 @@ export async function updateExam(
 }
 
 export function normalizeShortNumeric(val: string): string {
-  const cleaned = val
-    .trim()
-    .toLowerCase()
-    .replace(/[\u2212\u2012\u2013\u2014\u2015\uFE63\uFF0D]/g, '-')
-    .replace(/[,，،]/g, '.')
-    .replace(/\uFF0E/g, '.')
-    .replace(/\s+/g, '')
-    .replace(/(v|j|kj|l|lít|n|t|wb|k|°c|m|cm|mm|kg|g|s|hz|a|ω|ohm|w|kw|pa|atm)$/i, '')
-    .replace(/^\./, '0.')
-    .replace(/^-\./, '-0.');
-  if (/^-?\d+(\.\d+)?$/.test(cleaned)) {
-    const num = Number(cleaned);
-    return Number.isFinite(num) ? (Object.is(num, -0) ? '0' : String(num)) : cleaned;
-  }
-  return cleaned;
+  return normalizeNumericAnswer(val);
 }
 
 export function computeExamMaxScore(questions: ExamQuestion[]): number {
@@ -1820,16 +1954,7 @@ export function rescoreSubmissionAgainstExam(
       statements.forEach((st, idx) => {
         if (picks[idx] === st.isTrue) rightCount++;
       });
-      const ratio =
-        rightCount === 4
-          ? 1
-          : rightCount === 3
-            ? 0.5
-            : rightCount === 2
-              ? 0.25
-              : rightCount === 1
-                ? 0.1
-                : 0;
+      const ratio = computeTrueFalseRatio(rightCount, statements.length);
       const score = Number((q.maxScore * ratio).toFixed(2));
       nextAnswers.push({
         ...ans,
@@ -1860,10 +1985,11 @@ export function rescoreSubmissionAgainstExam(
           isCorrect: q.maxScore > 0 && cappedScore >= q.maxScore,
         });
       } else {
-        const normStudent = normalizeShortNumeric(ans.textAnswer || '');
-        const normKey = normalizeShortNumeric(q.correctAnswer || '');
-        const isExact =
-          normKey.length > 0 && normStudent.length > 0 && normStudent === normKey;
+        const isExact = isShortOrFillBlankCorrect(
+          ans.textAnswer || '',
+          q.correctAnswer || '',
+          q.questionFormat
+        );
         nextAnswers.push({
           ...ans,
           type: 'short_answer',
@@ -1943,30 +2069,46 @@ export function rescoreSubmissionAgainstExam(
 
 export function isSubmissionOutOfSyncWithExam(
   sub: Submission,
-  exam: Pick<Exam, 'questions' | 'updatedAt'> | ExamQuestion[]
+  exam: Pick<Exam, 'questions' | 'updatedAt' | 'activeQuestionCount'> | ExamQuestion[]
 ): boolean {
   const questions = Array.isArray(exam) ? exam : exam.questions;
   const examUpdatedAt = Array.isArray(exam) ? undefined : exam.updatedAt;
+  const activeLimit = Array.isArray(exam) ? undefined : exam.activeQuestionCount;
   const cleanQuestions = sanitizeExamQuestions(questions);
-  const examMaxScore = computeExamMaxScore(cleanQuestions);
-
-  if (Math.abs(Number(sub.maxScore || 0) - examMaxScore) > 0.01) {
-    return true;
-  }
+  const isPartialBankDelivery =
+    typeof activeLimit === 'number' &&
+    activeLimit >= 1 &&
+    activeLimit < cleanQuestions.length;
 
   const ansByQId = new Map<string, StudentAnswer>(
     sub.answers.map((a) => [a.questionId, a])
   );
-  if (cleanQuestions.length !== sub.answers.length) {
-    return true;
-  }
 
-  for (const q of cleanQuestions) {
-    const ans = ansByQId.get(q.id);
-    if (!ans) return true;
-    if (ans.type !== q.type) return true;
-    if (Math.abs(Number(ans.maxScore || 0) - Number(q.maxScore || 0)) > 0.01) {
+  if (isPartialBankDelivery) {
+    const qMap = new Map(cleanQuestions.map((q) => [q.id, q]));
+    for (const ans of sub.answers) {
+      const q = qMap.get(ans.questionId);
+      if (!q) return true;
+      if (ans.type !== q.type) return true;
+      if (Math.abs(Number(ans.maxScore || 0) - Number(q.maxScore || 0)) > 0.01) {
+        return true;
+      }
+    }
+  } else {
+    const examMaxScore = computeExamMaxScore(cleanQuestions);
+    if (Math.abs(Number(sub.maxScore || 0) - examMaxScore) > 0.01) {
       return true;
+    }
+    if (cleanQuestions.length !== sub.answers.length) {
+      return true;
+    }
+    for (const q of cleanQuestions) {
+      const ans = ansByQId.get(q.id);
+      if (!ans) return true;
+      if (ans.type !== q.type) return true;
+      if (Math.abs(Number(ans.maxScore || 0) - Number(q.maxScore || 0)) > 0.01) {
+        return true;
+      }
     }
   }
 
@@ -2136,11 +2278,11 @@ export async function lookupClassRosterByJoinCode(
 export async function listPublishedExams(): Promise<Exam[]> {
   try {
     const snap = await getDocs(query(collection(db, 'exams'), where('isPublished', '==', true)));
-    return snap.docs.map((d) => d.data() as Exam);
+    return snap.docs.map((d) => hydrateExam(d.data() as Exam));
   } catch (err) {
     try {
       const allSnap = await getDocs(collection(db, 'exams'));
-      return allSnap.docs.map((d) => d.data() as Exam);
+      return allSnap.docs.map((d) => hydrateExam(d.data() as Exam));
     } catch {
       handleFirestoreError(err, OperationType.LIST, 'exams');
     }

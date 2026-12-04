@@ -334,18 +334,100 @@ export function containsLatexFormula(text?: string | null): boolean {
   );
 }
 
-export function MathText({ text, className = '', inline = false }: MathTextProps) {
-  const segments = useMemo(() => {
-    if (!text) return [];
-    return parseMathSegments(text);
-  }, [text]);
+interface MarkdownTableData {
+  headers: string[];
+  rows: string[][];
+}
 
-  if (!text) return null;
+type BlockPiece =
+  | { kind: 'text'; text: string }
+  | { kind: 'table'; table: MarkdownTableData };
 
-  const Wrapper = inline ? 'span' : 'div';
+function parseMarkdownTableRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|') || trimmed.length < 3) {
+    return null;
+  }
+  const inner = trimmed.slice(1, -1);
+  // Split on unescaped |
+  const cells: string[] = [];
+  let buf = '';
+  for (let i = 0; i < inner.length; i++) {
+    if (inner[i] === '\\' && inner[i + 1] === '|') {
+      buf += '|';
+      i++;
+      continue;
+    }
+    if (inner[i] === '|') {
+      cells.push(buf.trim());
+      buf = '';
+    } else {
+      buf += inner[i];
+    }
+  }
+  cells.push(buf.trim());
+  return cells;
+}
 
+function isMarkdownSeparatorRow(cells: string[]): boolean {
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c.trim()));
+}
+
+function splitMarkdownTables(rawText: string): BlockPiece[] {
+  if (!rawText.includes('|')) {
+    return [{ kind: 'text', text: rawText }];
+  }
+  const lines = rawText.split('\n');
+  const pieces: BlockPiece[] = [];
+  let textBuf: string[] = [];
+
+  const flushText = () => {
+    if (textBuf.length > 0) {
+      pieces.push({ kind: 'text', text: textBuf.join('\n') });
+      textBuf = [];
+    }
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const headerCells = parseMarkdownTableRow(lines[i]);
+    const sepCells = i + 1 < lines.length ? parseMarkdownTableRow(lines[i + 1]) : null;
+    if (
+      headerCells &&
+      headerCells.length >= 2 &&
+      sepCells &&
+      isMarkdownSeparatorRow(sepCells)
+    ) {
+      flushText();
+      const rows: string[][] = [];
+      let j = i + 2;
+      while (j < lines.length) {
+        const rowCells = parseMarkdownTableRow(lines[j]);
+        if (!rowCells) break;
+        rows.push(rowCells);
+        j++;
+      }
+      pieces.push({ kind: 'table', table: { headers: headerCells, rows } });
+      i = j;
+      continue;
+    }
+    textBuf.push(lines[i]);
+    i++;
+  }
+  flushText();
+  return pieces;
+}
+
+function MathSegmentsInlineOrBlock({
+  text,
+  inline,
+}: {
+  text: string;
+  inline: boolean;
+}) {
+  const segments = useMemo(() => parseMathSegments(text), [text]);
   return (
-    <Wrapper className={`math-text-root ${className}`}>
+    <>
       {segments.map((seg, idx) => {
         if (seg.kind === 'text') {
           return <Fragment key={idx}>{seg.content}</Fragment>;
@@ -368,6 +450,61 @@ export function MathText({ text, className = '', inline = false }: MathTextProps
             dangerouslySetInnerHTML={{ __html: html }}
           />
         );
+      })}
+    </>
+  );
+}
+
+export function MathText({ text, className = '', inline = false }: MathTextProps) {
+  const blockPieces = useMemo(() => {
+    if (!text) return [];
+    if (inline) return [{ kind: 'text' as const, text }];
+    return splitMarkdownTables(text);
+  }, [text, inline]);
+
+  if (!text) return null;
+
+  const Wrapper = inline ? 'span' : 'div';
+
+  return (
+    <Wrapper className={`math-text-root ${className}`}>
+      {blockPieces.map((piece, pIdx) => {
+        if (piece.kind === 'table') {
+          const { headers, rows } = piece.table;
+          return (
+            <div key={pIdx} className="my-2 overflow-x-auto max-w-full">
+              <table className="min-w-full border-collapse border border-[#CEDCD6] text-xs bg-white rounded-lg">
+                <thead>
+                  <tr className="bg-[#EFF7F3]">
+                    {headers.map((h, hIdx) => (
+                      <th
+                        key={hIdx}
+                        className="border border-[#CEDCD6] px-2.5 py-1.5 text-left font-semibold text-[#0D221D]"
+                      >
+                        <MathText text={h} inline />
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row, rIdx) => (
+                    <tr key={rIdx} className={rIdx % 2 === 1 ? 'bg-[#F8FAF9]' : 'bg-white'}>
+                      {headers.map((_, cIdx) => (
+                        <td
+                          key={cIdx}
+                          className="border border-[#CEDCD6] px-2.5 py-1.5 text-[#0D221D]"
+                        >
+                          <MathText text={row[cIdx] ?? ''} inline />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
+        return <MathSegmentsInlineOrBlock key={pIdx} text={piece.text} inline={inline} />;
       })}
     </Wrapper>
   );

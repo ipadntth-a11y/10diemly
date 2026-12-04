@@ -22,6 +22,7 @@ import type {
 } from '../types';
 import { getSubmissionScore10 } from '../utils/classStats';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
+import { summarizeExamResultStats } from '../utils/examScoring';
 
 const LOCAL_JOURNAL_STORAGE_KEY = 'diem10_student_journal_v1';
 const MAX_LOCAL_ENTRIES = 120;
@@ -134,6 +135,19 @@ export function buildStudentJournalEntry(
     .filter((x): x is StudentAttemptTypeStat => x !== null);
 
   const normCode = normalizeCodeAscii(submission.studentCode);
+  const statsSummary = exam
+    ? (() => {
+        const s = summarizeExamResultStats(exam, submission.answers, submission.durationSeconds);
+        return {
+          totalQuestions: s.totalQuestions,
+          correctCount: s.correctCount,
+          partialCount: s.partialCount,
+          wrongCount: s.wrongCount,
+          unansweredCount: s.unansweredCount,
+          completionRate: s.completionRate,
+        };
+      })()
+    : undefined;
 
   return {
     submissionId: submission.id,
@@ -156,6 +170,7 @@ export function buildStudentJournalEntry(
     effortRiskScore: effort.riskScore,
     effortReasons: effort.reasons.slice(0, 4),
     typeStats,
+    ...(statsSummary ? { statsSummary } : {}),
     teacherComment: (submission.teacherComment || '').slice(0, 600),
     submittedAtIso: new Date(submittedMs).toISOString(),
     ...(aiReview ? { aiReview } : {}),

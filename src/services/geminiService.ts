@@ -4,6 +4,8 @@ import type {
   RemedialPracticeData,
 } from '../components/RemedialPracticePanel';
 import type {
+  BankQuestionFormat,
+  CognitiveLevel,
   EssayCriterionResult,
   ExamQuestion,
   ReferenceDifficulty,
@@ -784,16 +786,33 @@ Quy tắc công thức Toán/Vật lí/Hoá học: Tất cả biểu thức, ph�
   }
 }
 
-// 5. AI-assisted Word (.docx) exam parser
+// 5. AI-assisted Word (.docx) exam parser & QA cross-checker
 export interface ParseWordExamInput {
   annotatedText: string;
+  subjectHint?: string;
+  gradeHint?: string;
+  strictFidelity?: boolean;
 }
 
 export interface ParseWordExamOutput {
   title?: string;
   subject?: string;
+  grade?: string;
+  declaredTotalScore?: number | null;
+  auditFindings?: {
+    duplicateWarnings?: string[];
+    missingDataWarnings?: string[];
+    formulaWarnings?: string[];
+    scoreWarnings?: string[];
+  };
   questions: Array<
     Partial<ExamQuestion> & {
+      questionFormat?: BankQuestionFormat;
+      topic?: string;
+      cognitiveLevel?: CognitiveLevel;
+      answerSource?: 'underline' | 'explicit' | 'table' | 'missing';
+      needsReview?: boolean;
+      reviewReasons?: string[];
       imageIndices?: number[];
       explanationImageIndices?: number[];
     }
@@ -807,27 +826,54 @@ export async function parseWordExamWithAi(
     throw new Error('Thiếu nội dung trích xuất từ file Word.');
   }
 
+  const strictFidelity = input.strictFidelity !== false;
+  const contextLine = [
+    input.subjectHint?.trim() ? `Môn học gợi ý: "${input.subjectHint.trim()}"` : '',
+    input.gradeHint?.trim() ? `Khối/Lớp gợi ý: "${input.gradeHint.trim()}"` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
   try {
     const ai = getGeminiClient();
-    const prompt = `Bạn là trợ lý chuyển đổi đề thi từ file Word (.docx) sang cấu trúc JSON chuẩn.
-Văn bản dưới đây đã được trích xuất từ file Word với 2 ký hiệu đặc biệt:
+    const prompt = `Bạn là chuyên gia kiểm tra đánh giá giáo dục, xử lý dữ liệu và phát triển ứng dụng thi trực tuyến.
+Hãy đọc kỹ toàn bộ tài liệu đề kiểm tra, đáp án và hướng dẫn chấm trích xuất từ file Word (.docx) dưới đây để chuyển thành ngân hàng dữ liệu câu hỏi có cấu trúc JSON chuẩn.
+${contextLine ? `Ngữ cảnh môn/lớp: ${contextLine}.\n` : ''}
+Quy ước ký hiệu trong văn bản đầu vào:
 - [U]...[/U]: đoạn chữ ĐƯỢC GẠCH CHÂN trong Word.
 - [IMG_0], [IMG_1], ...: vị trí hình ảnh đính kèm tương ứng trong Word.
+- Các bảng dữ liệu trong đề đã được giữ dạng bảng Markdown (| Cột 1 | Cột 2 |). Hãy giữ nguyên bảng Markdown trong "prompt" hoặc "explanation" nếu câu hỏi có bảng số liệu/bảng biểu.
 
-Quy tắc đọc đáp án BẮT BUỘC:
-1. Trắc nghiệm ("mcq", mặc định 0.25 điểm): có 4 phương án A, B, C, D. Phương án nào có nhãn (như [U]A.[/U]) hoặc nội dung được bọc [U]...[/U] thì đó là đáp án đúng (correctOption 0..3). Nếu không gạch chân thì tìm bảng đáp án cuối đề.
-2. Đúng / Sai ("true_false", mặc định 1.0 điểm): gồm 4 ý a), b), c), d). Ý nào được bọc [U]...[/U] (gạch chân ở nhãn hoặc nội dung) là ĐÚNG (isTrue: true), ý không gạch chân là SAI (isTrue: false), trừ khi có ghi chú (Đ)/(S) hoặc bảng đáp án rõ ràng.
-3. Trả lời ngắn ("short_answer", mặc định 0.5 điểm): câu điền số (học sinh sẽ nhập vào 4 ô số). Hãy đưa giá trị số chuẩn (tối đa 4 ký tự, vd "2,5" hoặc "668") vào "correctAnswer", giải thích vào "explanation".
-4. Tự luận ("essay", mặc định 1.0 điểm hoặc theo điểm ghi trên đề): câu hỏi tự luận mở. Trích xuất toàn bộ Hướng dẫn giải / Lời giải vào "explanation" (nếu file chưa có lời giải, hãy tự viết hướng dẫn giải từng bước rõ ràng). Với CẢ câu trắc nghiệm, Đúng/Sai và Trả lời ngắn: nếu file Word chưa có lời giải, hãy tự phân tích dựa trên đáp án đúng vừa đọc được để viết "explanation" giải thích ngắn gọn, chính xác vì sao đáp án đó đúng.
-5. Hình ảnh: Bỏ thẻ [IMG_i] khỏi văn bản prompt/explanation và đưa các số i (ví dụ 0, 1) vào mảng "imageIndices" (cho ảnh của đề bài) và "explanationImageIndices" (cho ảnh thuộc phần lời giải). Xoá sạch thẻ [U] và [/U] khỏi văn bản đầu ra.
-6. Công thức Toán/Lí/Hoá: Giữ nguyên toàn bộ LaTeX $...$ và $$...$$; nếu có công thức rời rạc thì chuẩn hoá về LaTeX đặt trong $...$ (escape \\ đúng chuẩn JSON).
+NGUYÊN TẮC BẮT BUỘC:
+1. Giữ nguyên nội dung chuyên môn, ký hiệu, số liệu, đơn vị, bảng biểu và dữ kiện từ đề gốc. Chuẩn hoá công thức Toán/Lí/Hoá bằng LaTeX đặt trong $...$ hoặc $$...$$ (escape \\ đúng chuẩn JSON, vd \\frac{a}{b}).
+2. Tự động nhận diện 5 dạng câu hỏi:
+   - Trắc nghiệm nhiều lựa chọn: "type": "mcq", "questionFormat": "mcq" (mặc định 0.25đ nếu đề không ghi khác). Có 4 phương án A, B, C, D. Phương án có nhãn [U]A.[/U] hoặc nội dung bọc [U]...[/U] là đáp án đúng (correctOption 0..3); nếu không gạch chân thì đối chiếu bảng đáp án / lời giải cuối đề.
+   - Đúng / Sai: "type": "true_false", "questionFormat": "true_false" (mặc định 1.0đ). Có 4 ý a, b, c, d. Ý được gạch chân [U]...[/U] hoặc ghi Đ/Đúng là isTrue: true; ngược lại là false.
+   - Trả lời ngắn: "type": "short_answer", "questionFormat": "short_answer" (mặc định 0.5đ). Điền số/đáp số ngắn gọn vào "correctAnswer".
+   - Điền khuyết: "type": "short_answer", "questionFormat": "fill_blank" (mặc định 0.5đ hoặc theo đề). Câu có chỗ trống (___, ..., điền từ/cụm từ/giá trị) -> đưa đáp án chuẩn vào "correctAnswer".
+   - Tự luận: "type": "essay", "questionFormat": "essay" (lấy đúng điểm ghi trên đề hoặc mặc định 1.0đ). Trích xuất đáp án/barem vào "correctAnswer" và hướng dẫn chấm vào "explanation".
+3. Phân loại cho từng câu:
+   - "topic": tên chủ đề/chương kiến thức ngắn gọn (rút ra từ đề bài/mục đề; nếu không rõ ghi "Chưa phân loại").
+   - "cognitiveLevel": chọn 1 trong: "nhan_biet" | "thong_hieu" | "van_dung" | "van_dung_cao" | "chua_xac_dinh".
+4. Bảo toàn đáp án & không tự ý bịa kiến thức:
+   - TUYỆT ĐỐI KHÔNG tự ý sửa đáp án đã có trong tài liệu gốc, KHÔNG bịa thêm kiến thức/dữ kiện thiếu căn cứ.
+   - ${
+     strictFidelity
+       ? 'Chỉ trích xuất lời giải / hướng dẫn chấm có trong tài liệu gốc vào "explanation". Nếu câu hỏi chưa có lời giải trong file gốc thì để "explanation": "" (không tự sáng tác).'
+       : 'Trích xuất lời giải từ tài liệu gốc vào "explanation"; nếu câu đã chốt được đáp án đúng nhưng file chưa có lời giải thì mới giải thích ngắn gọn bám sát đáp án đó.'
+   }
+5. Đối chiếu kiểm tra lỗi & đánh dấu giáo viên rà soát:
+   - Ghi nhận "answerSource": "underline" | "explicit" | "table" | "missing".
+   - Nếu câu bị thiếu đáp án, thiếu phương án/ý, thiếu dữ kiện, nghi ngờ sai/lỗi công thức, hoặc chưa xác định rõ điểm số -> đặt "needsReview": true và liệt kê rõ lý do trong "reviewReasons".
+   - Ở cấp toàn đề ("auditFindings"), liệt kê mọi lỗi phát hiện được khi đối chiếu đề với đáp án/hướng dẫn chấm: câu trùng lặp ("duplicateWarnings"), thiếu dữ kiện/thiếu đáp án ("missingDataWarnings"), lỗi công thức/ký hiệu ("formulaWarnings"), sai lệch tổng điểm ("scoreWarnings"), và trích xuất "declaredTotalScore" (tổng điểm/thang điểm ghi trên đề nếu có, ngược lại null).
+6. Hình ảnh: Bỏ thẻ [IMG_i] khỏi văn bản prompt/explanation và đưa các số i vào "imageIndices" (ảnh đề) và "explanationImageIndices" (ảnh lời giải). Xoá sạch thẻ [U] và [/U] khỏi văn bản đầu ra.
 
 Nội dung trích xuất từ file Word:
-${input.annotatedText.slice(0, 45000)}`;
+${input.annotatedText.slice(0, 48000)}`;
 
     const response = await generateContentWithRetry(ai, {
       contents: prompt,
-      timeoutMs: 28_000,
+      timeoutMs: 42_000,
       config: {
         responseMimeType: 'application/json',
         responseSchema: {
@@ -835,12 +881,26 @@ ${input.annotatedText.slice(0, 45000)}`;
           properties: {
             title: { type: Type.STRING },
             subject: { type: Type.STRING },
+            grade: { type: Type.STRING },
+            declaredTotalScore: { type: Type.NUMBER, nullable: true },
+            auditFindings: {
+              type: Type.OBJECT,
+              properties: {
+                duplicateWarnings: { type: Type.ARRAY, items: { type: Type.STRING } },
+                missingDataWarnings: { type: Type.ARRAY, items: { type: Type.STRING } },
+                formulaWarnings: { type: Type.ARRAY, items: { type: Type.STRING } },
+                scoreWarnings: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+            },
             questions: {
               type: Type.ARRAY,
               items: {
                 type: Type.OBJECT,
                 properties: {
                   type: { type: Type.STRING },
+                  questionFormat: { type: Type.STRING },
+                  topic: { type: Type.STRING },
+                  cognitiveLevel: { type: Type.STRING },
                   prompt: { type: Type.STRING },
                   maxScore: { type: Type.NUMBER },
                   imageIndices: {
@@ -868,6 +928,12 @@ ${input.annotatedText.slice(0, 45000)}`;
                     type: Type.ARRAY,
                     items: { type: Type.INTEGER },
                   },
+                  answerSource: { type: Type.STRING },
+                  needsReview: { type: Type.BOOLEAN },
+                  reviewReasons: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
                 },
                 required: ['type', 'prompt', 'maxScore', 'explanation'],
               },
@@ -882,6 +948,12 @@ ${input.annotatedText.slice(0, 45000)}`;
     return {
       title: parsed.title,
       subject: parsed.subject,
+      grade: parsed.grade,
+      declaredTotalScore:
+        typeof parsed.declaredTotalScore === 'number' && Number.isFinite(parsed.declaredTotalScore)
+          ? parsed.declaredTotalScore
+          : null,
+      auditFindings: parsed.auditFindings,
       questions: Array.isArray(parsed.questions) ? parsed.questions : [],
     };
   } catch (error) {
@@ -1248,21 +1320,24 @@ export async function generateStudentReviewWithAi(
     const ai = getGeminiClient();
     const compactResults = input.questionResults.slice(0, 50);
 
-    const prompt = `Bạn là thầy/cô giáo THPT tận tâm đang viết NHẬN XÉT & PHÂN TÍCH BÀI LÀM trực tiếp gửi cho học sinh "${input.studentName || 'em'}" ngay sau khi em vừa nộp bài "${input.examTitle}" (môn "${input.subject || 'Tổng hợp'}").
+    const prompt = `Bạn là thầy/cô giáo đồng hành tận tâm đang viết NHẬN XÉT & ĐỘNG VIÊN HỌC TẬP trực tiếp gửi cho học sinh "${input.studentName || 'em'}" ngay sau khi em vừa nộp bài "${input.examTitle}" (môn "${input.subject || 'Tổng hợp'}").
 
 Kết quả tổng quan:
 - Điểm đạt được: ${input.totalScore}/${input.maxScore}
 - Tổng thời gian làm: ${Math.floor(Number(input.durationSeconds || 0) / 60)} phút ${Number(input.durationSeconds || 0) % 60} giây
 
-Chi tiết từng câu (đúng/sai, điểm, thời gian làm, và nhận xét barem nếu là câu tự luận):
+Chi tiết từng câu (đúng/sai, điểm, thời gian làm, và nhận xét tự luận nếu có):
 ${JSON.stringify(compactResults, null, 2)}
 
-Hãy trả về JSON với giọng văn thân thiện, khích lệ nhưng thẳng thắn chỉ rõ lỗi sai (xưng "thầy/cô" hoặc "bạn", gọi "em"), các công thức Toán/Lí/Hoá đặt trong $...$ (escape \\ chuẩn JSON):
-1. "overallComment": Nhận xét tổng quan 2-3 câu về mức độ nắm kiến thức và điểm số hiện tại.
-2. "strengths": Điểm làm tốt (dạng câu hoặc chuyên đề nào em làm chắc, bước giải tự luận nào đạt chuẩn).
-3. "weaknesses": Những lỗi cần khắc phục cụ thể (nêu đích danh số câu sai, lỗi công thức / đổi đơn vị / thiếu đơn vị hoặc câu làm quá vội dưới 5 giây). Nếu làm đúng hết thì ghi nhận sự cẩn thận và nhắc điểm cần giữ phong độ.
-4. "pacingNote": Nhận xét nhịp độ & phân bổ thời gian làm bài (câu nào vội, câu nào sa lầy quá lâu).
-5. "studyPlan": Lời khuyên 2 việc cụ thể em nên làm ngay sau khi đọc nhận xét này (xem lại câu nào và luyện dạng bài gì ở mục Luyện câu ôn tập AI).`;
+NGUYÊN TẮC PHẢN HỒI:
+- Giọng văn ấm áp, động viên tích cực, tôn trọng nỗ lực của em (xưng "thầy/cô", gọi "em").
+- TUYỆT ĐỐI KHÔNG so sánh em với bạn khác, không xếp hạng, không phán xét hay dùng lời lẽ gây áp lực (tránh các từ như "kém", "đối phó", "thua kém", "cần chấn chỉnh").
+- Chỉ ra cụ thể chỗ chưa chính xác một cách nhẹ nhàng để em biết cách tự sửa. Các công thức Toán/Lí/Hoá đặt trong $...$ (escape \\ chuẩn JSON):
+1. "overallComment": Nhận xét tổng quan 2-3 câu ghi nhận sự cố gắng và mức độ nắm kiến thức hiện tại một cách tích cực.
+2. "strengths": Điểm em đã làm tốt (dạng câu hoặc chuyên đề nào em làm chắc, bước lập luận/trình bày nào đáng khen).
+3. "weaknesses": Những nội dung nên củng cố thêm (nêu rõ số câu chưa trọn vẹn, lỗi công thức/đổi đơn vị/diễn đạt nếu có — bằng giọng gợi ý xây dựng). Nếu làm đúng hết thì chúc mừng sự cẩn thận của em.
+4. "pacingNote": Gợi ý nhẹ nhàng về phân bổ thời gian làm bài để em thoải mái và tự tin hơn ở lần tới.
+5. "studyPlan": Gợi ý 2 bước ôn tập cụ thể, vừa sức em có thể làm ngay (ví dụ: bấm "Luyện lại câu sai" hoặc ôn lại chuyên đề vừa nhầm).`;
 
     const response = await generateContentWithRetry(ai, {
       contents: prompt,
@@ -1341,20 +1416,22 @@ export async function analyzeStudentProgressWithAi(
     const ai = getGeminiClient();
     const recentAttempts = input.attempts.slice(0, 15);
 
-    const prompt = `Bạn là giáo viên cố vấn học tập THPT đang phân tích TOÀN BỘ QUÁ TRÌNH HỌC TẬP qua nhiều lần làm bài của học sinh "${input.studentName || 'em'}" (${input.className ? `Lớp ${input.className}` : 'học sinh tự do'}).
+    const prompt = `Bạn là giáo viên cố vấn học tập THPT đang đồng hành và phân tích QUÁ TRÌNH TIẾN BỘ CÁ NHÂN qua nhiều lần làm bài của học sinh "${input.studentName || 'em'}".
 
-Nhật ký các lần làm bài (xếp theo thời gian):
+Nhật ký các lần làm bài của riêng em (xếp theo thời gian):
 ${JSON.stringify(recentAttempts, null, 2)}
 
 Năng lực tổng hợp theo từng dạng câu hỏi:
 ${JSON.stringify(input.typeStats, null, 2)}
 
-Hãy đánh giá toàn diện bằng tiếng Việt thân thiện, rõ ràng, truyền động lực nhưng thẳng thắn (xưng "thầy/cô", gọi "em"; công thức viết bằng $...$ nếu có) và trả về JSON gồm:
-1. "learningStatus": Nhãn ngắn gọn nhận định tình trạng hiện tại (VD: "Đang tiến bộ rõ rệt", "Phong độ ổn định ở mức khá", "Cần chấn chỉnh tốc độ & thái độ làm bài", "Cần củng cố nền tảng").
-2. "overallAssessment": Đánh giá tổng quan 2-3 câu về xu hướng điểm số (tăng/giảm/ổn định) và mức độ nghiêm túc qua các lần thi.
-3. "strengths": Dạng bài hoặc thói quen tích cực em đang giữ vững.
-4. "patternsToFix": Điểm yếu lặp lại qua nhiều bài (dạng câu hay mất điểm, hiện tượng chọn quá nhanh <5s hoặc bỏ trống tự luận nếu có).
-5. "nextGoalPlan": Mục tiêu điểm số và 2 bước hành động cụ thể cho lần thi tiếp theo.`;
+NGUYÊN TẮC PHẢN HỒI:
+- Chỉ tập trung vào sự tiến bộ của CHÍNH EM qua từng lần thử, TUYỆT ĐỐI KHÔNG so sánh với người khác, không tạo áp lực điểm số hay chê trách.
+- Giọng văn ấm áp, khích lệ, chỉ rõ bước tiến và gợi ý ôn tập nhẹ nhàng, khả thi (xưng "thầy/cô", gọi "em"; công thức viết bằng $...$ nếu có). Trả về JSON gồm:
+1. "learningStatus": Nhãn ngắn gọn tích cực về trạng thái hiện tại (VD: "Đang tiến bộ đều đặn", "Phong độ ổn định", "Đang xây nền tảng vững hơn", "Sẵn sàng bứt phá").
+2. "overallAssessment": Đánh giá tổng quan 2-3 câu ghi nhận nỗ lực qua các lần làm bài và xu hướng điểm số của riêng em.
+3. "strengths": Dạng bài hoặc thói quen học tập tích cực em đang giữ vững.
+4. "patternsToFix": Một vài điểm nhỏ cần chú ý thêm qua các bài (ví dụ dạng bài hay mất điểm hoặc câu làm hơi nhanh) để em tối ưu kết quả nhẹ nhàng.
+5. "nextGoalPlan": Mục tiêu vừa sức và 2 bước ôn tập cụ thể cho lần làm bài tiếp theo.`;
 
     const response = await generateContentWithRetry(ai, {
       contents: prompt,

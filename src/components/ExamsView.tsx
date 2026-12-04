@@ -8,8 +8,11 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Database,
   Download,
   Edit3,
+  FileJson,
+  FileSpreadsheet,
   FileText,
   Image as ImageIcon,
   Lock,
@@ -17,6 +20,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Shuffle,
   Sparkles,
   Square,
   Trash2,
@@ -51,7 +55,9 @@ import {
 } from '../services/geminiService';
 import { selectRelevantReferenceContext } from '../services/referenceBankService';
 import type {
+  BankQuestionFormat,
   Classroom,
+  CognitiveLevel,
   EffortLevel,
   Exam,
   ExamQuestion,
@@ -70,6 +76,18 @@ import {
   type DocxParseResult,
   type ParsedDocxQuestion,
 } from '../utils/docxParser';
+import { analyzeCohortWeakKnowledge } from '../utils/examScoring';
+import { downloadCsvRows, downloadExcelWorkbook } from '../utils/exportReports';
+import {
+  parseExamJsonText,
+  referenceItemToExamQuestion,
+} from '../utils/jsonExamImporter';
+import {
+  auditParsedQuestions,
+  buildQuestionBankJson,
+  COGNITIVE_LEVEL_LABEL,
+  QUESTION_FORMAT_LABEL,
+} from '../utils/questionBankAudit';
 import { resolveAssignedClassLabels } from '../utils/examAssignment';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 import { compressExamPhoto } from '../utils/imageUtils';
@@ -123,12 +141,16 @@ export function ExamsView({
 
   // Create Exam Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [createMode, setCreateMode] = useState<'word' | 'ai' | 'template'>('word');
+  const [createMode, setCreateMode] = useState<'word' | 'json' | 'bank' | 'ai' | 'template'>('word');
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState('Vật lí');
   const [newExamCode, setNewExamCode] = useState('');
   const [newDuration, setNewDuration] = useState(45);
   const [newAssignedClassIds, setNewAssignedClassIds] = useState<string[]>([]);
+  const [newShuffleQuestions, setNewShuffleQuestions] = useState(false);
+  const [newShuffleOptions, setNewShuffleOptions] = useState(false);
+  const [newLimitQuestionsEnabled, setNewLimitQuestionsEnabled] = useState(false);
+  const [newActiveQuestionCount, setNewActiveQuestionCount] = useState(20);
   const [aiTopic, setAiTopic] = useState('Nhiệt học và Khí lí tưởng — Vật lí 12');
   const [aiMcqCount, setAiMcqCount] = useState(4);
   const [aiTfCount, setAiTfCount] = useState(1);
@@ -138,12 +160,36 @@ export function ExamsView({
   const [createError, setCreateError] = useState<string | null>(null);
   const [previewQuestions, setPreviewQuestions] = useState<ExamQuestion[] | null>(null);
 
-  // Word (.docx) import state
+  // JSON Exam Import state
+  const [jsonText, setJsonText] = useState('');
+  const [jsonFileName, setJsonFileName] = useState('');
+  const [jsonQuestions, setJsonQuestions] = useState<ParsedDocxQuestion[]>([]);
+  const [jsonWarnings, setJsonWarnings] = useState<string[]>([]);
+
+  // Question Bank Exam Builder state
+  const [bankSearch, setBankSearch] = useState('');
+  const [bankTypeFilter, setBankTypeFilter] = useState<'all' | QuestionType>('all');
+  const [bankSelectedQuestions, setBankSelectedQuestions] = useState<ExamQuestion[]>([]);
+  const [bankRandomCount, setBankRandomCount] = useState(10);
+
+  // Word (.docx) import & Question Bank digitization state
   const [wordFileName, setWordFileName] = useState('');
+  const [wordGrade, setWordGrade] = useState('Lớp 12');
   const [wordResult, setWordResult] = useState<DocxParseResult | null>(null);
   const [wordQuestions, setWordQuestions] = useState<ParsedDocxQuestion[]>([]);
-  const [wordFilterMode, setWordFilterMode] = useState<'all' | 'essay'>('all');
-  const [autoGenerateWordExplanations, setAutoGenerateWordExplanations] = useState(true);
+  const [wordFilterMode, setWordFilterMode] = useState<'all' | 'essay' | 'needs_review'>('all');
+  const [strictWordFidelity, setStrictWordFidelity] = useState(true);
+  const [autoGenerateWordExplanations, setAutoGenerateWordExplanations] = useState(false);
+  const [wordDeclaredTotalScore, setWordDeclaredTotalScore] = useState<number | null>(null);
+  const [wordAiAuditFindings, setWordAiAuditFindings] = useState<
+    | {
+        duplicateWarnings?: string[];
+        missingDataWarnings?: string[];
+        formulaWarnings?: string[];
+        scoreWarnings?: string[];
+      }
+    | undefined
+  >(undefined);
   const [generatingWordExplanations, setGeneratingWordExplanations] = useState(false);
   const [parsingWord, setParsingWord] = useState(false);
   const [refiningWordAi, setRefiningWordAi] = useState(false);
@@ -296,24 +342,59 @@ export function ExamsView({
     }
   };
 
+  const wordAudit = auditParsedQuestions(wordQuestions, {
+    declaredTotalScore: wordDeclaredTotalScore,
+    extraAiFindings: wordAiAuditFindings,
+  });
+
+  const handleExportWordQuestionBankJson = () => {
+    if (wordQuestions.length === 0) return;
+    const payload = buildQuestionBankJson({
+      title: newTitle.trim() || wordResult?.title || 'Ngân hàng câu hỏi từ file Word',
+      subject: newSubject.trim() || 'Tổng hợp',
+      grade: wordGrade.trim() || 'Chưa xác định',
+      durationMinutes: newDuration,
+      sourceFileName: wordFileName,
+      questions: wordAudit.auditedQuestions,
+      auditReport: wordAudit.report,
+    });
+    const baseName = (wordFileName || newTitle || 'ngan_hang_cau_hoi')
+      .replace(/\.docx$/i, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'ngan_hang_cau_hoi';
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${baseName}_ngan_hang_cau_hoi.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleWordFileSelected = async (file: File | undefined) => {
     if (!file) return;
     setParsingWord(true);
     setCreateError(null);
     setWordFileName(file.name);
+    setWordAiAuditFindings(undefined);
     try {
       const parsed = await parseDocxExam(file);
       setWordResult(parsed);
       setWordQuestions(parsed.questions);
+      setWordDeclaredTotalScore(parsed.declaredTotalScore);
       setNewTitle(parsed.title);
       setNewSubject(parsed.subject);
+      if (parsed.grade) setWordGrade(parsed.grade);
       setNewDuration(parsed.durationMinutes);
       if (parsed.questions.length === 0) {
         setCreateError(
-          'Không nhận diện được cấu trúc "Câu 1: ..." tự động. Hãy bấm "Chuẩn hoá lại bằng AI" để Gemini phân tích toàn bộ nội dung và giữ nguyên hình ảnh.'
+          'Không nhận diện được cấu trúc "Câu 1: ..." tự động. Hãy bấm "Chuẩn hoá & Đối chiếu bằng AI" để Gemini phân tích toàn bộ nội dung, bảng biểu và hình ảnh.'
         );
       } else if (
         autoGenerateWordExplanations &&
+        !strictWordFidelity &&
         parsed.questions.some((q) => !q.explanation?.trim())
       ) {
         void handleGenerateWordExplanations(parsed.questions, {
@@ -325,6 +406,7 @@ export function ExamsView({
     } catch (err) {
       setWordResult(null);
       setWordQuestions([]);
+      setWordDeclaredTotalScore(null);
       setCreateError(
         err instanceof Error ? err.message : 'Không thể đọc tệp Word (.docx).'
       );
@@ -340,89 +422,122 @@ export function ExamsView({
     try {
       const data = await parseWordExamWithAi({
         annotatedText: wordResult.annotatedTextForAi,
+        subjectHint: newSubject,
+        gradeHint: wordGrade,
+        strictFidelity: strictWordFidelity,
       });
       const pool = wordResult.imagePool;
-      const mapped: ParsedDocxQuestion[] = (data.questions || []).map(
-        (
-          q: Partial<ExamQuestion> & {
-            imageIndices?: number[];
-            explanationImageIndices?: number[];
-          },
-          idx: number
-        ) => {
-          const type: QuestionType =
-            q.type === 'true_false' ||
-            q.type === 'short_answer' ||
-            q.type === 'essay'
-              ? q.type
+      const mapped: ParsedDocxQuestion[] = (data.questions || []).map((q, idx) => {
+        const formatRaw = q.questionFormat;
+        const type: QuestionType =
+          q.type === 'true_false' ||
+          q.type === 'short_answer' ||
+          q.type === 'essay'
+            ? q.type
+            : formatRaw === 'fill_blank'
+              ? 'short_answer'
               : 'mcq';
-          const imageUrls = Array.isArray(q.imageIndices)
-            ? q.imageIndices
-                .map((i) => pool[i])
-                .filter((u): u is string => Boolean(u))
-            : undefined;
-          const explanationImageUrls = Array.isArray(q.explanationImageIndices)
-            ? q.explanationImageIndices
-                .map((i) => pool[i])
-                .filter((u): u is string => Boolean(u))
-            : undefined;
-          return {
-            id: `q${idx + 1}`,
-            index: idx + 1,
-            type,
-            prompt: q.prompt || `Câu hỏi ${idx + 1}`,
-            maxScore: Number(
-              q.maxScore ||
-                (type === 'true_false'
+        const questionFormat: BankQuestionFormat =
+          formatRaw === 'mcq' ||
+          formatRaw === 'true_false' ||
+          formatRaw === 'short_answer' ||
+          formatRaw === 'fill_blank' ||
+          formatRaw === 'essay'
+            ? formatRaw
+            : type;
+        const cognitiveLevel: CognitiveLevel =
+          q.cognitiveLevel === 'nhan_biet' ||
+          q.cognitiveLevel === 'thong_hieu' ||
+          q.cognitiveLevel === 'van_dung' ||
+          q.cognitiveLevel === 'van_dung_cao' ||
+          q.cognitiveLevel === 'chua_xac_dinh'
+            ? q.cognitiveLevel
+            : 'chua_xac_dinh';
+        const imageUrls = Array.isArray(q.imageIndices)
+          ? q.imageIndices
+              .map((i) => pool[i])
+              .filter((u): u is string => Boolean(u))
+          : undefined;
+        const explanationImageUrls = Array.isArray(q.explanationImageIndices)
+          ? q.explanationImageIndices
+              .map((i) => pool[i])
+              .filter((u): u is string => Boolean(u))
+          : undefined;
+        const answerSource: ParsedDocxQuestion['answerSource'] =
+          q.answerSource === 'underline' ||
+          q.answerSource === 'explicit' ||
+          q.answerSource === 'table' ||
+          q.answerSource === 'missing'
+            ? q.answerSource
+            : 'explicit';
+        const reviewReasons = Array.isArray(q.reviewReasons)
+          ? q.reviewReasons.map((r) => String(r).trim()).filter(Boolean)
+          : [];
+        return {
+          id: `q${idx + 1}`,
+          index: idx + 1,
+          type,
+          questionFormat,
+          topic: (q.topic || '').trim() || 'Chưa phân loại',
+          cognitiveLevel,
+          prompt: q.prompt || `Câu hỏi ${idx + 1}`,
+          maxScore: Number(
+            q.maxScore ||
+              (type === 'true_false'
+                ? 1
+                : type === 'essay'
                   ? 1
-                  : type === 'essay'
-                    ? 1
-                    : type === 'short_answer'
-                      ? 0.5
-                      : 0.25)
-            ),
-            ...(imageUrls && imageUrls.length > 0 ? { imageUrls } : {}),
-            ...(type === 'mcq'
-              ? {
-                  options:
-                    q.options && q.options.length > 0
-                      ? q.options.slice(0, 4)
-                      : ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'],
-                  correctOption:
-                    typeof q.correctOption === 'number' ? q.correctOption : 0,
-                }
-              : {}),
-            ...(type === 'true_false'
-              ? {
-                  statements:
-                    q.statements && q.statements.length > 0
-                      ? q.statements.slice(0, 4)
-                      : [
-                          { text: 'Ý a', isTrue: true },
-                          { text: 'Ý b', isTrue: false },
-                          { text: 'Ý c', isTrue: true },
-                          { text: 'Ý d', isTrue: false },
-                        ],
-                }
-              : {}),
-            ...(type === 'short_answer' || type === 'essay'
-              ? { correctAnswer: q.correctAnswer || '' }
-              : {}),
-            explanation: q.explanation || '',
-            ...(explanationImageUrls && explanationImageUrls.length > 0
-              ? { explanationImageUrls }
-              : {}),
-            answerSource: 'explicit',
-            needsReview: false,
-          };
-        }
-      );
+                  : type === 'short_answer'
+                    ? 0.5
+                    : 0.25)
+          ),
+          ...(imageUrls && imageUrls.length > 0 ? { imageUrls } : {}),
+          ...(type === 'mcq'
+            ? {
+                options:
+                  q.options && q.options.length > 0
+                    ? q.options.slice(0, 4)
+                    : ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'],
+                correctOption:
+                  typeof q.correctOption === 'number' ? q.correctOption : 0,
+              }
+            : {}),
+          ...(type === 'true_false'
+            ? {
+                statements:
+                  q.statements && q.statements.length > 0
+                    ? q.statements.slice(0, 4)
+                    : [
+                        { text: 'Ý a', isTrue: true },
+                        { text: 'Ý b', isTrue: false },
+                        { text: 'Ý c', isTrue: true },
+                        { text: 'Ý d', isTrue: false },
+                      ],
+              }
+            : {}),
+          ...(type === 'short_answer' || type === 'essay'
+            ? { correctAnswer: q.correctAnswer || '' }
+            : {}),
+          explanation: q.explanation || '',
+          ...(explanationImageUrls && explanationImageUrls.length > 0
+            ? { explanationImageUrls }
+            : {}),
+          answerSource,
+          needsReview: Boolean(q.needsReview) || answerSource === 'missing' || reviewReasons.length > 0,
+          reviewReasons,
+        };
+      });
 
       if (mapped.length === 0) {
         throw new Error('AI không trích xuất được câu hỏi nào từ tệp Word.');
       }
       if (data.title && !newTitle.trim()) setNewTitle(data.title);
       if (data.subject) setNewSubject(data.subject);
+      if (data.grade) setWordGrade(data.grade);
+      if (data.declaredTotalScore !== undefined) {
+        setWordDeclaredTotalScore(data.declaredTotalScore);
+      }
+      setWordAiAuditFindings(data.auditFindings);
       setWordQuestions(mapped);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Lỗi chuẩn hoá bằng AI.');
@@ -547,6 +662,101 @@ export function ExamsView({
     }
   };
 
+  const handleParseJsonExam = (rawInput: string, sourceFileName = '') => {
+    setCreateError(null);
+    try {
+      const payload = parseExamJsonText(rawInput);
+      setJsonQuestions(payload.questions);
+      setJsonWarnings(payload.warnings);
+      if (sourceFileName) setJsonFileName(sourceFileName);
+      if (!newTitle.trim() && payload.title) setNewTitle(payload.title);
+      if (payload.subject) setNewSubject(payload.subject);
+      if (payload.examCode && !newExamCode.trim()) setNewExamCode(payload.examCode);
+      if (payload.durationMinutes) setNewDuration(payload.durationMinutes);
+      if (payload.shuffleQuestions !== undefined) setNewShuffleQuestions(payload.shuffleQuestions);
+      if (payload.shuffleOptions !== undefined) setNewShuffleOptions(payload.shuffleOptions);
+      if (payload.activeQuestionCount && payload.activeQuestionCount < payload.questions.length) {
+        setNewLimitQuestionsEnabled(true);
+        setNewActiveQuestionCount(payload.activeQuestionCount);
+      }
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Dữ liệu JSON không hợp lệ.');
+    }
+  };
+
+  const bankCatalogItems: Array<{
+    key: string;
+    sourceLabel: string;
+    question: ExamQuestion;
+  }> = [
+    ...referenceMaterials.flatMap((mat) =>
+      mat.items.map((it) => ({
+        key: `ref::${mat.id}::${it.id}`,
+        sourceLabel: `${mat.title} (${it.topicTag || mat.subject})`,
+        question: referenceItemToExamQuestion(it, 1) as ExamQuestion,
+      }))
+    ),
+    ...exams.flatMap((ex) =>
+      ex.questions.map((q) => ({
+        key: `exam::${ex.id}::${q.id}`,
+        sourceLabel: `${ex.title} (${ex.examCode})`,
+        question: {
+          ...q,
+          topic: q.topic || ex.subject,
+        },
+      }))
+    ),
+  ];
+
+  const handleToggleBankCatalogItem = (sourceQuestion: ExamQuestion) => {
+    setBankSelectedQuestions((prev) => {
+      const exists = prev.some((p) => p.prompt.trim() === sourceQuestion.prompt.trim());
+      if (exists) {
+        return prev
+          .filter((p) => p.prompt.trim() !== sourceQuestion.prompt.trim())
+          .map((q, idx) => ({ ...q, index: idx + 1 }));
+      }
+      const nextIdx = prev.length + 1;
+      return [
+        ...prev,
+        {
+          ...sourceQuestion,
+          id: `q_bank_${Date.now().toString(36)}_${nextIdx}_${Math.random().toString(36).slice(2, 5)}`,
+          index: nextIdx,
+          options: sourceQuestion.options ? [...sourceQuestion.options] : undefined,
+          statements: sourceQuestion.statements
+            ? sourceQuestion.statements.map((s) => ({ ...s }))
+            : undefined,
+          imageUrls: sourceQuestion.imageUrls ? [...sourceQuestion.imageUrls] : undefined,
+          explanationImageUrls: sourceQuestion.explanationImageUrls
+            ? [...sourceQuestion.explanationImageUrls]
+            : undefined,
+        },
+      ];
+    });
+  };
+
+  const handlePickRandomFromBank = (
+    pool: Array<{ key: string; sourceLabel: string; question: ExamQuestion }>,
+    count: number
+  ) => {
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+    const picked = shuffled.slice(0, Math.max(1, Math.min(count, shuffled.length)));
+    setBankSelectedQuestions(
+      picked.map((entry, idx) => ({
+        ...entry.question,
+        id: `q_bank_${Date.now().toString(36)}_${idx + 1}_${Math.random().toString(36).slice(2, 5)}`,
+        index: idx + 1,
+      }))
+    );
+  };
+
   const handleSaveNewExam = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError(null);
@@ -555,13 +765,21 @@ export function ExamsView({
         ? PHYSICS_12_QUESTIONS
         : createMode === 'word'
           ? wordQuestions
-          : previewQuestions || [];
+          : createMode === 'json'
+            ? jsonQuestions
+            : createMode === 'bank'
+              ? bankSelectedQuestions
+              : previewQuestions || [];
 
     if (questionsToUse.length === 0) {
       setCreateError(
         createMode === 'word'
           ? 'Vui lòng tải lên tệp Word (.docx) chứa câu hỏi trước khi lưu.'
-          : 'Vui lòng nhấn "Sinh câu hỏi bằng AI" hoặc chọn tab Đề mẫu.'
+          : createMode === 'json'
+            ? 'Vui lòng chọn file .json hoặc dán dữ liệu JSON câu hỏi rồi nhấn "Đọc & Kiểm tra JSON".'
+            : createMode === 'bank'
+              ? 'Vui lòng chọn ít nhất 1 câu hỏi từ Ngân hàng câu hỏi.'
+              : 'Vui lòng nhấn "Sinh câu hỏi bằng AI" hoặc chọn tab Đề mẫu.'
       );
       return;
     }
@@ -569,6 +787,12 @@ export function ExamsView({
     const classMap = new Map(classes.map((c) => [c.id, c.name]));
     const cleanClassIds = newAssignedClassIds.filter((id) => classMap.has(id) || id.length > 0);
     const cleanClassNames = cleanClassIds.map((id) => classMap.get(id) || id);
+    const resolvedLimit =
+      newLimitQuestionsEnabled &&
+      newActiveQuestionCount >= 1 &&
+      newActiveQuestionCount < questionsToUse.length
+        ? Math.floor(newActiveQuestionCount)
+        : undefined;
 
     setGenerating(true);
     try {
@@ -582,6 +806,9 @@ export function ExamsView({
         ...(newExamCode.trim() ? { examCode: newExamCode.trim() } : {}),
         durationMinutes: newDuration,
         isPublished: true,
+        shuffleQuestions: newShuffleQuestions,
+        shuffleOptions: newShuffleOptions,
+        ...(resolvedLimit ? { activeQuestionCount: resolvedLimit } : {}),
         questions: questionsToUse,
         assignedClassIds: cleanClassIds,
         assignedClassNames: cleanClassNames,
@@ -591,9 +818,19 @@ export function ExamsView({
       setWordResult(null);
       setWordQuestions([]);
       setWordFileName('');
+      setWordAiAuditFindings(undefined);
+      setWordDeclaredTotalScore(null);
+      setJsonText('');
+      setJsonFileName('');
+      setJsonQuestions([]);
+      setJsonWarnings([]);
+      setBankSelectedQuestions([]);
       setNewTitle('');
       setNewExamCode('');
       setNewAssignedClassIds([]);
+      setNewShuffleQuestions(false);
+      setNewShuffleOptions(false);
+      setNewLimitQuestionsEnabled(false);
       onSelectExam(id);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Không thể lưu đề.');
@@ -807,32 +1044,93 @@ export function ExamsView({
       return true;
     });
 
+    const weakKnowledge = analyzeCohortWeakKnowledge(activeExam, examSubs);
+
     const handleExportCSV = () => {
-      const header =
-        'Họ tên,Lớp,Thời gian (giây),Vi phạm,Điểm,Thang điểm,Trạng thái,Lời phê\n';
-      const rows = examSubs
-        .map((s) =>
-          [
-            `"${s.studentName.replace(/"/g, '""')}"`,
-            `"${s.className}"`,
-            s.durationSeconds,
-            s.violationCount,
-            s.totalScore,
-            s.maxScore,
-            s.status === 'pending_essay' ? 'Chờ chấm' : 'Đã chấm',
-            `"${(s.teacherComment || '').replace(/"/g, '""')}"`,
-          ].join(',')
-        )
-        .join('\n');
-      const blob = new Blob(['\uFEFF' + header + rows], {
-        type: 'text/csv;charset=utf-8;',
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${activeExam.examCode}_bang_diem.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadCsvRows(
+        `${activeExam.examCode}_bang_diem.csv`,
+        [
+          'Họ tên',
+          'Lớp',
+          'Thời gian (giây)',
+          'Vi phạm',
+          'Điểm',
+          'Thang điểm',
+          'Quy đổi /10',
+          'Trạng thái',
+          'Lời phê',
+        ],
+        examSubs.map((s) => [
+          s.studentName,
+          getSubClassLabel(s),
+          s.durationSeconds,
+          s.violationCount,
+          s.totalScore,
+          s.maxScore,
+          Number(getSubmissionScore10(s).toFixed(2)),
+          s.status === 'pending_essay' ? 'Chờ chấm' : 'Đã chấm',
+          s.teacherComment || '',
+        ])
+      );
+    };
+
+    const handleExportExcel = () => {
+      downloadExcelWorkbook(
+        `${activeExam.examCode}_bao_cao_chi_tiet.xls`,
+        `Báo cáo kết quả: ${activeExam.title} (${activeExam.examCode})`,
+        [
+          {
+            title: `1. Bảng điểm học sinh (${examSubs.length} bài)`,
+            headers: [
+              'STT',
+              'Họ và tên',
+              'Lớp',
+              'Thời gian (giây)',
+              'Vi phạm',
+              'Điểm gốc',
+              'Thang điểm',
+              'Điểm /10',
+              'Trạng thái',
+              'Lời phê',
+            ],
+            rows: examSubs.map((s, idx) => [
+              idx + 1,
+              s.studentName,
+              getSubClassLabel(s),
+              s.durationSeconds,
+              s.violationCount,
+              s.totalScore,
+              s.maxScore,
+              Number(getSubmissionScore10(s).toFixed(2)),
+              s.status === 'pending_essay' ? 'Chờ chấm' : 'Đã chấm',
+              s.teacherComment || '',
+            ]),
+          },
+          {
+            title: '2. Tỉ lệ trả lời đúng theo từng câu hỏi',
+            headers: ['Câu', 'Dạng câu hỏi', 'Chuyên đề', 'Tỉ lệ đúng (%)', 'Số lượt đạt / Tổng', 'Thời gian TB (giây)'],
+            rows: questionStats.map((qs) => [
+              `Câu ${qs.question.index}`,
+              qs.typeLabel,
+              qs.question.topic || activeExam.subject,
+              qs.pct,
+              `${qs.correctCount}/${qs.totalSubs}`,
+              qs.avgSec,
+            ]),
+          },
+          {
+            title: '3. Kiến thức & chuyên đề học sinh còn yếu',
+            headers: ['Chuyên đề kiến thức', 'Tỉ lệ đạt điểm (%)', 'Số lượt trả lời đúng (%)', 'Lượt chưa đạt', 'Các câu liên quan'],
+            rows: weakKnowledge.weakTopics.map((wt) => [
+              wt.topic,
+              wt.avgEarnedPct,
+              wt.accuracyPct,
+              wt.wrongOrPartialCount,
+              wt.questionIndices.map((i) => `Câu ${i}`).join(', '),
+            ]),
+          },
+        ]
+      );
     };
 
     const handleDeleteSingleSub = async (subId: string) => {
@@ -1040,6 +1338,15 @@ export function ExamsView({
               <Download className="w-3.5 h-3.5 text-[#0F4C3F]" />
               <span>Xuất CSV</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#0F4C3F] bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] hover:bg-[#DCECE4] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F4C3F]" />
+              <span>Xuất Excel (.xls)</span>
+            </button>
           </div>
         </div>
 
@@ -1055,7 +1362,25 @@ export function ExamsView({
             <div className="text-sm text-[#4A615A] mt-1.5 flex flex-wrap items-center gap-2 tabular-nums">
               <span>{activeExam.subject}</span>
               <span aria-hidden="true">·</span>
-              <span>{activeExam.questionCount} câu</span>
+              <span>
+                {activeExam.activeQuestionCount &&
+                activeExam.activeQuestionCount < activeExam.questions.length
+                  ? `${activeExam.activeQuestionCount}/${activeExam.questions.length} câu phát ngẫu nhiên`
+                  : `${activeExam.questionCount} câu`}
+              </span>
+              {(activeExam.shuffleQuestions || activeExam.shuffleOptions) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#8A630D] font-medium">
+                    {[
+                      activeExam.shuffleQuestions ? 'Đảo câu' : '',
+                      activeExam.shuffleOptions ? 'Đảo đáp án' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span>
                 {classFilter === 'all'
@@ -1441,6 +1766,100 @@ export function ExamsView({
             </div>
           </div>
         </div>
+
+        {/* Weak Knowledge & Cognitive Level Analytics */}
+        {examSubs.length > 0 && weakKnowledge.totalSamples > 0 && (
+          <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+                  Những kiến thức &amp; mức độ học sinh còn yếu
+                </h2>
+                <p className="text-xs text-[#597169] mt-0.5">
+                  Tổng hợp từ {examSubs.length} bài đã nộp để giáo viên tập trung ôn tập đúng trọng tâm kiến thức bị hổng.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Tải báo cáo Excel</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-7 space-y-3">
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#597169]">
+                  Chuyên đề kiến thức cần củng cố (xếp từ yếu nhất)
+                </div>
+                <div className="space-y-2.5">
+                  {weakKnowledge.weakTopics.slice(0, 6).map((wt) => {
+                    const barColor =
+                      wt.avgEarnedPct >= 75
+                        ? 'bg-[#0F6D4F]'
+                        : wt.avgEarnedPct >= 50
+                          ? 'bg-[#C89B2B]'
+                          : 'bg-[#DC2626]';
+                    return (
+                      <div key={wt.topic} className="p-3 rounded-xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#0D221D]">{wt.topic}</span>
+                          <span className="font-mono font-semibold text-[#0D221D] tabular-nums">
+                            Đạt {wt.avgEarnedPct}%
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-[#E6EEEA] overflow-hidden">
+                          <div style={{ width: `${wt.avgEarnedPct}%` }} className={`h-full rounded-full ${barColor}`} />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#597169] tabular-nums">
+                          <span>
+                            {wt.wrongOrPartialCount}/{wt.attemptSamples} lượt chưa đạt tối đa
+                          </span>
+                          <span>
+                            Liên quan: {wt.questionIndices.slice(0, 8).map((i) => `Câu ${i}`).join(', ')}
+                            {wt.questionIndices.length > 8 ? '...' : ''}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 space-y-3">
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#597169]">
+                  Kết quả theo mức độ nhận thức
+                </div>
+                <div className="space-y-2.5">
+                  {weakKnowledge.cognitiveBreakdown.map((cog) => {
+                    const barColor =
+                      cog.accuracyPct >= 75
+                        ? 'bg-[#0F6D4F]'
+                        : cog.accuracyPct >= 50
+                          ? 'bg-[#C89B2B]'
+                          : 'bg-[#DC2626]';
+                    return (
+                      <div key={cog.level} className="p-3 rounded-xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-[#0D221D]">{cog.label}</span>
+                          <span className="font-mono font-semibold tabular-nums">{cog.accuracyPct}%</span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-[#E6EEEA] overflow-hidden">
+                          <div style={{ width: `${cog.accuracyPct}%` }} className={`h-full rounded-full ${barColor}`} />
+                        </div>
+                        <div className="text-[11px] text-[#597169] tabular-nums">
+                          {cog.attemptSamples} lượt trả lời trên đề này
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Per-question accuracy & response time drilldown */}
         <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
@@ -2379,7 +2798,25 @@ export function ExamsView({
                   <div className="text-xs text-[#597169] flex flex-wrap items-center gap-2 tabular-nums">
                     <span>{exam.subject}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{exam.questionCount} câu</span>
+                    <span>
+                      {exam.activeQuestionCount &&
+                      exam.activeQuestionCount < exam.questions.length
+                        ? `${exam.activeQuestionCount}/${exam.questions.length} câu`
+                        : `${exam.questionCount} câu`}
+                    </span>
+                    {(exam.shuffleQuestions || exam.shuffleOptions) && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#8A630D] font-medium">
+                          {[
+                            exam.shuffleQuestions ? 'Đảo câu' : '',
+                            exam.shuffleOptions ? 'Đảo đáp án' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span>{exam.durationMinutes} phút</span>
                     <span aria-hidden="true">·</span>
@@ -2517,39 +2954,61 @@ export function ExamsView({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 p-1 bg-[#EFF7F3] rounded-xl">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 bg-[#EFF7F3] rounded-xl">
               <button
                 type="button"
                 onClick={() => setCreateMode('word')}
-                className={`py-2 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                className={`py-2 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   createMode === 'word'
                     ? 'bg-white text-[#0F4C3F] shadow-sm font-semibold'
                     : 'text-[#4A615A] hover:text-[#0D221D]'
                 }`}
               >
-                Tải đề file Word (.docx)
+                File Word (.docx)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateMode('json')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  createMode === 'json'
+                    ? 'bg-white text-[#0F4C3F] shadow-sm font-semibold'
+                    : 'text-[#4A615A] hover:text-[#0D221D]'
+                }`}
+              >
+                Nhập từ JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateMode('bank')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  createMode === 'bank'
+                    ? 'bg-white text-[#0F4C3F] shadow-sm font-semibold'
+                    : 'text-[#4A615A] hover:text-[#0D221D]'
+                }`}
+              >
+                Từ Ngân hàng
               </button>
               <button
                 type="button"
                 onClick={() => setCreateMode('ai')}
-                className={`py-2 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                className={`py-2 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   createMode === 'ai'
                     ? 'bg-white text-[#0F4C3F] shadow-sm font-semibold'
                     : 'text-[#4A615A] hover:text-[#0D221D]'
                 }`}
               >
-                Sinh đề theo chủ đề (AI)
+                Sinh đề bằng AI
               </button>
               <button
                 type="button"
                 onClick={() => setCreateMode('template')}
-                className={`py-2 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                className={`py-2 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   createMode === 'template'
                     ? 'bg-white text-[#0F4C3F] shadow-sm font-semibold'
                     : 'text-[#4A615A] hover:text-[#0D221D]'
                 }`}
               >
-                Dùng đề mẫu 20 câu
+                Đề mẫu 20 câu
               </button>
             </div>
 
@@ -2641,38 +3100,129 @@ export function ExamsView({
                 })}
               </div>
 
+              {/* Delivery Config Strip during Exam Creation */}
+              <div className="p-3 rounded-xl bg-[#FDF8EB]/70 border border-[#EAD8A6] flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#8A630D]">
+                  <Shuffle className="w-3.5 h-3.5" />
+                  <span>Phát đề:</span>
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={newShuffleQuestions}
+                    onChange={(e) => setNewShuffleQuestions(e.target.checked)}
+                    className="rounded border-[#C89B2B] accent-[#0F4C3F]"
+                  />
+                  <span>Đảo câu hỏi</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={newShuffleOptions}
+                    onChange={(e) => setNewShuffleOptions(e.target.checked)}
+                    className="rounded border-[#C89B2B] accent-[#0F4C3F]"
+                  />
+                  <span>Đảo phương án</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={newLimitQuestionsEnabled}
+                    onChange={(e) => setNewLimitQuestionsEnabled(e.target.checked)}
+                    className="rounded border-[#C89B2B] accent-[#0F4C3F]"
+                  />
+                  <span>Giới hạn số câu thi mỗi lượt:</span>
+                </label>
+                {newLimitQuestionsEnabled && (
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={newActiveQuestionCount}
+                    onChange={(e) =>
+                      setNewActiveQuestionCount(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="w-16 px-2 py-1 rounded-lg border border-[#C89B2B] bg-white text-center font-mono text-xs font-semibold text-[#0F4C3F] tabular-nums"
+                  />
+                )}
+              </div>
+
               {createMode === 'word' && (
                 <div className="p-4 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-4">
+                  {/* Context inputs for Môn học & Lớp */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-3 border-b border-[#DAE5E0]">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#3A524A] mb-1">
+                        Môn học
+                      </label>
+                      <input
+                        type="text"
+                        value={newSubject}
+                        onChange={(e) => setNewSubject(e.target.value)}
+                        placeholder="VD: Vật lí, Toán học, Hoá học..."
+                        className="w-full px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#3A524A] mb-1">
+                        Khối / Lớp
+                      </label>
+                      <input
+                        type="text"
+                        value={wordGrade}
+                        onChange={(e) => setWordGrade(e.target.value)}
+                        placeholder="VD: Lớp 12, Lớp 11..."
+                        className="w-full px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                      />
+                    </div>
+                  </div>
+
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-1">
                       <div className="text-xs font-semibold text-[#0D221D]">
-                        Đọc tự động đề thi từ Microsoft Word (.docx)
+                        Số hoá &amp; Đối chiếu đề thi từ Microsoft Word (.docx)
                       </div>
                       <ul className="text-[11px] text-[#4A615A] space-y-0.5 leading-relaxed">
                         <li>
-                          • <strong>Hình ảnh trong câu hỏi:</strong> tự động cắt &amp; nhúng thẳng vào đề thi học sinh.
+                          • <strong>Đa dạng câu hỏi:</strong> tự động nhận diện Trắc nghiệm, Đúng/Sai, Trả lời ngắn, Điền khuyết &amp; Tự luận.
                         </li>
                         <li>
-                          • <strong>Trắc nghiệm &amp; Đúng/Sai:</strong> tự động đọc đáp án bằng{' '}
-                          <span className="underline font-semibold text-[#0F4C3F]">gạch chân</span>{' '}
-                          (hoặc bảng đáp án cuối đề).
+                          • <strong>Công thức, bảng biểu &amp; ảnh:</strong> giữ nguyên LaTeX <code>$...$</code>, bảng số liệu và hình ảnh nhúng từ Word.
                         </li>
                         <li>
-                          • <strong>Trả lời ngắn:</strong> hiển thị dạng <strong>4 ô điền số</strong>;{' '}
-                          <strong>Tự luận:</strong> tự tách mục <em>Hướng dẫn giải / Lời giải</em>.
+                          • <strong>Đối chiếu kiểm tra lỗi:</strong> tự phát hiện trùng lặp, thiếu dữ kiện, lỗi công thức và sai lệch tổng điểm.
                         </li>
                       </ul>
-                      <label className="inline-flex items-center gap-2 pt-1 text-[11px] font-medium text-[#0F4C3F] cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={autoGenerateWordExplanations}
-                          onChange={(e) => setAutoGenerateWordExplanations(e.target.checked)}
-                          className="rounded border-[#0F4C3F] accent-[#0F4C3F]"
-                        />
-                        <span>
-                          Tự động dùng AI viết lời giải chi tiết dựa trên đáp án cho các câu chưa có giải thích
-                        </span>
-                      </label>
+                      <div className="pt-1 space-y-1">
+                        <label className="flex items-center gap-2 text-[11px] font-medium text-[#0F4C3F] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={strictWordFidelity}
+                            onChange={(e) => {
+                              const nextStrict = e.target.checked;
+                              setStrictWordFidelity(nextStrict);
+                              if (nextStrict) setAutoGenerateWordExplanations(false);
+                            }}
+                            className="rounded border-[#0F4C3F] accent-[#0F4C3F]"
+                          />
+                          <span>
+                            Chế độ nguyên bản: Không tự ý sửa đáp án hoặc viết thêm kiến thức ngoài file gốc
+                          </span>
+                        </label>
+                        {!strictWordFidelity && (
+                          <label className="flex items-center gap-2 text-[11px] font-medium text-[#7A580B] cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={autoGenerateWordExplanations}
+                              onChange={(e) => setAutoGenerateWordExplanations(e.target.checked)}
+                              className="rounded border-[#C89B2B] accent-[#C89B2B]"
+                            />
+                            <span>
+                              Tự động dùng AI viết lời giải bổ sung cho các câu chưa có giải thích
+                            </span>
+                          </label>
+                        )}
+                      </div>
                     </div>
 
                     <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer shrink-0 self-start sm:self-center">
@@ -2708,14 +3258,18 @@ export function ExamsView({
                             {wordQuestions.length} câu hỏi
                           </span>
                           <span>·</span>
+                          <span className="tabular-nums font-semibold text-[#0F4C3F]">
+                            Tổng: {wordAudit.report.computedTotalScore} điểm
+                          </span>
+                          <span>·</span>
                           <span className="tabular-nums">
-                            {wordResult.imageCount} hình ảnh trích xuất
+                            {wordResult.imageCount} ảnh
                           </span>
                           {wordResult.bottomAnswerCount > 0 && (
                             <>
                               <span>·</span>
                               <span className="tabular-nums text-[#0F6D4F] font-medium">
-                                {wordResult.bottomAnswerCount} đáp án từ phần dưới đề
+                                {wordResult.bottomAnswerCount} đáp án cuối đề
                               </span>
                             </>
                           )}
@@ -2731,6 +3285,17 @@ export function ExamsView({
 
                         <div className="flex flex-wrap items-center gap-2">
                           {wordQuestions.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleExportWordQuestionBankJson}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5 text-[#E5C665]" />
+                              <span>Xuất JSON ngân hàng câu hỏi</span>
+                            </button>
+                          )}
+
+                          {wordQuestions.length > 0 && !strictWordFidelity && (
                             <button
                               type="button"
                               disabled={generatingWordExplanations || refiningWordAi}
@@ -2749,10 +3314,10 @@ export function ExamsView({
                                 {generatingWordExplanations
                                   ? 'AI đang viết lời giải...'
                                   : wordQuestions.some((q) => !q.explanation?.trim())
-                                    ? `AI viết lời giải từ đáp án (${
+                                    ? `AI viết lời giải (${
                                         wordQuestions.filter((q) => !q.explanation?.trim()).length
                                       } câu)`
-                                    : 'AI viết lại lời giải từ đáp án'}
+                                    : 'AI viết lại lời giải'}
                               </span>
                             </button>
                           )}
@@ -2766,8 +3331,8 @@ export function ExamsView({
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>
                               {refiningWordAi
-                                ? 'AI đang chuẩn hoá...'
-                                : 'Chuẩn hoá lại bằng AI'}
+                                ? 'AI đang phân tích & đối chiếu...'
+                                : 'Phân tích chủ đề, mức độ & đối chiếu AI'}
                             </span>
                           </button>
                         </div>
@@ -2778,6 +3343,50 @@ export function ExamsView({
                           {wordResult.warnings.map((w, wIdx) => (
                             <div key={wIdx}>{w}</div>
                           ))}
+                        </div>
+                      )}
+
+                      {/* Audit Summary Panel */}
+                      {wordQuestions.length > 0 && (
+                        <div
+                          className={`p-3 rounded-xl border text-[11px] space-y-2 ${
+                            wordAudit.report.status === 'passed'
+                              ? 'bg-[#EFF7F3] border-[#C5DDD3] text-[#0A362C]'
+                              : 'bg-[#FDF8EB] border-[#EAD8A6] text-[#7A580B]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 font-semibold">
+                              {wordAudit.report.status === 'passed' ? (
+                                <CheckCircle2 className="w-4 h-4 text-[#0F6D4F]" />
+                              ) : (
+                                <AlertTriangle className="w-4 h-4 text-[#C89B2B]" />
+                              )}
+                              <span>
+                                {wordAudit.report.status === 'passed'
+                                  ? 'Đối chiếu đề & đáp án hợp lệ — không phát hiện lỗi.'
+                                  : `Phát hiện ${wordAudit.report.issues.length} cảnh báo đối chiếu · ${wordAudit.report.needsReviewCount} câu đánh dấu giáo viên kiểm tra`}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] tabular-nums">
+                              Tổng điểm câu hỏi: <strong>{wordAudit.report.computedTotalScore}</strong>
+                              {wordAudit.report.declaredTotalScore !== null
+                                ? ` / Đề ghi: ${wordAudit.report.declaredTotalScore}`
+                                : ''}
+                            </span>
+                          </div>
+                          {wordAudit.report.issues.length > 0 && (
+                            <ul className="space-y-0.5 pl-5 list-disc max-h-28 overflow-y-auto">
+                              {wordAudit.report.issues.slice(0, 10).map((iss, idx) => (
+                                <li key={idx}>{iss.message}</li>
+                              ))}
+                              {wordAudit.report.issues.length > 10 && (
+                                <li className="italic">
+                                  ...và {wordAudit.report.issues.length - 10} mục cần kiểm tra khác (xem thẻ từng câu bên dưới).
+                                </li>
+                              )}
+                            </ul>
+                          )}
                         </div>
                       )}
 
@@ -2793,6 +3402,17 @@ export function ExamsView({
                             }`}
                           >
                             Tất cả ({wordQuestions.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setWordFilterMode('needs_review')}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer ${
+                              wordFilterMode === 'needs_review'
+                                ? 'bg-white text-[#8A630D] font-semibold shadow-sm'
+                                : 'text-[#4A615A] hover:text-[#0D221D]'
+                            }`}
+                          >
+                            Cần kiểm tra ({wordAudit.report.needsReviewCount})
                           </button>
                           <button
                             type="button"
@@ -2818,12 +3438,14 @@ export function ExamsView({
                       </div>
 
                       {wordQuestions.length > 0 && (
-                        <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
-                          {wordQuestions
+                        <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                          {wordAudit.auditedQuestions
                             .map((q, qIdx) => ({ q, qIdx }))
-                            .filter(({ q }) =>
-                              wordFilterMode === 'essay' ? q.type === 'essay' : true
-                            )
+                            .filter(({ q }) => {
+                              if (wordFilterMode === 'essay') return q.type === 'essay';
+                              if (wordFilterMode === 'needs_review') return Boolean(q.needsReview);
+                              return true;
+                            })
                             .map(({ q, qIdx }) => (
                               <div
                                 key={q.id}
@@ -2839,12 +3461,15 @@ export function ExamsView({
                                       Câu {q.index}
                                     </span>
                                     <select
-                                      value={q.type}
+                                      value={q.questionFormat || q.type}
                                       onChange={(e) => {
-                                        const nextType = e.target.value as QuestionType;
+                                        const nextFormat = e.target.value as BankQuestionFormat;
+                                        const nextType: QuestionType =
+                                          nextFormat === 'fill_blank' ? 'short_answer' : nextFormat;
                                         updateWordQuestion(qIdx, (prev) => ({
                                           ...prev,
                                           type: nextType,
+                                          questionFormat: nextFormat,
                                           maxScore:
                                             nextType === 'true_false'
                                               ? 1
@@ -2875,12 +3500,30 @@ export function ExamsView({
                                       }}
                                       className="px-2 py-1 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] font-medium text-[#0D221D]"
                                     >
-                                      <option value="mcq">Trắc nghiệm</option>
-                                      <option value="true_false">Đúng / Sai</option>
-                                      <option value="short_answer">
-                                        Trả lời ngắn (4 ô số)
-                                      </option>
-                                      <option value="essay">Tự luận</option>
+                                      <option value="mcq">{QUESTION_FORMAT_LABEL.mcq}</option>
+                                      <option value="true_false">{QUESTION_FORMAT_LABEL.true_false}</option>
+                                      <option value="short_answer">{QUESTION_FORMAT_LABEL.short_answer}</option>
+                                      <option value="fill_blank">{QUESTION_FORMAT_LABEL.fill_blank}</option>
+                                      <option value="essay">{QUESTION_FORMAT_LABEL.essay}</option>
+                                    </select>
+
+                                    <select
+                                      value={q.cognitiveLevel || 'chua_xac_dinh'}
+                                      onChange={(e) =>
+                                        updateWordQuestion(qIdx, (prev) => ({
+                                          ...prev,
+                                          cognitiveLevel: e.target.value as CognitiveLevel,
+                                        }))
+                                      }
+                                      className="px-2 py-1 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] text-[#3A524A]"
+                                    >
+                                      {(Object.keys(COGNITIVE_LEVEL_LABEL) as CognitiveLevel[]).map(
+                                        (lvl) => (
+                                          <option key={lvl} value={lvl}>
+                                            {COGNITIVE_LEVEL_LABEL[lvl]}
+                                          </option>
+                                        )
+                                      )}
                                     </select>
 
                                     {q.answerSource === 'underline' && (
@@ -2890,7 +3533,7 @@ export function ExamsView({
                                     )}
                                     {q.answerSource === 'table' && (
                                       <span className="text-[11px] font-medium text-[#0F6D4F]">
-                                        · Đọc từ đáp án dưới đề
+                                        · Đọc từ đáp án cuối đề
                                       </span>
                                     )}
                                     {q.answerSource === 'explicit' && (
@@ -2899,8 +3542,8 @@ export function ExamsView({
                                       </span>
                                     )}
                                     {q.needsReview && (
-                                      <span className="text-[11px] font-medium text-[#8A630D]">
-                                        · Cần kiểm tra đáp án
+                                      <span className="text-[11px] font-semibold text-[#8A630D]">
+                                        · Cần GV kiểm tra
                                       </span>
                                     )}
                                   </div>
@@ -2949,6 +3592,30 @@ export function ExamsView({
                                   </div>
                                 </div>
 
+                                {q.reviewReasons && q.reviewReasons.length > 0 && (
+                                  <div className="px-2.5 py-1.5 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] text-[#7A580B]">
+                                    <strong>Cần kiểm tra:</strong> {q.reviewReasons.join(' · ')}
+                                  </div>
+                                )}
+
+                                <div className="flex items-center gap-2">
+                                  <label className="text-[11px] font-medium text-[#4A615A] shrink-0">
+                                    Chủ đề:
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={q.topic || ''}
+                                    onChange={(e) =>
+                                      updateWordQuestion(qIdx, (prev) => ({
+                                        ...prev,
+                                        topic: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Nhập chủ đề câu hỏi (hoặc bấm Phân tích AI để tự gán)..."
+                                    className="flex-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                                  />
+                                </div>
+
                                 <div>
                                   <label className="block text-[11px] font-medium text-[#4A615A] mb-1">
                                     Nội dung câu hỏi:
@@ -2962,10 +3629,10 @@ export function ExamsView({
                                         prompt: e.target.value,
                                       }))
                                     }
-                                    placeholder="Nhập hoặc chỉnh sửa nội dung đề bài (hỗ trợ $...$ LaTeX)..."
+                                    placeholder="Nhập hoặc chỉnh sửa nội dung đề bài (hỗ trợ $...$ LaTeX và bảng Markdown |...|)..."
                                     className="w-full px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] text-xs text-[#0D221D] leading-relaxed focus:outline-none focus:border-[#0F4C3F]"
                                   />
-                                  {containsLatexFormula(q.prompt) && (
+                                  {(containsLatexFormula(q.prompt) || q.prompt.includes('|')) && (
                                     <div className="mt-1 p-2 rounded-lg bg-[#F8FAF9] border border-[#DAE5E0] text-xs text-[#0D221D]">
                                       <MathText
                                         text={q.prompt}
@@ -3076,11 +3743,13 @@ export function ExamsView({
                                 {q.type === 'short_answer' && (
                                   <div className="flex flex-wrap items-center gap-2 text-xs">
                                     <span className="text-[#4A615A]">
-                                      Đáp số 4 ô:
+                                      {q.questionFormat === 'fill_blank'
+                                        ? 'Đáp án điền khuyết:'
+                                        : 'Đáp số 4 ô:'}
                                     </span>
                                     <input
                                       type="text"
-                                      maxLength={6}
+                                      maxLength={q.questionFormat === 'fill_blank' ? 120 : 6}
                                       value={q.correctAnswer || ''}
                                       onChange={(e) =>
                                         updateWordQuestion(qIdx, (prev) => ({
@@ -3089,8 +3758,14 @@ export function ExamsView({
                                           needsReview: !e.target.value.trim(),
                                         }))
                                       }
-                                      placeholder="VD: -2,5"
-                                      className="w-24 px-2.5 py-1 rounded-lg border border-[#CEDCD6] font-mono text-xs font-semibold text-[#0F4C3F]"
+                                      placeholder={
+                                        q.questionFormat === 'fill_blank'
+                                          ? 'Nhập từ/số điền vào chỗ trống...'
+                                          : 'VD: -2,5'
+                                      }
+                                      className={`${
+                                        q.questionFormat === 'fill_blank' ? 'flex-1 min-w-[160px]' : 'w-24'
+                                      } px-2.5 py-1 rounded-lg border border-[#CEDCD6] font-mono text-xs font-semibold text-[#0F4C3F]`}
                                     />
                                   </div>
                                 )}
@@ -3209,6 +3884,205 @@ export function ExamsView({
                   )}
                 </div>
               )}
+
+              {createMode === 'json' && (
+                <div className="p-4 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-[#0D221D] flex items-center gap-1.5">
+                        <FileJson className="w-4 h-4 text-[#0F4C3F]" />
+                        <span>Nhập đề kiểm tra mới từ dữ liệu JSON</span>
+                      </div>
+                      <p className="text-[11px] text-[#597169] mt-0.5">
+                        Hỗ trợ định dạng JSON chuẩn xuất từ Ngân hàng câu hỏi Word, tệp sao lưu hoặc mảng câu hỏi có sẵn.
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer shrink-0">
+                      <Upload className="w-3.5 h-3.5 text-[#E5C665]" />
+                      <span>{jsonFileName ? `File: ${jsonFileName}` : 'Chọn tệp .json'}</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={async (ev) => {
+                          const f = ev.target.files?.[0];
+                          ev.target.value = '';
+                          if (!f) return;
+                          const txt = await f.text();
+                          setJsonText(txt);
+                          handleParseJsonExam(txt, f.name);
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <textarea
+                    rows={5}
+                    value={jsonText}
+                    onChange={(e) => setJsonText(e.target.value)}
+                    placeholder='Dán nội dung JSON đề thi vào đây... VD: { "title": "Đề ôn tập", "questions": [...] }'
+                    className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white font-mono text-[11px] text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleParseJsonExam(jsonText)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#0F4C3F] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Đọc &amp; Kiểm tra JSON</span>
+                    </button>
+                    {jsonQuestions.length > 0 && (
+                      <span className="text-xs font-semibold text-[#0F6D4F] tabular-nums">
+                        Đã nhận diện {jsonQuestions.length} câu hỏi hợp lệ
+                      </span>
+                    )}
+                  </div>
+
+                  {jsonWarnings.length > 0 && (
+                    <div className="p-2.5 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] text-[#7A580B]">
+                      {jsonWarnings.join(' · ')}
+                    </div>
+                  )}
+
+                  {jsonQuestions.length > 0 && (
+                    <div className="space-y-2 max-h-64 overflow-y-auto pt-2 border-t border-[#DAE5E0]">
+                      {jsonQuestions.map((jq, idx) => (
+                        <div
+                          key={jq.id}
+                          className="p-2.5 rounded-xl bg-white border border-[#DAE5E0] text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[#0D221D]">
+                              Câu {idx + 1} · {QUESTION_FORMAT_LABEL[jq.questionFormat || jq.type]}
+                            </span>
+                            <span className="text-[11px] text-[#597169] tabular-nums">
+                              {jq.topic ? `${jq.topic} · ` : ''}
+                              {jq.maxScore}đ
+                            </span>
+                          </div>
+                          <div className="text-[#3A524A] line-clamp-2">{jq.prompt}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {createMode === 'bank' && (() => {
+                const qText = bankSearch.trim().toLowerCase();
+                const filteredPool = bankCatalogItems.filter((entry) => {
+                  if (bankTypeFilter !== 'all' && entry.question.type !== bankTypeFilter) {
+                    return false;
+                  }
+                  if (!qText) return true;
+                  return (
+                    entry.question.prompt.toLowerCase().includes(qText) ||
+                    (entry.question.topic || '').toLowerCase().includes(qText) ||
+                    entry.sourceLabel.toLowerCase().includes(qText)
+                  );
+                });
+                const selectedPrompts = new Set(
+                  bankSelectedQuestions.map((q) => q.prompt.trim())
+                );
+                return (
+                  <div className="p-4 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-[#0D221D] flex items-center gap-1.5">
+                        <Database className="w-4 h-4 text-[#0F4C3F]" />
+                        <span>Chọn câu hỏi từ Ngân hàng &amp; Kho đề ({bankCatalogItems.length} câu khả dụng)</span>
+                      </div>
+                      <span className="text-xs font-bold text-[#0F4C3F] tabular-nums">
+                        Đã chọn: {bankSelectedQuestions.length} câu
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-[180px]">
+                        <Search className="w-3.5 h-3.5 text-[#597169] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={bankSearch}
+                          onChange={(e) => setBankSearch(e.target.value)}
+                          placeholder="Tìm theo chuyên đề, nội dung hoặc tên tài liệu..."
+                          className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs text-[#0D221D]"
+                        />
+                      </div>
+
+                      <select
+                        value={bankTypeFilter}
+                        onChange={(e) => setBankTypeFilter(e.target.value as 'all' | QuestionType)}
+                        className="px-2.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs text-[#0D221D]"
+                      >
+                        <option value="all">Mọi dạng câu</option>
+                        <option value="mcq">Trắc nghiệm</option>
+                        <option value="true_false">Đúng / Sai</option>
+                        <option value="short_answer">Trả lời ngắn</option>
+                        <option value="essay">Tự luận</option>
+                      </select>
+
+                      <div className="inline-flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={1}
+                          max={Math.max(1, filteredPool.length)}
+                          value={bankRandomCount}
+                          onChange={(e) =>
+                            setBankRandomCount(Math.max(1, Number(e.target.value) || 1))
+                          }
+                          className="w-14 px-2 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-center font-mono text-xs tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          disabled={filteredPool.length === 0}
+                          onClick={() => handlePickRandomFromBank(filteredPool, bankRandomCount)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#8A630D] hover:bg-[#FAF1D6] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          <Shuffle className="w-3 h-3" />
+                          <span>Lấy ngẫu nhiên</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {filteredPool.length === 0 ? (
+                      <div className="p-4 rounded-xl bg-white border border-[#DAE5E0] text-center text-xs text-[#597169]">
+                        Chưa tìm thấy câu hỏi nào phù hợp trong Ngân hàng câu hỏi &amp; Kho đề.
+                      </div>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                        {filteredPool.slice(0, 80).map((entry) => {
+                          const picked = selectedPrompts.has(entry.question.prompt.trim());
+                          return (
+                            <button
+                              key={entry.key}
+                              type="button"
+                              onClick={() => handleToggleBankCatalogItem(entry.question)}
+                              className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                                picked
+                                  ? 'bg-[#EFF7F3] border-[#0F4C3F]'
+                                  : 'bg-white border-[#DAE5E0] hover:border-[#0F4C3F]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-semibold text-[#0F4C3F] truncate">
+                                  {entry.sourceLabel} · {QUESTION_FORMAT_LABEL[entry.question.questionFormat || entry.question.type]}
+                                </span>
+                                <span className="font-semibold shrink-0">
+                                  {picked ? '✓ Đã chọn' : '+ Chọn câu'}
+                                </span>
+                              </div>
+                              <div className="text-xs text-[#0D221D] line-clamp-2">
+                                {entry.question.prompt}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {createMode === 'ai' && (
                 <div className="p-4 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-3.5">

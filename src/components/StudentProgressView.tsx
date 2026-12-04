@@ -8,13 +8,16 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Download,
   FlaskConical,
   Layers,
   Loader2,
   Lock,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Star,
   TrendingDown,
@@ -27,6 +30,7 @@ import {
   type AnalyzeStudentProgressOutput,
 } from '../services/geminiService';
 import type { EffortLevel, StudentJournalEntry } from '../types';
+import { downloadCsvRows } from '../utils/exportReports';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 import {
   computeStudentProgression,
@@ -44,10 +48,12 @@ interface StudentProgressViewProps {
   studentCode?: string;
   entries: StudentJournalEntry[];
   loading: boolean;
+  privacyMasked?: boolean;
   onRefresh: () => void;
   onGoToExamRoom: () => void;
   onGoToTheory?: () => void;
   onGoToLab?: () => void;
+  onOpenGuidePrivacy?: () => void;
   onRetakeExam: (examId: string, examCode?: string) => void;
 }
 
@@ -57,18 +63,18 @@ function getEffortBadgeMeta(level: EffortLevel): {
 } {
   if (level === 'perfunctory') {
     return {
-      label: 'Làm đối phó',
-      badgeClass: 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]',
+      label: 'Nhịp làm nhanh',
+      badgeClass: 'bg-amber-50 border-amber-200 text-[#9A3412]',
     };
   }
   if (level === 'watch') {
     return {
-      label: 'Cần lưu ý tốc độ',
+      label: 'Cần thêm thời gian rà soát',
       badgeClass: 'bg-[#FEF3C7] border-amber-300 text-[#9A3412]',
     };
   }
   return {
-    label: 'Nghiêm túc',
+    label: 'Chắc chắn & Tập trung',
     badgeClass: 'bg-emerald-50 border-emerald-200 text-emerald-800',
   };
 }
@@ -101,16 +107,19 @@ export function StudentProgressView({
   studentCode,
   entries,
   loading,
+  privacyMasked = false,
   onRefresh,
   onGoToExamRoom,
   onGoToTheory,
   onGoToLab,
+  onOpenGuidePrivacy,
   onRetakeExam,
 }: StudentProgressViewProps) {
   const [expandedId, setExpandedId] = useState<string | null>(
     entries[0]?.submissionId ?? null
   );
   const [effortFilter, setEffortFilter] = useState<'all' | 'serious' | 'flagged'>('all');
+  const [historySearch, setHistorySearch] = useState('');
   const [aiProgress, setAiProgress] = useState<AnalyzeStudentProgressOutput | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -193,26 +202,26 @@ export function StudentProgressView({
     const watchCount = chronologicalEntries.filter((e) => e.effortLevel === 'watch').length;
     const seriousRate = Math.round((seriousCount / count) * 100);
 
-    let statusLabel = 'Đang ổn định';
+    let statusLabel = 'Đang duy trì nhịp học tập';
     let statusTone: 'high' | 'mid' | 'warn' | 'neutral' = 'mid';
     if (
       perfunctoryCount >= Math.ceil(count * 0.5) ||
       (latest.effortLevel === 'perfunctory' && avg10 < 5.5)
     ) {
-      statusLabel = 'Cần chấn chỉnh thái độ làm bài';
+      statusLabel = 'Đang làm quen — nên làm chậm lại từng bước';
       statusTone = 'warn';
     } else if (avg10 >= 8.2 && seriousRate >= 75) {
-      statusLabel = 'Học lực Xuất sắc · Nghiêm túc';
+      statusLabel = 'Vững vàng · Bình tĩnh';
       statusTone = 'high';
     } else if (count >= 2 && delta10 >= 0.45 && avg10 >= 5) {
       statusLabel = 'Đang tiến bộ tích cực';
       statusTone = 'high';
     } else if (avg10 >= 6.5) {
-      statusLabel = 'Phong độ Khá · Ổn định';
+      statusLabel = 'Phong độ ổn định';
       statusTone = 'mid';
     } else {
-      statusLabel = 'Cần củng cố nền tảng';
-      statusTone = 'warn';
+      statusLabel = 'Đang xây dựng nền tảng';
+      statusTone = 'mid';
     }
 
     const typeAccum = new Map<string, { label: string; earned: number; max: number }>();
@@ -283,10 +292,10 @@ export function StudentProgressView({
           violationCount: e.violationCount,
           effortLevel:
             e.effortLevel === 'perfunctory'
-              ? 'Làm đối phó'
+              ? 'Làm nhanh'
               : e.effortLevel === 'watch'
-                ? 'Cần lưu ý'
-                : 'Nghiêm túc',
+                ? 'Cần thêm thời gian rà soát'
+                : 'Tập trung ổn định',
           dateLabel: formatShortDate(e.submittedAtIso),
         })),
         typeStats: metrics.typeBreakdown.map((t) => ({
@@ -322,22 +331,43 @@ export function StudentProgressView({
   }, [chronologicalEntries.length, studentName, className]);
 
   const filteredJournal = useMemo(() => {
-    if (effortFilter === 'serious') {
-      return entries.filter((e) => e.effortLevel === 'serious');
-    }
-    if (effortFilter === 'flagged') {
-      return entries.filter((e) => e.effortLevel !== 'serious');
-    }
-    return entries;
-  }, [entries, effortFilter]);
+    const q = historySearch.trim().toLowerCase();
+    return entries.filter((e) => {
+      if (effortFilter === 'serious' && e.effortLevel !== 'serious') return false;
+      if (effortFilter === 'flagged' && e.effortLevel === 'serious') return false;
+      if (!q) return true;
+      return (
+        e.examTitle.toLowerCase().includes(q) ||
+        (e.subject || '').toLowerCase().includes(q) ||
+        (e.examCode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [entries, effortFilter, historySearch]);
+
+  const handleExportHistoryCsv = () => {
+    downloadCsvRows(
+      'lich_su_lam_bai_hoc_sinh.csv',
+      ['Ngày giờ', 'Đề kiểm tra', 'Môn học', 'Điểm /10', 'Điểm gốc', 'Thang điểm', 'Thời gian (s)', 'Trạng thái'],
+      filteredJournal.map((e) => [
+        formatShortDate(e.submittedAtIso),
+        e.examTitle,
+        e.subject || 'Vật lí',
+        Number(e.score10.toFixed(2)),
+        e.totalScore,
+        e.maxScore,
+        e.durationSeconds,
+        e.status === 'pending_essay' ? 'Chờ chấm' : 'Đã chấm',
+      ])
+    );
+  };
 
   const statusToneStyle =
     metrics.statusTone === 'high'
       ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
       : metrics.statusTone === 'warn'
-        ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+        ? 'bg-amber-50 border-amber-200 text-[#9A3412]'
         : metrics.statusTone === 'mid'
-          ? 'bg-[#FEF3C7] border-amber-300 text-[#9A3412]'
+          ? 'bg-[#EEF2FF] border-indigo-200 text-[#4338CA]'
           : 'bg-indigo-50 border-indigo-200 text-[#4338CA]';
 
   const chartPoints = useMemo(() => {
@@ -394,9 +424,27 @@ export function StudentProgressView({
               {metrics.statusLabel}
             </span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
-            {studentName || 'Học sinh'}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
+              {studentName || 'Học sinh'}
+            </h1>
+            {privacyMasked && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 border border-indigo-200 text-[11px] font-bold text-[#4338CA]">
+                <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                <span>Đang bật che danh tính</span>
+              </span>
+            )}
+            {onOpenGuidePrivacy && (
+              <button
+                type="button"
+                onClick={onOpenGuidePrivacy}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-indigo-200 text-[11px] font-bold text-[#4338CA] hover:bg-white cursor-pointer"
+              >
+                <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                <span>Bảo mật &amp; Hướng dẫn</span>
+              </button>
+            )}
+          </div>
           <p className="text-xs sm:text-sm text-[#312E81]/85 flex flex-wrap items-center gap-2 font-medium">
             {className && <span>Lớp {className}</span>}
             {studentCode && (
@@ -681,14 +729,14 @@ export function StudentProgressView({
               </div>
               <div className="text-xs text-[#9A3412]">
                 {metrics.count > 1
-                  ? 'So sánh bài gần nhất với TB trước đó'
-                  : 'Tính trên lần thi đầu tiên'}
+                  ? 'Hành trình tiến bộ riêng của bạn (lưu ngay trên thiết bị)'
+                  : 'Bước khởi đầu — làm thêm bài để xem biểu đồ tiến bộ'}
               </div>
             </div>
 
             <div className="bg-white border border-indigo-100 rounded-2xl p-5 space-y-1.5 shadow-2xs">
               <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-[#6D28D9]">
-                <span>Điểm cao nhất</span>
+                <span>Cột mốc tốt nhất</span>
                 <Award className="w-4 h-4 text-[#FF7A00]" />
               </div>
               <div className="text-3xl font-extrabold text-[#4F46E5] tabular-nums">
@@ -699,25 +747,17 @@ export function StudentProgressView({
               </div>
             </div>
 
-            <div
-              className={`rounded-2xl p-5 space-y-1.5 border shadow-2xs ${
-                metrics.perfunctoryCount > 0
-                  ? 'bg-[#FEF2F2]/70 border-[#FECACA]'
-                  : 'bg-[#EEF2FF]/70 border-indigo-200'
-              }`}
-            >
+            <div className="rounded-2xl p-5 space-y-1.5 border shadow-2xs bg-[#EEF2FF]/70 border-indigo-200">
               <div className="text-xs font-bold uppercase tracking-wider text-[#4338CA]">
-                Thái độ làm bài
+                Nhịp độ tập trung
               </div>
               <div className="text-3xl font-extrabold text-[#1E1B4B] tabular-nums">
                 {metrics.seriousRate}%
               </div>
               <div className="text-xs text-slate-600 tabular-nums">
-                {metrics.perfunctoryCount > 0
-                  ? `${metrics.perfunctoryCount} bài làm đối phó · ${metrics.watchCount} cần lưu ý`
-                  : metrics.watchCount > 0
-                    ? `${metrics.watchCount} bài cần chậm lại kiểm tra`
-                    : 'Giữ vững tác phong làm bài nghiêm túc'}
+                {metrics.perfunctoryCount + metrics.watchCount > 0
+                  ? `${metrics.seriousCount} lượt làm chắc · ${metrics.perfunctoryCount + metrics.watchCount} lượt làm hơi nhanh`
+                  : 'Bạn đang giữ nhịp độ rất bình tĩnh và chắc chắn'}
               </div>
             </div>
           </div>
@@ -728,21 +768,18 @@ export function StudentProgressView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-extrabold text-[#1E1B4B]">
-                    Biểu đồ tiến độ điểm số (thang 10)
+                    Biểu đồ tiến bộ của bạn qua các lần làm bài
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Theo dõi biến động qua tối đa 12 lần làm bài gần nhất
+                    Theo dõi hành trình tiến bộ của riêng bạn qua tối đa 12 lần gần nhất (lưu trên thiết bị)
                   </p>
                 </div>
                 <div className="flex items-center gap-3 text-[11px] text-slate-600">
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#4F46E5]" /> Nghiêm túc
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#4F46E5]" /> Tập trung
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" /> Cần lưu ý
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#DC2626]" /> Đối phó
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" /> Nhịp nhanh
                   </span>
                 </div>
               </div>
@@ -802,11 +839,7 @@ export function StudentProgressView({
 
                   {chartPoints.coords.map((pt, idx) => {
                     const dotFill =
-                      pt.entry.effortLevel === 'perfunctory'
-                        ? '#DC2626'
-                        : pt.entry.effortLevel === 'watch'
-                          ? '#F59E0B'
-                          : '#4F46E5';
+                      pt.entry.effortLevel === 'serious' ? '#4F46E5' : '#F59E0B';
                     return (
                       <g key={pt.entry.submissionId}>
                         <circle
@@ -971,50 +1004,73 @@ export function StudentProgressView({
 
           {/* Attempt Journal List */}
           <section className="bg-white border border-indigo-100 rounded-3xl p-6 space-y-4 shadow-2xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-indigo-50">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-indigo-50">
               <div>
                 <h2 className="text-lg font-extrabold text-[#1E1B4B]">
-                  Nhật ký các lần làm bài ({filteredJournal.length})
+                  Nhật ký lịch sử làm bài ({filteredJournal.length})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Bấm vào từng bài để xem điểm chi tiết từng phần, nhận xét AI và lời phê giáo viên.
+                  Tìm kiếm, tải bảng điểm lịch sử hoặc bấm vào từng bài để xem nhận xét AI và lời phê giáo viên.
                 </p>
               </div>
 
-              <div className="inline-flex p-1 rounded-xl bg-indigo-50 gap-1 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[180px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Tìm tên đề hoặc mã đề..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-indigo-200 bg-[#FAFBFD] text-xs text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                  />
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setEffortFilter('all')}
-                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
-                    effortFilter === 'all'
-                      ? 'bg-white text-[#5B21B6] shadow-xs'
-                      : 'text-slate-600'
-                  }`}
+                  onClick={handleExportHistoryCsv}
+                  disabled={filteredJournal.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-xs font-bold text-[#4338CA] hover:bg-indigo-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                 >
-                  Tất cả ({entries.length})
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Tải lịch sử (.csv)</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setEffortFilter('serious')}
-                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
-                    effortFilter === 'serious'
-                      ? 'bg-white text-emerald-700 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  Nghiêm túc ({metrics.seriousCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEffortFilter('flagged')}
-                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
-                    effortFilter === 'flagged'
-                      ? 'bg-white text-[#B91C1C] shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  Cần chấn chỉnh ({metrics.perfunctoryCount + metrics.watchCount})
-                </button>
+
+                <div className="inline-flex p-1 rounded-xl bg-indigo-50 gap-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setEffortFilter('all')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                      effortFilter === 'all'
+                        ? 'bg-white text-[#5B21B6] shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Tất cả ({entries.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEffortFilter('serious')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                      effortFilter === 'serious'
+                        ? 'bg-white text-emerald-700 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Tập trung ({metrics.seriousCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEffortFilter('flagged')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                      effortFilter === 'flagged'
+                        ? 'bg-white text-[#9A3412] shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Cần rà lại ({metrics.perfunctoryCount + metrics.watchCount})
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1079,6 +1135,14 @@ export function StudentProgressView({
                               <Clock className="w-3 h-3" />
                               {formatDurationMMSS(entry.durationSeconds)}
                             </span>
+                            {entry.statsSummary && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-slate-600 font-medium">
+                                  Đúng {entry.statsSummary.correctCount}/{entry.statsSummary.totalQuestions} · Hoàn thành {entry.statsSummary.completionRate}%
+                                </span>
+                              </>
+                            )}
                             {entry.violationCount > 0 && (
                               <>
                                 <span aria-hidden="true">·</span>

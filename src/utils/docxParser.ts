@@ -1,15 +1,27 @@
 import JSZip from 'jszip';
-import type { ExamQuestion, QuestionType, TrueFalseStatement } from '../types';
+import type {
+  BankQuestionFormat,
+  CognitiveLevel,
+  ExamQuestion,
+  QuestionType,
+  TrueFalseStatement,
+} from '../types';
 
 export interface ParsedDocxQuestion extends ExamQuestion {
   answerSource?: 'underline' | 'explicit' | 'table' | 'missing';
   needsReview?: boolean;
+  reviewReasons?: string[];
+  topic?: string;
+  cognitiveLevel?: CognitiveLevel;
+  questionFormat?: BankQuestionFormat;
 }
 
 export interface DocxParseResult {
   title: string;
   subject: string;
+  grade: string;
   durationMinutes: number;
+  declaredTotalScore: number | null;
   questions: ParsedDocxQuestion[];
   imageCount: number;
   bottomAnswerCount: number;
@@ -40,6 +52,8 @@ interface ParsedTableInfo {
   startLineIdx: number;
   endLineIdx: number;
   rows: ParsedTableCell[][];
+  isDataTable?: boolean;
+  markdownLines?: LogicalLine[];
 }
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -825,6 +839,11 @@ function extractParagraphLines(
           flushLine();
         } else if (cTag === 'drawing' || cTag === 'pict' || cTag === 'object') {
           collectImageIdsFromElement(cEl);
+        } else if (cTag === 'AlternateContent') {
+          const choiceEl = getDirectChildByLocalName(cEl, 'Choice');
+          const fallbackEl = getDirectChildByLocalName(cEl, 'Fallback');
+          const targetEl = choiceEl || fallbackEl || cEl;
+          collectImageIdsFromElement(targetEl);
         } else if (cTag === 'sym') {
           const ch = getAttr(cEl, 'char', W_NS);
           if (ch) pushText(ch, underlined);
@@ -854,7 +873,7 @@ function normalizeSectionFromLine(
   if (/TỰ LUẬN|PHẦN\s*(?:IV|4)\b/.test(upper)) {
     return 'essay';
   }
-  if (/TRẢ LỜI NGẮN|ĐIỀN SỐ|ĐIỀN ĐÁP ÁN|PHẦN\s*(?:III|3)\b/.test(upper)) {
+  if (/TRẢ LỜI NGẮN|ĐIỀN SỐ|ĐIỀN ĐÁP ÁN|ĐIỀN KHUYẾT|ĐIỀN TỪ|PHẦN\s*(?:III|3)\b/.test(upper)) {
     return 'short_answer';
   }
   if (/ĐÚNG\s*[-–/]?\s*SAI|PHẦN\s*(?:II|2)\b(?![I\d])/.test(upper)) {
@@ -870,7 +889,7 @@ function normalizeSectionFromLine(
 }
 
 function isSectionHeaderLine(text: string): boolean {
-  return /^(?:PHẦN\s+(?:I|II|III|IV|1|2|3|4|A|B|C|D)\b|(?:[IVX]+|[ABCD])\.\s*(?:PHẦN\s+)?(?:TRẮC NGHIỆM|ĐÚNG\s*[-–/]?\s*SAI|TRẢ LỜI NGẮN|TỰ LUẬN)\b|(?:PHẦN\s+|CÂU\s+HỎI\s+)?(?:TRẮC NGHIỆM|ĐÚNG\s*[-–/]?\s*SAI|TRẢ LỜI NGẮN|TỰ LUẬN)\b)/i.test(
+  return /^(?:PHẦN\s+(?:I|II|III|IV|1|2|3|4|A|B|C|D)\b|(?:[IVX]+|[ABCD])\.\s*(?:PHẦN\s+)?(?:TRẮC NGHIỆM|ĐÚNG\s*[-–/]?\s*SAI|TRẢ LỜI NGẮN|ĐIỀN KHUYẾT|TỰ LUẬN)\b|(?:PHẦN\s+|CÂU\s+HỎI\s+)?(?:TRẮC NGHIỆM|ĐÚNG\s*[-–/]?\s*SAI|TRẢ LỜI NGẮN|ĐIỀN KHUYẾT|TỰ LUẬN)\b)/i.test(
     text.trim()
   );
 }
@@ -910,6 +929,84 @@ function normalizeShortNumericKey(raw: string): string {
     return numMatch[0].slice(0, 4);
   }
   return cleaned.slice(0, 4);
+}
+
+function extractFillBlankKey(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(?:đáp\s*(?:án|số)|kq|kết\s*quả)\s*[:.]?\s*/i, '')
+    .trim()
+    .slice(0, 120);
+}
+
+function isFillBlankPrompt(promptText: string, sectionHeaderLine?: string): boolean {
+  if (sectionHeaderLine && /ĐIỀN\s*KHUYẾT|ĐIỀN\s*TỪ/i.test(sectionHeaderLine)) {
+    return true;
+  }
+  return (
+    /_{3,}|\.{4,}|…{2,}|\(\s*\.\.\.\s*\)|\[\s*\.\.\.\s*\]/i.test(promptText) ||
+    /điền\s+(?:vào\s+)?chỗ\s+trống|điền\s+từ|điền\s+cụm\s+từ|cụm\s+từ\s+thích\s+hợp/i.test(
+      promptText
+    )
+  );
+}
+
+function isLayoutWrapperTable(rows: ParsedTableCell[][]): boolean {
+  if (rows.length === 0) return true;
+  const maxCols = Math.max(...rows.map((r) => r.length));
+  if (rows.length < 2 || maxCols < 2) return true;
+  if (isLikelyAnswerTable(rows)) return true;
+
+  let qHeaders = 0;
+  let optionCells = 0;
+  for (const row of rows) {
+    for (const cell of row) {
+      const t = cell.text.trim();
+      if (/^(?:Câu|Bài)\s+\d+\s*(?:\([^)]*\))?\s*[:.]/i.test(t)) {
+        qHeaders++;
+      }
+      if (/^[ABCD]\s*[.)]\s+/i.test(t) || /^[abcd]\s*[).]\s+/.test(t)) {
+        optionCells++;
+      }
+    }
+  }
+  return qHeaders >= 1 || optionCells >= 2;
+}
+
+function buildMarkdownTableLines(rows: ParsedTableCell[][]): LogicalLine[] {
+  const maxCols = Math.max(...rows.map((r) => r.length));
+  if (maxCols < 2 || rows.length < 2) return [];
+  const escapeCell = (raw: string) => raw.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
+  const lines: LogicalLine[] = [];
+
+  rows.forEach((row, rIdx) => {
+    const paddedCells = Array.from({ length: maxCols }, (_, cIdx) => {
+      const cell = row[cIdx];
+      return cell ? escapeCell(cell.text) : '';
+    });
+    const text = `| ${paddedCells.join(' | ')} |`;
+    const rowImages: string[] = [];
+    row.forEach((cell) => {
+      cell.images.forEach((img) => {
+        if (!rowImages.includes(img)) rowImages.push(img);
+      });
+    });
+    lines.push({
+      text,
+      segments: [{ text, underlined: false }],
+      images: rowImages,
+    });
+    if (rIdx === 0) {
+      const sepText = `| ${Array.from({ length: maxCols }, () => '---').join(' | ')} |`;
+      lines.push({
+        text: sepText,
+        segments: [{ text: sepText, underlined: false }],
+        images: [],
+      });
+    }
+  });
+
+  return lines;
 }
 
 interface BottomAnswerEntry {
@@ -1791,10 +1888,13 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
 
       const endLineIdx = Math.max(startLineIdx, allLines.length - 1);
       if (parsedRows.length > 0 && allLines.length > startLineIdx) {
+        const isDataTable = !isLayoutWrapperTable(parsedRows);
         allTables.push({
           startLineIdx,
           endLineIdx,
           rows: parsedRows,
+          isDataTable,
+          ...(isDataTable ? { markdownLines: buildMarkdownTableLines(parsedRows) } : {}),
         });
       }
     } else if (node.localName === 'sdt') {
@@ -1817,9 +1917,29 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
     }
   }
 
-  const { bodyLines, answerStore } = extractAnswerKeyMap(allLines, allTables);
+  const { bodyLines: rawBodyLines, answerStore } = extractAnswerKeyMap(allLines, allTables);
 
-  // 3. Extract metadata (title, duration, subject) from header lines before first Question
+  // Replace flattened cell lines of genuine data tables inside bodyLines with Markdown table lines
+  const dataTableByStart = new Map<number, ParsedTableInfo>();
+  for (const tbl of allTables) {
+    if (tbl.isDataTable && tbl.endLineIdx < rawBodyLines.length && tbl.markdownLines?.length) {
+      dataTableByStart.set(tbl.startLineIdx, tbl);
+    }
+  }
+  const bodyLines: LogicalLine[] = [];
+  for (let i = 0; i < rawBodyLines.length; i++) {
+    const tbl = dataTableByStart.get(i);
+    if (tbl && tbl.markdownLines) {
+      bodyLines.push(...tbl.markdownLines);
+      i = tbl.endLineIdx;
+      continue;
+    }
+    bodyLines.push(rawBodyLines[i]);
+  }
+
+  const aiReadableLines: LogicalLine[] = [...bodyLines, ...allLines.slice(rawBodyLines.length)];
+
+  // 3. Extract metadata (title, duration, subject, grade, declaredTotalScore)
   const firstQuestionIdx = bodyLines.findIndex((l) =>
     /^(?:Câu|Bài)\s+\d+\s*(?:\([^)]*\))?\s*[:.]/i.test(l.text)
   );
@@ -1828,7 +1948,11 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
 
   let detectedTitle = file.name.replace(/\.docx$/i, '').replace(/[_-]+/g, ' ').trim();
   let detectedSubject = 'Vật lí';
+  let detectedGrade = '';
   let detectedDuration = 45;
+  let declaredTotalScore: number | null = null;
+  let sectionScoreSum = 0;
+  let sectionScoreCount = 0;
 
   for (const hl of headerLines) {
     const t = hl.text.trim();
@@ -1841,22 +1965,54 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
     if (subjMatch && subjMatch[1].trim().length >= 2) {
       detectedSubject = subjMatch[1].trim();
     }
+    const gradeMatch = t.match(/(?:lớp|khối)\s*[:.]?\s*(1[0-2]|[1-9][A-Za-z0-9]*)/i);
+    if (gradeMatch && !detectedGrade) {
+      detectedGrade = `Lớp ${gradeMatch[1].toUpperCase()}`;
+    }
+    const totalScoreMatch = t.match(
+      /(?:tổng\s*điểm|thang\s*điểm)\s*[:.]?\s*(\d+(?:[.,]\d+)?)/i
+    );
+    if (totalScoreMatch) {
+      const val = parseFloat(totalScoreMatch[1].replace(',', '.'));
+      if (Number.isFinite(val) && val > 0) declaredTotalScore = val;
+    }
     if (/^(?:ĐỀ\s+(?:KIỂM TRA|THI|ÔN)|KIỂM TRA)/i.test(t) && t.length <= 140) {
       detectedTitle = t;
     }
   }
+  if (!detectedGrade && detectedTitle) {
+    const titleGradeMatch = detectedTitle.match(/\b(?:lớp\s*|vật\s*l[ií]\s*|toán\s*|hóa\s*|sinh\s*)(1[0-2]|[6-9])\b/i);
+    if (titleGradeMatch) {
+      detectedGrade = `Lớp ${titleGradeMatch[1]}`;
+    }
+  }
+  for (const bl of bodyLines) {
+    const t = bl.text.trim();
+    if (isSectionHeaderLine(t)) {
+      const secScore = parseScoreFromHeader(t);
+      if (secScore !== null) {
+        sectionScoreSum += secScore;
+        sectionScoreCount++;
+      }
+    }
+  }
+  if (declaredTotalScore === null && sectionScoreCount >= 2 && sectionScoreSum > 0) {
+    declaredTotalScore = Number(sectionScoreSum.toFixed(2));
+  }
 
-  // 4. Split lines into question blocks, preserving sectionHint
+  // 4. Split lines into question blocks, preserving sectionHint & sectionHeader
   interface QuestionBlock {
     qNumber: number;
     scoreHint: number | null;
     sectionHint: QuestionType | null;
+    sectionHeaderText: string;
     explicitEssay: boolean;
     lines: LogicalLine[];
   }
 
   const blocks: QuestionBlock[] = [];
   let sectionHint: QuestionType | null = null;
+  let currentSectionHeader = '';
   let currentBlock: QuestionBlock | null = null;
 
   const qHeaderRegex = /^(?:Câu|Bài)\s+(\d+)\s*(?:\(([^)]*)\))?\s*[:.]\s*(.*)$/i;
@@ -1873,6 +2029,9 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
     const nextSection = normalizeSectionFromLine(trimmedText, sectionHint);
     if (nextSection !== sectionHint || isSectionHeaderLine(trimmedText)) {
       sectionHint = nextSection;
+      if (isSectionHeaderLine(trimmedText)) {
+        currentSectionHeader = trimmedText;
+      }
       if (!qHeaderRegex.test(trimmedText)) {
         continue;
       }
@@ -1891,6 +2050,7 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
         qNumber,
         scoreHint,
         sectionHint: explicitEssay ? 'essay' : sectionHint,
+        sectionHeaderText: currentSectionHeader,
         explicitEssay,
         lines: [],
       };
@@ -2109,6 +2269,8 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
         id: `q${idx + 1}`,
         index: idx + 1,
         type: 'mcq',
+        questionFormat: 'mcq',
+        cognitiveLevel: 'chua_xac_dinh',
         prompt,
         maxScore: blk.scoreHint ?? 0.25,
         ...(promptImages.length > 0 ? { imageUrls: promptImages } : {}),
@@ -2120,6 +2282,7 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
           : {}),
         answerSource,
         needsReview,
+        ...(needsReview ? { reviewReasons: ['Chưa xác định được đáp án đúng từ gạch chân hoặc bảng đáp án'] } : {}),
       };
     }
 
@@ -2172,6 +2335,8 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
         id: `q${idx + 1}`,
         index: idx + 1,
         type: 'true_false',
+        questionFormat: 'true_false',
+        cognitiveLevel: 'chua_xac_dinh',
         prompt,
         maxScore: blk.scoreHint ?? 1.0,
         ...(promptImages.length > 0 ? { imageUrls: promptImages } : {}),
@@ -2182,14 +2347,25 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
           : {}),
         answerSource,
         needsReview: answerSource === 'missing',
+        ...(answerSource === 'missing'
+          ? { reviewReasons: ['Chưa xác định được đáp án Đúng/Sai cho các ý a, b, c, d'] }
+          : {}),
       };
     }
 
     if (qType === 'short_answer') {
-      const normalizedKey = explicitKeyRaw
-        ? normalizeShortNumericKey(explicitKeyRaw)
-        : bottomEntry?.shortNumeric ||
-          (bottomEntry?.answerRaw ? normalizeShortNumericKey(bottomEntry.answerRaw) : '');
+      const detectedFillBlank = isFillBlankPrompt(prompt, blk.sectionHeaderText);
+      const rawKeySource =
+        explicitKeyRaw ||
+        bottomEntry?.shortNumeric ||
+        bottomEntry?.answerRaw ||
+        '';
+      const normalizedKey = detectedFillBlank
+        ? extractFillBlankKey(rawKeySource)
+        : explicitKeyRaw
+          ? normalizeShortNumericKey(explicitKeyRaw)
+          : bottomEntry?.shortNumeric ||
+            (bottomEntry?.answerRaw ? normalizeShortNumericKey(bottomEntry.answerRaw) : '');
       const answerSource: ParsedDocxQuestion['answerSource'] = explicitKeyRaw
         ? normalizedKey
           ? 'explicit'
@@ -2202,18 +2378,27 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
         id: `q${idx + 1}`,
         index: idx + 1,
         type: 'short_answer',
+        questionFormat: detectedFillBlank ? 'fill_blank' : 'short_answer',
+        cognitiveLevel: 'chua_xac_dinh',
         prompt,
         maxScore: blk.scoreHint ?? 0.5,
         ...(promptImages.length > 0 ? { imageUrls: promptImages } : {}),
         correctAnswer: normalizedKey,
-        explanation:
-          explanationText ||
-          (normalizedKey ? `Đáp số: ${normalizedKey}` : ''),
+        explanation: explanationText,
         ...(mergedExplanationImages.length > 0
           ? { explanationImageUrls: mergedExplanationImages }
           : {}),
         answerSource,
         needsReview: !normalizedKey,
+        ...(!normalizedKey
+          ? {
+              reviewReasons: [
+                detectedFillBlank
+                  ? 'Câu điền khuyết chưa có đáp án chuẩn'
+                  : 'Câu trả lời ngắn chưa có đáp án chuẩn',
+              ],
+            }
+          : {}),
       };
     }
 
@@ -2230,6 +2415,8 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
       id: `q${idx + 1}`,
       index: idx + 1,
       type: 'essay',
+      questionFormat: 'essay',
+      cognitiveLevel: 'chua_xac_dinh',
       prompt,
       maxScore: blk.scoreHint ?? 1.0,
       ...(promptImages.length > 0 ? { imageUrls: promptImages } : {}),
@@ -2240,6 +2427,9 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
         : {}),
       answerSource,
       needsReview: !finalEssayExplanation,
+      ...(!finalEssayExplanation
+        ? { reviewReasons: ['Câu tự luận chưa có hướng dẫn chấm / barem điểm'] }
+        : {}),
     };
   });
 
@@ -2250,6 +2440,7 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
         ...q,
         answerSource: undefined,
         needsReview: undefined,
+        reviewReasons: undefined,
       }))
     ).length;
 
@@ -2273,8 +2464,8 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
     }
   }
 
-  // Pass ALL lines (body + bottom answer section) to AI fallback so AI can also read bottom answer tables if teacher triggers AI refine!
-  const annotatedTextForAi = allLines
+  // Pass ALL lines (with body Markdown data tables preserved + bottom answer section) to AI
+  const annotatedTextForAi = aiReadableLines
     .map((l) => formatAnnotatedLine(l, imagePool))
     .filter(Boolean)
     .join('\n');
@@ -2285,7 +2476,9 @@ export async function parseDocxExam(file: File): Promise<DocxParseResult> {
   return {
     title: detectedTitle || 'Đề kiểm tra từ file Word',
     subject: detectedSubject,
+    grade: detectedGrade,
     durationMinutes: detectedDuration,
+    declaredTotalScore,
     questions,
     imageCount: imagePool.length,
     bottomAnswerCount,

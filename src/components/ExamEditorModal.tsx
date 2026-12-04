@@ -1,13 +1,16 @@
 import {
   ArrowDown,
   ArrowUp,
+  FileJson,
   Image as ImageIcon,
   Plus,
   RefreshCw,
   Save,
   Search,
+  Shuffle,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -18,8 +21,21 @@ import {
   updateExam,
 } from '../services/firestoreService';
 import { generateExplanationsWithAi } from '../services/geminiService';
-import type { Classroom, Exam, ExamQuestion, QuestionType, Submission } from '../types';
+import type {
+  BankQuestionFormat,
+  Classroom,
+  CognitiveLevel,
+  Exam,
+  ExamQuestion,
+  QuestionType,
+  Submission,
+} from '../types';
 import { compressExamPhoto } from '../utils/imageUtils';
+import { parseExamJsonText } from '../utils/jsonExamImporter';
+import {
+  COGNITIVE_LEVEL_LABEL,
+  QUESTION_FORMAT_LABEL,
+} from '../utils/questionBankAudit';
 import { containsLatexFormula, MathText } from './MathText';
 
 type EditorFilter = 'all' | QuestionType;
@@ -122,6 +138,23 @@ export function ExamEditorModal({
   const [assignedClassIds, setAssignedClassIds] = useState<string[]>(() =>
     Array.isArray(exam.assignedClassIds) ? [...exam.assignedClassIds] : []
   );
+  const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(() =>
+    Boolean(exam.shuffleQuestions)
+  );
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(() =>
+    Boolean(exam.shuffleOptions)
+  );
+  const [limitQuestionsEnabled, setLimitQuestionsEnabled] = useState<boolean>(
+    () =>
+      typeof exam.activeQuestionCount === 'number' &&
+      exam.activeQuestionCount >= 1 &&
+      exam.activeQuestionCount < exam.questions.length
+  );
+  const [activeQuestionCount, setActiveQuestionCount] = useState<number>(() =>
+    typeof exam.activeQuestionCount === 'number' && exam.activeQuestionCount >= 1
+      ? exam.activeQuestionCount
+      : exam.questions.length
+  );
   const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
     exam.questions.map((q) => ({
       ...q,
@@ -134,6 +167,10 @@ export function ExamEditorModal({
   const [filterMode, setFilterMode] = useState<EditorFilter>(initialFilter);
   const [searchTerm, setSearchTerm] = useState('');
   const [regradeExisting, setRegradeExisting] = useState(examSubmissions.length > 0);
+  const [showJsonDrawer, setShowJsonDrawer] = useState(false);
+  const [jsonInputText, setJsonInputText] = useState('');
+  const [jsonImportError, setJsonImportError] = useState<string | null>(null);
+  const [jsonImportNotice, setJsonImportNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [generatingExplanations, setGeneratingExplanations] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -258,6 +295,40 @@ export function ExamEditorModal({
     );
   };
 
+  const handleAppendFromJson = () => {
+    setJsonImportError(null);
+    setJsonImportNotice(null);
+    try {
+      const payload = parseExamJsonText(jsonInputText);
+      const baseIndex = questions.length;
+      const imported: ExamQuestion[] = payload.questions.map((q, i) => ({
+        id: `q_json_${Date.now().toString(36)}_${baseIndex + i + 1}_${Math.random().toString(36).slice(2, 5)}`,
+        index: baseIndex + i + 1,
+        type: q.type,
+        ...(q.questionFormat ? { questionFormat: q.questionFormat } : {}),
+        prompt: q.prompt,
+        maxScore: q.maxScore,
+        ...(q.options ? { options: q.options } : {}),
+        ...(typeof q.correctOption === 'number' ? { correctOption: q.correctOption } : {}),
+        ...(q.statements ? { statements: q.statements } : {}),
+        ...(q.correctAnswer !== undefined ? { correctAnswer: q.correctAnswer } : {}),
+        explanation: q.explanation || '',
+        ...(q.topic ? { topic: q.topic } : {}),
+        ...(q.cognitiveLevel ? { cognitiveLevel: q.cognitiveLevel } : {}),
+        ...(q.imageUrls ? { imageUrls: q.imageUrls } : {}),
+        ...(q.explanationImageUrls ? { explanationImageUrls: q.explanationImageUrls } : {}),
+      }));
+      setQuestions((prev) => [...prev, ...imported]);
+      setJsonInputText('');
+      setShowJsonDrawer(false);
+      setJsonImportNotice(`Đã thêm ${imported.length} câu hỏi từ dữ liệu JSON vào cuối đề.`);
+    } catch (err) {
+      setJsonImportError(
+        err instanceof Error ? err.message : 'Không thể đọc dữ liệu JSON câu hỏi.'
+      );
+    }
+  };
+
   const handleUploadImage = async (
     idx: number,
     targetField: 'imageUrls' | 'explanationImageUrls',
@@ -307,11 +378,18 @@ export function ExamEditorModal({
 
     setSaving(true);
     try {
+      const resolvedLimit =
+        limitQuestionsEnabled && activeQuestionCount >= 1 && activeQuestionCount < questions.length
+          ? Math.floor(activeQuestionCount)
+          : undefined;
       await updateExam(exam.id, {
         title: title.trim() || exam.title,
         subject: subject.trim() || exam.subject,
         examCode: normalizedExamCode,
         durationMinutes,
+        shuffleQuestions,
+        shuffleOptions,
+        activeQuestionCount: resolvedLimit ?? questions.length,
         assignedClassIds: cleanAssignedIds,
         assignedClassNames: cleanAssignedNames,
         questions,
@@ -460,6 +538,69 @@ export function ExamEditorModal({
             )}
           </div>
 
+          {/* Delivery Config Strip: Shuffle Questions, Shuffle Options & Question Limit */}
+          <div className="p-3 rounded-xl bg-[#FDF8EB]/70 border border-[#EAD8A6] flex flex-wrap items-center gap-x-5 gap-y-2 shrink-0 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#8A630D]">
+              <Shuffle className="w-3.5 h-3.5" />
+              <span>Cấu hình phát đề:</span>
+            </span>
+
+            <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={shuffleQuestions}
+                onChange={(e) => setShuffleQuestions(e.target.checked)}
+                className="rounded border-[#C89B2B] accent-[#0F4C3F]"
+              />
+              <span>Đảo thứ tự câu hỏi</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={shuffleOptions}
+                onChange={(e) => setShuffleOptions(e.target.checked)}
+                className="rounded border-[#C89B2B] accent-[#0F4C3F]"
+              />
+              <span>Đảo phương án A/B/C/D</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={limitQuestionsEnabled}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setLimitQuestionsEnabled(next);
+                  if (next && (activeQuestionCount >= questions.length || activeQuestionCount < 1)) {
+                    setActiveQuestionCount(Math.max(1, Math.min(questions.length - 1, 20)));
+                  }
+                }}
+                disabled={questions.length <= 1}
+                className="rounded border-[#C89B2B] accent-[#0F4C3F]"
+              />
+              <span>Giới hạn số câu phát mỗi lượt:</span>
+            </label>
+
+            {limitQuestionsEnabled && questions.length > 1 && (
+              <div className="inline-flex items-center gap-1.5 tabular-nums">
+                <input
+                  type="number"
+                  min={1}
+                  max={questions.length}
+                  value={activeQuestionCount}
+                  onChange={(e) =>
+                    setActiveQuestionCount(
+                      Math.max(1, Math.min(questions.length, Number(e.target.value) || 1))
+                    )
+                  }
+                  className="w-16 px-2 py-1 rounded-lg border border-[#C89B2B] bg-white text-center font-mono text-xs font-semibold text-[#0F4C3F]"
+                />
+                <span className="text-[#597169]">/ {questions.length} câu</span>
+              </div>
+            )}
+          </div>
+
           {/* Filter Tabs + Search + Add Question Toolbar */}
           <div className="flex flex-col gap-2.5 pb-2.5 border-b border-[#EBF1EE] shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -537,6 +678,21 @@ export function ExamEditorModal({
                   <Plus className="w-3 h-3" />
                   <span>Tự luận</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowJsonDrawer((prev) => !prev);
+                    setJsonImportError(null);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                    showJsonDrawer
+                      ? 'border-[#0F4C3F] bg-[#0F4C3F] text-white'
+                      : 'border-[#CEDCD6] bg-white text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                  }`}
+                >
+                  <FileJson className="w-3 h-3" />
+                  <span>+ Nhập từ JSON</span>
+                </button>
               </div>
 
               <button
@@ -555,6 +711,72 @@ export function ExamEditorModal({
                 </span>
               </button>
             </div>
+
+            {jsonImportNotice && (
+              <div className="p-2.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
+                <span>{jsonImportNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setJsonImportNotice(null)}
+                  className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {showJsonDrawer && (
+              <div className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#CEDCD6] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[#0D221D]">
+                    Dán mảng JSON hoặc tệp ngân hàng câu hỏi (.json) để nối thêm vào đề
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#0F4C3F] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer">
+                    <Upload className="w-3 h-3" />
+                    <span>Chọn file .json</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={async (ev) => {
+                        const f = ev.target.files?.[0];
+                        ev.target.value = '';
+                        if (!f) return;
+                        const txt = await f.text();
+                        setJsonInputText(txt);
+                        setJsonImportError(null);
+                      }}
+                    />
+                  </label>
+                </div>
+                <textarea
+                  rows={4}
+                  value={jsonInputText}
+                  onChange={(e) => setJsonInputText(e.target.value)}
+                  placeholder='VD: { "questions": [ { "type": "mcq", "prompt": "...", "options": ["A", "B", "C", "D"], "correctOption": 0, "topic": "Nhiệt học", "cognitiveLevel": "nhan_biet", "maxScore": 0.25 } ] }'
+                  className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white font-mono text-[11px] text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                />
+                {jsonImportError && (
+                  <div className="text-xs text-[#B91C1C] font-medium">{jsonImportError}</div>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowJsonDrawer(false)}
+                    className="px-3 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#4A615A] cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAppendFromJson}
+                    className="px-3.5 py-1 rounded-lg bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
+                  >
+                    Thêm câu từ JSON vào đề
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Question List */}
@@ -612,12 +834,15 @@ export function ExamEditorModal({
                           Câu {idx + 1}
                         </span>
                         <select
-                          value={q.type}
+                          value={q.questionFormat || q.type}
                           onChange={(e) => {
-                            const nextType = e.target.value as QuestionType;
+                            const nextFormat = e.target.value as BankQuestionFormat;
+                            const nextType: QuestionType =
+                              nextFormat === 'fill_blank' ? 'short_answer' : nextFormat;
                             updateQuestionAt(idx, (prev) => ({
                               ...prev,
                               type: nextType,
+                              questionFormat: nextFormat,
                               maxScore:
                                 nextType === 'essay'
                                   ? prev.type === 'essay'
@@ -652,11 +877,42 @@ export function ExamEditorModal({
                           }}
                           className="px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
                         >
-                          <option value="mcq">Trắc nghiệm</option>
-                          <option value="true_false">Đúng / Sai</option>
-                          <option value="short_answer">Trả lời ngắn (4 ô số)</option>
-                          <option value="essay">Tự luận</option>
+                          <option value="mcq">{QUESTION_FORMAT_LABEL.mcq}</option>
+                          <option value="true_false">{QUESTION_FORMAT_LABEL.true_false}</option>
+                          <option value="short_answer">{QUESTION_FORMAT_LABEL.short_answer}</option>
+                          <option value="fill_blank">{QUESTION_FORMAT_LABEL.fill_blank}</option>
+                          <option value="essay">{QUESTION_FORMAT_LABEL.essay}</option>
                         </select>
+
+                        <select
+                          value={q.cognitiveLevel || 'chua_xac_dinh'}
+                          onChange={(e) =>
+                            updateQuestionAt(idx, (prev) => ({
+                              ...prev,
+                              cognitiveLevel: e.target.value as CognitiveLevel,
+                            }))
+                          }
+                          className="px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#3A524A] focus:outline-none focus:border-[#0F4C3F]"
+                        >
+                          {(Object.keys(COGNITIVE_LEVEL_LABEL) as CognitiveLevel[]).map((lvl) => (
+                            <option key={lvl} value={lvl}>
+                              {COGNITIVE_LEVEL_LABEL[lvl]}
+                            </option>
+                          ))}
+                        </select>
+
+                        <input
+                          type="text"
+                          value={q.topic || ''}
+                          onChange={(e) =>
+                            updateQuestionAt(idx, (prev) => ({
+                              ...prev,
+                              topic: e.target.value,
+                            }))
+                          }
+                          placeholder="Chuyên đề (VD: Nhiệt học)"
+                          className="w-40 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                        />
                       </div>
 
                       <div className="flex items-center gap-1.5 text-xs">
@@ -920,11 +1176,13 @@ export function ExamEditorModal({
                     {q.type === 'short_answer' && (
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-medium text-[#3A524A]">
-                          Đáp số đúng (hỗ trợ dấu -, dấu phẩy):
+                          {q.questionFormat === 'fill_blank'
+                            ? 'Từ / cụm từ / giá trị điền khuyết chuẩn:'
+                            : 'Đáp số đúng (hỗ trợ dấu -, dấu phẩy):'}
                         </span>
                         <input
                           type="text"
-                          maxLength={6}
+                          maxLength={q.questionFormat === 'fill_blank' ? 120 : 12}
                           value={q.correctAnswer || ''}
                           onChange={(e) =>
                             updateQuestionAt(idx, (prev) => ({
@@ -932,11 +1190,19 @@ export function ExamEditorModal({
                               correctAnswer: e.target.value,
                             }))
                           }
-                          placeholder="VD: -2,5"
-                          className="w-24 px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white font-mono font-semibold text-[#0F4C3F] focus:outline-none focus:border-[#0F4C3F]"
+                          placeholder={
+                            q.questionFormat === 'fill_blank'
+                              ? 'VD: đẳng nhiệt hoặc 273 K'
+                              : 'VD: -2,5'
+                          }
+                          className={`${
+                            q.questionFormat === 'fill_blank' ? 'flex-1 min-w-[220px]' : 'w-28'
+                          } px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white font-mono font-semibold text-[#0F4C3F] focus:outline-none focus:border-[#0F4C3F]`}
                         />
                         <span className="text-[11px] text-[#597169]">
-                          (Hệ thống tự chấp nhận dấu chấm hoặc phẩy thập phân khi chấm)
+                          {q.questionFormat === 'fill_blank'
+                            ? '(Không phân biệt hoa/thường và khoảng trắng thừa)'
+                            : '(Hệ thống tự chấp nhận dấu chấm hoặc phẩy thập phân khi chấm)'}
                         </span>
                       </div>
                     )}

@@ -26,6 +26,11 @@ import {
   resolveClassForSubmission,
 } from '../utils/classStats';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
+import {
+  analyzeCohortWeakKnowledge,
+  analyzeMultiExamWeakKnowledge,
+} from '../utils/examScoring';
+import { downloadCsvRows, downloadExcelWorkbook } from '../utils/exportReports';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 
 interface SubmissionAnalyticsViewProps {
@@ -120,18 +125,6 @@ function matchSubmissionToStudent(
     return stuCode === subCode;
   }
   return normalizeStr(sub.studentName) === normalizeStr(student.fullName);
-}
-
-function downloadCsv(filename: string, lines: string[]) {
-  const blob = new Blob(['\uFEFF' + lines.join('\n')], {
-    type: 'text/csv;charset=utf-8;',
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 export function SubmissionAnalyticsView({
@@ -692,6 +685,8 @@ export function SubmissionAnalyticsView({
       .sort((a, b) => b.errorRate - a.errorRate)
       .slice(0, 5);
 
+    const weakKnowledge = analyzeCohortWeakKnowledge(targetExam, exSubs);
+
     return {
       exam: targetExam,
       submissions: exSubs,
@@ -702,62 +697,156 @@ export function SubmissionAnalyticsView({
       min10: min10 < Infinity ? Number(min10.toFixed(2)) : null,
       avgTime: exSubs.length > 0 ? Math.round(sumTime / exSubs.length) : 0,
       hardestQuestions,
+      weakKnowledge,
     };
   }, [exams, insightExamId, submissions, classes, studentsByClass]);
 
+  const cohortWeakSummary = useMemo(
+    () => analyzeMultiExamWeakKnowledge(exams, submissions),
+    [exams, submissions]
+  );
+
   const handleExportSubmissionStatsCsv = () => {
-    const header =
-      'Ngày tạo,Tiêu đề đề,Được giao cho học viên,Đã nộp (HS),Thiếu bài nộp,Chờ chấm,Đã trả kết quả,Điểm TB (/10)';
-    const lines = examStatsRows.map((r) =>
+    downloadCsvRows(
+      'thong_ke_nop_bai.csv',
       [
-        `"${r.dateLabel}"`,
-        `"${r.exam.title.replace(/"/g, '""')}"`,
+        'Ngày tạo',
+        'Tiêu đề đề',
+        'Được giao cho học viên',
+        'Đã nộp (HS)',
+        'Thiếu bài nộp',
+        'Chờ chấm',
+        'Đã trả kết quả',
+        'Điểm TB (/10)',
+      ],
+      examStatsRows.map((r) => [
+        r.dateLabel,
+        r.exam.title,
         r.assignedCount,
         r.submittedUniqueCount,
         r.missingCount,
         r.pendingCount,
         r.returnedCount,
-        r.avg10 !== null ? r.avg10.toFixed(2) : '',
-      ].join(',')
+        r.avg10 !== null ? Number(r.avg10.toFixed(2)) : '',
+      ])
     );
-    downloadCsv('thong_ke_nop_bai.csv', [header, ...lines]);
+  };
+
+  const handleExportSubmissionStatsExcel = () => {
+    downloadExcelWorkbook(
+      'bao_cao_ket_qua_tong_hop.xls',
+      'Báo cáo Thống kê nộp bài & Kiến thức học sinh còn yếu',
+      [
+        {
+          title: '1. Thống kê nộp bài theo từng đề thi',
+          headers: [
+            'Ngày tạo',
+            'Tiêu đề đề',
+            'Sĩ số được giao',
+            'Đã nộp (HS)',
+            'Thiếu bài nộp',
+            'Chờ chấm tự luận',
+            'Đã trả kết quả',
+            'Điểm TB (/10)',
+          ],
+          rows: examStatsRows.map((r) => [
+            r.dateLabel,
+            r.exam.title,
+            r.assignedCount,
+            r.submittedUniqueCount,
+            r.missingCount,
+            r.pendingCount,
+            r.returnedCount,
+            r.avg10 !== null ? Number(r.avg10.toFixed(2)) : '',
+          ]),
+        },
+        {
+          title: '2. Những kiến thức học sinh còn yếu (toàn khối)',
+          headers: ['Chuyên đề kiến thức', 'Tỉ lệ đạt điểm (%)', 'Tỉ lệ làm đúng (%)', 'Lượt chưa đạt', 'Số lượt trả lời'],
+          rows: cohortWeakSummary.weakTopics.map((wt) => [
+            wt.topic,
+            wt.avgEarnedPct,
+            wt.accuracyPct,
+            wt.wrongOrPartialCount,
+            wt.attemptSamples,
+          ]),
+        },
+      ]
+    );
   };
 
   const handleExportGradebookCsv = () => {
     if (!activeClass) return;
-    const headerCells = [
-      'Mã HS',
-      'Họ và tên',
-      'Điểm TB',
-      ...classExams.map((ex) => `"${ex.title.replace(/"/g, '""')}"`),
-    ];
-    const avgRowCells = [
-      '""',
-      '"Lớp trung bình"',
-      matrixData.classOverallAvg10 !== null
-        ? matrixData.classOverallAvg10.toFixed(2)
-        : '',
-      ...classExams.map((ex) => {
-        const v = matrixData.classExamAvg[ex.id];
-        return v !== null && v !== undefined ? v.toFixed(2) : '';
-      }),
-    ];
-    const bodyLines = filteredMatrixRows.map((row) =>
-      [
-        `"${row.student.studentCode}"`,
-        `"${row.student.fullName.replace(/"/g, '""')}"`,
-        row.overallAvg10 !== null ? row.overallAvg10.toFixed(2) : '',
-        ...classExams.map((ex) => {
-          const cell = row.cellsByExamId[ex.id];
-          if (!cell?.submission) return '"Chưa nộp"';
-          if (cell.submission.status === 'pending_essay') return '"Chờ chấm"';
-          return cell.score10 !== null ? cell.score10.toFixed(2) : '';
-        }),
-      ].join(',')
-    );
-    downloadCsv(
+    downloadCsvRows(
       `bang_diem_cot_${activeClass.name.replace(/\s+/g, '_')}.csv`,
-      [headerCells.join(','), avgRowCells.join(','), ...bodyLines]
+      [
+        'Mã HS',
+        'Họ và tên',
+        'Điểm TB',
+        ...classExams.map((ex) => ex.title),
+      ],
+      [
+        [
+          '',
+          'Lớp trung bình',
+          matrixData.classOverallAvg10 !== null
+            ? Number(matrixData.classOverallAvg10.toFixed(2))
+            : '',
+          ...classExams.map((ex) => {
+            const v = matrixData.classExamAvg[ex.id];
+            return v !== null && v !== undefined ? Number(v.toFixed(2)) : '';
+          }),
+        ],
+        ...filteredMatrixRows.map((row) => [
+          row.student.studentCode,
+          row.student.fullName,
+          row.overallAvg10 !== null ? Number(row.overallAvg10.toFixed(2)) : '',
+          ...classExams.map((ex) => {
+            const cell = row.cellsByExamId[ex.id];
+            if (!cell?.submission) return 'Chưa nộp';
+            if (cell.submission.status === 'pending_essay') return 'Chờ chấm';
+            return cell.score10 !== null ? Number(cell.score10.toFixed(2)) : '';
+          }),
+        ]),
+      ]
+    );
+  };
+
+  const handleExportGradebookExcel = () => {
+    if (!activeClass) return;
+    downloadExcelWorkbook(
+      `so_diem_${activeClass.name.replace(/\s+/g, '_')}.xls`,
+      `Sổ điểm theo cột — Lớp ${activeClass.name}`,
+      [
+        {
+          title: `Bảng điểm ma trận Lớp ${activeClass.name}`,
+          headers: ['Mã HS', 'Họ và tên', 'Điểm TB (/10)', ...classExams.map((ex) => ex.title)],
+          rows: [
+            [
+              '—',
+              'Lớp trung bình',
+              matrixData.classOverallAvg10 !== null
+                ? Number(matrixData.classOverallAvg10.toFixed(2))
+                : '',
+              ...classExams.map((ex) => {
+                const v = matrixData.classExamAvg[ex.id];
+                return v !== null && v !== undefined ? Number(v.toFixed(2)) : '';
+              }),
+            ],
+            ...filteredMatrixRows.map((row) => [
+              row.student.studentCode,
+              row.student.fullName,
+              row.overallAvg10 !== null ? Number(row.overallAvg10.toFixed(2)) : '',
+              ...classExams.map((ex) => {
+                const cell = row.cellsByExamId[ex.id];
+                if (!cell?.submission) return 'Chưa nộp';
+                if (cell.submission.status === 'pending_essay') return 'Chờ chấm';
+                return cell.score10 !== null ? Number(cell.score10.toFixed(2)) : '';
+              }),
+            ]),
+          ],
+        },
+      ]
     );
   };
 
@@ -799,13 +888,30 @@ export function SubmissionAnalyticsView({
                   ? handleExportGradebookCsv
                   : handleExportSubmissionStatsCsv
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] hover:bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] hover:bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] whitespace-nowrap cursor-pointer transition-colors"
             >
               <Download className="w-3.5 h-3.5 text-[#8A630D]" />
               <span>
                 {subTab === 'gradebook_matrix'
-                  ? 'Xuất sổ điểm cột (.csv)'
-                  : 'Báo cáo bài tập (.csv)'}
+                  ? 'Xuất sổ điểm (.csv)'
+                  : 'Báo cáo (.csv)'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={
+                subTab === 'gradebook_matrix'
+                  ? handleExportGradebookExcel
+                  : handleExportSubmissionStatsExcel
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#0F4C3F] bg-[#EFF7F3] hover:bg-[#DCECE4] text-xs font-semibold text-[#0F4C3F] whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F4C3F]" />
+              <span>
+                {subTab === 'gradebook_matrix'
+                  ? 'Xuất sổ điểm (.xls)'
+                  : 'Xuất Excel (.xls)'}
               </span>
             </button>
           </div>
@@ -1033,6 +1139,64 @@ export function SubmissionAnalyticsView({
               </button>
             </div>
           )}
+        </section>
+      )}
+
+      {subTab === 'submissions_stats' && cohortWeakSummary.weakTopics.length > 0 && (
+        <section className="bg-white border border-[#DAE5E0] rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+                Những kiến thức học sinh còn yếu (toàn hệ thống)
+              </h2>
+              <p className="text-xs text-[#597169] mt-0.5">
+                Phân tích tự động từ {submissions.length} bài làm để gợi ý chuyên đề cần ôn tập chung.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportSubmissionStatsExcel}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Xuất báo cáo Excel</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {cohortWeakSummary.weakTopics.slice(0, 6).map((wt) => {
+              const barColor =
+                wt.avgEarnedPct >= 75
+                  ? 'bg-[#0F6D4F]'
+                  : wt.avgEarnedPct >= 50
+                    ? 'bg-[#C89B2B]'
+                    : 'bg-[#DC2626]';
+              return (
+                <div
+                  key={wt.topic}
+                  className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#E2EAE6] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#0D221D] truncate" title={wt.topic}>
+                      {wt.topic}
+                    </span>
+                    <span className="font-mono font-bold text-[#0F4C3F] tabular-nums shrink-0">
+                      {wt.avgEarnedPct}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-[#E6EEEA] overflow-hidden">
+                    <div
+                      style={{ width: `${wt.avgEarnedPct}%` }}
+                      className={`h-full rounded-full ${barColor}`}
+                    />
+                  </div>
+                  <div className="text-[11px] text-[#597169] tabular-nums">
+                    {wt.wrongOrPartialCount}/{wt.attemptSamples} lượt chưa đạt tối đa
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </section>
       )}
 
@@ -1807,6 +1971,53 @@ export function SubmissionAnalyticsView({
                   )}
                 </div>
               </div>
+
+              {examInsightDetail.weakKnowledge.weakTopics.length > 0 && (
+                <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-serif text-lg font-semibold text-[#0D221D]">
+                      Kiến thức &amp; Mức độ học sinh còn yếu trong đề này
+                    </h3>
+                    <span className="text-xs text-[#597169] tabular-nums">
+                      {examInsightDetail.submissions.length} bài đã nộp
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {examInsightDetail.weakKnowledge.weakTopics.slice(0, 6).map((wt) => {
+                      const barColor =
+                        wt.avgEarnedPct >= 75
+                          ? 'bg-[#0F6D4F]'
+                          : wt.avgEarnedPct >= 50
+                            ? 'bg-[#C89B2B]'
+                            : 'bg-[#DC2626]';
+                      return (
+                        <div
+                          key={wt.topic}
+                          className="p-3 rounded-xl border border-[#E2EAE6] bg-[#F8FAF9] space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-[#0D221D] truncate">
+                              {wt.topic}
+                            </span>
+                            <span className="font-mono font-bold tabular-nums shrink-0">
+                              {wt.avgEarnedPct}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-[#E6EEEA] overflow-hidden">
+                            <div
+                              style={{ width: `${wt.avgEarnedPct}%` }}
+                              className={`h-full rounded-full ${barColor}`}
+                            />
+                          </div>
+                          <div className="text-[11px] text-[#597169] tabular-nums">
+                            {wt.wrongOrPartialCount}/{wt.attemptSamples} lượt sai/chưa trọn vẹn
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>

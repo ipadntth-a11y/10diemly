@@ -8,7 +8,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { normalizeShortNumeric } from '../services/firestoreService';
+import { isShortOrFillBlankCorrect } from '../utils/examScoring';
 import { MathText } from './MathText';
 
 export interface PracticeStatement {
@@ -49,10 +49,6 @@ interface RemedialPracticePanelProps {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 const TF_LETTERS = ['a', 'b', 'c', 'd'];
-
-function normalizeNumeric(val: string): string {
-  return normalizeShortNumeric(val);
-}
 
 export function RemedialPracticePanel({
   practiceData,
@@ -166,9 +162,10 @@ export function RemedialPracticePanel({
       const sts = pq.statements || [];
       return sts.length > 0 && sts.every((st, i) => picks[i] === st.isTrue);
     }
-    const ans = normalizeNumeric(shortInputs[pq.id] || '');
-    const key = normalizeNumeric(pq.correctAnswer || '');
-    return key.length > 0 && ans.length > 0 && ans === key;
+    return isShortOrFillBlankCorrect(
+      shortInputs[pq.id] || '',
+      pq.correctAnswer || ''
+    );
   };
 
   const correctTotal = checked ? questions.filter(isQuestionCorrect).length : 0;
@@ -446,8 +443,8 @@ export function RemedialPracticePanel({
                         [pq.id]: e.target.value,
                       }))
                     }
-                    placeholder="Nhập đáp số của bạn (tối đa 4 ký tự)..."
-                    maxLength={8}
+                    placeholder="Nhập đáp số hoặc từ cần điền..."
+                    maxLength={80}
                     className="px-3.5 py-2 rounded-xl border border-[#CEDCD6] bg-white font-mono text-sm font-semibold text-[#0D221D] w-64 focus:outline-none focus:border-[#0F4C3F]"
                   />
                   {checked && pq.correctAnswer && (

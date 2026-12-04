@@ -220,7 +220,7 @@ export function calculateEntryXp(entry: StudentJournalEntry): EntryXpBreakdown {
   if (entry.effortLevel === 'perfunctory') {
     return {
       xp: 0,
-      reasons: ['Làm bài đối phó không được cộng XP — hãy làm nghiêm túc ở lần sau'],
+      reasons: ['Lượt làm nhanh giúp bạn làm quen đề — dành thêm thời gian suy nghĩ để tích luỹ XP nhé'],
     };
   }
 
