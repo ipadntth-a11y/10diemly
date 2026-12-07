@@ -356,7 +356,7 @@ export function StudentProgressView({
         e.totalScore,
         e.maxScore,
         e.durationSeconds,
-        e.status === 'pending_essay' ? 'Chờ chấm' : 'Đã chấm',
+        e.status === 'pending_essay' ? 'Chờ AI chấm' : 'Đã chấm',
       ])
     );
   };
@@ -1121,7 +1121,7 @@ export function StudentProgressView({
                             )}
                             {entry.status === 'pending_essay' && (
                               <span className="px-2 py-0.5 rounded-md bg-[#FEF3C7] border border-amber-300 text-[#9A3412] text-[11px] font-medium">
-                                Chờ chấm tự luận
+                                Chờ AI chấm
                               </span>
                             )}
                           </div>

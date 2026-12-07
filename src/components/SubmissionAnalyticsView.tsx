@@ -715,7 +715,7 @@ export function SubmissionAnalyticsView({
         'Được giao cho học viên',
         'Đã nộp (HS)',
         'Thiếu bài nộp',
-        'Chờ chấm',
+        'Chờ AI chấm',
         'Đã trả kết quả',
         'Điểm TB (/10)',
       ],
@@ -745,7 +745,7 @@ export function SubmissionAnalyticsView({
             'Sĩ số được giao',
             'Đã nộp (HS)',
             'Thiếu bài nộp',
-            'Chờ chấm tự luận',
+            'Chờ AI chấm',
             'Đã trả kết quả',
             'Điểm TB (/10)',
           ],
@@ -804,7 +804,7 @@ export function SubmissionAnalyticsView({
           ...classExams.map((ex) => {
             const cell = row.cellsByExamId[ex.id];
             if (!cell?.submission) return 'Chưa nộp';
-            if (cell.submission.status === 'pending_essay') return 'Chờ chấm';
+            if (cell.submission.status === 'pending_essay') return 'Chờ AI chấm';
             return cell.score10 !== null ? Number(cell.score10.toFixed(2)) : '';
           }),
         ]),
@@ -840,7 +840,7 @@ export function SubmissionAnalyticsView({
               ...classExams.map((ex) => {
                 const cell = row.cellsByExamId[ex.id];
                 if (!cell?.submission) return 'Chưa nộp';
-                if (cell.submission.status === 'pending_essay') return 'Chờ chấm';
+                if (cell.submission.status === 'pending_essay') return 'Chờ AI chấm';
                 return cell.score10 !== null ? Number(cell.score10.toFixed(2)) : '';
               }),
             ]),
@@ -1028,8 +1028,8 @@ export function SubmissionAnalyticsView({
                       Được giao cho học viên
                     </th>
                     <th className="py-3 px-4 min-w-[180px]">Thiếu bài nộp</th>
-                    <th className="py-3 px-4 min-w-[155px]">
-                      Chờ chấm tự luận
+                    <th className="py-3 px-4 min-w-[175px]">
+                      Chờ AI chấm
                     </th>
                     <th className="py-3 px-4 min-w-[155px]">
                       Đã trả kết quả
@@ -1086,11 +1086,11 @@ export function SubmissionAnalyticsView({
                           </div>
                         </td>
                         <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-3">
-                            <span className="w-7 text-xs font-semibold text-[#0D221D] tabular-nums">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-6 text-xs font-semibold text-[#0D221D] tabular-nums">
                               {row.pendingCount}
                             </span>
-                            <div className="flex-1 h-3 bg-[#F1F5F3] rounded-xs overflow-hidden max-w-[110px]">
+                            <div className="flex-1 h-3 bg-[#F1F5F3] rounded-xs overflow-hidden max-w-[90px]">
                               {row.pendingCount > 0 && (
                                 <div
                                   className="h-full bg-[#D9B44A] transition-all duration-300"
@@ -1098,6 +1098,19 @@ export function SubmissionAnalyticsView({
                                 />
                               )}
                             </div>
+                            {row.pendingCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenExam(row.exam.id);
+                                }}
+                                title="Mở đề thi để bấm AI chấm hàng loạt"
+                                className="px-2 py-0.5 rounded-md bg-[#FDF8EB] border border-[#EAD8A6] text-[10px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] whitespace-nowrap cursor-pointer"
+                              >
+                                Chấm AI
+                              </button>
+                            )}
                           </div>
                         </td>
                         <td className="py-3.5 px-4">
@@ -1482,7 +1495,7 @@ export function SubmissionAnalyticsView({
                                           }`}
                                         >
                                           {sub.status === 'pending_essay'
-                                            ? 'Chờ chấm'
+                                            ? 'Chờ AI chấm'
                                             : 'Đã nộp bài'}
                                         </span>
                                       )}

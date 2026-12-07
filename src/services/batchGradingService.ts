@@ -20,6 +20,7 @@ import {
 } from './firestoreService';
 import {
   analyzeStudentWithAi,
+  fetchAiPoolStatus,
   gradeEssayWithAi,
   type GradeEssayItemInput,
 } from './geminiService';
@@ -29,12 +30,17 @@ export interface BatchAiProgress {
   total: number;
   currentStudentName: string;
   phase: 'regrading' | 'analyzing' | 'messaging';
+  concurrency?: number;
+  activeWorkers?: number;
+  providerCounts?: Record<string, number>;
 }
 
 export interface BatchAiResult {
   succeededCount: number;
   failedItems: Array<{ submissionId: string; studentName: string; error: string }>;
   aborted: boolean;
+  concurrencyUsed?: number;
+  providerCounts?: Record<string, number>;
 }
 
 export interface ClassQuestionStat {
@@ -197,6 +203,7 @@ function formatEffortWarning(sub: Submission, exam?: Exam): string | undefined {
 async function runWithConcurrency<T>(
   items: T[],
   concurrency: number,
+  staggerMs: number,
   shouldAbort: () => boolean,
   worker: (item: T, index: number) => Promise<void>
 ): Promise<boolean> {
@@ -216,8 +223,9 @@ async function runWithConcurrency<T>(
         aborted = true;
         return;
       }
-      // Small stagger between items to reduce burst 429 rate-limits
-      await new Promise((r) => setTimeout(r, 180));
+      if (staggerMs > 0) {
+        await new Promise((r) => setTimeout(r, staggerMs));
+      }
     }
   };
 
@@ -236,9 +244,11 @@ export async function analyzeSingleSubmissionWithAi(options: {
   classStatsByQId?: Map<string, ClassQuestionStat>;
   overwriteComment?: boolean;
   persistToFirestore?: boolean;
+  preferredSlot?: number;
 }): Promise<{
   aiAnalysis: string;
   teacherComment: string;
+  laneLabel?: string;
 }> {
   const {
     submission,
@@ -246,6 +256,7 @@ export async function analyzeSingleSubmissionWithAi(options: {
     allExamSubmissions,
     overwriteComment = true,
     persistToFirestore = true,
+    preferredSlot,
   } = options;
 
   const statsMap =
@@ -264,6 +275,7 @@ export async function analyzeSingleSubmissionWithAi(options: {
     maxScore: submission.maxScore,
     durationSeconds: submission.durationSeconds,
     violationCount: submission.violationCount,
+    preferredSlot,
     effortSummary: {
       level: effort.label,
       riskScore: effort.riskScore,
@@ -291,6 +303,7 @@ export async function analyzeSingleSubmissionWithAi(options: {
   return {
     aiAnalysis: aiResult.analysis,
     teacherComment: nextComment,
+    laneLabel: aiResult.analyzedBy?.laneLabel,
   };
 }
 
@@ -330,20 +343,34 @@ export async function batchRegradeSubmissionsWithAi(options: {
     existingMessages.map((m) => [m.submissionId, m])
   );
 
+  const pool = await fetchAiPoolStatus();
+  const concurrency = Math.min(
+    Math.max(1, targetSubmissions.length),
+    pool.recommendedConcurrency
+  );
+  const staggerMs = pool.totalLanes > 1 ? 40 : 140;
+
   let completed = 0;
+  let activeWorkers = 0;
   let succeededCount = 0;
+  const providerCounts: Record<string, number> = {};
   const failedItems: BatchAiResult['failedItems'] = [];
 
   const aborted = await runWithConcurrency(
     targetSubmissions,
-    2,
+    concurrency,
+    staggerMs,
     shouldAbort,
-    async (sub) => {
+    async (sub, idx) => {
+      activeWorkers++;
       onProgress?.({
         completed,
         total: targetSubmissions.length,
         currentStudentName: sub.studentName,
         phase: 'regrading',
+        concurrency,
+        activeWorkers,
+        providerCounts: { ...providerCounts },
       });
 
       try {
@@ -378,15 +405,27 @@ export async function batchRegradeSubmissionsWithAi(options: {
         let finalAnswers = rescoredAnswers;
 
         if (aiTargets.length > 0) {
-          const items: GradeEssayItemInput[] = aiTargets.map((ans) => {
+          const nonBlankQuestionIds = new Set<string>();
+          const blankQuestionIds = new Set<string>();
+          const items: GradeEssayItemInput[] = [];
+
+          for (const ans of aiTargets) {
             const q = qMap.get(ans.questionId);
             const resolvedImg = resolveEssayImageForAnswer(
               ans,
               rescoredAnswers,
               exam.questions
             );
+            const hasContent =
+              (ans.textAnswer || '').trim().length > 0 ||
+              Boolean(resolvedImg.imageDataUrl);
+            if (!hasContent) {
+              blankQuestionIds.add(ans.questionId);
+              continue;
+            }
+            nonBlankQuestionIds.add(ans.questionId);
             const pairInfo = getEssayPairInfo(exam.questions, ans.questionId);
-            return {
+            items.push({
               questionId: ans.questionId,
               questionIndex: q?.index,
               isSharedMultiQuestionImage: Boolean(
@@ -398,22 +437,65 @@ export async function batchRegradeSubmissionsWithAi(options: {
               studentAnswer: ans.textAnswer || '',
               imageDataUrl: resolvedImg.imageDataUrl,
               maxScore: ans.maxScore,
-            };
-          });
+            });
+          }
 
-          const essayResult = await gradeEssayWithAi({
-            studentName: sub.studentName,
-            examTitle: exam.title,
-            customBarem: customBarem?.trim() || undefined,
-            items,
-          });
+          let resultMap = new Map<
+            string,
+            Awaited<ReturnType<typeof gradeEssayWithAi>>['results'][number]
+          >();
 
-          essayOverallNote = essayResult.overallNote;
-          const resultMap = new Map(
-            (essayResult.results || []).map((r) => [r.questionId, r])
-          );
+          if (items.length > 0) {
+            let essayResult: Awaited<ReturnType<typeof gradeEssayWithAi>>;
+            try {
+              essayResult = await gradeEssayWithAi({
+                studentName: sub.studentName,
+                examTitle: exam.title,
+                customBarem: customBarem?.trim() || undefined,
+                preferredSlot: idx,
+                items,
+              });
+            } catch (firstErr) {
+              const msg =
+                firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
+              const isTransient =
+                msg.includes('429') ||
+                msg.includes('503') ||
+                msg.includes('timeout') ||
+                msg.includes('quá tải') ||
+                msg.includes('fetch');
+              if (!isTransient || shouldAbort()) throw firstErr;
+              await new Promise((r) => setTimeout(r, 850));
+              essayResult = await gradeEssayWithAi({
+                studentName: sub.studentName,
+                examTitle: exam.title,
+                customBarem: customBarem?.trim() || undefined,
+                preferredSlot: idx + 1,
+                items,
+              });
+            }
+
+            if (essayResult.gradedBy?.laneLabel) {
+              const key = essayResult.gradedBy.laneLabel;
+              providerCounts[key] = (providerCounts[key] || 0) + 1;
+            }
+
+            essayOverallNote = essayResult.overallNote;
+            resultMap = new Map(
+              (essayResult.results || []).map((r) => [r.questionId, r])
+            );
+          }
 
           finalAnswers = rescoredAnswers.map((ans) => {
+            if (blankQuestionIds.has(ans.questionId)) {
+              return {
+                ...ans,
+                score: 0,
+                isCorrect: false,
+                aiFeedback: ans.aiFeedback || 'Học sinh chưa làm câu tự luận này.',
+              };
+            }
+            if (!nonBlankQuestionIds.has(ans.questionId)) return ans;
             const hit = resultMap.get(ans.questionId);
             if (!hit) return ans;
             const clamped = Math.min(
@@ -460,6 +542,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
             maxScore: examMaxScore,
             durationSeconds: sub.durationSeconds,
             violationCount: sub.violationCount,
+            preferredSlot: idx,
             effortSummary: {
               level: effort.label,
               riskScore: effort.riskScore,
@@ -530,18 +613,28 @@ export async function batchRegradeSubmissionsWithAi(options: {
           error: err instanceof Error ? err.message : 'Lỗi khi chấm lại bằng AI.',
         });
       } finally {
+        activeWorkers = Math.max(0, activeWorkers - 1);
         completed++;
         onProgress?.({
           completed,
           total: targetSubmissions.length,
           currentStudentName: sub.studentName,
           phase: 'regrading',
+          concurrency,
+          activeWorkers,
+          providerCounts: { ...providerCounts },
         });
       }
     }
   );
 
-  return { succeededCount, failedItems, aborted };
+  return {
+    succeededCount,
+    failedItems,
+    aborted,
+    concurrencyUsed: concurrency,
+    providerCounts,
+  };
 }
 
 export async function batchAnalyzeSubmissionsWithAi(options: {
@@ -572,20 +665,34 @@ export async function batchAnalyzeSubmissionsWithAi(options: {
     existingMessages.map((m) => [m.submissionId, m])
   );
 
+  const pool = await fetchAiPoolStatus();
+  const concurrency = Math.min(
+    Math.max(1, targetSubmissions.length),
+    pool.recommendedConcurrency
+  );
+  const staggerMs = pool.totalLanes > 1 ? 40 : 140;
+
   let completed = 0;
+  let activeWorkers = 0;
   let succeededCount = 0;
+  const providerCounts: Record<string, number> = {};
   const failedItems: BatchAiResult['failedItems'] = [];
 
   const aborted = await runWithConcurrency(
     targetSubmissions,
-    2,
+    concurrency,
+    staggerMs,
     shouldAbort,
-    async (sub) => {
+    async (sub, idx) => {
+      activeWorkers++;
       onProgress?.({
         completed,
         total: targetSubmissions.length,
         currentStudentName: sub.studentName,
         phase: 'analyzing',
+        concurrency,
+        activeWorkers,
+        providerCounts: { ...providerCounts },
       });
 
       try {
@@ -596,7 +703,12 @@ export async function batchAnalyzeSubmissionsWithAi(options: {
           classStatsByQId,
           overwriteComment,
           persistToFirestore: true,
+          preferredSlot: idx,
         });
+
+        if (res.laneLabel) {
+          providerCounts[res.laneLabel] = (providerCounts[res.laneLabel] || 0) + 1;
+        }
 
         if (syncParentMessages) {
           const msgContent = buildDefaultParentMessage(
@@ -634,16 +746,26 @@ export async function batchAnalyzeSubmissionsWithAi(options: {
           error: err instanceof Error ? err.message : 'Lỗi khi phân tích bằng AI.',
         });
       } finally {
+        activeWorkers = Math.max(0, activeWorkers - 1);
         completed++;
         onProgress?.({
           completed,
           total: targetSubmissions.length,
           currentStudentName: sub.studentName,
           phase: 'analyzing',
+          concurrency,
+          activeWorkers,
+          providerCounts: { ...providerCounts },
         });
       }
     }
   );
 
-  return { succeededCount, failedItems, aborted };
+  return {
+    succeededCount,
+    failedItems,
+    aborted,
+    concurrencyUsed: concurrency,
+    providerCounts,
+  };
 }

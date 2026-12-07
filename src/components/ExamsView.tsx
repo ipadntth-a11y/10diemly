@@ -49,9 +49,11 @@ import {
   type BatchAiResult,
 } from '../services/batchGradingService';
 import {
+  fetchAiPoolStatus,
   generateExamWithAi,
   generateExplanationsWithAi,
   parseWordExamWithAi,
+  type AiPoolStatus,
 } from '../services/geminiService';
 import { selectRelevantReferenceContext } from '../services/referenceBankService';
 import type {
@@ -127,6 +129,7 @@ export function ExamsView({
   const [searchSub, setSearchSub] = useState('');
   const [classFilter, setClassFilter] = useState('all');
   const [effortFilter, setEffortFilter] = useState<'all' | EffortLevel>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending_essay' | 'graded'>('all');
   const [inspectedQuestionId, setInspectedQuestionId] = useState<string | null>(null);
   const [showPhotoGrader, setShowPhotoGrader] = useState(false);
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
@@ -214,6 +217,7 @@ export function ExamsView({
   const batchAbortRef = useRef(false);
   const [syncingExamId, setSyncingExamId] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [aiPoolStatus, setAiPoolStatus] = useState<AiPoolStatus | null>(null);
 
   useEffect(() => {
     if (openCreateModalSignal > 0) {
@@ -225,6 +229,7 @@ export function ExamsView({
   useEffect(() => {
     setInspectedQuestionId(null);
     setClassFilter('all');
+    setStatusFilter('all');
     setSelectedSubIds(new Set());
     setConfirmBulkDelete(false);
     setConfirmDeleteSubId(null);
@@ -233,6 +238,9 @@ export function ExamsView({
     setBatchResult(null);
     setBatchProgress(null);
     batchAbortRef.current = true;
+    if (selectedExamId) {
+      void fetchAiPoolStatus().then((pool) => setAiPoolStatus(pool));
+    }
   }, [selectedExamId]);
 
   const activeExam = exams.find((e) => e.id === selectedExamId) || null;
@@ -872,7 +880,9 @@ export function ExamsView({
       (s) => s.maxScore > 0 && s.totalScore / s.maxScore >= 0.5
     ).length;
     const passRate = totalSubs > 0 ? Math.round((passCount / totalSubs) * 100) : 0;
-    const pendingEssay = examSubs.filter((s) => s.status === 'pending_essay').length;
+    const pendingEssaySubs = examSubs.filter((s) => s.status === 'pending_essay');
+    const pendingEssay = pendingEssaySubs.length;
+    const gradedEssayCount = totalSubs - pendingEssay;
 
     const buckets = [
       { label: 'Dưới 40%', count: 0 },
@@ -1037,6 +1047,8 @@ export function ExamsView({
     const filteredSubs = examSubs.filter((s) => {
       const q = searchSub.trim().toLowerCase();
       if (q && !s.studentName.toLowerCase().includes(q)) return false;
+      if (statusFilter === 'pending_essay' && s.status !== 'pending_essay') return false;
+      if (statusFilter === 'graded' && s.status === 'pending_essay') return false;
       if (effortFilter !== 'all') {
         const eff = cohortEffort.bySubmissionId.get(s.id);
         if (!eff || eff.level !== effortFilter) return false;
@@ -1068,7 +1080,7 @@ export function ExamsView({
           s.totalScore,
           s.maxScore,
           Number(getSubmissionScore10(s).toFixed(2)),
-          s.status === 'pending_essay' ? 'Chờ chấm' : 'Đã chấm',
+          s.status === 'pending_essay' ? 'Chờ AI chấm' : 'Đã chấm',
           s.teacherComment || '',
         ])
       );
@@ -1102,7 +1114,7 @@ export function ExamsView({
               s.totalScore,
               s.maxScore,
               Number(getSubmissionScore10(s).toFixed(2)),
-              s.status === 'pending_essay' ? 'Chờ chấm' : 'Đã chấm',
+              s.status === 'pending_essay' ? 'Chờ AI chấm' : 'Đã chấm',
               s.teacherComment || '',
             ]),
           },
@@ -1176,6 +1188,44 @@ export function ExamsView({
       selectedSubIds.size > 0
         ? filteredSubs.filter((s) => selectedSubIds.has(s.id))
         : filteredSubs;
+
+    const handleRunBatchGradePendingEssays = async () => {
+      if (pendingEssaySubs.length === 0 || batchRunning) return;
+      batchAbortRef.current = false;
+      setBatchRunning(true);
+      setBatchResult(null);
+      setBatchPanelMode('none');
+      setSubActionError(null);
+      setBatchProgress({
+        completed: 0,
+        total: pendingEssaySubs.length,
+        currentStudentName: pendingEssaySubs[0].studentName,
+        phase: 'regrading',
+      });
+      try {
+        const res = await batchRegradeSubmissionsWithAi({
+          teacherId,
+          exam: activeExam,
+          targetSubmissions: pendingEssaySubs,
+          allExamSubmissions: allExamSubs,
+          customBarem: batchCustomBarem,
+          alsoAnalyzeAfterRegrade: false,
+          overwriteComment: true,
+          syncParentMessages: batchSyncMessages,
+          existingMessages: parentMessages,
+          shouldAbort: () => batchAbortRef.current,
+          onProgress: (p) => setBatchProgress(p),
+        });
+        setBatchResult(res);
+      } catch (err) {
+        setSubActionError(
+          err instanceof Error ? err.message : 'Lỗi khi AI chấm hàng loạt bài tự luận.'
+        );
+      } finally {
+        setBatchRunning(false);
+        setBatchProgress(null);
+      }
+    };
 
     const handleRunBatchRegrade = async () => {
       if (targetBatchSubs.length === 0 || batchRunning) return;
@@ -1476,6 +1526,53 @@ export function ExamsView({
           </div>
         )}
 
+        {pendingEssaySubs.length > 0 && (
+          <div className="p-4 rounded-2xl border border-[#EAD8A6] bg-gradient-to-r from-[#FDF8EB] to-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+            <div className="text-xs text-[#7A580B] space-y-0.5">
+              <div className="font-bold flex items-center gap-1.5 text-sm text-[#0D221D]">
+                <Clock className="w-4 h-4 text-[#B0831A] shrink-0" />
+                <span>
+                  Có {pendingEssaySubs.length} bài nộp đang ở trạng thái «Chờ AI chấm»
+                </span>
+              </div>
+              <p className="leading-relaxed">
+                Hệ thống đã lưu nhanh điểm trắc nghiệm và ảnh tự luận nén dưới 500 KB. Bấm nút bên phải để chia tải{' '}
+                <strong>
+                  {aiPoolStatus
+                    ? `${aiPoolStatus.recommendedConcurrency} luồng song song qua ${aiPoolStatus.totalLanes} khóa/AI`
+                    : 'nhiều luồng song song'}
+                </strong>
+                {aiPoolStatus && aiPoolStatus.providers.length > 0
+                  ? ` (${aiPoolStatus.providers.map((p) => `${p.label} ×${p.laneCount}`).join(', ')})`
+                  : ''}{' '}
+                chấm tự luận hàng loạt ngay.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setStatusFilter('pending_essay')}
+                className="px-3 py-2 rounded-xl border border-[#EAD8A6] bg-white text-xs font-semibold text-[#8A630D] hover:bg-[#FAF1D6] whitespace-nowrap cursor-pointer"
+              >
+                Xem {pendingEssaySubs.length} bài chờ
+              </button>
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={() => void handleRunBatchGradePendingEssays()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] disabled:opacity-60 whitespace-nowrap cursor-pointer shadow-xs"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
+                <span>
+                  {batchRunning
+                    ? 'Đang chạy AI chấm...'
+                    : `AI chấm hàng loạt (${pendingEssaySubs.length} bài)`}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 4 KPI cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-2 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
@@ -1520,13 +1617,13 @@ export function ExamsView({
 
           <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-2 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
             <div className="text-xs font-semibold tracking-[0.06em] text-[#597169] uppercase">
-              Chờ chấm tự luận
+              Chờ AI chấm
             </div>
             <div className="font-serif text-3xl font-semibold text-[#0D221D] tabular-nums">
               {pendingEssay}
             </div>
             <div className="text-xs text-[#597169]">
-              {pendingEssay === 0 ? 'Đã chốt điểm' : 'Cần giáo viên duyệt'}
+              {pendingEssay === 0 ? 'Đã chấm xong' : 'Sẵn sàng AI chấm hàng loạt'}
             </div>
           </div>
         </div>
@@ -2142,9 +2239,9 @@ export function ExamsView({
                         : 'bg-[#FDF8EB] border-[#EAD8A6] text-[#8A630D] hover:bg-[#FAF1D6]'
                     }`}
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
+                    <Sparkles className="w-3.5 h-3.5" />
                     <span>
-                      Chấm lại AI (
+                      AI chấm hàng loạt (
                       {selectedSubIds.size > 0
                         ? `${selectedSubIds.size} bài chọn`
                         : `${filteredSubs.length} bài`}
@@ -2214,6 +2311,37 @@ export function ExamsView({
             </div>
           </div>
 
+          {/* Status filter chips */}
+          {examSubs.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {(
+                [
+                  { id: 'all', label: `Tất cả (${examSubs.length})` },
+                  { id: 'pending_essay', label: `Chờ AI chấm (${pendingEssay})` },
+                  { id: 'graded', label: `Đã chấm (${gradedEssayCount})` },
+                ] as const
+              ).map((tab) => {
+                const active = statusFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`px-3 py-1 rounded-lg border font-semibold transition-colors cursor-pointer tabular-nums ${
+                      active
+                        ? tab.id === 'pending_essay'
+                          ? 'bg-[#B0831A] border-[#9A7113] text-white'
+                          : 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
+                        : 'bg-[#F8FAF9] border-[#DAE5E0] text-[#3A524A] hover:bg-[#EFF7F3]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Batch AI Options Strip */}
           {batchPanelMode !== 'none' && !batchRunning && targetBatchSubs.length > 0 && (
             <div className="p-4 rounded-xl border border-[#C5DDD3] bg-[#F8FAF9] space-y-3">
@@ -2222,9 +2350,9 @@ export function ExamsView({
                   <h3 className="text-sm font-semibold text-[#0D221D] flex items-center gap-1.5">
                     {batchPanelMode === 'regrade' ? (
                       <>
-                        <RefreshCw className="w-4 h-4 text-[#B0831A]" />
+                        <Sparkles className="w-4 h-4 text-[#B0831A]" />
                         <span>
-                          Chấm lại bằng AI cho {targetBatchSubs.length} bài nộp
+                          AI chấm hàng loạt cho {targetBatchSubs.length} bài nộp
                         </span>
                       </>
                     ) : (
@@ -2238,7 +2366,13 @@ export function ExamsView({
                   </h3>
                   <p className="text-xs text-[#597169] mt-0.5">
                     {batchPanelMode === 'regrade'
-                      ? 'Tính lại điểm trắc nghiệm/Đúng-Sai/điền số theo đáp án mới nhất, đồng thời dùng AI chấm lại toàn bộ câu tự luận/ảnh theo barem 4 bước.'
+                      ? `Tính lại điểm trắc nghiệm/Đúng-Sai/điền số theo đáp án mới nhất, đồng thời chia tải ${
+                          aiPoolStatus?.recommendedConcurrency || 3
+                        } luồng song song${
+                          aiPoolStatus && aiPoolStatus.providers.length > 0
+                            ? ` (${aiPoolStatus.providers.map((p) => `${p.label} ×${p.laneCount}`).join(', ')})`
+                            : ''
+                        } để AI chấm tự luận/ảnh theo barem 4 bước.`
                       : 'AI đối chiếu thời gian từng câu, tỉ lệ đúng của lớp và dấu hiệu đối phó để lưu phân tích chi tiết và lời phê ngắn gọn (1–2 câu).'}
                   </p>
                 </div>
@@ -2331,14 +2465,28 @@ export function ExamsView({
           {batchRunning && batchProgress && (
             <div className="p-4 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="font-semibold text-[#7A580B]">
-                  {batchProgress.phase === 'regrading'
-                    ? 'Đang chấm lại bằng AI'
-                    : 'Đang phân tích bằng AI'}
-                  : {batchProgress.completed}/{batchProgress.total} bài
-                  {batchProgress.currentStudentName
-                    ? ` — ${batchProgress.currentStudentName}`
-                    : ''}
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[#7A580B]">
+                    {batchProgress.phase === 'regrading'
+                      ? 'Đang AI chấm hàng loạt'
+                      : 'Đang AI phân tích hàng loạt'}
+                    {batchProgress.concurrency && batchProgress.concurrency > 1
+                      ? ` (${batchProgress.concurrency} luồng song song)`
+                      : ''}
+                    : {batchProgress.completed}/{batchProgress.total} bài
+                    {batchProgress.currentStudentName
+                      ? ` — ${batchProgress.currentStudentName}`
+                      : ''}
+                  </div>
+                  {batchProgress.providerCounts &&
+                    Object.keys(batchProgress.providerCounts).length > 0 && (
+                      <div className="text-[11px] text-[#8A630D]">
+                        Phân bổ luồng AI:{' '}
+                        {Object.entries(batchProgress.providerCounts)
+                          .map(([lane, count]) => `${lane}: ${count} bài`)
+                          .join(' · ')}
+                      </div>
+                    )}
                 </div>
                 <button
                   type="button"
@@ -2382,8 +2530,21 @@ export function ExamsView({
                 <div className="font-semibold">
                   {batchResult.aborted
                     ? `Đã dừng sớm — hoàn tất ${batchResult.succeededCount} bài.`
-                    : `Hoàn tất xử lý AI cho ${batchResult.succeededCount} bài nộp.`}
+                    : `Hoàn tất xử lý AI cho ${batchResult.succeededCount} bài nộp${
+                        batchResult.concurrencyUsed && batchResult.concurrencyUsed > 1
+                          ? ` (${batchResult.concurrencyUsed} luồng song song)`
+                          : ''
+                      }.`}
                 </div>
+                {batchResult.providerCounts &&
+                  Object.keys(batchResult.providerCounts).length > 0 && (
+                    <div className="text-[11px] text-[#3A524A]">
+                      Đã chia tải qua:{' '}
+                      {Object.entries(batchResult.providerCounts)
+                        .map(([lane, count]) => `${lane} (${count} bài)`)
+                        .join(' · ')}
+                    </div>
+                  )}
                 {batchResult.failedItems.length > 0 && (
                   <div className="text-[#991B1B]">
                     Chưa xử lý được {batchResult.failedItems.length} bài:{' '}
@@ -2579,7 +2740,14 @@ export function ExamsView({
                           )}
                         </td>
                         <td className="py-3.5 pr-4 font-semibold tabular-nums text-[#0D221D]">
-                          {formatScore(sub.totalScore)}/{formatScore(sub.maxScore)}
+                          <div>
+                            {formatScore(sub.totalScore)}/{formatScore(sub.maxScore)}
+                          </div>
+                          {sub.status === 'pending_essay' && (
+                            <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-[#FDF8EB] border border-[#EAD8A6] text-[10px] font-semibold text-[#8A630D] whitespace-nowrap">
+                              <Clock className="w-2.5 h-2.5" /> Chờ AI chấm
+                            </span>
+                          )}
                         </td>
                         <td
                           className="py-3.5 text-right"
@@ -2735,6 +2903,9 @@ export function ExamsView({
           {exams.map((exam) => {
             const examAllSubs = submissions.filter((s) => s.examId === exam.id);
             const subCount = examAllSubs.length;
+            const pendingForCard = examAllSubs.filter(
+              (s) => s.status === 'pending_essay'
+            ).length;
             const outOfSyncForCard = examAllSubs.filter((s) =>
               isSubmissionOutOfSyncWithExam(s, exam)
             );
@@ -2766,6 +2937,17 @@ export function ExamsView({
                     >
                       {exam.isPublished ? 'Đang mở' : 'Đã khoá'}
                     </span>
+                    {pendingForCard > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectExam(exam.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer"
+                        title="Mở đề để bấm AI chấm hàng loạt"
+                      >
+                        <Clock className="w-3 h-3" />
+                        <span>{pendingForCard} bài Chờ AI chấm</span>
+                      </button>
+                    )}
                     {outOfSyncForCard.length > 0 && (
                       <button
                         type="button"

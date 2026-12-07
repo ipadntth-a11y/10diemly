@@ -458,8 +458,14 @@ export function OverviewView({
                         )}
                         <span>{formatDurationMMSS(sub.durationSeconds)}</span>
                         <span aria-hidden="true">·</span>
-                        <span>
-                          {sub.status === 'pending_essay' ? 'chờ chấm tự luận' : 'đã chấm'}
+                        <span
+                          className={
+                            sub.status === 'pending_essay'
+                              ? 'text-[#8A630D] font-semibold'
+                              : undefined
+                          }
+                        >
+                          {sub.status === 'pending_essay' ? 'Chờ AI chấm' : 'đã chấm'}
                         </span>
                         {sub.violationCount > 0 && (
                           <>

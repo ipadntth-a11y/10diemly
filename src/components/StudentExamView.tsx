@@ -244,11 +244,17 @@ export function StudentExamView({
   const [essayAiImages, setEssayAiImages] = useState<
     Record<string, { base64: string; mimeType: string }>
   >({});
+  const [essayPhotoStats, setEssayPhotoStats] = useState<
+    Record<string, { kb: number; width: number; height: number }>
+  >({});
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [questionSeconds, setQuestionSeconds] = useState<Record<string, number>>({});
   const [zoomImgUrl, setZoomImgUrl] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submittingNote, setSubmittingNote] = useState<string | null>(null);
+  const [instantSaveNotice, setInstantSaveNotice] = useState<string | null>(null);
+  const [backgroundEssayGrading, setBackgroundEssayGrading] = useState(false);
   const [submittedResult, setSubmittedResult] = useState<Submission | null>(null);
   const [forcedReason, setForcedReason] = useState<string | null>(null);
   const [resultTab, setResultTab] = useState<
@@ -898,6 +904,10 @@ export function StudentExamView({
     setShortAnswers({});
     setShortAnswerImages({});
     setEssayAiImages({});
+    setEssayPhotoStats({});
+    setCompressingPhoto(false);
+    setInstantSaveNotice(null);
+    setBackgroundEssayGrading(false);
     setQuestionSeconds({});
     setFlaggedIds(new Set());
     setStudentReview(null);
@@ -1132,6 +1142,178 @@ export function StudentExamView({
     }
   };
 
+  const runBackgroundEssayGrading = async (params: {
+    exam: Exam;
+    baseResult: Submission;
+    initialAnswers: StudentAnswer[];
+    aiImageSnapshot: Record<string, { base64: string; mimeType: string }>;
+    storageImageSnapshot: Record<string, string>;
+    textAnswerSnapshot: Record<string, string>;
+  }) => {
+    const {
+      exam,
+      baseResult,
+      initialAnswers,
+      aiImageSnapshot,
+      storageImageSnapshot,
+      textAnswerSnapshot,
+    } = params;
+
+    const essayTargets = exam.questions.filter((q) => {
+      if (q.type !== 'essay') return false;
+      const pairInfo = getEssayPairInfo(exam.questions, q.id);
+      const hasText = (textAnswerSnapshot[q.id] || '').trim().length > 0;
+      const hasPhoto = Boolean(
+        storageImageSnapshot[q.id] ||
+          aiImageSnapshot[q.id] ||
+          storageImageSnapshot[pairInfo.primaryQuestionId] ||
+          aiImageSnapshot[pairInfo.primaryQuestionId]
+      );
+      return hasText || hasPhoto;
+    });
+
+    if (essayTargets.length === 0) {
+      const hasWrong = exam.questions.some((q, idx) => {
+        const a = initialAnswers[idx];
+        if (!a) return true;
+        const st = getQuestionGradingStatus(q, a, initialAnswers, exam.questions);
+        return st === 'wrong' || st === 'partial' || st === 'unanswered';
+      });
+      await fetchStudentReview(
+        exam,
+        initialAnswers,
+        baseResult.totalScore,
+        baseResult.maxScore,
+        baseResult.durationSeconds,
+        baseResult.id
+      );
+      if (hasWrong) {
+        await fetchRemedialPractice(exam, initialAnswers);
+      }
+      return;
+    }
+
+    setBackgroundEssayGrading(true);
+    let latestAnswers = initialAnswers;
+    let latestResult = baseResult;
+
+    try {
+      const itemsPayload = essayTargets.map((q) => {
+        const pairInfo = getEssayPairInfo(exam.questions, q.id);
+        const aiImg = aiImageSnapshot[q.id] || aiImageSnapshot[pairInfo.primaryQuestionId];
+        const storageImg =
+          storageImageSnapshot[q.id] || storageImageSnapshot[pairInfo.primaryQuestionId];
+        return {
+          questionId: q.id,
+          questionIndex: q.index,
+          isSharedMultiQuestionImage: Boolean((aiImg || storageImg) && pairInfo.isPair),
+          prompt: q.prompt,
+          correctAnswer: q.correctAnswer || '',
+          explanation: q.explanation || '',
+          studentAnswer: textAnswerSnapshot[q.id] || '',
+          imageBase64: aiImg?.base64,
+          imageMimeType: aiImg?.mimeType,
+          imageDataUrl: !aiImg ? storageImg : undefined,
+          maxScore: q.maxScore,
+        };
+      });
+
+      const aiData = await gradeEssayWithAi({
+        studentName: baseResult.studentName || 'Học sinh',
+        examTitle: exam.title,
+        items: itemsPayload,
+      });
+
+      const resultMap = new Map((aiData.results || []).map((r) => [r.questionId, r]));
+      latestAnswers = initialAnswers.map((ans) => {
+        const hit = resultMap.get(ans.questionId);
+        if (!hit) return ans;
+        const clamped = Math.min(Math.max(Number(hit.proposedScore || 0), 0), ans.maxScore);
+        return {
+          ...ans,
+          score: Number(clamped.toFixed(2)),
+          isCorrect: clamped >= ans.maxScore,
+          recognizedText: hit.recognizedText || '',
+          aiFeedback: hit.feedback || '',
+          aiBreakdown: Array.isArray(hit.breakdown) ? hit.breakdown : [],
+        };
+      });
+
+      const nextTotal = Number(
+        latestAnswers.reduce((s, a) => s + Number(a.score || 0), 0).toFixed(2)
+      );
+      const stillPending = latestAnswers.some(
+        (a) =>
+          a.type === 'essay' &&
+          ((a.textAnswer ?? '').trim().length > 0 || Boolean(a.imageDataUrl)) &&
+          !a.aiFeedback
+      );
+
+      latestResult = {
+        ...baseResult,
+        totalScore: nextTotal,
+        status: stillPending ? 'pending_essay' : 'graded',
+        answers: latestAnswers,
+      };
+      setSubmittedResult(latestResult);
+
+      if (user?.uid && user.uid === latestResult.teacherId && !latestResult.id.startsWith('local_')) {
+        const canonicalAnswersForCloud = remapAnswersToCanonicalIndices(
+          latestAnswers,
+          activeExamOptionMapsRef.current
+        );
+        await updateSubmissionGrading(latestResult.id, {
+          totalScore: nextTotal,
+          teacherComment: latestResult.teacherComment || '',
+          aiAnalysis: latestResult.aiAnalysis || '',
+          status: latestResult.status,
+          answers: canonicalAnswersForCloud,
+          parentPhone: latestResult.parentPhone || '',
+        });
+      }
+
+      if (!privacySettings.sharedDeviceMode) {
+        upsertLocalJournalEntry(buildStudentJournalEntry(latestResult, exam));
+        void refreshStudentJournal();
+      }
+
+      if (aiData.failedQuestionIds && aiData.failedQuestionIds.length > 0) {
+        setEssayAutoError(
+          'Một số câu tự luận đang giữ trạng thái "Chờ AI chấm" do mạng tạm bận. Giáo viên có thể chấm hàng loạt hoặc bạn bấm "AI tự chấm tự luận ngay".'
+        );
+      } else {
+        setEssayAutoError(null);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Kết nối AI đang bận. Bài làm của bạn đã được lưu an toàn với trạng thái "Chờ AI chấm".';
+      setEssayAutoError(msg);
+    } finally {
+      setBackgroundEssayGrading(false);
+    }
+
+    const hasWrongAfterBg = exam.questions.some((q, idx) => {
+      const a = latestAnswers[idx];
+      if (!a) return true;
+      const st = getQuestionGradingStatus(q, a, latestAnswers, exam.questions);
+      return st === 'wrong' || st === 'partial' || st === 'unanswered';
+    });
+
+    await fetchStudentReview(
+      exam,
+      latestAnswers,
+      latestResult.totalScore,
+      latestResult.maxScore,
+      latestResult.durationSeconds,
+      latestResult.id
+    );
+    if (hasWrongAfterBg) {
+      await fetchRemedialPractice(exam, latestAnswers);
+    }
+  };
+
   const handleSubmitExam = async (
     overrideViolations?: number,
     reason?: string
@@ -1139,131 +1321,52 @@ export function StudentExamView({
     if (!selectedExam || isSubmittingRef.current) return;
     isSubmittingRef.current = true;
     setSubmitting(true);
-    setSubmittingNote('Đang nộp bài...');
+    setSubmittingNote('Đang lưu bài làm vào hệ thống...');
     const finalViolations = overrideViolations ?? violationCountRef.current;
+
+    const examSnapshot = selectedExam;
+    const aiImgSnapshot = { ...essayAiImages };
+    const storageImgSnapshot = { ...shortAnswerImages };
+    const textSnapshot = { ...shortAnswers };
+
     try {
-      let gradedAnswers: StudentAnswer[] = gradeExamFromDraft(selectedExam.questions, {
+      // Stage 1: Instant deterministic grading + immediate Firestore save (< 1s)
+      const gradedAnswers: StudentAnswer[] = gradeExamFromDraft(examSnapshot.questions, {
         mcqSelections,
         tfSelections,
         shortBoxes,
-        shortAnswers,
-        shortAnswerImages,
+        shortAnswers: textSnapshot,
+        shortAnswerImages: storageImgSnapshot,
         questionSeconds,
       });
 
-      // Automatically grade ALL essay questions immediately upon submission (parallel AI grading evaluating reasoning, presentation, expression & units)
-      const allEssayTargets = selectedExam.questions.filter((q) => q.type === 'essay');
-      let pendingEssayFailMsg: string | null = null;
-
-      if (allEssayTargets.length > 0) {
-        const answeredCount = allEssayTargets.filter((q) => {
-          const pairInfo = getEssayPairInfo(selectedExam.questions, q.id);
-          return (
-            (shortAnswers[q.id] || '').trim().length > 0 ||
-            Boolean(
-              shortAnswerImages[q.id] ||
-                essayAiImages[q.id] ||
-                shortAnswerImages[pairInfo.primaryQuestionId] ||
-                essayAiImages[pairInfo.primaryQuestionId]
-            )
-          );
-        }).length;
-        setSubmittingNote(
-          answeredCount > 0
-            ? `AI đang chấm lập luận, trình bày & diễn đạt cho ${answeredCount} câu tự luận...`
-            : 'Đang hoàn tất chấm điểm bài thi...'
+      const hasPendingEssayWork = gradedAnswers.some((ans) => {
+        if (ans.type !== 'essay') return false;
+        const resolved = resolveEssayImageForAnswer(
+          ans,
+          gradedAnswers,
+          examSnapshot.questions
         );
-        try {
-          const itemsPayload = allEssayTargets.map((q) => {
-            const pairInfo = getEssayPairInfo(selectedExam.questions, q.id);
-            const aiImg =
-              essayAiImages[q.id] || essayAiImages[pairInfo.primaryQuestionId];
-            const storageImg =
-              shortAnswerImages[q.id] ||
-              shortAnswerImages[pairInfo.primaryQuestionId];
-            return {
-              questionId: q.id,
-              questionIndex: q.index,
-              isSharedMultiQuestionImage: Boolean(
-                (aiImg || storageImg) && pairInfo.isPair
-              ),
-              prompt: q.prompt,
-              correctAnswer: q.correctAnswer || '',
-              explanation: q.explanation || '',
-              studentAnswer: shortAnswers[q.id] || '',
-              imageBase64: aiImg?.base64,
-              imageMimeType: aiImg?.mimeType,
-              imageDataUrl: !aiImg ? storageImg : undefined,
-              maxScore: q.maxScore,
-            };
-          });
-
-          const aiData = await gradeEssayWithAi({
-            studentName: studentName.trim() || 'Học sinh',
-            examTitle: selectedExam.title,
-            items: itemsPayload,
-          });
-          const resultMap = new Map<
-            string,
-            {
-              proposedScore: number;
-              recognizedText: string;
-              feedback: string;
-              breakdown: { criterion: string; score: number; maxScore: number; met: boolean }[];
-            }
-          >();
-          if (Array.isArray(aiData.results)) {
-            aiData.results.forEach((r) => {
-              resultMap.set(r.questionId, r);
-            });
-          }
-
-          gradedAnswers = gradedAnswers.map((ans) => {
-            const hit = resultMap.get(ans.questionId);
-            if (!hit) return ans;
-            const clamped = Math.min(
-              Math.max(Number(hit.proposedScore || 0), 0),
-              ans.maxScore
-            );
-            return {
-              ...ans,
-              score: Number(clamped.toFixed(2)),
-              isCorrect: clamped >= ans.maxScore,
-              recognizedText: hit.recognizedText || '',
-              aiFeedback: hit.feedback || '',
-              aiBreakdown: Array.isArray(hit.breakdown) ? hit.breakdown : [],
-            };
-          });
-
-          if (aiData.failedQuestionIds && aiData.failedQuestionIds.length > 0) {
-            pendingEssayFailMsg =
-              'Một số câu tự luận chưa thể chấm tự động do gián đoạn mạng. Bạn có thể bấm "AI tự chấm tự luận ngay" bên dưới.';
-          }
-        } catch (err) {
-          pendingEssayFailMsg =
-            err instanceof Error
-              ? err.message
-              : 'Không thể tự chấm tự luận do kết nối AI tạm gián đoạn. Bấm "AI tự chấm tự luận ngay" để thử lại.';
-        }
-      }
-      setEssayAutoError(pendingEssayFailMsg);
-
-      setSubmittingNote('Đang lưu kết quả bài làm...');
+        return (ans.textAnswer ?? '').trim().length > 0 || Boolean(resolved.imageDataUrl);
+      });
 
       const canPersistByCode =
         !user &&
         Boolean(verifiedStudent) &&
-        selectedExam.id !== 'sample_vl12' &&
-        verifiedStudent!.teacherId === selectedExam.teacherId;
+        examSnapshot.id !== 'sample_vl12' &&
+        verifiedStudent!.teacherId === examSnapshot.teacherId;
 
       const canPersistByClass =
         !user &&
         Boolean(loadedRoster && selectedRosterEntry) &&
-        selectedExam.id !== 'sample_vl12' &&
-        loadedRoster!.teacherId === selectedExam.teacherId;
+        examSnapshot.id !== 'sample_vl12' &&
+        loadedRoster!.teacherId === examSnapshot.teacherId;
 
       let finalResult: Submission;
-      if (!isPracticeMode && ((user && selectedExam.id !== 'sample_vl12') || canPersistByCode || canPersistByClass)) {
+      if (
+        !isPracticeMode &&
+        ((user && examSnapshot.id !== 'sample_vl12') || canPersistByCode || canPersistByClass)
+      ) {
         const cleanRosterStuId = selectedRosterEntry
           ? selectedRosterEntry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
           : 'stu';
@@ -1275,7 +1378,7 @@ export function StudentExamView({
           activeExamOptionMapsRef.current
         );
         const saved = await submitStudentExam({
-          exam: selectedExam,
+          exam: examSnapshot,
           studentUid: user ? user.uid : resolvedGuestUid,
           studentCode: verifiedStudent?.studentCode || selectedRosterEntry?.studentCode || undefined,
           classJoinCode: loadedRoster?.joinCode,
@@ -1296,19 +1399,13 @@ export function StudentExamView({
           gradedAnswers.reduce((sum, a) => sum + a.score, 0).toFixed(2)
         );
         const max = Number(
-          selectedExam.questions.reduce((sum, q) => sum + q.maxScore, 0).toFixed(2)
-        );
-        const stillHasPendingEssay = gradedAnswers.some(
-          (a) =>
-            a.type === 'essay' &&
-            ((a.textAnswer ?? '').trim().length > 0 || Boolean(a.imageDataUrl)) &&
-            !a.aiFeedback
+          examSnapshot.questions.reduce((sum, q) => sum + q.maxScore, 0).toFixed(2)
         );
         finalResult = {
           id: `local_${Date.now().toString(36)}`,
-          examId: selectedExam.id,
-          examTitle: selectedExam.title,
-          teacherId: selectedExam.teacherId,
+          examId: examSnapshot.id,
+          examTitle: examSnapshot.title,
+          teacherId: examSnapshot.teacherId,
           studentUid: verifiedStudent
             ? `code_${verifiedStudent.studentCode}`
             : resolvedGuestStudentUid || 'guest',
@@ -1317,7 +1414,7 @@ export function StudentExamView({
           className: className.trim(),
           durationSeconds: elapsedSeconds,
           violationCount: finalViolations,
-          status: stillHasPendingEssay ? 'pending_essay' : 'graded',
+          status: hasPendingEssayWork ? 'pending_essay' : 'graded',
           totalScore: total,
           maxScore: max,
           teacherComment: '',
@@ -1329,7 +1426,7 @@ export function StudentExamView({
       }
 
       if (!privacySettings.sharedDeviceMode) {
-        upsertLocalJournalEntry(buildStudentJournalEntry(finalResult, selectedExam));
+        upsertLocalJournalEntry(buildStudentJournalEntry(finalResult, examSnapshot));
         markStreakActivityToday();
         void refreshStudentJournal();
       }
@@ -1339,12 +1436,19 @@ export function StudentExamView({
       setNeedsPhotoReturnFullscreen(false);
       await exitFullscreenSafe();
 
-      const hasWrongOrPartial = selectedExam.questions.some((q, idx) => {
+      const hasWrongOrPartial = examSnapshot.questions.some((q, idx) => {
         const a = gradedAnswers[idx];
         if (!a) return true;
-        const status = getQuestionGradingStatus(q, a, gradedAnswers, selectedExam.questions);
+        const status = getQuestionGradingStatus(q, a, gradedAnswers, examSnapshot.questions);
         return status === 'wrong' || status === 'partial' || status === 'unanswered';
       });
+
+      setEssayAutoError(null);
+      setInstantSaveNotice(
+        hasPendingEssayWork
+          ? 'Nộp bài thành công! Phần trắc nghiệm đã chấm ngay và bài tự luận đã lưu an toàn với trạng thái «Chờ AI chấm».'
+          : 'Nộp bài thành công! Kết quả bài làm của bạn đã được lưu vào hệ thống.'
+      );
       setStudentReview(null);
       setReviewError(null);
       setPracticeData(null);
@@ -1352,19 +1456,15 @@ export function StudentExamView({
       setResultTab(hasWrongOrPartial ? 'wrong_review' : 'all');
       setPhase('result');
 
-      void (async () => {
-        await fetchStudentReview(
-          selectedExam,
-          gradedAnswers,
-          finalResult.totalScore,
-          finalResult.maxScore,
-          finalResult.durationSeconds,
-          finalResult.id
-        );
-        if (hasWrongOrPartial) {
-          await fetchRemedialPractice(selectedExam, gradedAnswers);
-        }
-      })();
+      // Stage 2: Non-blocking background AI essay grading & review after instant confirmation
+      void runBackgroundEssayGrading({
+        exam: examSnapshot,
+        baseResult: finalResult,
+        initialAnswers: gradedAnswers,
+        aiImageSnapshot: aiImgSnapshot,
+        storageImageSnapshot: storageImgSnapshot,
+        textAnswerSnapshot: textSnapshot,
+      });
     } finally {
       setSubmitting(false);
       setSubmittingNote(null);
@@ -1455,12 +1555,16 @@ export function StudentExamView({
       setSubmittedResult(nextResult);
 
       if (user?.uid && user.uid === nextResult.teacherId && !nextResult.id.startsWith('local_')) {
+        const canonicalAnswersForCloud = remapAnswersToCanonicalIndices(
+          nextAnswers,
+          activeExamOptionMapsRef.current
+        );
         await updateSubmissionGrading(nextResult.id, {
           totalScore: nextTotal,
           teacherComment: nextResult.teacherComment || '',
           aiAnalysis: nextResult.aiAnalysis || '',
           status: nextResult.status,
-          answers: nextAnswers,
+          answers: canonicalAnswersForCloud,
           parentPhone: nextResult.parentPhone || '',
         });
       }
@@ -2635,13 +2739,15 @@ export function StudentExamView({
                             >
                               <Camera className="w-3.5 h-3.5 text-[#F59E0B]" />
                               <span>
-                                {sharedPhotoUrl
-                                  ? isMultiEssayScreen
-                                    ? 'Đổi ảnh bài làm chung'
-                                    : 'Đổi ảnh bài làm'
-                                  : isMultiEssayScreen
-                                    ? 'Chụp / chọn 1 ảnh nộp chung'
-                                    : 'Chụp / chọn ảnh'}
+                                {compressingPhoto
+                                  ? 'Đang nén ảnh JPEG...'
+                                  : sharedPhotoUrl
+                                    ? isMultiEssayScreen
+                                      ? 'Đổi ảnh bài làm chung'
+                                      : 'Đổi ảnh bài làm'
+                                    : isMultiEssayScreen
+                                      ? 'Chụp / chọn 1 ảnh nộp chung'
+                                      : 'Chụp / chọn ảnh'}
                               </span>
                               <input
                                 type="file"
@@ -2654,6 +2760,7 @@ export function StudentExamView({
                                     endPhotoCaptureExemption();
                                     return;
                                   }
+                                  setCompressingPhoto(true);
                                   try {
                                     const compressed = await compressExamPhoto(file);
                                     setShortAnswerImages((prev) => {
@@ -2679,7 +2786,19 @@ export function StudentExamView({
                                       };
                                       return next;
                                     });
+                                    setEssayPhotoStats((prev) => ({
+                                      ...prev,
+                                      [pairPrimaryId]: {
+                                        kb: Math.max(
+                                          1,
+                                          Math.round((compressed.aiByteSize || 0) / 1024)
+                                        ),
+                                        width: compressed.width || 1200,
+                                        height: compressed.height || 900,
+                                      },
+                                    }));
                                   } finally {
+                                    setCompressingPhoto(false);
                                     endPhotoCaptureExemption();
                                   }
                                 }}
@@ -2689,32 +2808,46 @@ export function StudentExamView({
                           </div>
 
                           {sharedPhotoUrl && (
-                            <div className="flex items-start gap-3 pt-1">
+                            <div className="flex flex-wrap items-start gap-3 pt-1">
                               <img
                                 src={sharedPhotoUrl}
                                 alt="Ảnh bài làm đã chọn"
                                 onClick={() => setZoomImgUrl(sharedPhotoUrl)}
                                 className="max-h-44 rounded-lg border border-indigo-200 bg-white object-contain cursor-zoom-in"
                               />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShortAnswerImages((prev) => {
-                                    const next = { ...prev };
-                                    visibleGroup.forEach((v) => delete next[v.q.id]);
-                                    return next;
-                                  });
-                                  setEssayAiImages((prev) => {
-                                    const next = { ...prev };
-                                    visibleGroup.forEach((v) => delete next[v.q.id]);
-                                    return next;
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Xoá ảnh</span>
-                              </button>
+                              <div className="space-y-1.5">
+                                {essayPhotoStats[pairPrimaryId] && (
+                                  <div className="text-[11px] font-medium text-[#0F6D4F] tabular-nums">
+                                    Đã nén JPEG · {essayPhotoStats[pairPrimaryId].width}×
+                                    {essayPhotoStats[pairPrimaryId].height}px ·{' '}
+                                    {essayPhotoStats[pairPrimaryId].kb} KB
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShortAnswerImages((prev) => {
+                                      const next = { ...prev };
+                                      visibleGroup.forEach((v) => delete next[v.q.id]);
+                                      return next;
+                                    });
+                                    setEssayAiImages((prev) => {
+                                      const next = { ...prev };
+                                      visibleGroup.forEach((v) => delete next[v.q.id]);
+                                      return next;
+                                    });
+                                    setEssayPhotoStats((prev) => {
+                                      const next = { ...prev };
+                                      visibleGroup.forEach((v) => delete next[v.q.id]);
+                                      return next;
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Xoá ảnh</span>
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -3838,17 +3971,36 @@ export function StudentExamView({
                 </div>
               )}
 
-              {(essayAutoError || hasPendingEssays) && (
+              {instantSaveNotice && (
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-emerald-950">{instantSaveNotice}</div>
+                      {backgroundEssayGrading && (
+                        <p className="text-emerald-800 flex items-center gap-1.5">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700 shrink-0" />
+                          <span>
+                            AI đang chấm bài tự luận ở chế độ nền... Bạn có thể xem ngay điểm trắc nghiệm bên dưới.
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!backgroundEssayGrading && (essayAutoError || hasPendingEssays) && (
                 <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-[#92400E]">
                   <div className="flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#F59E0B]" />
                     <div className="space-y-0.5">
                       <div className="font-bold text-[#1E1B4B]">
-                        Tự luận chưa hoàn tất chấm tự động
+                        Trạng thái tự luận: Chờ AI chấm
                       </div>
                       <p>
                         {essayAutoError ||
-                          'Một số câu tự luận chưa được AI đánh giá lập luận & trình bày. Bấm nút bên phải để AI chấm ngay.'}
+                          'Bài làm tự luận đã được lưu an toàn trên hệ thống. Giáo viên có thể chấm hàng loạt hoặc bạn bấm nút bên phải để AI chấm ngay.'}
                       </p>
                     </div>
                   </div>
@@ -3856,7 +4008,7 @@ export function StudentExamView({
                     type="button"
                     disabled={retryingEssayAi}
                     onClick={() => void handleRetryAutoGradeEssays()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white font-bold hover:opacity-95 disabled:opacity-60 cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white font-bold hover:opacity-95 disabled:opacity-60 cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     {retryingEssayAi ? (
                       <>

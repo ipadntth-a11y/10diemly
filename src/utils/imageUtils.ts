@@ -1,7 +1,48 @@
+export const EXAM_PHOTO_MAX_DIMENSION = 1200;
+export const EXAM_PHOTO_MAX_BYTES = 500 * 1024;
+const AI_TARGET_MAX_BYTES = 460 * 1024; // Safety margin strictly < 500 KB
+const STORAGE_TARGET_MAX_CHARS = 185_000; // ~138 KB binary for fast Firestore writes
+
 export interface CompressedExamImage {
   aiBase64: string;
   aiMimeType: string;
   storageDataUrl: string;
+  width?: number;
+  height?: number;
+  aiByteSize?: number;
+  storageByteSize?: number;
+}
+
+export function estimateDataUrlBytes(dataUrl: string): number {
+  if (!dataUrl) return 0;
+  const commaIdx = dataUrl.indexOf(',');
+  const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  if (!b64) return 0;
+  let padding = 0;
+  if (b64.endsWith('==')) padding = 2;
+  else if (b64.endsWith('=')) padding = 1;
+  return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+}
+
+export function computeScaledDimensions(
+  naturalWidth: number,
+  naturalHeight: number,
+  maxDimension: number = EXAM_PHOTO_MAX_DIMENSION
+): { width: number; height: number } {
+  let width = Math.max(1, Math.round(naturalWidth || 1));
+  let height = Math.max(1, Math.round(naturalHeight || 1));
+
+  if (width > maxDimension || height > maxDimension) {
+    if (width >= height) {
+      height = Math.max(1, Math.round((height * maxDimension) / width));
+      width = maxDimension;
+    } else {
+      width = Math.max(1, Math.round((width * maxDimension) / height));
+      height = maxDimension;
+    }
+  }
+
+  return { width, height };
 }
 
 function loadImageElement(file: File): Promise<HTMLImageElement> {
@@ -31,23 +72,16 @@ function renderResizedJpeg(
   img: HTMLImageElement,
   maxDimension: number,
   quality: number
-): string {
-  let width = img.naturalWidth || img.width;
-  let height = img.naturalHeight || img.height;
-
-  if (width > maxDimension || height > maxDimension) {
-    if (width >= height) {
-      height = Math.round((height * maxDimension) / width);
-      width = maxDimension;
-    } else {
-      width = Math.round((width * maxDimension) / height);
-      height = maxDimension;
-    }
-  }
+): { dataUrl: string; width: number; height: number } {
+  const { width, height } = computeScaledDimensions(
+    img.naturalWidth || img.width,
+    img.naturalHeight || img.height,
+    maxDimension
+  );
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, width);
-  canvas.height = Math.max(1, height);
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Trình duyệt không hỗ trợ xử lý ảnh.');
@@ -55,12 +89,16 @@ function renderResizedJpeg(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', quality);
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', quality),
+    width,
+    height,
+  };
 }
 
 /**
  * Downscales an existing image data URL so its base64 length fits within `maxChars`
- * (used when a student attaches multiple essay photos so total Firestore doc stays safely < 1 MiB).
+ * and stays <= 1200px JPEG (< 500 KB) for reliable Firestore & AI payload delivery.
  */
 export async function recompressDataUrlToBudget(
   dataUrl: string,
@@ -70,15 +108,17 @@ export async function recompressDataUrlToBudget(
   try {
     const img = await loadImageFromDataUrl(dataUrl);
     const steps: [number, number][] = [
-      [640, 0.56],
-      [520, 0.48],
-      [420, 0.42],
-      [340, 0.38],
-      [260, 0.34],
+      [1000, 0.64],
+      [820, 0.56],
+      [680, 0.50],
+      [540, 0.44],
+      [420, 0.40],
+      [320, 0.36],
+      [240, 0.32],
     ];
     let candidate = dataUrl;
     for (const [dim, q] of steps) {
-      candidate = renderResizedJpeg(img, dim, q);
+      candidate = renderResizedJpeg(img, dim, q).dataUrl;
       if (candidate.length <= maxChars) return candidate;
     }
     return candidate;
@@ -87,24 +127,59 @@ export async function recompressDataUrlToBudget(
   }
 }
 
+/**
+ * Compresses every captured/uploaded essay photo directly in the browser to:
+ * - Max dimension: 1200px
+ * - Format: JPEG
+ * - Payload size: strictly < 500 KB (for AI) + compact Firestore copy (~90-140 KB)
+ */
 export async function compressExamPhoto(file: File): Promise<CompressedExamImage> {
   const img = await loadImageElement(file);
-  // Crisp high-res JPEG for Gemini Vision OCR + formula/unit reading (transient in memory, not stored in Firestore)
-  const aiDataUrl = renderResizedJpeg(img, 1600, 0.86);
-  const aiBase64 = aiDataUrl.split(',')[1] || '';
 
-  // Compact JPEG thumbnail for Firestore storage (~55-90KB)
-  let storageDataUrl = renderResizedJpeg(img, 760, 0.66);
-  if (storageDataUrl.length > 105000) {
-    storageDataUrl = renderResizedJpeg(img, 620, 0.55);
+  const aiSteps: [number, number][] = [
+    [EXAM_PHOTO_MAX_DIMENSION, 0.80],
+    [EXAM_PHOTO_MAX_DIMENSION, 0.70],
+    [EXAM_PHOTO_MAX_DIMENSION, 0.60],
+    [1024, 0.56],
+    [880, 0.50],
+    [720, 0.44],
+  ];
+
+  let aiRendered = renderResizedJpeg(img, EXAM_PHOTO_MAX_DIMENSION, 0.80);
+  for (const [dim, q] of aiSteps) {
+    aiRendered = renderResizedJpeg(img, dim, q);
+    if (estimateDataUrlBytes(aiRendered.dataUrl) <= AI_TARGET_MAX_BYTES) {
+      break;
+    }
   }
-  if (storageDataUrl.length > 105000) {
-    storageDataUrl = renderResizedJpeg(img, 500, 0.46);
+
+  const aiBase64 = aiRendered.dataUrl.split(',')[1] || '';
+
+  const storageSteps: [number, number][] = [
+    [1080, 0.68],
+    [920, 0.58],
+    [760, 0.52],
+    [620, 0.46],
+    [500, 0.40],
+  ];
+
+  let storageDataUrl = aiRendered.dataUrl;
+  if (storageDataUrl.length > STORAGE_TARGET_MAX_CHARS) {
+    for (const [dim, q] of storageSteps) {
+      storageDataUrl = renderResizedJpeg(img, dim, q).dataUrl;
+      if (storageDataUrl.length <= STORAGE_TARGET_MAX_CHARS) {
+        break;
+      }
+    }
   }
 
   return {
     aiBase64,
     aiMimeType: 'image/jpeg',
     storageDataUrl,
+    width: aiRendered.width,
+    height: aiRendered.height,
+    aiByteSize: estimateDataUrlBytes(aiRendered.dataUrl),
+    storageByteSize: estimateDataUrlBytes(storageDataUrl),
   };
 }
