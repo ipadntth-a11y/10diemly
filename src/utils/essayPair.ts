@@ -111,3 +111,47 @@ export function resolveEssayImageForAnswer(
     partnerQuestionIndex: partnerQuestion?.index,
   };
 }
+
+/**
+ * Strips original `imageDataUrl` from any answer whose AI grading (`aiFeedback`)
+ * is already saved, keeping score, recognizedText, aiFeedback, aiBreakdown, and textAnswer intact.
+ * For 2-question essay pairs sharing 1 photo, only removes the shared photo once all
+ * questions in the pair have been graded (or explicitly marked unattempted).
+ */
+export function stripGradedEssayImages(
+  answers: StudentAnswer[],
+  examQuestions?: ExamQuestion[]
+): { answers: StudentAnswer[]; strippedCount: number; strippedQuestionIds: string[] } {
+  const ansById = new Map<string, StudentAnswer>(
+    answers.map((a) => [a.questionId, a])
+  );
+  const strippedQuestionIds: string[] = [];
+
+  const cleaned = answers.map((ans) => {
+    if (!ans.imageDataUrl) return ans;
+
+    let canStrip = Boolean((ans.aiFeedback || '').trim());
+
+    if (canStrip && ans.type === 'essay' && examQuestions && examQuestions.length > 0) {
+      const pair = getEssayPairInfo(examQuestions, ans.questionId);
+      if (pair.isPair) {
+        canStrip = pair.pairQuestions.every((pq) => {
+          const pAns = ansById.get(pq.id);
+          if (!pAns) return true;
+          return Boolean((pAns.aiFeedback || '').trim());
+        });
+      }
+    }
+
+    if (!canStrip) return ans;
+    strippedQuestionIds.push(ans.questionId);
+    const { imageDataUrl: _removed, ...rest } = ans;
+    return rest;
+  });
+
+  return {
+    answers: cleaned,
+    strippedCount: strippedQuestionIds.length,
+    strippedQuestionIds,
+  };
+}

@@ -2298,7 +2298,7 @@ export async function fitSubmissionAnswersToBudget(
     .map((a, idx) => (a.imageDataUrl ? idx : -1))
     .filter((idx) => idx >= 0);
 
-  const TOTAL_IMAGE_CHAR_BUDGET = 680000; // ~500 KB binary total across document
+  const TOTAL_IMAGE_CHAR_BUDGET = 400000; // ~300 KB total across essay photos in 1 doc
   const currentTotalChars = imgIndices.reduce(
     (sum, idx) => sum + (sliced[idx].imageDataUrl?.length || 0),
     0
@@ -2307,7 +2307,7 @@ export async function fitSubmissionAnswersToBudget(
   const perImageBudget =
     currentTotalChars > TOTAL_IMAGE_CHAR_BUDGET
       ? Math.max(45000, Math.floor(TOTAL_IMAGE_CHAR_BUDGET / Math.max(1, imgIndices.length)))
-      : 360000;
+      : 132000; // Strictly < 100 KB binary JPEG per photo
 
   return Promise.all(
     sliced.map(async (a) => {
@@ -2324,7 +2324,7 @@ export async function fitSubmissionAnswersToBudget(
           : {}),
         ...(a.aiFeedback !== undefined ? { aiFeedback: a.aiFeedback.slice(0, 2000) } : {}),
       };
-      if (nextImage && nextImage.length <= 380000) {
+      if (nextImage && nextImage.length <= 140000) {
         cleaned.imageDataUrl = nextImage;
       } else {
         delete cleaned.imageDataUrl;

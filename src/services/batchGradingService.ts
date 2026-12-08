@@ -6,7 +6,11 @@ import type {
   Submission,
 } from '../types';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
-import { getEssayPairInfo, resolveEssayImageForAnswer } from '../utils/essayPair';
+import {
+  getEssayPairInfo,
+  resolveEssayImageForAnswer,
+  stripGradedEssayImages,
+} from '../utils/essayPair';
 import {
   buildDefaultParentMessage,
   sanitizeConciseRemark,
@@ -512,6 +516,12 @@ export async function batchRegradeSubmissionsWithAi(options: {
               aiBreakdown: hit.breakdown,
             };
           });
+
+          const { answers: strippedAnswers } = stripGradedEssayImages(
+            finalAnswers,
+            exam.questions
+          );
+          finalAnswers = strippedAnswers;
         }
 
         const totalScore = Number(

@@ -7,6 +7,11 @@ import type {
   ReferenceQuestionItem,
 } from '../types';
 import type { ReferenceContextPayload } from './referenceBankService';
+import {
+  getBrowserFallbackGeminiKeys,
+  runBrowserGeminiFallback,
+  shouldUseBrowserFallback,
+} from './geminiClientFallback';
 
 const DEFAULT_API_TIMEOUT_MS = 62_000;
 
@@ -42,6 +47,10 @@ async function postAiEndpoint<TResponse>(
     }
 
     if (!response.ok) {
+      if (shouldUseBrowserFallback(response.status, rawText)) {
+        return await runBrowserGeminiFallback<TResponse>(endpoint, payload);
+      }
+
       const serverMsg = String(data.error || data.details || data.message || '').trim();
       if (serverMsg) {
         throw new Error(serverMsg);
@@ -71,6 +80,9 @@ async function postAiEndpoint<TResponse>(
       );
     }
     if (err instanceof TypeError && err.message.toLowerCase().includes('fetch')) {
+      if (shouldUseBrowserFallback(null, '', true)) {
+        return await runBrowserGeminiFallback<TResponse>(endpoint, payload);
+      }
       throw new Error(
         'Mạng tạm gián đoạn khi kết nối máy chủ AI. Dữ liệu bài làm của bạn đã được lưu an toàn.'
       );
@@ -119,11 +131,22 @@ export async function fetchAiPoolStatus(): Promise<AiPoolStatus> {
       providers: Array.isArray(data.providers) ? data.providers : [],
     };
   } catch {
+    const fallbackKeys = getBrowserFallbackGeminiKeys();
     return {
-      totalLanes: 1,
-      healthyLanes: 1,
-      recommendedConcurrency: 1,
-      providers: [],
+      totalLanes: Math.max(1, fallbackKeys.length),
+      healthyLanes: Math.max(1, fallbackKeys.length),
+      recommendedConcurrency: fallbackKeys.length > 1 ? 2 : 1,
+      providers:
+        fallbackKeys.length > 0
+          ? [
+              {
+                provider: 'gemini',
+                label: 'Google Gemini (Dự phòng trình duyệt)',
+                laneCount: fallbackKeys.length,
+                models: ['gemini-2.5-flash'],
+              },
+            ]
+          : [],
     };
   }
 }

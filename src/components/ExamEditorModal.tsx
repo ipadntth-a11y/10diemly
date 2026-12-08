@@ -337,7 +337,11 @@ export function ExamEditorModal({
     if (!file) return;
     setError(null);
     try {
-      const compressed = await compressExamPhoto(file);
+      const compressed = await compressExamPhoto(file, {
+        grayscale: false,
+        maxDimension: 1000,
+        maxBytes: 180 * 1024,
+      });
       updateQuestionAt(idx, (prev) => ({
         ...prev,
         [targetField]: [...(prev[targetField] || []), compressed.storageDataUrl],

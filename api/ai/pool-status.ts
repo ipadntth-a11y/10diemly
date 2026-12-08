@@ -1,17 +1,29 @@
-export const maxDuration = 60;
-import { getAiPoolStatusSummary, mapAiErrorToHttp } from '../_lib/geminiAi.js';
+import {
+  getAiPoolStatusSummary,
+  mapAiErrorToHttp,
+  sendJson,
+  type VercelLikeRequest,
+  type VercelLikeResponse,
+} from '../_lib/geminiAi.js';
 
-export async function GET(): Promise<Response> {
+export default async function handler(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse
+): Promise<void> {
+  if (req.method === 'OPTIONS') {
+    sendJson(res, 204, {});
+    return;
+  }
+  if (req.method && req.method !== 'GET') {
+    sendJson(res, 405, { error: 'Method Not Allowed. Vui lòng dùng phương thức GET.' });
+    return;
+  }
+
   try {
     const summary = getAiPoolStatusSummary();
-    return Response.json(summary, {
-      status: 200,
-      headers: {
-        'Cache-Control': 'no-store',
-      },
-    });
+    sendJson(res, 200, summary, { 'Cache-Control': 'no-store' });
   } catch (error) {
     const { status, body } = mapAiErrorToHttp(error);
-    return Response.json(body, { status });
+    sendJson(res, status, body);
   }
 }

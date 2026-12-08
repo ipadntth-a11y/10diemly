@@ -1,7 +1,13 @@
-export const EXAM_PHOTO_MAX_DIMENSION = 1200;
-export const EXAM_PHOTO_MAX_BYTES = 500 * 1024;
-const AI_TARGET_MAX_BYTES = 460 * 1024; // Safety margin strictly < 500 KB
-const STORAGE_TARGET_MAX_CHARS = 185_000; // ~138 KB binary for fast Firestore writes
+export const EXAM_PHOTO_MAX_DIMENSION = 800;
+export const EXAM_PHOTO_MAX_BYTES = 100 * 1024;
+const AI_TARGET_MAX_BYTES = 95 * 1024; // Safety margin strictly < 100 KB
+const STORAGE_TARGET_MAX_CHARS = 132_000; // Strictly < 100 KB binary in Firestore
+
+export interface CompressExamPhotoOptions {
+  grayscale?: boolean;
+  maxDimension?: number;
+  maxBytes?: number;
+}
 
 export interface CompressedExamImage {
   aiBase64: string;
@@ -68,10 +74,38 @@ function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
   });
 }
 
+/**
+ * Converts RGBA pixels in-place to high-contrast grayscale so handwritten
+ * pen strokes pop cleanly against paper while slashing JPEG file size.
+ */
+function applyGrayscaleContrastToCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): void {
+  try {
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const d = imageData.data;
+    const contrast = 1.24;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      // Slight brightening (+4 offset) keeps paper clean white while sharpening dark ink
+      const boosted = Math.min(255, Math.max(0, Math.round((lum - 128) * contrast + 132)));
+      d[i] = boosted;
+      d[i + 1] = boosted;
+      d[i + 2] = boosted;
+    }
+    ctx.putImageData(imageData, 0, 0);
+  } catch {
+    // Fallback silently if canvas pixel buffer cannot be read
+  }
+}
+
 function renderResizedJpeg(
   img: HTMLImageElement,
   maxDimension: number,
-  quality: number
+  quality: number,
+  grayscale: boolean
 ): { dataUrl: string; width: number; height: number } {
   const { width, height } = computeScaledDimensions(
     img.naturalWidth || img.width,
@@ -89,6 +123,9 @@ function renderResizedJpeg(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  if (grayscale) {
+    applyGrayscaleContrastToCanvas(ctx, canvas.width, canvas.height);
+  }
   return {
     dataUrl: canvas.toDataURL('image/jpeg', quality),
     width,
@@ -98,27 +135,27 @@ function renderResizedJpeg(
 
 /**
  * Downscales an existing image data URL so its base64 length fits within `maxChars`
- * and stays <= 1200px JPEG (< 500 KB) for reliable Firestore & AI payload delivery.
+ * and stays <= 800px grayscale JPEG (< 100 KB) for lean Firestore & AI delivery.
  */
 export async function recompressDataUrlToBudget(
   dataUrl: string,
-  maxChars: number
+  maxChars: number = STORAGE_TARGET_MAX_CHARS
 ): Promise<string> {
   if (!dataUrl || dataUrl.length <= maxChars) return dataUrl;
   try {
     const img = await loadImageFromDataUrl(dataUrl);
     const steps: [number, number][] = [
-      [1000, 0.64],
-      [820, 0.56],
-      [680, 0.50],
-      [540, 0.44],
-      [420, 0.40],
-      [320, 0.36],
-      [240, 0.32],
+      [800, 0.60],
+      [720, 0.50],
+      [640, 0.44],
+      [540, 0.38],
+      [440, 0.34],
+      [340, 0.30],
+      [260, 0.28],
     ];
     let candidate = dataUrl;
     for (const [dim, q] of steps) {
-      candidate = renderResizedJpeg(img, dim, q).dataUrl;
+      candidate = renderResizedJpeg(img, dim, q, true).dataUrl;
       if (candidate.length <= maxChars) return candidate;
     }
     return candidate;
@@ -129,57 +166,52 @@ export async function recompressDataUrlToBudget(
 
 /**
  * Compresses every captured/uploaded essay photo directly in the browser to:
- * - Max dimension: 1200px
+ * - Grayscale with subtle contrast boost (crisp handwriting legibility)
+ * - Max dimension: 800px
  * - Format: JPEG
- * - Payload size: strictly < 500 KB (for AI) + compact Firestore copy (~90-140 KB)
+ * - Payload size: strictly < 100 KB
  */
-export async function compressExamPhoto(file: File): Promise<CompressedExamImage> {
+export async function compressExamPhoto(
+  file: File,
+  options: CompressExamPhotoOptions = {}
+): Promise<CompressedExamImage> {
+  const grayscale = options.grayscale !== false;
+  const maxDim = options.maxDimension ?? EXAM_PHOTO_MAX_DIMENSION;
+  const maxBytes = options.maxBytes ?? AI_TARGET_MAX_BYTES;
   const img = await loadImageElement(file);
 
-  const aiSteps: [number, number][] = [
-    [EXAM_PHOTO_MAX_DIMENSION, 0.80],
-    [EXAM_PHOTO_MAX_DIMENSION, 0.70],
-    [EXAM_PHOTO_MAX_DIMENSION, 0.60],
-    [1024, 0.56],
-    [880, 0.50],
-    [720, 0.44],
+  const steps: [number, number][] = [
+    [maxDim, 0.72],
+    [maxDim, 0.60],
+    [maxDim, 0.50],
+    [Math.min(maxDim, 720), 0.45],
+    [Math.min(maxDim, 640), 0.40],
+    [Math.min(maxDim, 540), 0.36],
+    [Math.min(maxDim, 440), 0.32],
+    [Math.min(maxDim, 360), 0.28],
   ];
 
-  let aiRendered = renderResizedJpeg(img, EXAM_PHOTO_MAX_DIMENSION, 0.80);
-  for (const [dim, q] of aiSteps) {
-    aiRendered = renderResizedJpeg(img, dim, q);
-    if (estimateDataUrlBytes(aiRendered.dataUrl) <= AI_TARGET_MAX_BYTES) {
+  let rendered = renderResizedJpeg(img, maxDim, 0.72, grayscale);
+  for (const [dim, q] of steps) {
+    rendered = renderResizedJpeg(img, dim, q, grayscale);
+    if (
+      estimateDataUrlBytes(rendered.dataUrl) <= maxBytes &&
+      (grayscale ? rendered.dataUrl.length <= STORAGE_TARGET_MAX_CHARS : true)
+    ) {
       break;
     }
   }
 
-  const aiBase64 = aiRendered.dataUrl.split(',')[1] || '';
-
-  const storageSteps: [number, number][] = [
-    [1080, 0.68],
-    [920, 0.58],
-    [760, 0.52],
-    [620, 0.46],
-    [500, 0.40],
-  ];
-
-  let storageDataUrl = aiRendered.dataUrl;
-  if (storageDataUrl.length > STORAGE_TARGET_MAX_CHARS) {
-    for (const [dim, q] of storageSteps) {
-      storageDataUrl = renderResizedJpeg(img, dim, q).dataUrl;
-      if (storageDataUrl.length <= STORAGE_TARGET_MAX_CHARS) {
-        break;
-      }
-    }
-  }
+  const aiBase64 = rendered.dataUrl.split(',')[1] || '';
+  const byteSize = estimateDataUrlBytes(rendered.dataUrl);
 
   return {
     aiBase64,
     aiMimeType: 'image/jpeg',
-    storageDataUrl,
-    width: aiRendered.width,
-    height: aiRendered.height,
-    aiByteSize: estimateDataUrlBytes(aiRendered.dataUrl),
-    storageByteSize: estimateDataUrlBytes(storageDataUrl),
+    storageDataUrl: rendered.dataUrl,
+    width: rendered.width,
+    height: rendered.height,
+    aiByteSize: byteSize,
+    storageByteSize: byteSize,
   };
 }

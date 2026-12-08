@@ -595,7 +595,11 @@ export function ExamsView({
   ) => {
     if (!file) return;
     try {
-      const compressed = await compressExamPhoto(file);
+      const compressed = await compressExamPhoto(file, {
+        grayscale: false,
+        maxDimension: 1000,
+        maxBytes: 180 * 1024,
+      });
       updateWordQuestion(qIdx, (prev) => ({
         ...prev,
         [targetField]: [...(prev[targetField] || []), compressed.storageDataUrl],
@@ -1536,7 +1540,7 @@ export function ExamsView({
                 </span>
               </div>
               <p className="leading-relaxed">
-                Hệ thống đã lưu nhanh điểm trắc nghiệm và ảnh tự luận nén dưới 500 KB. Bấm nút bên phải để{' '}
+                Hệ thống đã lưu nhanh điểm trắc nghiệm và ảnh tự luận trắng đen dưới 100 KB (tự động xóa ảnh gốc ngay sau khi AI chấm xong). Bấm nút bên phải để{' '}
                 <strong>
                   {aiPoolStatus
                     ? aiPoolStatus.recommendedConcurrency <= 1

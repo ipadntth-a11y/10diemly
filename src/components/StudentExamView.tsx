@@ -70,6 +70,7 @@ import {
   getEssayPairInfo,
   getVisibleQuestionGroup,
   resolveEssayImageForAnswer,
+  stripGradedEssayImages,
 } from '../utils/essayPair';
 import {
   analyzeTopicAndCognitiveBreakdown,
@@ -353,7 +354,33 @@ export function StudentExamView({
 
   const shortBoxRefs = useRef<Record<string, (HTMLInputElement | null)[]>>({});
   const activeShortBoxIdxRef = useRef<Record<string, number>>({});
+  const essayTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const activeExamOptionMapsRef = useRef<Record<string, number[]>>({});
+
+  const insertEssaySymbol = (questionId: string, token: string) => {
+    const el = essayTextareaRefs.current[questionId];
+    const current = shortAnswers[questionId] || '';
+    if (!el) {
+      setShortAnswers((prev) => ({
+        ...prev,
+        [questionId]: `${current}${token}`,
+      }));
+      return;
+    }
+    const start = el.selectionStart ?? current.length;
+    const end = el.selectionEnd ?? current.length;
+    const inserted = token === '$...$' ? '$$' : token;
+    const nextValue = `${current.slice(0, start)}${inserted}${current.slice(end)}`;
+    setShortAnswers((prev) => ({
+      ...prev,
+      [questionId]: nextValue,
+    }));
+    const nextCursor = token === '$...$' ? start + 1 : start + inserted.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(nextCursor, nextCursor);
+    });
+  };
   const canonicalExamRef = useRef<Exam | null>(null);
   const currentQRef = useRef<string>('');
   const visibleQIdsRef = useRef<string[]>([]);
@@ -1225,7 +1252,7 @@ export function StudentExamView({
       });
 
       const resultMap = new Map((aiData.results || []).map((r) => [r.questionId, r]));
-      latestAnswers = initialAnswers.map((ans) => {
+      const mergedAnswers = initialAnswers.map((ans) => {
         const hit = resultMap.get(ans.questionId);
         if (!hit) return ans;
         const clamped = Math.min(Math.max(Number(hit.proposedScore || 0), 0), ans.maxScore);
@@ -1238,6 +1265,31 @@ export function StudentExamView({
           aiBreakdown: Array.isArray(hit.breakdown) ? hit.breakdown : [],
         };
       });
+
+      const { answers: strippedAnswers, strippedQuestionIds } = stripGradedEssayImages(
+        mergedAnswers,
+        exam.questions
+      );
+      latestAnswers = strippedAnswers;
+
+      if (strippedQuestionIds.length > 0) {
+        const clearedSet = new Set(strippedQuestionIds);
+        setShortAnswerImages((prev) => {
+          const next = { ...prev };
+          clearedSet.forEach((id) => delete next[id]);
+          return next;
+        });
+        setEssayAiImages((prev) => {
+          const next = { ...prev };
+          clearedSet.forEach((id) => delete next[id]);
+          return next;
+        });
+        setEssayPhotoStats((prev) => {
+          const next = { ...prev };
+          clearedSet.forEach((id) => delete next[id]);
+          return next;
+        });
+      }
 
       const nextTotal = Number(
         latestAnswers.reduce((s, a) => s + Number(a.score || 0), 0).toFixed(2)
@@ -1524,7 +1576,7 @@ export function StudentExamView({
       const resultMap = new Map(
         (aiData.results || []).map((r) => [r.questionId, r])
       );
-      const nextAnswers = submittedResult.answers.map((ans) => {
+      const mergedAnswers = submittedResult.answers.map((ans) => {
         const hit = resultMap.get(ans.questionId);
         if (!hit) return ans;
         const clamped = Math.min(Math.max(Number(hit.proposedScore || 0), 0), ans.maxScore);
@@ -1537,6 +1589,28 @@ export function StudentExamView({
           aiBreakdown: Array.isArray(hit.breakdown) ? hit.breakdown : [],
         };
       });
+      const { answers: nextAnswers, strippedQuestionIds } = stripGradedEssayImages(
+        mergedAnswers,
+        selectedExam.questions
+      );
+      if (strippedQuestionIds.length > 0) {
+        const clearedSet = new Set(strippedQuestionIds);
+        setShortAnswerImages((prev) => {
+          const next = { ...prev };
+          clearedSet.forEach((id) => delete next[id]);
+          return next;
+        });
+        setEssayAiImages((prev) => {
+          const next = { ...prev };
+          clearedSet.forEach((id) => delete next[id]);
+          return next;
+        });
+        setEssayPhotoStats((prev) => {
+          const next = { ...prev };
+          clearedSet.forEach((id) => delete next[id]);
+          return next;
+        });
+      }
       const nextTotal = Number(
         nextAnswers.reduce((s, a) => s + Number(a.score || 0), 0).toFixed(2)
       );
@@ -2677,13 +2751,37 @@ export function StudentExamView({
                                   </div>
                                 )}
 
-                                <div>
-                                  <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                                    {isMultiEssayScreen
-                                      ? `Bài làm tự luận câu ${itemQ.index} (gõ chữ nếu không chụp ảnh)`
-                                      : 'Bài làm tự luận của bạn'}
-                                  </label>
+                                <div className="space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <label className="block text-xs font-semibold text-[#475569]">
+                                      {isMultiEssayScreen
+                                        ? `Đáp số / lời giải câu ${itemQ.index} (gõ trực tiếp, không bắt buộc chụp ảnh)`
+                                        : 'Đáp số / lời giải tự luận (gõ trực tiếp, không bắt buộc chụp ảnh nếu chỉ điền kết quả)'}
+                                    </label>
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {['±', '×', '÷', '²', '³', '√', '≈', '→', 'Δ', 'Ω', '$...$'].map(
+                                        (sym) => (
+                                          <button
+                                            key={sym}
+                                            type="button"
+                                            onClick={() => insertEssaySymbol(itemQ.id, sym)}
+                                            title={
+                                              sym === '$...$'
+                                                ? 'Chèn khung công thức LaTeX'
+                                                : `Chèn ký hiệu ${sym}`
+                                            }
+                                            className="px-2 py-0.5 rounded-lg border border-indigo-200 bg-white text-[11px] font-semibold text-[#4338CA] hover:bg-[#EDE9FE] cursor-pointer"
+                                          >
+                                            {sym}
+                                          </button>
+                                        )
+                                      )}
+                                    </div>
+                                  </div>
                                   <textarea
+                                    ref={(el) => {
+                                      essayTextareaRefs.current[itemQ.id] = el;
+                                    }}
                                     rows={isMultiEssayScreen ? 3 : 4}
                                     value={shortAnswers[itemQ.id] || ''}
                                     onChange={(e) =>
@@ -2694,8 +2792,8 @@ export function StudentExamView({
                                     }
                                     placeholder={
                                       isMultiEssayScreen
-                                        ? `Nhập lời giải câu ${itemQ.index} (hỗ trợ $công thức$ LaTeX) hoặc làm ra giấy để chụp 1 ảnh chung bên dưới...`
-                                        : 'Trình bày lời giải chi tiết (hỗ trợ $công thức$ LaTeX) hoặc chụp ảnh vở làm bài bên dưới...'
+                                        ? `Nhập đáp số, công thức hoặc lời giải câu ${itemQ.index} (ví dụ: F = m.a = 10 N). Không cần chụp ảnh nếu đã gõ đủ ý...`
+                                        : 'Nhập trực tiếp đáp số, công thức hoặc lời giải ngắn gọn (ví dụ: v = 20 m/s, hỗ trợ $công thức$). Không bắt buộc chụp ảnh nếu bạn đã gõ đủ câu trả lời...'
                                     }
                                     className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
                                   />
@@ -2716,21 +2814,21 @@ export function StudentExamView({
                           })}
                         </div>
 
-                        {/* Single shared handwritten photo upload for the essay group */}
+                        {/* Single shared optional handwritten photo upload for the essay group */}
                         <div className="p-4 rounded-2xl border-2 border-dashed border-indigo-200 bg-[#F5F7FF] space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="space-y-0.5">
                               <span className="text-xs font-bold text-[#1E1B4B] block">
                                 {isMultiEssayScreen
-                                  ? `Chụp / nộp 1 ảnh bài làm chung cho Câu ${visibleGroup
+                                  ? `Chụp / tải 1 ảnh bài làm chung (tùy chọn) cho Câu ${visibleGroup
                                       .map((v) => v.q.index)
                                       .join(' & Câu ')}`
-                                  : 'Chụp / tải ảnh bài giải viết tay (AI chấm theo barem: công thức, thay số, đáp số, đơn vị)'}
+                                  : 'Chụp / tải ảnh bài giải viết tay (tùy chọn — không bắt buộc nếu đã gõ đáp số ở trên)'}
                               </span>
                               <span className="text-[11px] text-[#4F46E5] font-semibold block">
                                 {isMultiEssayScreen
-                                  ? 'Chỉ cần 1 ảnh nén gọn (~70 KB), AI tự đọc tách từng câu để chấm và tiết kiệm dung lượng lưu trữ.'
-                                  : 'Ảnh được nén tự động gọn nhẹ (~70 KB/ảnh) tránh tràn dung lượng và miễn ghi nhận thoát màn hình khi mở camera.'}
+                                  ? 'Ảnh được chuyển sang trắng đen nét rõ (≤ 800px, < 100 KB) và tự động xóa ảnh gốc sau khi AI chấm xong.'
+                                  : 'Ảnh tự động chuyển sang trắng đen nét rõ (≤ 800px, dưới 100 KB), miễn vi phạm khi mở camera và tự xóa ảnh gốc sau khi AI chấm xong.'}
                               </span>
                             </div>
                             <label
@@ -2740,14 +2838,14 @@ export function StudentExamView({
                               <Camera className="w-3.5 h-3.5 text-[#F59E0B]" />
                               <span>
                                 {compressingPhoto
-                                  ? 'Đang nén ảnh JPEG...'
+                                  ? 'Đang nén trắng đen (<100 KB)...'
                                   : sharedPhotoUrl
                                     ? isMultiEssayScreen
                                       ? 'Đổi ảnh bài làm chung'
                                       : 'Đổi ảnh bài làm'
                                     : isMultiEssayScreen
                                       ? 'Chụp / chọn 1 ảnh nộp chung'
-                                      : 'Chụp / chọn ảnh'}
+                                      : 'Chụp / chọn ảnh (nếu cần)'}
                               </span>
                               <input
                                 type="file"
@@ -2793,8 +2891,8 @@ export function StudentExamView({
                                           1,
                                           Math.round((compressed.aiByteSize || 0) / 1024)
                                         ),
-                                        width: compressed.width || 1200,
-                                        height: compressed.height || 900,
+                                        width: compressed.width || 800,
+                                        height: compressed.height || 600,
                                       },
                                     }));
                                   } finally {
@@ -2818,7 +2916,7 @@ export function StudentExamView({
                               <div className="space-y-1.5">
                                 {essayPhotoStats[pairPrimaryId] && (
                                   <div className="text-[11px] font-medium text-[#0F6D4F] tabular-nums">
-                                    Đã nén JPEG · {essayPhotoStats[pairPrimaryId].width}×
+                                    Đã nén trắng đen JPEG · {essayPhotoStats[pairPrimaryId].width}×
                                     {essayPhotoStats[pairPrimaryId].height}px ·{' '}
                                     {essayPhotoStats[pairPrimaryId].kb} KB
                                   </div>
@@ -3830,7 +3928,13 @@ export function StudentExamView({
                   <div className="space-y-2.5 text-xs text-[#334155]">
                     <div>
                       <span className="font-bold text-[#1E1B4B]">Bài làm của bạn: </span>
-                      <span>{ans?.textAnswer?.trim() || '(Chưa nhập chữ)'}</span>
+                      <span>
+                        {ans?.textAnswer?.trim()
+                          ? ans.textAnswer
+                          : !displayImg && (ans?.recognizedText || ans?.aiFeedback)
+                            ? '(Đã nộp bằng ảnh — ảnh gốc đã tự động xóa sau khi AI chấm xong)'
+                            : '(Chưa nhập chữ)'}
+                      </span>
                     </div>
                     {displayImg && (
                       <div className="space-y-1">

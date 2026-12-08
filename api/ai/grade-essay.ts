@@ -1,14 +1,40 @@
-export const maxDuration = 60;
+import {
+  hasAnyMultiAiKeyConfigured,
+  mapAiErrorToHttp,
+  readJsonBody,
+  runGradeEssay,
+  sendJson,
+  type VercelLikeRequest,
+  type VercelLikeResponse,
+} from '../_lib/geminiAi.js';
 
-import { mapAiErrorToHttp, runGradeEssay } from '../_lib/geminiAi';
+export default async function handler(
+  req: VercelLikeRequest,
+  res: VercelLikeResponse
+): Promise<void> {
+  if (req.method === 'OPTIONS') {
+    sendJson(res, 204, {});
+    return;
+  }
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method Not Allowed. Vui lòng dùng phương thức POST.' });
+    return;
+  }
 
-export async function POST(request: Request): Promise<Response> {
   try {
-    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!process.env.GEMINI_API_KEY && !hasAnyMultiAiKeyConfigured()) {
+      sendJson(res, 503, {
+        error:
+          'Thiếu biến môi trường GEMINI_API_KEY (hoặc khóa AI dự phòng) trên máy chủ Vercel.',
+      });
+      return;
+    }
+
+    const body = await readJsonBody(req);
     const data = await runGradeEssay(body);
-    return Response.json(data, { status: 200 });
+    sendJson(res, 200, data);
   } catch (error) {
     const { status, body } = mapAiErrorToHttp(error);
-    return Response.json(body, { status });
+    sendJson(res, status, body);
   }
 }

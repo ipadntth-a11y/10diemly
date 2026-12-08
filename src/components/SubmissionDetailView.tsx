@@ -34,7 +34,11 @@ import {
 } from '../services/geminiService';
 import type { EssayCriterionResult, Exam, StudentAnswer, Submission } from '../types';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
-import { getEssayPairInfo, resolveEssayImageForAnswer } from '../utils/essayPair';
+import {
+  getEssayPairInfo,
+  resolveEssayImageForAnswer,
+  stripGradedEssayImages,
+} from '../utils/essayPair';
 import {
   buildDefaultParentMessage,
   formatDurationMMSS,
@@ -450,41 +454,75 @@ export function SubmissionDetailView({
       }
     );
 
-    let nextTotal = computedTotal;
-    setAnswers((prev) => {
-      const updated = prev.map((a) => {
-        const hit = resultMap.get(a.questionId);
-        if (!hit) return a;
-        const clamped = Math.min(Math.max(Number(hit.proposedScore || 0), 0), a.maxScore);
-        return {
-          ...a,
-          score: Number(clamped.toFixed(2)),
-          isCorrect: clamped >= a.maxScore,
-          recognizedText: hit.recognizedText || a.recognizedText,
-          aiFeedback: hit.feedback,
-          aiBreakdown: hit.breakdown,
-        };
-      });
-      nextTotal = Number(
-        updated.reduce((sum, a) => sum + Number(a.score || 0), 0).toFixed(2)
-      );
-      return updated;
+    const updatedAnswers = answers.map((a) => {
+      const hit = resultMap.get(a.questionId);
+      if (!hit) return a;
+      const clamped = Math.min(Math.max(Number(hit.proposedScore || 0), 0), a.maxScore);
+      return {
+        ...a,
+        score: Number(clamped.toFixed(2)),
+        isCorrect: clamped >= a.maxScore,
+        recognizedText: hit.recognizedText || a.recognizedText,
+        aiFeedback: hit.feedback,
+        aiBreakdown: hit.breakdown,
+      };
     });
 
+    const { answers: strippedAnswers, strippedQuestionIds } = stripGradedEssayImages(
+      updatedAnswers,
+      exam?.questions
+    );
+
+    const nextTotal = Number(
+      strippedAnswers.reduce((sum, a) => sum + Number(a.score || 0), 0).toFixed(2)
+    );
+    setAnswers(strippedAnswers);
+
+    if (strippedQuestionIds.length > 0) {
+      const clearedSet = new Set(strippedQuestionIds);
+      setPendingAiImages((prev) => {
+        const next = { ...prev };
+        clearedSet.forEach((id) => delete next[id]);
+        return next;
+      });
+    }
+
+    let nextComment = teacherComment;
     if (data.overallNote) {
       const cleanNote = sanitizeConciseRemark(data.overallNote, 195);
       if (!teacherComment.trim()) {
+        nextComment = cleanNote;
         setTeacherComment(cleanNote);
-        setParentMessageText(
-          buildDefaultParentMessage(
-            submission.studentName,
-            submission.examTitle,
-            nextTotal,
-            submission.maxScore,
-            cleanNote
-          )
-        );
       }
+    }
+    setParentMessageText(
+      buildDefaultParentMessage(
+        submission.studentName,
+        submission.examTitle,
+        nextTotal,
+        effectiveMaxScore,
+        nextComment
+      )
+    );
+
+    if (!submission.id.startsWith('local_')) {
+      const stillPending = strippedAnswers.some(
+        (a) =>
+          a.type === 'essay' &&
+          ((a.textAnswer ?? '').trim().length > 0 || Boolean(a.imageDataUrl)) &&
+          !a.aiFeedback
+      );
+      await updateSubmissionGrading(submission.id, {
+        totalScore: nextTotal,
+        maxScore: effectiveMaxScore,
+        teacherComment: nextComment,
+        aiAnalysis,
+        status: stillPending ? 'pending_essay' : 'graded',
+        answers: strippedAnswers,
+        parentPhone,
+      });
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2200);
     }
   };
 
@@ -1225,11 +1263,15 @@ export function SubmissionDetailView({
                           text={ans.textAnswer}
                           className="text-[#0D221D] whitespace-pre-line leading-relaxed"
                         />
-                      ) : (
-                        !displayImgUrl && (
+                      ) : !displayImgUrl ? (
+                        ans.recognizedText || ans.aiFeedback ? (
+                          <div className="text-xs italic text-[#597169]">
+                            (Ảnh bài làm gốc đã tự động xóa sau khi AI chấm xong để tiết kiệm dung lượng)
+                          </div>
+                        ) : (
                           <div className="italic text-[#698078]">(Bỏ trống)</div>
                         )
-                      )}
+                      ) : null}
 
                       {displayImgUrl && (
                         <div className="pt-1">

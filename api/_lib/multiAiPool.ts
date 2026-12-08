@@ -1,5 +1,3 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-
 export type AiProviderKind =
   | 'gemini'
   | 'openai'
@@ -102,7 +100,12 @@ function splitKeyList(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
-function uniqueKeys(primary: string | undefined, extras: string | undefined, compatPrimary?: string, compatExtras?: string): string[] {
+function uniqueKeys(
+  primary: string | undefined,
+  extras: string | undefined,
+  compatPrimary?: string,
+  compatExtras?: string
+): string[] {
   return Array.from(
     new Set([
       ...splitKeyList(primary),
@@ -118,7 +121,7 @@ export function buildThinkingConfigForModel(model: string): Record<string, unkno
     return { thinkingConfig: { thinkingBudget: 0 } };
   }
   if (model.startsWith('gemini-3') || model.startsWith('gemini-4')) {
-    return { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+    return { thinkingConfig: { thinkingLevel: 'LOW' } };
   }
   return {};
 }
@@ -146,7 +149,13 @@ function isBlockedPrivateHostname(hostname: string): boolean {
   ) {
     return true;
   }
-  if (host === '::1' || host === '::' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) {
+  if (
+    host === '::1' ||
+    host === '::' ||
+    host.startsWith('fe80:') ||
+    host.startsWith('fc') ||
+    host.startsWith('fd')
+  ) {
     return true;
   }
   const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -235,7 +244,7 @@ export function buildAiWorkerLanes(options?: {
 }): AiWorkerLane[] {
   const preferFast = options?.preferFastEssayModel !== false;
   const geminiModel = preferFast ? ESSAY_GRADING_MODEL : PRIMARY_TEXT_MODEL;
-  const geminiFallback = BACKUP_TEXT_MODEL;
+  const geminiFallback = preferFast ? ESSAY_GRADING_MODEL : BACKUP_TEXT_MODEL;
 
   const rawByDeclared: Array<[AiProviderKind, string[]]> = [
     [
@@ -421,8 +430,6 @@ export function buildAiWorkerLanes(options?: {
     apiKey,
   }));
 
-  // Interleave lanes across providers so parallel submissions spread evenly
-  // across distinct keys and AI providers instead of hammering one provider first.
   const buckets = [
     geminiLanes,
     openaiLanes,
@@ -477,8 +484,6 @@ export function getAiPoolStatusSummary(): AiPoolStatusSummary {
     }
   }
 
-  // Keep client batch concurrency conservative (1 sequential, max 2 staggered)
-  // to prevent serverless memory/timeout spikes and API rate-limit errors.
   const totalLanes = lanes.length;
   const recommendedConcurrency = totalLanes <= 1 ? 1 : 2;
 
@@ -523,44 +528,92 @@ export function isTransientProviderError(error: unknown): boolean {
   );
 }
 
-function createGeminiClient(apiKey: string): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-async function callGeminiLane(params: {
-  lane: AiWorkerLane;
+export async function callGeminiRest(params: {
+  apiKey: string;
   model: string;
   parts: MultimodalPart[];
   geminiConfig?: Record<string, unknown>;
-  timeoutMs: number;
+  timeoutMs?: number;
+  laneLabel?: string;
 }): Promise<string> {
-  const ai = createGeminiClient(params.lane.apiKey);
+  const label = params.laneLabel || `Gemini (${params.model})`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
-  try {
-    const mergedConfig: Record<string, unknown> = {
-      ...buildThinkingConfigForModel(params.model),
-      ...(params.geminiConfig ?? {}),
-      abortSignal: controller.signal,
-    };
-    const contents =
-      params.parts.length === 1 && 'text' in params.parts[0]
-        ? params.parts[0].text
-        : { parts: params.parts };
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 28_000);
 
-    const response = await ai.models.generateContent({
-      model: params.model,
-      contents: contents as never,
-      config: mergedConfig as never,
+  const sendRest = async (includeThinking: boolean) => {
+    const rawConfig: Record<string, unknown> = {
+      ...(includeThinking ? buildThinkingConfigForModel(params.model) : {}),
+      ...(params.geminiConfig ?? {}),
+    };
+    delete rawConfig.abortSignal;
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      params.model
+    )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'aistudio-build',
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: params.parts,
+          },
+        ],
+        ...(Object.keys(rawConfig).length > 0 ? { generationConfig: rawConfig } : {}),
+      }),
+      signal: controller.signal,
     });
-    return response.text ?? '';
+
+    const data = (await res.json().catch(() => ({}))) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+        finishReason?: string;
+      }>;
+      promptFeedback?: { blockReason?: string };
+      error?: { message?: string; status?: string; code?: number };
+    };
+
+    return { res, data };
+  };
+
+  try {
+    let { res, data } = await sendRest(true);
+
+    if (
+      !res.ok &&
+      res.status === 400 &&
+      String(data?.error?.message ?? '')
+        .toLowerCase()
+        .match(/thinking|thinkingbudget|thinkinglevel/)
+    ) {
+      ({ res, data } = await sendRest(false));
+    }
+
+    if (!res.ok) {
+      const statusToken = data?.error?.status ? `${data.error.status} ` : '';
+      const errMsg = data?.error?.message || `HTTP ${res.status}`;
+      throw new Error(`${label} (${res.status}): ${statusToken}${errMsg}`);
+    }
+
+    const parts = data?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(parts)
+      ? parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
+      : '';
+
+    if (!text) {
+      const reason =
+        data?.promptFeedback?.blockReason ||
+        data?.candidates?.[0]?.finishReason ||
+        'EMPTY_RESPONSE';
+      throw new Error(`${label}: Phản hồi trống từ Gemini (${reason}).`);
+    }
+
+    return text;
   } finally {
     clearTimeout(timer);
   }
@@ -791,7 +844,7 @@ export async function runMultimodalJsonAcrossPool(params: {
 
   if (allLanes.length === 0) {
     throw new Error(
-      'Chưa có khóa AI nào được cấu hình trên máy chủ. Vui lòng thiết lập GEMINI_API_KEY hoặc Azure OpenAI / OpenAI / OpenRouter trong Settings > Secrets hoặc Environment Variables trên Vercel.'
+      'Chưa có khóa AI nào được cấu hình trên máy chủ (GEMINI_API_KEY). Vui lòng thiết lập GEMINI_API_KEY hoặc khóa AI dự phòng trong Settings > Secrets hoặc Environment Variables trên Vercel.'
     );
   }
 
@@ -821,17 +874,19 @@ export async function runMultimodalJsonAcrossPool(params: {
       i > 0 &&
       orderedLanes.length === 1 &&
       Boolean(lane.fallbackModel);
-    const activeModel = isFirstGeminiFallback && lane.fallbackModel ? lane.fallbackModel : lane.model;
+    const activeModel =
+      isFirstGeminiFallback && lane.fallbackModel ? lane.fallbackModel : lane.model;
 
     try {
       let text = '';
       if (lane.provider === 'gemini') {
-        text = await callGeminiLane({
-          lane,
+        text = await callGeminiRest({
+          apiKey: lane.apiKey,
           model: activeModel,
           parts: params.parts,
           geminiConfig: params.geminiConfig,
           timeoutMs: baseTimeout,
+          laneLabel: lane.laneLabel,
         });
       } else if (lane.provider === 'openai') {
         text = await callOpenAiCompatibleLane({

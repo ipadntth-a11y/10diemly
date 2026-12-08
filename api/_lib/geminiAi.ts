@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type {
   BankQuestionFormat,
   CognitiveLevel,
@@ -6,24 +6,85 @@ import type {
   ExamQuestion,
   ReferenceDifficulty,
   ReferenceQuestionItem,
-} from '../../src/types.ts';
-import { sanitizeConciseRemark } from '../../src/utils/formatters.ts';
+} from '../../src/types.js';
 import {
   BACKUP_TEXT_MODEL,
+  callGeminiRest,
   ESSAY_GRADING_MODEL,
   getAiPoolStatusSummary,
   PRIMARY_TEXT_MODEL,
   runMultimodalJsonAcrossPool,
   type MultimodalPart,
-} from './multiAiPool.ts';
+} from './multiAiPool.js';
 
 export { ESSAY_GRADING_MODEL, PRIMARY_TEXT_MODEL, BACKUP_TEXT_MODEL, getAiPoolStatusSummary };
+
+const Type = {
+  OBJECT: 'OBJECT',
+  STRING: 'STRING',
+  NUMBER: 'NUMBER',
+  INTEGER: 'INTEGER',
+  BOOLEAN: 'BOOLEAN',
+  ARRAY: 'ARRAY',
+} as const;
+
 const PRIMARY_COOLDOWN_MS = 60_000;
 
 let primaryCooldownUntil = 0;
 let activeKeyIndex = 0;
 
-function getConfiguredApiKeys(): string[] {
+function sanitizeConciseRemark(rawText: string | undefined, maxLength = 210): string {
+  if (!rawText) return '';
+  const text = String(rawText)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/\r?\n\s*[-•*+]\s+/g, '; ')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\$\$([^$]+)\$\$/g, '$1')
+    .replace(/\$([^$]+)\$/g, '$1')
+    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '$1/$2')
+    .replace(/\\sqrt\{([^}]+)\}/g, '√($1)')
+    .replace(/\\times/g, '×')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\leq/g, '≤')
+    .replace(/\\geq/g, '≥')
+    .replace(/\\neq/g, '≠')
+    .replace(/\\Omega/g, 'Ω')
+    .replace(/\\Delta/g, 'Δ')
+    .replace(/\\alpha/g, 'α')
+    .replace(/\\beta/g, 'β')
+    .replace(/\\pi/g, 'π')
+    .replace(/\\circ/g, '°')
+    .replace(/\\([a-zA-Z]+)/g, '$1')
+    .replace(/[{}]/g, '')
+    .replace(/\s*;\s*;/g, ';')
+    .replace(/^[\s;,:.-]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) return '';
+  if (text.length <= maxLength) return text;
+
+  const slice = text.slice(0, maxLength);
+  const lastSentenceEnd = Math.max(
+    slice.lastIndexOf('. '),
+    slice.lastIndexOf('! '),
+    slice.lastIndexOf('; ')
+  );
+  if (lastSentenceEnd >= Math.floor(maxLength * 0.45)) {
+    return slice.slice(0, lastSentenceEnd + 1).replace(/;$/, '.').trim();
+  }
+
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace > 40 ? slice.slice(0, lastSpace) : slice.slice(0, maxLength - 1);
+  return `${cut.replace(/[,:;.-]+$/, '').trim()}…`;
+}
+
+export function getConfiguredApiKeys(): string[] {
   const serverPrimary = String(process.env.GEMINI_API_KEY ?? '').trim();
   const serverExtras = String(process.env.GEMINI_API_KEYS ?? '')
     .split(/[\s,;]+/)
@@ -42,26 +103,30 @@ function getConfiguredApiKeys(): string[] {
   );
 }
 
-function createGeminiClient(apiKey: string): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+export function hasAnyMultiAiKeyConfigured(): boolean {
+  if (getConfiguredApiKeys().length > 0) return true;
+  return Boolean(
+    String(process.env.GROQ_API_KEY ?? '').trim() ||
+      String(process.env.GROQ_API_KEYS ?? '').trim() ||
+      String(process.env.OPENAI_API_KEY ?? '').trim() ||
+      String(process.env.OPENAI_API_KEYS ?? '').trim() ||
+      String(process.env.AZURE_OPENAI_API_KEY ?? '').trim() ||
+      String(process.env.AZURE_OPENAI_API_KEYS ?? '').trim() ||
+      String(process.env.OPENROUTER_API_KEY ?? '').trim() ||
+      String(process.env.OPENROUTER_API_KEYS ?? '').trim() ||
+      String(process.env.ANTHROPIC_API_KEY ?? '').trim() ||
+      String(process.env.ANTHROPIC_API_KEYS ?? '').trim()
+  );
 }
 
-function getGeminiClient(): { ai: GoogleGenAI; keys: string[] } {
+function getGeminiKeysOrThrow(): string[] {
   const keys = getConfiguredApiKeys();
   if (keys.length === 0) {
     throw new Error(
       'GEMINI_API_KEY chưa được cấu hình trên máy chủ. Vui lòng kiểm tra Settings > Secrets hoặc Environment Variables trên Vercel.'
     );
   }
-  const idx = activeKeyIndex % keys.length;
-  return { ai: createGeminiClient(keys[idx]), keys };
+  return keys;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -97,14 +162,21 @@ function isTransientAiError(error: unknown): boolean {
   );
 }
 
-function buildThinkingConfigForModel(model: string): Record<string, unknown> {
-  if (model.startsWith('gemini-2.5')) {
-    return { thinkingConfig: { thinkingBudget: 0 } };
+function toRestParts(contents: unknown): MultimodalPart[] {
+  if (typeof contents === 'string') {
+    return [{ text: contents }];
   }
-  if (model.startsWith('gemini-3') || model.startsWith('gemini-4')) {
-    return { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+  if (
+    contents &&
+    typeof contents === 'object' &&
+    Array.isArray((contents as { parts?: unknown[] }).parts)
+  ) {
+    return (contents as { parts: MultimodalPart[] }).parts;
   }
-  return {};
+  if (Array.isArray(contents)) {
+    return contents as MultimodalPart[];
+  }
+  return [{ text: String(contents ?? '') }];
 }
 
 async function generateContentWithRetry(params: {
@@ -112,9 +184,10 @@ async function generateContentWithRetry(params: {
   config?: Record<string, unknown>;
   timeoutMs?: number;
   preferFastEssayModel?: boolean;
-}) {
-  const { ai, keys } = getGeminiClient();
+}): Promise<{ text: string }> {
+  const keys = getGeminiKeysOrThrow();
   const baseTimeout = params.timeoutMs ?? 25_000;
+  const parts = toRestParts(params.contents);
 
   let attempts: { model: string; delayMs: number; timeoutMs: number }[];
   if (params.preferFastEssayModel) {
@@ -128,54 +201,55 @@ async function generateContentWithRetry(params: {
     attempts = preferBackupFirst
       ? [
           { model: BACKUP_TEXT_MODEL, delayMs: 0, timeoutMs: baseTimeout + 2000 },
-          { model: BACKUP_TEXT_MODEL, delayMs: 400, timeoutMs: baseTimeout + 3000 },
+          { model: ESSAY_GRADING_MODEL, delayMs: 250, timeoutMs: baseTimeout + 2000 },
           { model: PRIMARY_TEXT_MODEL, delayMs: 250, timeoutMs: baseTimeout },
         ]
       : [
           { model: PRIMARY_TEXT_MODEL, delayMs: 0, timeoutMs: Math.min(baseTimeout, 18_000) },
           { model: BACKUP_TEXT_MODEL, delayMs: 180, timeoutMs: baseTimeout + 2000 },
-          { model: BACKUP_TEXT_MODEL, delayMs: 450, timeoutMs: baseTimeout + 3000 },
+          { model: ESSAY_GRADING_MODEL, delayMs: 300, timeoutMs: baseTimeout + 2000 },
         ];
   }
 
-  let currentClient = ai;
   let lastError: unknown;
 
-  for (const attempt of attempts) {
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
     if (attempt.delayMs > 0) {
       await sleep(attempt.delayMs);
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), attempt.timeoutMs);
+    const apiKey = keys[activeKeyIndex % keys.length];
     try {
-      const mergedConfig: Record<string, unknown> = {
-        ...buildThinkingConfigForModel(attempt.model),
-        ...(params.config ?? {}),
-        abortSignal: controller.signal,
-      };
-      return await currentClient.models.generateContent({
+      const text = await callGeminiRest({
+        apiKey,
         model: attempt.model,
-        contents: params.contents as never,
-        config: mergedConfig as never,
+        parts,
+        geminiConfig: params.config,
+        timeoutMs: attempt.timeoutMs,
       });
+      return { text };
     } catch (err) {
       lastError = err;
+      const errMsg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+      const isModelNotFound = errMsg.includes('not_found') || errMsg.includes('(404)');
       if (isQuotaError(err) && keys.length > 1) {
         activeKeyIndex = (activeKeyIndex + 1) % keys.length;
-        currentClient = createGeminiClient(keys[activeKeyIndex]);
       }
-      if (!params.preferFastEssayModel && attempt.model === PRIMARY_TEXT_MODEL && isTransientAiError(err)) {
+      if (
+        !params.preferFastEssayModel &&
+        attempt.model === PRIMARY_TEXT_MODEL &&
+        (isTransientAiError(err) || isModelNotFound)
+      ) {
         primaryCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
       }
-      if (!isTransientAiError(err)) {
+      const hasNextAttempt = i < attempts.length - 1;
+      if (!isTransientAiError(err) && !(isModelNotFound && hasNextAttempt)) {
         throw err;
       }
       console.warn(
-        `Gemini transient error on ${attempt.model}, failing over...`,
+        `Gemini REST error on ${attempt.model}, failing over...`,
         err instanceof Error ? err.message : String(err)
       );
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -1668,17 +1742,110 @@ Nhiệm vụ của bạn:
   };
 }
 
-export function makeVercelPostHandler(
-  runner: (body: Record<string, unknown>) => Promise<unknown>
-) {
-  return async function POST(request: Request): Promise<Response> {
+export type VercelLikeRequest = IncomingMessage & {
+  method?: string;
+  body?: unknown;
+};
+
+export type VercelLikeResponse = ServerResponse & {
+  status?: (code: number) => VercelLikeResponse;
+  json?: (data: unknown) => void;
+};
+
+export async function readJsonBody(req: VercelLikeRequest): Promise<Record<string, unknown>> {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    return req.body as Record<string, unknown>;
+  }
+  if (typeof req.body === 'string') {
+    const trimmed = req.body.trim();
+    if (!trimmed) return {};
     try {
-      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const parsed = JSON.parse(trimmed);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      throw new ApiValidationError('Dữ liệu JSON gửi lên không hợp lệ.', 400);
+    }
+  }
+
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    throw new ApiValidationError('Dữ liệu JSON gửi lên không hợp lệ.', 400);
+  }
+}
+
+export function sendJson(
+  res: VercelLikeResponse,
+  statusCode: number,
+  data: unknown,
+  headers?: Record<string, string>
+): void {
+  if (headers) {
+    for (const [k, v] of Object.entries(headers)) {
+      res.setHeader(k, v);
+    }
+  }
+  if (typeof res.status === 'function' && typeof res.json === 'function') {
+    const nextRes = res.status(statusCode);
+    if (typeof nextRes.json === 'function') {
+      nextRes.json(data);
+      return;
+    }
+  }
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(data));
+}
+
+export function makeVercelPostHandler(
+  runner: (body: Record<string, unknown>) => Promise<unknown>,
+  options?: { allowMultiAiPool?: boolean }
+) {
+  return async function handler(
+    req: VercelLikeRequest,
+    res: VercelLikeResponse
+  ): Promise<void> {
+    if (req.method === 'OPTIONS') {
+      sendJson(res, 204, {});
+      return;
+    }
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Method Not Allowed. Vui lòng gửi POST.' });
+      return;
+    }
+
+    try {
+      const hasGemini = Boolean(
+        process.env.GEMINI_API_KEY ||
+          process.env.GEMINI_API_KEYS ||
+          process.env.VITE_GEMINI_API_KEY ||
+          process.env.VITE_GEMINI_API_KEYS
+      );
+      const hasAnyKey = options?.allowMultiAiPool
+        ? hasAnyMultiAiKeyConfigured()
+        : hasGemini;
+
+      if (!hasAnyKey) {
+        sendJson(res, 503, {
+          error:
+            'GEMINI_API_KEY chưa được cấu hình trên Vercel Environment Variables. Vui lòng thêm GEMINI_API_KEY hoặc dùng VITE_GEMINI_API_KEY dự phòng.',
+        });
+        return;
+      }
+
+      const body = await readJsonBody(req);
       const data = await runner(body);
-      return Response.json(data, { status: 200 });
+      sendJson(res, 200, data);
     } catch (error) {
       const { status, body } = mapAiErrorToHttp(error);
-      return Response.json(body, { status });
+      sendJson(res, status, body);
     }
   };
 }
