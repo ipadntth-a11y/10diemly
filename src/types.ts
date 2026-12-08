@@ -204,6 +204,9 @@ export interface ClassRosterEntry {
   email?: string;
   linkedEmail?: string;
   linkedUid?: string;
+  pinHash?: string;
+  pinUpdatedAt?: string;
+  pinResetRequestedAt?: string;
 }
 
 export interface ClassRoster {

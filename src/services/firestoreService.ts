@@ -31,6 +31,7 @@ import type {
   ParentMessage,
   StudentAnswer,
   StudentRecord,
+  StudentReviewSummary,
   Submission,
   UserProfile,
 } from '../types';
@@ -46,9 +47,17 @@ import {
   applyStudentBindingToEntries,
   findMatchingEntryInRoster,
   mergeRosterEntriesPreservingLinks,
+  normalizeFullNameKey,
   normalizeStudentEmail,
 } from '../utils/googleStudentMatch';
-import { syncStudentJournalsForTeacher } from './studentJournalService';
+import { hashStudentPin, isValidFourDigitPin, normalizeFourDigitPin } from '../utils/studentPin';
+import {
+  fetchStudentJournalDoc,
+  loadLocalJournalEntriesForStudent,
+  loadLocalSubmissionsForStudent,
+  resolveStudentKey,
+  syncStudentJournalsForTeacher,
+} from './studentJournalService';
 
 function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -3125,4 +3134,507 @@ export async function deleteHandwrittenCheck(checkId: string): Promise<void> {
     handleFirestoreError(err, OperationType.DELETE, `handwrittenChecks/${checkId}`);
   }
 }
+
+// ==========================================
+// Student 4-Digit PIN Management & Submission Lookup
+// ==========================================
+
+function rosterEntryMatchIndex(
+  entries: ClassRosterEntry[],
+  params: {
+    entryId?: string | null;
+    studentCode?: string | null;
+    studentName?: string | null;
+  }
+): number {
+  if (!Array.isArray(entries) || entries.length === 0) return -1;
+  const cleanId = (params.entryId ?? '').trim();
+  const normCode = normalizeStudentCode(params.studentCode);
+  const normName = normalizeFullNameKey(params.studentName);
+
+  if (cleanId) {
+    const byId = entries.findIndex((e) => e.id === cleanId);
+    if (byId >= 0) return byId;
+  }
+  if (normCode) {
+    const byCode = entries.findIndex(
+      (e) => normalizeStudentCode(e.studentCode) === normCode
+    );
+    if (byCode >= 0) return byCode;
+  }
+  if (normName) {
+    const byName = entries.findIndex(
+      (e) => normalizeFullNameKey(e.fullName) === normName
+    );
+    if (byName >= 0) return byName;
+  }
+  return -1;
+}
+
+export function subscribeTeacherClassRosters(
+  teacherId: string,
+  onRosters: (rosters: ClassRoster[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = 'classRosters';
+  return onSnapshot(
+    query(collection(db, path), where('teacherId', '==', teacherId)),
+    (snap) => {
+      const rows = snap.docs.map((d) => {
+        const data = d.data() as ClassRoster;
+        return {
+          ...data,
+          studentEntries: Array.isArray(data.studentEntries)
+            ? [...data.studentEntries].sort(compareStudentsByCode)
+            : [],
+        };
+      });
+      rows.sort((a, b) => a.className.localeCompare(b.className, 'vi'));
+      onRosters(rows);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else console.warn('Could not subscribe teacher classRosters:', err);
+    }
+  );
+}
+
+export async function lookupClassRosterForStudent(params: {
+  joinCode?: string;
+  classId?: string;
+  teacherId?: string;
+  studentCode?: string;
+  studentName?: string;
+}): Promise<{ roster: ClassRoster; entry: ClassRosterEntry | null } | null> {
+  const normJoin = normalizeJoinCode(params.joinCode);
+  if (normJoin.length >= 3) {
+    const byJoin = await lookupClassRosterByJoinCode(normJoin);
+    if (byJoin) {
+      const entry = findMatchingEntryInRoster(byJoin, {
+        studentCode: params.studentCode,
+        studentName: params.studentName,
+      });
+      return { roster: byJoin, entry };
+    }
+  }
+
+  const openRosters = await listOpenClassRosters();
+  for (const roster of openRosters) {
+    if (params.teacherId && roster.teacherId !== params.teacherId) continue;
+    if (params.classId && roster.classId !== params.classId) continue;
+    const entry = findMatchingEntryInRoster(roster, {
+      studentCode: params.studentCode,
+      studentName: params.studentName,
+    });
+    if (entry || (params.classId && roster.classId === params.classId)) {
+      return { roster, entry };
+    }
+  }
+
+  if (params.studentCode) {
+    for (const roster of openRosters) {
+      const entry = findMatchingEntryInRoster(roster, {
+        studentCode: params.studentCode,
+      });
+      if (entry) return { roster, entry };
+    }
+  }
+
+  return null;
+}
+
+export async function saveFirstTimeStudentPinInRoster(params: {
+  joinCode: string;
+  entryId?: string;
+  studentCode?: string;
+  studentName: string;
+  pin: string;
+}): Promise<{
+  roster: ClassRoster | null;
+  entry: ClassRosterEntry | null;
+  alreadyHadPin: boolean;
+}> {
+  const cleanPin = normalizeFourDigitPin(params.pin);
+  if (!isValidFourDigitPin(cleanPin)) {
+    throw new Error('Mã PIN phải gồm đúng 4 chữ số (ví dụ: 1234).');
+  }
+
+  const joinCode = normalizeJoinCode(params.joinCode);
+  if (joinCode.length < 3) {
+    return { roster: null, entry: null, alreadyHadPin: false };
+  }
+
+  const rosterRef = doc(db, 'classRosters', joinCode);
+  const snap = await getDoc(rosterRef);
+  if (!snap.exists()) {
+    return { roster: null, entry: null, alreadyHadPin: false };
+  }
+
+  const freshData = snap.data() as ClassRoster;
+  const entries = Array.isArray(freshData.studentEntries)
+    ? [...freshData.studentEntries]
+    : [];
+  const idx = rosterEntryMatchIndex(entries, {
+    entryId: params.entryId,
+    studentCode: params.studentCode,
+    studentName: params.studentName,
+  });
+  if (idx < 0) {
+    return { roster: freshData, entry: null, alreadyHadPin: false };
+  }
+
+  const target = entries[idx];
+  if (target.pinHash) {
+    return { roster: freshData, entry: target, alreadyHadPin: true };
+  }
+
+  const pinHash = await hashStudentPin(cleanPin, `${joinCode}:${target.id}`);
+  const nowIso = new Date().toISOString();
+  const nextEntry: ClassRosterEntry = {
+    id: target.id,
+    fullName: target.fullName,
+    studentCode: target.studentCode || '',
+    ...(target.email ? { email: target.email } : {}),
+    ...(target.linkedEmail ? { linkedEmail: target.linkedEmail } : {}),
+    ...(target.linkedUid ? { linkedUid: target.linkedUid } : {}),
+    pinHash,
+    pinUpdatedAt: nowIso,
+  };
+  entries[idx] = nextEntry;
+
+  try {
+    await updateDoc(rosterRef, {
+      studentEntries: entries,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `classRosters/${joinCode}`);
+  }
+
+  return {
+    roster: {
+      ...freshData,
+      studentEntries: [...entries].sort(compareStudentsByCode),
+    },
+    entry: nextEntry,
+    alreadyHadPin: false,
+  };
+}
+
+export async function requestStudentPinResetInRoster(params: {
+  joinCode: string;
+  entryId?: string;
+  studentCode?: string;
+  studentName: string;
+}): Promise<ClassRoster | null> {
+  const joinCode = normalizeJoinCode(params.joinCode);
+  if (joinCode.length < 3) {
+    throw new Error('Không tìm thấy mã lớp để gửi yêu cầu đặt lại PIN.');
+  }
+
+  const rosterRef = doc(db, 'classRosters', joinCode);
+  const snap = await getDoc(rosterRef);
+  if (!snap.exists()) {
+    throw new Error('Lớp học mẫu không lưu yêu cầu lên máy chủ giáo viên.');
+  }
+
+  const freshData = snap.data() as ClassRoster;
+  const entries = Array.isArray(freshData.studentEntries)
+    ? [...freshData.studentEntries]
+    : [];
+  const idx = rosterEntryMatchIndex(entries, {
+    entryId: params.entryId,
+    studentCode: params.studentCode,
+    studentName: params.studentName,
+  });
+  if (idx < 0) {
+    throw new Error('Không tìm thấy hồ sơ học sinh trong danh sách lớp.');
+  }
+
+  const target = entries[idx];
+  const nextEntry: ClassRosterEntry = {
+    id: target.id,
+    fullName: target.fullName,
+    studentCode: target.studentCode || '',
+    ...(target.email ? { email: target.email } : {}),
+    ...(target.linkedEmail ? { linkedEmail: target.linkedEmail } : {}),
+    ...(target.linkedUid ? { linkedUid: target.linkedUid } : {}),
+    ...(target.pinHash ? { pinHash: target.pinHash } : {}),
+    ...(target.pinUpdatedAt ? { pinUpdatedAt: target.pinUpdatedAt } : {}),
+    pinResetRequestedAt: new Date().toISOString(),
+  };
+  entries[idx] = nextEntry;
+
+  try {
+    await updateDoc(rosterRef, {
+      studentEntries: entries,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `classRosters/${joinCode}`);
+  }
+
+  return {
+    ...freshData,
+    studentEntries: [...entries].sort(compareStudentsByCode),
+  };
+}
+
+export async function teacherUpdateStudentPinInRoster(params: {
+  joinCode: string;
+  entryId?: string;
+  studentCode?: string;
+  studentName: string;
+  action: 'clear' | 'set';
+  newPin?: string;
+}): Promise<ClassRoster | null> {
+  const joinCode = normalizeJoinCode(params.joinCode);
+  if (joinCode.length < 3) {
+    throw new Error('Thiếu mã lớp hợp lệ.');
+  }
+
+  let nextPinHash: string | undefined;
+  if (params.action === 'set') {
+    const cleanPin = normalizeFourDigitPin(params.newPin || '');
+    if (!isValidFourDigitPin(cleanPin)) {
+      throw new Error('Mã PIN mới phải gồm đúng 4 chữ số (ví dụ: 1234).');
+    }
+  }
+
+  const rosterRef = doc(db, 'classRosters', joinCode);
+  const snap = await getDoc(rosterRef);
+  if (!snap.exists()) {
+    throw new Error('Không tìm thấy bảng danh sách lớp trên máy chủ.');
+  }
+
+  const freshData = snap.data() as ClassRoster;
+  const entries = Array.isArray(freshData.studentEntries)
+    ? [...freshData.studentEntries]
+    : [];
+  const idx = rosterEntryMatchIndex(entries, {
+    entryId: params.entryId,
+    studentCode: params.studentCode,
+    studentName: params.studentName,
+  });
+  if (idx < 0) {
+    throw new Error('Không tìm thấy học sinh trong danh sách lớp.');
+  }
+
+  const target = entries[idx];
+  const nowIso = new Date().toISOString();
+  if (params.action === 'set') {
+    nextPinHash = await hashStudentPin(
+      normalizeFourDigitPin(params.newPin || ''),
+      `${joinCode}:${target.id}`
+    );
+  }
+
+  const nextEntry: ClassRosterEntry = {
+    id: target.id,
+    fullName: target.fullName,
+    studentCode: target.studentCode || '',
+    ...(target.email ? { email: target.email } : {}),
+    ...(target.linkedEmail ? { linkedEmail: target.linkedEmail } : {}),
+    ...(target.linkedUid ? { linkedUid: target.linkedUid } : {}),
+    ...(params.action === 'set' && nextPinHash
+      ? { pinHash: nextPinHash, pinUpdatedAt: nowIso }
+      : {}),
+  };
+  entries[idx] = nextEntry;
+
+  try {
+    await updateDoc(rosterRef, {
+      studentEntries: entries,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `classRosters/${joinCode}`);
+  }
+
+  return {
+    ...freshData,
+    studentEntries: [...entries].sort(compareStudentsByCode),
+  };
+}
+
+function sanitizeSubmissionForStudentLookup(sub: Submission): Submission {
+  return {
+    ...sub,
+    parentPhone: '',
+  };
+}
+
+function isBetterSubmissionCandidate(
+  incomingSub: Submission,
+  existingSub: Submission
+): boolean {
+  const existingHasAi =
+    existingSub.status === 'graded' ||
+    Boolean(existingSub.aiAnalysis) ||
+    Boolean(existingSub.teacherComment) ||
+    (existingSub.answers || []).some((a) => Boolean(a.aiFeedback));
+  const incomingHasAi =
+    incomingSub.status === 'graded' ||
+    Boolean(incomingSub.aiAnalysis) ||
+    Boolean(incomingSub.teacherComment) ||
+    (incomingSub.answers || []).some((a) => Boolean(a.aiFeedback));
+
+  if (incomingHasAi && !existingHasAi) return true;
+  if (!incomingHasAi && existingHasAi) return false;
+  return toMillis(incomingSub.updatedAt) >= toMillis(existingSub.updatedAt);
+}
+
+export async function fetchSubmissionsForRosterStudent(params: {
+  roster: ClassRoster;
+  entry: ClassRosterEntry;
+}): Promise<{
+  submissions: Submission[];
+  journalReviewsBySubId: Map<string, StudentReviewSummary>;
+}> {
+  const { roster, entry } = params;
+  const cleanStuId = entry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+  const normCode = normalizeStudentCode(entry.studentCode);
+  const clsUid = `cls_${roster.joinCode}_${cleanStuId}`;
+  const codeUid = normCode ? `code_${normCode}` : '';
+
+  const candidateUids = Array.from(
+    new Set([clsUid, codeUid, entry.linkedUid?.trim() || ''].filter(Boolean))
+  );
+
+  const merged = new Map<string, Submission>();
+
+  // 1. Local cache for immediate same-device AI feedback
+  const localSubs = loadLocalSubmissionsForStudent({
+    studentCode: normCode || undefined,
+    studentUid: clsUid,
+    studentName: entry.fullName,
+    className: roster.className,
+  });
+  localSubs.forEach((s) => {
+    merged.set(s.id, sanitizeSubmissionForStudentLookup(s));
+  });
+
+  // 2. Cloud Firestore queries (if real teacher class)
+  if (roster.teacherId && roster.teacherId !== 'sample_teacher') {
+    const cloudMatches: Submission[] = [];
+    await Promise.all(
+      candidateUids.map(async (uid) => {
+        try {
+          const snap = await getDocs(
+            query(
+              collection(db, 'submissions'),
+              where('teacherId', '==', roster.teacherId),
+              where('studentUid', '==', uid)
+            )
+          );
+          snap.docs.forEach((d) => cloudMatches.push(d.data() as Submission));
+        } catch (err) {
+          console.warn('Could not query student submissions by uid:', uid, err);
+        }
+      })
+    );
+
+    // Also check by exact studentName + className within this teacher
+    try {
+      const nameSnap = await getDocs(
+        query(
+          collection(db, 'submissions'),
+          where('teacherId', '==', roster.teacherId),
+          where('studentName', '==', entry.fullName)
+        )
+      );
+      const targetClassKey = normalizeFullNameKey(roster.className);
+      nameSnap.docs.forEach((d) => {
+        const sub = d.data() as Submission;
+        const sameClass = normalizeFullNameKey(sub.className) === targetClassKey;
+        const sameJoin =
+          sub.classJoinCode &&
+          normalizeJoinCode(sub.classJoinCode) === normalizeJoinCode(roster.joinCode);
+        const sameCode =
+          normCode && sub.studentCode && normalizeStudentCode(sub.studentCode) === normCode;
+        if (sameClass || sameJoin || sameCode) {
+          cloudMatches.push(sub);
+        }
+      });
+    } catch (err) {
+      console.warn('Could not query student submissions by name:', err);
+    }
+
+    cloudMatches.forEach((rawSub) => {
+      const cleanSub = sanitizeSubmissionForStudentLookup(rawSub);
+      const prev = merged.get(cleanSub.id);
+      if (!prev) {
+        merged.set(cleanSub.id, cleanSub);
+      } else if (isBetterSubmissionCandidate(cleanSub, prev)) {
+        // Merge teacherComment / aiAnalysis from cloud if present
+        merged.set(cleanSub.id, {
+          ...cleanSub,
+          teacherComment: cleanSub.teacherComment || prev.teacherComment || '',
+          aiAnalysis: cleanSub.aiAnalysis || prev.aiAnalysis || '',
+        });
+      } else {
+        merged.set(cleanSub.id, {
+          ...prev,
+          teacherComment: cleanSub.teacherComment || prev.teacherComment || '',
+          aiAnalysis: cleanSub.aiAnalysis || prev.aiAnalysis || '',
+        });
+      }
+    });
+  }
+
+  // 3. Collect overall AI review summaries from local journal & Firestore StudentJournal
+  const journalReviewsBySubId = new Map<string, StudentReviewSummary>();
+  const localJournal = loadLocalJournalEntriesForStudent({
+    studentCode: normCode || undefined,
+    studentUid: clsUid,
+    studentName: entry.fullName,
+    className: roster.className,
+  });
+  localJournal.forEach((j) => {
+    if (j.aiReview) {
+      journalReviewsBySubId.set(j.submissionId, j.aiReview);
+    }
+  });
+
+  if (roster.teacherId && roster.teacherId !== 'sample_teacher') {
+    const studentKeys = Array.from(
+      new Set([
+        resolveStudentKey({
+          studentCode: normCode || undefined,
+          studentUid: clsUid,
+          studentName: entry.fullName,
+          className: roster.className,
+        }),
+        clsUid,
+        ...(codeUid ? [codeUid] : []),
+      ])
+    );
+    await Promise.all(
+      studentKeys.map(async (sKey) => {
+        const journal = await fetchStudentJournalDoc(roster.teacherId, sKey);
+        if (!journal) return;
+        (journal.entries || []).forEach((e) => {
+          if (e.aiReview && !journalReviewsBySubId.has(e.submissionId)) {
+            journalReviewsBySubId.set(e.submissionId, e.aiReview);
+          }
+          // Backfill teacherComment if submission didn't have it yet
+          const sub = merged.get(e.submissionId);
+          if (sub && !sub.teacherComment && e.teacherComment) {
+            merged.set(e.submissionId, { ...sub, teacherComment: e.teacherComment });
+          }
+        });
+      })
+    );
+  }
+
+  const sortedSubmissions = Array.from(merged.values()).sort(
+    (a, b) => toMillis(b.submittedAt) - toMillis(a.submittedAt)
+  );
+
+  return {
+    submissions: sortedSubmissions,
+    journalReviewsBySubId,
+  };
+}
+
 

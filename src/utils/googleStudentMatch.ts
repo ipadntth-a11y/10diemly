@@ -126,6 +126,9 @@ export function mergeRosterEntriesPreservingLinks(
         studentCode: code,
         ...(resolvedEmail ? { email: resolvedEmail } : {}),
         ...(resolvedUid ? { linkedUid: resolvedUid } : {}),
+        ...(prev?.pinHash ? { pinHash: prev.pinHash } : {}),
+        ...(prev?.pinUpdatedAt ? { pinUpdatedAt: prev.pinUpdatedAt } : {}),
+        ...(prev?.pinResetRequestedAt ? { pinResetRequestedAt: prev.pinResetRequestedAt } : {}),
       };
     });
 
@@ -188,6 +191,9 @@ export function applyStudentBindingToEntries(
       id: entry.id,
       fullName: entry.fullName,
       studentCode: entry.studentCode,
+      ...(entry.pinHash ? { pinHash: entry.pinHash } : {}),
+      ...(entry.pinUpdatedAt ? { pinUpdatedAt: entry.pinUpdatedAt } : {}),
+      ...(entry.pinResetRequestedAt ? { pinResetRequestedAt: entry.pinResetRequestedAt } : {}),
     };
     return next;
   });
@@ -200,6 +206,9 @@ export function applyStudentBindingToEntries(
       studentCode: target.studentCode || '',
       ...(emailNorm ? { email: emailNorm } : {}),
       ...(uid ? { linkedUid: uid } : {}),
+      ...(target.pinHash ? { pinHash: target.pinHash } : {}),
+      ...(target.pinUpdatedAt ? { pinUpdatedAt: target.pinUpdatedAt } : {}),
+      ...(target.pinResetRequestedAt ? { pinResetRequestedAt: target.pinResetRequestedAt } : {}),
     };
     cleanedEntries[targetIdx] = boundEntry;
     return {

@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Edit3,
+  KeyRound,
   Link2,
   Loader2,
   Plus,
@@ -12,7 +13,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   addStudentsToClass,
   createClassroom,
@@ -23,16 +24,27 @@ import {
   normalizeJoinCode,
   seedDemoDataForTeacher,
   subscribeClassStudents,
+  subscribeTeacherClassRosters,
+  teacherUpdateStudentPinInRoster,
   updateClassroom,
   updateStudentRecord,
 } from '../services/firestoreService';
-import type { Classroom, Exam, StudentRecord, Submission } from '../types';
+import type {
+  ClassRoster,
+  ClassRosterEntry,
+  Classroom,
+  Exam,
+  StudentRecord,
+  Submission,
+} from '../types';
 import {
   computeClassScoreStats,
   computeStudentPerformanceInClass,
 } from '../utils/classStats';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
 import { compareStudentsByCode, formatScore } from '../utils/formatters';
+import { findMatchingEntryInRoster } from '../utils/googleStudentMatch';
+import { isValidFourDigitPin, normalizeFourDigitPin } from '../utils/studentPin';
 
 interface ClassesViewProps {
   teacherId: string;
@@ -109,6 +121,21 @@ export function ClassesView({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
+  // Student 4-digit PIN management (forgot PIN requests & teacher reset)
+  const [teacherRosters, setTeacherRosters] = useState<ClassRoster[]>([]);
+  const [pinModalTarget, setPinModalTarget] = useState<{
+    joinCode: string;
+    className: string;
+    entryId?: string;
+    studentName: string;
+    studentCode: string;
+    hasPin: boolean;
+    resetRequestedAt?: string;
+  } | null>(null);
+  const [teacherNewPinInput, setTeacherNewPinInput] = useState('');
+  const [savingPinAction, setSavingPinAction] = useState(false);
+  const [pinActionError, setPinActionError] = useState<string | null>(null);
+
   useEffect(() => {
     if (openCreateModalSignal > 0) {
       setCreateClassError(null);
@@ -143,7 +170,100 @@ export function ClassesView({
     return subscribeClassStudents(selectedClassId, teacherId, setStudents);
   }, [selectedClassId, teacherId]);
 
+  useEffect(() => {
+    if (!teacherId) return;
+    return subscribeTeacherClassRosters(teacherId, setTeacherRosters);
+  }, [teacherId]);
+
+  const pinResetRequests = useMemo(() => {
+    const list: Array<{
+      roster: ClassRoster;
+      entry: ClassRosterEntry;
+    }> = [];
+    teacherRosters.forEach((roster) => {
+      (roster.studentEntries || []).forEach((entry) => {
+        if (entry.pinResetRequestedAt) {
+          list.push({ roster, entry });
+        }
+      });
+    });
+    return list.sort((a, b) =>
+      (b.entry.pinResetRequestedAt || '').localeCompare(a.entry.pinResetRequestedAt || '')
+    );
+  }, [teacherRosters]);
+
   const activeClass = classes.find((c) => c.id === selectedClassId) || null;
+  const activeRoster = useMemo(
+    () =>
+      activeClass
+        ? teacherRosters.find(
+            (r) =>
+              r.classId === activeClass.id ||
+              normalizeJoinCode(r.joinCode) === normalizeJoinCode(activeClass.joinCode)
+          ) || null
+        : null,
+    [activeClass, teacherRosters]
+  );
+
+  const handleQuickClearPin = async (
+    joinCode: string,
+    classNameLabel: string,
+    entry: Pick<ClassRosterEntry, 'id' | 'studentCode' | 'fullName'>
+  ) => {
+    setSavingPinAction(true);
+    setPageError(null);
+    setPinActionError(null);
+    try {
+      await teacherUpdateStudentPinInRoster({
+        joinCode,
+        entryId: entry.id,
+        studentCode: entry.studentCode,
+        studentName: entry.fullName,
+        action: 'clear',
+      });
+      setPageNotice(
+        `Đã xoá mã PIN của em ${entry.fullName} (Lớp ${classNameLabel}). Học sinh có thể đặt mã PIN 4 số mới ở lần nộp bài tiếp theo.`
+      );
+      setPinModalTarget(null);
+    } catch (err) {
+      const msg = extractFriendlyFirestoreError(err);
+      setPinActionError(msg);
+      setPageError(msg);
+    } finally {
+      setSavingPinAction(false);
+    }
+  };
+
+  const handleTeacherSetNewPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinModalTarget) return;
+    const cleanPin = normalizeFourDigitPin(teacherNewPinInput);
+    if (!isValidFourDigitPin(cleanPin)) {
+      setPinActionError('Vui lòng nhập đủ 4 chữ số (ví dụ: 1234).');
+      return;
+    }
+    setSavingPinAction(true);
+    setPinActionError(null);
+    try {
+      await teacherUpdateStudentPinInRoster({
+        joinCode: pinModalTarget.joinCode,
+        entryId: pinModalTarget.entryId,
+        studentCode: pinModalTarget.studentCode,
+        studentName: pinModalTarget.studentName,
+        action: 'set',
+        newPin: cleanPin,
+      });
+      setPageNotice(
+        `Đã đặt mã PIN mới (${cleanPin}) cho em ${pinModalTarget.studentName} (Lớp ${pinModalTarget.className}).`
+      );
+      setTeacherNewPinInput('');
+      setPinModalTarget(null);
+    } catch (err) {
+      setPinActionError(extractFriendlyFirestoreError(err));
+    } finally {
+      setSavingPinAction(false);
+    }
+  };
 
   const filteredStudents = [...students]
     .filter((s) => {
@@ -510,6 +630,83 @@ export function ClassesView({
         );
       })()}
 
+      {/* PIN reset requests alert from students */}
+      {pinResetRequests.length > 0 && (
+        <section
+          aria-label="Yêu cầu đặt lại mã PIN từ học sinh"
+          className="p-4 rounded-2xl bg-[#FDF8EB] border border-[#EAD8A6] space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[#7A580B]">
+              <KeyRound className="w-4 h-4 text-[#B45309] shrink-0" />
+              <span className="tabular-nums">
+                Có {pinResetRequests.length} học sinh báo quên mã PIN — cần đặt lại
+              </span>
+            </div>
+            <span className="text-[11px] text-[#8A630D]">
+              Xoá PIN cũ để HS tự đặt lại khi nộp bài, hoặc cấp PIN 4 số mới trực tiếp.
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {pinResetRequests.map(({ roster, entry }) => (
+              <div
+                key={`${roster.joinCode}_${entry.id}`}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-white border border-[#EAD8A6]/80 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[#0D221D]">
+                    {entry.fullName}{' '}
+                    <span className="font-normal text-[#597169]">
+                      · Lớp {roster.className}
+                      {entry.studentCode ? ` · Mã HS: ${entry.studentCode}` : ''}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#8A630D]">
+                    Yêu cầu lúc:{' '}
+                    {entry.pinResetRequestedAt
+                      ? new Date(entry.pinResetRequestedAt).toLocaleString('vi-VN')
+                      : 'Vừa xong'}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={savingPinAction}
+                    onClick={() =>
+                      void handleQuickClearPin(roster.joinCode, roster.className, entry)
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-[#0F4C3F] font-semibold hover:bg-[#EFF7F3] cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    Xoá PIN (HS tự đặt lại)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPinActionError(null);
+                      setTeacherNewPinInput('');
+                      setPinModalTarget({
+                        joinCode: roster.joinCode,
+                        className: roster.className,
+                        entryId: entry.id,
+                        studentName: entry.fullName,
+                        studentCode: entry.studentCode || '',
+                        hasPin: Boolean(entry.pinHash),
+                        resetRequestedAt: entry.pinResetRequestedAt,
+                      });
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#0F4C3F] text-white font-semibold hover:bg-[#0A362C] cursor-pointer whitespace-nowrap"
+                  >
+                    Đặt PIN mới (4 số)
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Class tabs */}
       {classes.length === 0 ? (
         <div className="bg-white border border-[#DAE5E0] rounded-2xl p-10 text-center space-y-3">
@@ -632,10 +829,28 @@ export function ClassesView({
                   </div>
                 )}
 
-                <div className="mt-4 pt-3 border-t border-[#EBF1EE] flex items-center justify-between text-xs">
-                  <span className="text-[#3A524A] font-medium tabular-nums">
-                    {isSelected ? students.length : cls.studentCount} học sinh
-                  </span>
+                <div className="mt-4 pt-3 border-t border-[#EBF1EE] flex items-center justify-between gap-2 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="text-[#3A524A] font-medium tabular-nums">
+                      {isSelected ? students.length : cls.studentCount} học sinh
+                    </div>
+                    {(() => {
+                      const clsRoster = teacherRosters.find(
+                        (r) =>
+                          r.classId === cls.id ||
+                          normalizeJoinCode(r.joinCode) === normalizeJoinCode(cls.joinCode)
+                      );
+                      const pendingCount = (clsRoster?.studentEntries || []).filter((e) =>
+                        Boolean(e.pinResetRequestedAt)
+                      ).length;
+                      if (pendingCount === 0) return null;
+                      return (
+                        <div className="text-[11px] font-semibold text-[#B45309] tabular-nums">
+                          {pendingCount} HS yêu cầu đặt lại PIN
+                        </div>
+                      );
+                    })()}
+                  </div>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -929,6 +1144,14 @@ export function ClassesView({
                             ? 'bg-[#FDF8EB] border-[#EAD8A6] text-[#8A630D]'
                             : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]';
 
+                      const matchedRosterEntry = activeRoster
+                        ? findMatchingEntryInRoster(activeRoster, {
+                            rosterEntryId: stu.id,
+                            studentCode: stu.studentCode,
+                            studentName: stu.fullName,
+                          })
+                        : null;
+
                       return (
                         <tr key={stu.id} className="hover:bg-[#F8FAF9] transition-colors align-top">
                           <td className="py-3 pr-4 text-[#597169] tabular-nums">{idx + 1}</td>
@@ -939,6 +1162,32 @@ export function ClassesView({
                                 {stu.email}
                               </div>
                             )}
+                            {matchedRosterEntry?.pinResetRequestedAt ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!activeRoster) return;
+                                  setPinActionError(null);
+                                  setTeacherNewPinInput('');
+                                  setPinModalTarget({
+                                    joinCode: activeRoster.joinCode,
+                                    className: activeClass.name,
+                                    entryId: matchedRosterEntry.id,
+                                    studentName: stu.fullName,
+                                    studentCode: stu.studentCode || '',
+                                    hasPin: Boolean(matchedRosterEntry.pinHash),
+                                    resetRequestedAt: matchedRosterEntry.pinResetRequestedAt,
+                                  });
+                                }}
+                                className="mt-0.5 text-[11px] font-semibold text-[#B45309] hover:underline cursor-pointer text-left"
+                              >
+                                Quên mã PIN — bấm để đặt lại
+                              </button>
+                            ) : matchedRosterEntry?.pinHash ? (
+                              <div className="mt-0.5 text-[11px] font-normal text-[#0F6D4F]">
+                                Đã đặt mã PIN 4 số
+                              </div>
+                            ) : null}
                           </td>
                           <td className="py-3 pr-4 font-mono text-xs text-[#4A615A]">
                             {stu.studentCode || '—'}
@@ -1113,6 +1362,32 @@ export function ClassesView({
                       </td>
                       <td className="py-3 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {activeRoster && matchedRosterEntry && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPinActionError(null);
+                                setTeacherNewPinInput('');
+                                setPinModalTarget({
+                                  joinCode: activeRoster.joinCode,
+                                  className: activeClass.name,
+                                  entryId: matchedRosterEntry.id,
+                                  studentName: stu.fullName,
+                                  studentCode: stu.studentCode || '',
+                                  hasPin: Boolean(matchedRosterEntry.pinHash),
+                                  resetRequestedAt: matchedRosterEntry.pinResetRequestedAt,
+                                });
+                              }}
+                              title="Quản lý / Đặt lại mã PIN 4 số"
+                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                matchedRosterEntry.pinResetRequestedAt
+                                  ? 'text-[#B45309] bg-[#FDF8EB] hover:bg-[#F9EED2]'
+                                  : 'text-[#4A615A] hover:text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                              }`}
+                            >
+                              <KeyRound className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -1562,6 +1837,105 @@ export function ClassesView({
                   className="px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] disabled:opacity-60 cursor-pointer"
                 >
                   {savingClassEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Reset or set student 4-digit PIN */}
+      {pinModalTarget && (
+        <div className="fixed inset-0 z-50 bg-[#082B23]/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#DAE5E0] max-w-md w-full p-6 space-y-5 shadow-xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-serif text-xl font-semibold text-[#0D221D]">
+                  Đặt lại Mã PIN 4 số
+                </h3>
+                <p className="text-xs text-[#597169] mt-0.5">
+                  Học sinh: <strong className="text-[#0D221D]">{pinModalTarget.studentName}</strong> · Lớp{' '}
+                  <strong>{pinModalTarget.className}</strong>
+                  {pinModalTarget.studentCode ? ` · Mã HS: ${pinModalTarget.studentCode}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPinModalTarget(null)}
+                className="p-1 rounded-lg text-[#698078] hover:text-[#0D221D] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {pinModalTarget.resetRequestedAt && (
+              <div className="p-3 rounded-xl bg-[#FDF8EB] border border-[#EAD8A6] text-xs text-[#7A580B]">
+                Học sinh đã gửi yêu cầu đặt lại PIN lúc{' '}
+                {new Date(pinModalTarget.resetRequestedAt).toLocaleString('vi-VN')}.
+              </div>
+            )}
+
+            <div className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-2 text-xs">
+              <div className="font-semibold text-[#0D221D]">
+                Cách 1: Xoá mã PIN để học sinh tự đặt lại
+              </div>
+              <p className="text-[#597169]">
+                Học sinh sẽ được yêu cầu đặt lại mã PIN 4 số mới ở lần nộp bài tiếp theo.
+              </p>
+              <button
+                type="button"
+                disabled={savingPinAction || (!pinModalTarget.hasPin && !pinModalTarget.resetRequestedAt)}
+                onClick={() =>
+                  void handleQuickClearPin(pinModalTarget.joinCode, pinModalTarget.className, {
+                    id: pinModalTarget.entryId || '',
+                    studentCode: pinModalTarget.studentCode,
+                    fullName: pinModalTarget.studentName,
+                  })
+                }
+                className="px-3.5 py-2 rounded-xl border border-[#CEDCD6] bg-white text-[#0F4C3F] font-semibold hover:bg-[#EFF7F3] cursor-pointer disabled:opacity-50"
+              >
+                {savingPinAction ? 'Đang xử lý...' : 'Xoá PIN hiện tại'}
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleTeacherSetNewPin}
+              className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-3 text-xs"
+            >
+              <div className="font-semibold text-[#0D221D]">
+                Cách 2: Giáo viên cấp mã PIN 4 số mới ngay
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                value={teacherNewPinInput}
+                onChange={(e) => {
+                  setTeacherNewPinInput(normalizeFourDigitPin(e.target.value));
+                  if (pinActionError) setPinActionError(null);
+                }}
+                placeholder="Nhập 4 chữ số mới (VD: 1234)"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCD6] bg-white font-mono text-base tracking-[0.3em] text-[#0D221D] tabular-nums focus:outline-none focus:border-[#0F4C3F]"
+              />
+              {pinActionError && (
+                <div className="text-xs font-medium text-[#B91C1C]">
+                  {pinActionError}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPinModalTarget(null)}
+                  className="px-3.5 py-2 rounded-xl border border-[#CEDCD6] bg-white text-[#3A524A] font-medium hover:bg-[#F8FAF9] cursor-pointer"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPinAction}
+                  className="px-4 py-2 rounded-xl bg-[#0F4C3F] text-white font-semibold hover:bg-[#0A362C] disabled:opacity-60 cursor-pointer"
+                >
+                  {savingPinAction ? 'Đang lưu...' : 'Lưu mã PIN mới'}
                 </button>
               </div>
             </form>

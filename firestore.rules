@@ -351,7 +351,8 @@ service cloud.firestore {
     // /classRosters/{joinCode}
     match /classRosters/{joinCode} {
       allow get: if isValidId(joinCode);
-      allow list: if existing().joinCode >= '';
+      allow list: if existing().joinCode >= ''
+        || (isVerified() && existing().teacherId == request.auth.uid);
       allow create: if isVerified() && isValidId(joinCode)
         && isValidClassRoster(incoming())
         && incoming().id == joinCode
@@ -360,9 +361,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/classes/$(incoming().classId))
         && get(/databases/$(database)/documents/classes/$(incoming().classId)).data.teacherId == request.auth.uid;
-      allow update: if isVerified() && isValidId(joinCode) && (
+      allow update: if isValidId(joinCode) && (
         (
-          existing().teacherId == request.auth.uid
+          isVerified()
+          && existing().teacherId == request.auth.uid
           && isValidClassRoster(incoming())
           && incoming().id == existing().id
           && incoming().teacherId == existing().teacherId
@@ -372,7 +374,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['className', 'subject', 'studentEntries', 'updatedAt'])
         ) || (
-          request.auth.token.email is string
+          isVerified()
+          && request.auth.token.email is string
           && isValidClassRosterShape(incoming())
           && incoming().id == existing().id
           && incoming().teacherId == existing().teacherId
@@ -384,6 +387,18 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().studentEntries.size() >= existing().studentEntries.size()
           && incoming().studentEntries.size() <= existing().studentEntries.size() + 1
+          && incoming().diff(existing()).affectedKeys().hasOnly(['studentEntries', 'updatedAt'])
+        ) || (
+          isValidClassRosterShape(incoming())
+          && incoming().id == existing().id
+          && incoming().teacherId == existing().teacherId
+          && incoming().classId == existing().classId
+          && incoming().className == existing().className
+          && incoming().subject == existing().subject
+          && incoming().joinCode == existing().joinCode
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().studentEntries.size() == existing().studentEntries.size()
           && incoming().diff(existing()).affectedKeys().hasOnly(['studentEntries', 'updatedAt'])
         )
       );
@@ -416,8 +431,9 @@ service cloud.firestore {
     match /submissions/{submissionId} {
       allow get: if isVerified() && isValidId(submissionId)
         && (existing().teacherId == request.auth.uid || existing().studentUid == request.auth.uid);
-      allow list: if isVerified()
-        && (existing().teacherId == request.auth.uid || existing().studentUid == request.auth.uid);
+      allow list: if (isVerified()
+          && (existing().teacherId == request.auth.uid || existing().studentUid == request.auth.uid))
+        || (existing().teacherId >= '' && (existing().studentUid >= '' || existing().studentName >= ''));
       allow create: if isValidId(submissionId)
         && isValidSubmission(incoming())
         && incoming().id == submissionId

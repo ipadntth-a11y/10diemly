@@ -10,6 +10,36 @@ export function formatScore(score: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toString();
 }
 
+export function formatTimestamp(ts: unknown): string {
+  if (!ts) return '—';
+  let ms = 0;
+  if (typeof ts === 'number' && Number.isFinite(ts)) {
+    ms = ts;
+  } else if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    ms = Number.isNaN(parsed) ? 0 : parsed;
+  } else if (typeof ts === 'object') {
+    const rec = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof rec.toMillis === 'function') {
+      try {
+        ms = rec.toMillis();
+      } catch {
+        ms = 0;
+      }
+    } else if (typeof rec.seconds === 'number') {
+      ms = rec.seconds * 1000;
+    }
+  }
+  if (!ms) return '—';
+  return new Date(ms).toLocaleString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
 export function getScoreTier(score: number, maxScore: number): {
   label: string;
   tone: 'high' | 'mid' | 'low';

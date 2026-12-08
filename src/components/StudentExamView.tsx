@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   Clock,
   Crown,
+  Eye,
+  EyeOff,
   Flag,
   FlaskConical,
   HelpCircle,
@@ -16,6 +18,7 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  Lock,
   Maximize2,
   RotateCcw,
   Search,
@@ -35,10 +38,12 @@ import {
   extractFriendlyFirestoreError,
   listPublishedExams,
   lookupClassRosterByJoinCode,
+  lookupClassRosterForStudent,
   lookupStudentByCode,
   normalizeJoinCode,
   normalizeStudentCode,
   resolveGoogleStudentClassMatch,
+  saveFirstTimeStudentPinInRoster,
   submitStudentExam,
   updateSubmissionGrading,
 } from '../services/firestoreService';
@@ -106,9 +111,14 @@ import { StudentExploreHome } from './StudentExploreHome';
 import { StudentGuideAndPrivacyView } from './StudentGuideAndPrivacyView';
 import { StudentPracticeView } from './StudentPracticeView';
 import { StudentProgressView } from './StudentProgressView';
+import { StudentSubmissionLookupView } from './StudentSubmissionLookupView';
 import { TheoryReviewView } from './TheoryReviewView';
 import { WrongQuestionNotebookView } from './WrongQuestionNotebookView';
 import { extractWrongQuestionsFromSubmissions } from '../utils/physicsTopics';
+import {
+  isValidFourDigitPin,
+  normalizeFourDigitPin,
+} from '../utils/studentPin';
 import {
   isExamAssignedToClass,
   isExamRestrictedToClasses,
@@ -304,9 +314,25 @@ export function StudentExamView({
   const [essayAutoError, setEssayAutoError] = useState<string | null>(null);
   const [retryingEssayAi, setRetryingEssayAi] = useState(false);
 
+  // First-time 4-digit PIN setup for non-Google students
+  const [showFirstTimePinModal, setShowFirstTimePinModal] = useState(false);
+  const [firstTimePinInput, setFirstTimePinInput] = useState('');
+  const [showFirstTimePinValue, setShowFirstTimePinValue] = useState(false);
+  const [firstTimePinError, setFirstTimePinError] = useState<string | null>(null);
+  const [postSubmitPinBanner, setPostSubmitPinBanner] = useState(false);
+  const [postSubmitPinSavedMsg, setPostSubmitPinSavedMsg] = useState<string | null>(null);
+
   // Student learning overview, theory review & journal state
   const [studentPage, setStudentPage] = useState<
-    'home' | 'practice' | 'exam' | 'wrong_bank' | 'theory' | 'lab' | 'progress' | 'guide'
+    | 'home'
+    | 'practice'
+    | 'exam'
+    | 'review_submissions'
+    | 'wrong_bank'
+    | 'theory'
+    | 'lab'
+    | 'progress'
+    | 'guide'
   >(initialStudentPage);
   const [labTabIntent, setLabTabIntent] = useState<'sim' | 'virtual' | 'practice'>('sim');
   const [journalEntries, setJournalEntries] = useState<StudentJournalEntry[]>([]);
@@ -421,7 +447,7 @@ export function StudentExamView({
   const isSubmittingRef = useRef(false);
   const phaseRef = useRef(phase);
   const handleSubmitRef = useRef<
-    (overrideViolations?: number, reason?: string) => Promise<void>
+    (overrideViolations?: number, reason?: string, firstTimePinOverride?: string) => Promise<void>
   >(async () => {});
 
   useEffect(() => {
@@ -624,6 +650,20 @@ export function StudentExamView({
       setStudentName(hit.studentName);
       setClassName(hit.className);
       setStudentCodeError(null);
+
+      // Hydrate matching ClassRoster + ClassRosterEntry so PIN status is known
+      const rosterMatch = await lookupClassRosterForStudent({
+        classId: hit.classId,
+        teacherId: hit.teacherId,
+        studentCode: hit.studentCode,
+        studentName: hit.studentName,
+      });
+      if (rosterMatch) {
+        setLoadedRoster(rosterMatch.roster);
+        if (rosterMatch.entry) {
+          setSelectedRosterEntry(rosterMatch.entry);
+        }
+      }
 
       // Auto-select matching exam assigned to this student's class
       if (hit.teacherId !== 'sample_teacher') {
@@ -1659,9 +1699,52 @@ export function StudentExamView({
 
   const handleSubmitExam = async (
     overrideViolations?: number,
-    reason?: string
+    reason?: string,
+    firstTimePinOverride?: string
   ) => {
     if (!selectedExam || isSubmittingRef.current) return;
+
+    // Resolve roster & entry for non-Google PIN protection
+    let activePinRoster = loadedRoster;
+    let activePinEntry = selectedRosterEntry;
+    if (!user && !isTeacherPreview && !isPracticeMode && verifiedStudent && (!activePinRoster || !activePinEntry)) {
+      const resolved = await lookupClassRosterForStudent({
+        joinCode: activePinRoster?.joinCode,
+        classId: verifiedStudent.classId,
+        teacherId: verifiedStudent.teacherId,
+        studentCode: verifiedStudent.studentCode,
+        studentName: verifiedStudent.studentName,
+      });
+      if (resolved) {
+        activePinRoster = resolved.roster;
+        activePinEntry = resolved.entry;
+        setLoadedRoster(resolved.roster);
+        if (resolved.entry) setSelectedRosterEntry(resolved.entry);
+      }
+    }
+
+    const needsFirstTimePinSetup =
+      !user &&
+      !isTeacherPreview &&
+      !isPracticeMode &&
+      selectedExam.id !== 'sample_vl12' &&
+      Boolean(activePinRoster && activePinEntry) &&
+      activePinRoster!.teacherId !== 'sample_teacher' &&
+      !activePinEntry!.pinHash;
+
+    // For manual click (no forced reason/violation), prompt student to set their first 4-digit PIN
+    if (
+      needsFirstTimePinSetup &&
+      overrideViolations === undefined &&
+      !reason &&
+      !firstTimePinOverride
+    ) {
+      setFirstTimePinError(null);
+      setFirstTimePinInput('');
+      setShowFirstTimePinModal(true);
+      return;
+    }
+
     isSubmittingRef.current = true;
     setSubmitting(true);
     setSubmittingNote('Đang lưu bài làm vào hệ thống...');
@@ -1673,6 +1756,36 @@ export function StudentExamView({
     const textSnapshot = { ...shortAnswers };
 
     try {
+      // If a first-time PIN was entered, persist pinHash into classRosters before/with submission
+      if (
+        firstTimePinOverride &&
+        isValidFourDigitPin(firstTimePinOverride) &&
+        activePinRoster &&
+        activePinEntry &&
+        activePinRoster.teacherId !== 'sample_teacher' &&
+        !activePinEntry.pinHash
+      ) {
+        try {
+          const pinSaveRes = await saveFirstTimeStudentPinInRoster({
+            joinCode: activePinRoster.joinCode,
+            entryId: activePinEntry.id,
+            studentCode: activePinEntry.studentCode,
+            studentName: activePinEntry.fullName,
+            pin: firstTimePinOverride,
+          });
+          if (pinSaveRes.roster) {
+            setLoadedRoster(pinSaveRes.roster);
+            activePinRoster = pinSaveRes.roster;
+          }
+          if (pinSaveRes.entry) {
+            setSelectedRosterEntry(pinSaveRes.entry);
+            activePinEntry = pinSaveRes.entry;
+          }
+        } catch (pinErr) {
+          console.warn('Could not save student first-time PIN:', pinErr);
+        }
+      }
+
       // Stage 1: Instant deterministic grading + immediate Firestore save (< 1s)
       const gradedAnswers: StudentAnswer[] = gradeExamFromDraft(examSnapshot.questions, {
         mcqSelections,
@@ -1701,21 +1814,21 @@ export function StudentExamView({
 
       const canPersistByClass =
         !user &&
-        Boolean(loadedRoster && selectedRosterEntry) &&
+        Boolean(activePinRoster && activePinEntry) &&
         examSnapshot.id !== 'sample_vl12' &&
-        loadedRoster!.teacherId === examSnapshot.teacherId;
+        activePinRoster!.teacherId === examSnapshot.teacherId;
 
       let finalResult: Submission;
       if (
         !isPracticeMode &&
         ((user && examSnapshot.id !== 'sample_vl12') || canPersistByCode || canPersistByClass)
       ) {
-        const cleanRosterStuId = selectedRosterEntry
-          ? selectedRosterEntry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
+        const cleanRosterStuId = activePinEntry
+          ? activePinEntry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
           : 'stu';
         const resolvedGuestUid = verifiedStudent
           ? `code_${verifiedStudent.studentCode}`
-          : `cls_${loadedRoster!.joinCode}_${cleanRosterStuId}`;
+          : `cls_${activePinRoster!.joinCode}_${cleanRosterStuId}`;
         const canonicalAnswersForCloud = remapAnswersToCanonicalIndices(
           gradedAnswers,
           activeExamOptionMapsRef.current
@@ -1788,6 +1901,10 @@ export function StudentExamView({
       });
 
       setEssayAutoError(null);
+      setPostSubmitPinSavedMsg(null);
+      setPostSubmitPinBanner(
+        Boolean(needsFirstTimePinSetup && !firstTimePinOverride && !activePinEntry?.pinHash)
+      );
       setInstantSaveNotice(
         hasPendingEssayWork
           ? 'Nộp bài thành công! Phần trắc nghiệm đã chấm ngay và bài tự luận đã lưu an toàn với trạng thái «Chờ AI chấm».'
@@ -1960,7 +2077,16 @@ export function StudentExamView({
   handleSubmitRef.current = handleSubmitExam;
 
   const studentNavItems: Array<{
-    id: 'home' | 'practice' | 'wrong_bank' | 'theory' | 'lab' | 'exam' | 'progress' | 'guide';
+    id:
+      | 'home'
+      | 'practice'
+      | 'wrong_bank'
+      | 'theory'
+      | 'lab'
+      | 'exam'
+      | 'review_submissions'
+      | 'progress'
+      | 'guide';
     label: string;
     icon: typeof Home;
   }> = [
@@ -1970,6 +2096,7 @@ export function StudentExamView({
     { id: 'theory', label: 'Ôn luyện lí thuyết', icon: Lightbulb },
     { id: 'lab', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
     { id: 'exam', label: 'Phòng thi', icon: BookOpen },
+    { id: 'review_submissions', label: 'Xem lại bài đã nộp', icon: Lock },
     { id: 'progress', label: 'Tiến độ & Danh hiệu', icon: Crown },
     { id: 'guide', label: 'Hướng dẫn & Bảo mật', icon: HelpCircle },
   ];
@@ -2630,11 +2757,45 @@ export function StudentExamView({
             }}
             onGoToProgress={() => setStudentPage('progress')}
           />
+        ) : phase !== 'taking' && studentPage === 'review_submissions' ? (
+          <StudentSubmissionLookupView
+            examsById={examsByIdMap}
+            initialRoster={loadedRoster}
+            initialEntry={selectedRosterEntry}
+            onBackToExamSetup={() => {
+              setStudentPage('exam');
+              setPhase('setup');
+            }}
+          />
         ) : (
           <>
             {/* PHASE 1: SETUP */}
             {phase === 'setup' && (
               <div className="max-w-2xl mx-auto space-y-4">
+                <div className="bg-white border border-indigo-100 rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+                  <div className="inline-flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setStudentPage('exam')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-xs font-bold whitespace-nowrap cursor-pointer shadow-2xs"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Vào lớp làm bài kiểm tra</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudentPage('review_submissions')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-[#4338CA] text-xs font-bold hover:bg-indigo-100 whitespace-nowrap cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-[#6D28D9]" />
+                      <span>Xem lại kết quả &amp; nhận xét AI</span>
+                    </button>
+                  </div>
+                  <span className="text-[11px] font-medium text-[#475569] px-2">
+                    Tra cứu bằng Tên + Mã PIN 4 số
+                  </span>
+                </div>
+
                 {journalEntries.length > 0 && (
                   <div className="rounded-2xl border border-indigo-200/80 bg-gradient-to-r from-[#D8F3FF]/75 via-[#E8EAFF]/85 to-[#FEF3C7]/75 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-0.5 text-xs">
@@ -2680,15 +2841,25 @@ export function StudentExamView({
                   Nhập mã lớp do thầy cô cung cấp, bấm chọn đúng tên của bạn rồi chọn đề để bắt đầu.
                 </p>
               </div>
-              {!user && (
+              <div className="flex flex-wrap items-center gap-2 self-start">
                 <button
                   type="button"
-                  onClick={onSignInRequest}
-                  className="px-3.5 py-2 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-[#4338CA] text-xs font-bold hover:bg-indigo-50 whitespace-nowrap cursor-pointer self-start"
+                  onClick={() => setStudentPage('review_submissions')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-white text-[#4338CA] text-xs font-bold hover:bg-indigo-50 whitespace-nowrap cursor-pointer"
                 >
-                  Đăng nhập Google
+                  <Lock className="w-3.5 h-3.5 text-[#6D28D9]" />
+                  <span>Xem lại bài đã nộp</span>
                 </button>
-              )}
+                {!user && (
+                  <button
+                    type="button"
+                    onClick={onSignInRequest}
+                    className="px-3.5 py-2 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-[#4338CA] text-xs font-bold hover:bg-indigo-50 whitespace-nowrap cursor-pointer"
+                  >
+                    Đăng nhập Google
+                  </button>
+                )}
+              </div>
             </div>
 
             <form onSubmit={handleStartExam} className="space-y-5">
@@ -4230,6 +4401,101 @@ export function StudentExamView({
           </div>
         )}
 
+        {/* FIRST-TIME 4-DIGIT PIN MODAL (NON-GOOGLE SUBMIT) */}
+        {phase === 'taking' && showFirstTimePinModal && (
+          <div className="fixed inset-0 z-50 bg-[#1E1B4B]/65 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border border-indigo-100 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#EDE9FE] border border-indigo-200 text-[#5B21B6] flex items-center justify-center shrink-0">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-lg font-extrabold text-[#1E1B4B]">
+                    Đặt Mã PIN 4 số bảo vệ bài làm
+                  </h2>
+                  <p className="text-xs text-[#475569] leading-relaxed">
+                    Đây là lần đầu <strong>{studentName || 'bạn'}</strong> nộp bài không đăng nhập Google. Hãy đặt một Mã PIN 4 chữ số để dùng khi xem lại điểm và nhận xét AI sau này.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  htmlFor="first-time-pin-input"
+                  className="block text-xs font-bold text-[#1E1B4B]"
+                >
+                  Mã PIN 4 chữ số (ví dụ: 1234) *
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#6366F1] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="first-time-pin-input"
+                    type={showFirstTimePinValue ? 'text' : 'password'}
+                    inputMode="numeric"
+                    maxLength={4}
+                    autoFocus
+                    value={firstTimePinInput}
+                    onChange={(e) => {
+                      setFirstTimePinInput(normalizeFourDigitPin(e.target.value));
+                      if (firstTimePinError) setFirstTimePinError(null);
+                    }}
+                    placeholder="Nhập 4 chữ số"
+                    className="w-full pl-10 pr-11 py-3 rounded-xl border border-indigo-200 bg-white text-base font-mono tracking-[0.35em] text-[#1E1B4B] tabular-nums focus:outline-none focus:border-[#4F46E5]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowFirstTimePinValue((prev) => !prev)}
+                    aria-label={showFirstTimePinValue ? 'Ẩn mã PIN' : 'Hiện mã PIN'}
+                    className="p-1.5 rounded-lg text-[#64748B] hover:text-[#1E1B4B] absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    {showFirstTimePinValue ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                {firstTimePinError && (
+                  <p className="text-xs font-semibold text-[#B91C1C]">
+                    {firstTimePinError}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    setShowFirstTimePinModal(false);
+                    setFirstTimePinError(null);
+                  }}
+                  className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-[#475569] hover:text-[#1E1B4B] cursor-pointer"
+                >
+                  Quay lại
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    const cleanPin = normalizeFourDigitPin(firstTimePinInput);
+                    if (!isValidFourDigitPin(cleanPin)) {
+                      setFirstTimePinError('Vui lòng nhập đủ 4 chữ số (0–9), ví dụ: 1234.');
+                      return;
+                    }
+                    setShowFirstTimePinModal(false);
+                    void handleSubmitExam(undefined, undefined, cleanPin);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold hover:opacity-95 cursor-pointer disabled:opacity-60"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Xác nhận PIN &amp; Nộp bài</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* VIOLATION WARNING MODAL (EXITS 1..3) */}
         {phase === 'taking' && showViolationModal && (
           <div className="fixed inset-0 z-50 bg-[#1E1B4B]/65 backdrop-blur-xs flex items-center justify-center p-4">
@@ -4743,6 +5009,72 @@ export function StudentExamView({
                       )}
                     </div>
                   </div>
+                </div>
+              )}
+
+              {postSubmitPinBanner && loadedRoster && selectedRosterEntry && !selectedRosterEntry.pinHash && (
+                <div className="p-4 rounded-2xl bg-[#EEF2FF] border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="font-bold text-[#1E1B4B] flex items-center gap-1.5">
+                      <KeyRound className="w-4 h-4 text-[#5B21B6]" />
+                      <span>Đặt Mã PIN 4 số ngay để bảo vệ &amp; xem lại bài làm này</span>
+                    </div>
+                    <p className="text-[#475569]">
+                      Bài làm của bạn được thu tự động nên chưa có Mã PIN. Nhập 4 chữ số để tra cứu kết quả sau này.
+                    </p>
+                    {firstTimePinError && (
+                      <p className="text-[#B91C1C] font-semibold">{firstTimePinError}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={firstTimePinInput}
+                      onChange={(e) => {
+                        setFirstTimePinInput(normalizeFourDigitPin(e.target.value));
+                        if (firstTimePinError) setFirstTimePinError(null);
+                      }}
+                      placeholder="VD: 1234"
+                      className="w-28 px-3 py-2 rounded-xl border border-indigo-200 bg-white font-mono text-sm tracking-widest text-center text-[#1E1B4B] tabular-nums focus:outline-none focus:border-[#4F46E5]"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const cleanPin = normalizeFourDigitPin(firstTimePinInput);
+                        if (!isValidFourDigitPin(cleanPin)) {
+                          setFirstTimePinError('Vui lòng nhập đủ 4 chữ số.');
+                          return;
+                        }
+                        try {
+                          const res = await saveFirstTimeStudentPinInRoster({
+                            joinCode: loadedRoster.joinCode,
+                            entryId: selectedRosterEntry.id,
+                            studentCode: selectedRosterEntry.studentCode,
+                            studentName: selectedRosterEntry.fullName,
+                            pin: cleanPin,
+                          });
+                          if (res.roster) setLoadedRoster(res.roster);
+                          if (res.entry) setSelectedRosterEntry(res.entry);
+                          setPostSubmitPinBanner(false);
+                          setPostSubmitPinSavedMsg('Đã lưu Mã PIN 4 số vào hồ sơ lớp của bạn.');
+                        } catch (err) {
+                          setFirstTimePinError(extractFriendlyFirestoreError(err));
+                        }
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white font-bold hover:opacity-95 whitespace-nowrap cursor-pointer"
+                    >
+                      Lưu mã PIN
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {postSubmitPinSavedMsg && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{postSubmitPinSavedMsg}</span>
                 </div>
               )}
 
