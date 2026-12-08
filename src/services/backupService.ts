@@ -32,6 +32,7 @@ import {
   sanitizeExamQuestions,
 } from './firestoreService';
 import { sanitizeReferenceItem } from './referenceBankService';
+import { compareStudentsByCode } from '../utils/formatters';
 import { syncStudentJournalsForTeacher } from './studentJournalService';
 
 export interface BackupStudentItem {
@@ -246,7 +247,7 @@ export async function exportTeacherBackupJson(params: {
         }
       }
 
-      students.sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+      students.sort(compareStudentsByCode);
 
       return {
         id: cls.id,
@@ -719,7 +720,7 @@ export async function importTeacherBackupJson(
       // Sync non-PII classRoster document
       try {
         const sortedEntries = [...rosterEntries]
-          .sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'))
+          .sort(compareStudentsByCode)
           .slice(0, 200);
         const rosterRef = doc(db, 'classRosters', cls.joinCode);
         const existingRosterSnap = await getDoc(rosterRef);

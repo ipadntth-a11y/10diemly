@@ -40,6 +40,7 @@ import {
   normalizeNumericAnswer,
 } from '../utils/examScoring';
 import { recompressDataUrlToBudget } from '../utils/imageUtils';
+import { compareStudentsByCode } from '../utils/formatters';
 import { syncStudentJournalsForTeacher } from './studentJournalService';
 
 function makeSafeId(prefix: string): string {
@@ -115,7 +116,7 @@ function buildStudentCodeDocId(teacherId: string, normalizedCode: string): strin
 
 function buildClassRosterEntries(students: StudentRecord[]): ClassRosterEntry[] {
   return [...students]
-    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'))
+    .sort(compareStudentsByCode)
     .slice(0, 200)
     .map((s) => ({
       id: s.id,
@@ -645,7 +646,7 @@ export function subscribeClassStudents(
     query(collection(db, 'classes', classId, 'students'), where('teacherId', '==', teacherId)),
     (snap) => {
       const rows = snap.docs.map((d) => d.data() as StudentRecord);
-      rows.sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+      rows.sort(compareStudentsByCode);
       onStudents(rows);
     },
     (err) => {
@@ -2243,7 +2244,7 @@ export async function lookupClassRosterByJoinCode(
       return {
         ...data,
         studentEntries: Array.isArray(data.studentEntries)
-          ? [...data.studentEntries].sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'))
+          ? [...data.studentEntries].sort(compareStudentsByCode)
           : [],
       };
     }
@@ -2263,7 +2264,7 @@ export async function lookupClassRosterByJoinCode(
       subject: sampleHit.subject,
       joinCode: sampleHit.joinCode,
       studentEntries: [...sampleHit.students]
-        .sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'))
+        .sort(compareStudentsByCode)
         .map((s, idx) => ({
           id: `sample_${sampleHit.idSuffix}_${idx + 1}`,
           fullName: s.fullName,

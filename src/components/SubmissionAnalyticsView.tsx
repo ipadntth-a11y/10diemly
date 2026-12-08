@@ -31,7 +31,11 @@ import {
   analyzeMultiExamWeakKnowledge,
 } from '../utils/examScoring';
 import { downloadCsvRows, downloadExcelWorkbook } from '../utils/exportReports';
-import { formatDurationMMSS, formatScore } from '../utils/formatters';
+import {
+  compareStudentsByCode,
+  formatDurationMMSS,
+  formatScore,
+} from '../utils/formatters';
 
 interface SubmissionAnalyticsViewProps {
   teacherId: string;
@@ -193,7 +197,7 @@ export function SubmissionAnalyticsView({
                 )
               );
               const list = snap.docs.map((d) => d.data() as StudentRecord);
-              list.sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+              list.sort(compareStudentsByCode);
               return [cls.id, list] as const;
             } catch {
               return [cls.id, [] as StudentRecord[]] as const;
@@ -362,7 +366,7 @@ export function SubmissionAnalyticsView({
         });
       }
     }
-    return [...roster, ...extras];
+    return [...roster, ...extras].sort(compareStudentsByCode);
   }, [activeClass, studentsByClass, submissions, teacherId]);
 
   interface MatrixCell {

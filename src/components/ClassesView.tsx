@@ -32,7 +32,7 @@ import {
   computeStudentPerformanceInClass,
 } from '../utils/classStats';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
-import { formatScore } from '../utils/formatters';
+import { compareStudentsByCode, formatScore } from '../utils/formatters';
 
 interface ClassesViewProps {
   teacherId: string;
@@ -60,6 +60,7 @@ export function ClassesView({
   const pendingClassIdRef = useRef<string | null>(null);
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [studentSortBy, setStudentSortBy] = useState<'code' | 'name'>('code');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [pageNotice, setPageNotice] = useState<string | null>(null);
@@ -142,15 +143,21 @@ export function ClassesView({
 
   const activeClass = classes.find((c) => c.id === selectedClassId) || null;
 
-  const filteredStudents = students.filter((s) => {
-    const q = searchTerm.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      s.fullName.toLowerCase().includes(q) ||
-      s.studentCode.toLowerCase().includes(q) ||
-      s.parentPhone.toLowerCase().includes(q)
+  const filteredStudents = [...students]
+    .filter((s) => {
+      const q = searchTerm.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        s.fullName.toLowerCase().includes(q) ||
+        s.studentCode.toLowerCase().includes(q) ||
+        s.parentPhone.toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) =>
+      studentSortBy === 'code'
+        ? compareStudentsByCode(a, b)
+        : a.fullName.localeCompare(b.fullName, 'vi')
     );
-  });
 
   const handleCopyCode = (code: string) => {
     navigator.clipboard.writeText(code);
@@ -841,8 +848,32 @@ export function ClassesView({
                 <thead>
                   <tr className="border-b border-[#EBF1EE] text-xs font-semibold text-[#597169] uppercase tracking-wider">
                     <th className="py-3 pr-4">STT</th>
-                    <th className="py-3 pr-4">Họ và tên</th>
-                    <th className="py-3 pr-4">Mã HS</th>
+                    <th className="py-3 pr-4">
+                      <button
+                        type="button"
+                        onClick={() => setStudentSortBy('name')}
+                        className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer hover:text-[#0F4C3F] ${
+                          studentSortBy === 'name' ? 'text-[#0F4C3F]' : ''
+                        }`}
+                        title="Sắp xếp theo họ và tên"
+                      >
+                        <span>Họ và tên</span>
+                        {studentSortBy === 'name' && <span aria-hidden="true">↑</span>}
+                      </button>
+                    </th>
+                    <th className="py-3 pr-4">
+                      <button
+                        type="button"
+                        onClick={() => setStudentSortBy('code')}
+                        className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer hover:text-[#0F4C3F] ${
+                          studentSortBy === 'code' ? 'text-[#0F4C3F]' : ''
+                        }`}
+                        title="Sắp xếp theo mã học sinh"
+                      >
+                        <span>Mã HS</span>
+                        {studentSortBy === 'code' && <span aria-hidden="true">↑</span>}
+                      </button>
+                    </th>
                     <th className="py-3 pr-4">Kết quả làm bài</th>
                     <th className="py-3 pr-4">Phụ huynh</th>
                     <th className="py-3 pr-4">SĐT phụ huynh</th>

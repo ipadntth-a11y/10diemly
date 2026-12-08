@@ -120,3 +120,31 @@ export function buildDefaultParentMessage(
   lines.push('Trân trọng.');
   return lines.join('\n');
 }
+
+export interface StudentSortableLike {
+  studentCode?: string | null;
+  fullName?: string | null;
+}
+
+export function compareStudentsByCode(
+  a: StudentSortableLike,
+  b: StudentSortableLike
+): number {
+  const codeA = String(a.studentCode ?? '').trim();
+  const codeB = String(b.studentCode ?? '').trim();
+
+  if (codeA && codeB) {
+    const cmp = codeA.localeCompare(codeB, 'vi', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    if (cmp !== 0) return cmp;
+  } else if (codeA || codeB) {
+    return codeA ? -1 : 1;
+  }
+
+  return String(a.fullName ?? '').localeCompare(
+    String(b.fullName ?? ''),
+    'vi'
+  );
+}
