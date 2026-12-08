@@ -28,15 +28,21 @@ async function postAiEndpoint<TResponse>(
       signal: controller.signal,
     });
 
-    const contentType = response.headers.get('content-type') || '';
-    const isJson = contentType.includes('application/json');
-    const data = isJson ? await response.json().catch(() => ({})) : {};
+    const rawText = await response.text().catch(() => '');
+    let data: Record<string, unknown> = {};
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed === 'object') {
+          data = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Non-JSON response (e.g. Vercel runtime plain-text or HTML 500)
+      }
+    }
 
     if (!response.ok) {
-      const serverMsg =
-        data && typeof data === 'object' && 'error' in data
-          ? String((data as { error?: unknown }).error || '')
-          : '';
+      const serverMsg = String(data.error || data.details || data.message || '').trim();
       if (serverMsg) {
         throw new Error(serverMsg);
       }
@@ -45,7 +51,16 @@ async function postAiEndpoint<TResponse>(
           'Máy chủ AI phản hồi quá lâu do quá tải tạm thời. Bài làm đã được lưu an toàn, vui lòng thử chấm lại sau vài giây.'
         );
       }
-      throw new Error(`Yêu cầu AI thất bại (mã ${response.status}).`);
+      const plainSnippet = rawText
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 260);
+      throw new Error(
+        plainSnippet
+          ? `Lỗi máy chủ AI (mã ${response.status}): ${plainSnippet}`
+          : `Yêu cầu AI thất bại (mã ${response.status}).`
+      );
     }
 
     return data as TResponse;
@@ -98,8 +113,8 @@ export async function fetchAiPoolStatus(): Promise<AiPoolStatus> {
       totalLanes: Number(data.totalLanes || 1),
       healthyLanes: Number(data.healthyLanes || 1),
       recommendedConcurrency: Math.min(
-        12,
-        Math.max(3, Number(data.recommendedConcurrency || 3))
+        2,
+        Math.max(1, Number(data.recommendedConcurrency || 1))
       ),
       providers: Array.isArray(data.providers) ? data.providers : [],
     };
@@ -107,7 +122,7 @@ export async function fetchAiPoolStatus(): Promise<AiPoolStatus> {
     return {
       totalLanes: 1,
       healthyLanes: 1,
-      recommendedConcurrency: 3,
+      recommendedConcurrency: 1,
       providers: [],
     };
   }

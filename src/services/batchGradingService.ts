@@ -209,8 +209,12 @@ async function runWithConcurrency<T>(
 ): Promise<boolean> {
   let cursor = 0;
   let aborted = false;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
 
-  const runner = async () => {
+  const runner = async (workerIdx: number) => {
+    if (workerIdx > 0 && staggerMs > 0) {
+      await new Promise((r) => setTimeout(r, Math.round(staggerMs / 2) * workerIdx));
+    }
     while (true) {
       if (shouldAbort()) {
         aborted = true;
@@ -223,16 +227,13 @@ async function runWithConcurrency<T>(
         aborted = true;
         return;
       }
-      if (staggerMs > 0) {
+      if (staggerMs > 0 && cursor < items.length) {
         await new Promise((r) => setTimeout(r, staggerMs));
       }
     }
   };
 
-  const workers = Array.from(
-    { length: Math.min(Math.max(1, concurrency), items.length) },
-    () => runner()
-  );
+  const workers = Array.from({ length: workerCount }, (_v, wIdx) => runner(wIdx));
   await Promise.all(workers);
   return aborted;
 }
@@ -346,9 +347,9 @@ export async function batchRegradeSubmissionsWithAi(options: {
   const pool = await fetchAiPoolStatus();
   const concurrency = Math.min(
     Math.max(1, targetSubmissions.length),
-    pool.recommendedConcurrency
+    Math.min(2, Math.max(1, pool.recommendedConcurrency || 1))
   );
-  const staggerMs = pool.totalLanes > 1 ? 40 : 140;
+  const staggerMs = 1500;
 
   let completed = 0;
   let activeWorkers = 0;
@@ -668,9 +669,9 @@ export async function batchAnalyzeSubmissionsWithAi(options: {
   const pool = await fetchAiPoolStatus();
   const concurrency = Math.min(
     Math.max(1, targetSubmissions.length),
-    pool.recommendedConcurrency
+    Math.min(2, Math.max(1, pool.recommendedConcurrency || 1))
   );
-  const staggerMs = pool.totalLanes > 1 ? 40 : 140;
+  const staggerMs = 1500;
 
   let completed = 0;
   let activeWorkers = 0;

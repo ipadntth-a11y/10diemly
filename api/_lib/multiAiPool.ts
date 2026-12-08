@@ -15,8 +15,56 @@ export interface AiWorkerLane {
   laneLabel: string;
   model: string;
   apiKey: string;
+  supportsVision: boolean;
   endpoint?: string;
   fallbackModel?: string;
+}
+
+export function supportsVisionModel(provider: AiProviderKind, model: string): boolean {
+  const m = String(model ?? '').trim().toLowerCase();
+  if (!m) return false;
+  if (provider === 'gemini') return true;
+  if (provider === 'anthropic') {
+    return !m.includes('claude-2') && !m.includes('claude-instant');
+  }
+  if (provider === 'openai' || provider === 'azure_openai') {
+    return (
+      m.includes('gpt-4o') ||
+      m.includes('gpt-4.1') ||
+      m.includes('gpt-5') ||
+      m.includes('vision') ||
+      /^o[134](-|$)/.test(m)
+    );
+  }
+  if (provider === 'groq') {
+    return (
+      m.includes('llama-4-scout') ||
+      m.includes('llama-4-maverick') ||
+      m.includes('vision')
+    );
+  }
+  if (provider === 'openrouter') {
+    return (
+      m.includes('gemini') ||
+      m.includes('gpt-4o') ||
+      m.includes('gpt-4.1') ||
+      m.includes('gpt-5') ||
+      m.includes('claude-3') ||
+      m.includes('claude-4') ||
+      m.includes('claude-sonnet-4') ||
+      m.includes('claude-opus-4') ||
+      m.includes('claude-haiku-4') ||
+      m.includes('llama-4') ||
+      m.includes('vision') ||
+      m.includes('-vl') ||
+      m.includes('pixtral') ||
+      m.includes('gemma-3') ||
+      m.includes('qwen2.5-vl') ||
+      m.includes('qwen-vl') ||
+      m.includes('internvl')
+    );
+  }
+  return false;
 }
 
 export interface AiPoolProviderSummary {
@@ -268,6 +316,7 @@ export function buildAiWorkerLanes(options?: {
     laneLabel: `Gemini #${i + 1}`,
     model: geminiModel,
     fallbackModel: geminiFallback,
+    supportsVision: supportsVisionModel('gemini', geminiModel),
     apiKey,
   }));
 
@@ -277,6 +326,7 @@ export function buildAiWorkerLanes(options?: {
     providerLabel: `OpenAI (${openaiModel})`,
     laneLabel: `OpenAI #${i + 1}`,
     model: openaiModel,
+    supportsVision: supportsVisionModel('openai', openaiModel),
     apiKey,
   }));
 
@@ -296,6 +346,7 @@ export function buildAiWorkerLanes(options?: {
         providerLabel: `Azure OpenAI (${resolved.effectiveDeployment})`,
         laneLabel: `Azure #${azureCounter}`,
         model: resolved.effectiveDeployment,
+        supportsVision: supportsVisionModel('azure_openai', resolved.effectiveDeployment),
         endpoint: resolved.url,
         apiKey,
       });
@@ -341,6 +392,7 @@ export function buildAiWorkerLanes(options?: {
     providerLabel: `Groq (${groqModel})`,
     laneLabel: `Groq #${i + 1}`,
     model: groqModel,
+    supportsVision: supportsVisionModel('groq', groqModel),
     apiKey,
   }));
 
@@ -353,6 +405,7 @@ export function buildAiWorkerLanes(options?: {
         providerLabel: `OpenRouter (${orModel})`,
         laneLabel: `OpenRouter #${keyIdx + 1}.${mIdx + 1}`,
         model: orModel,
+        supportsVision: supportsVisionModel('openrouter', orModel),
         apiKey,
       });
     });
@@ -364,6 +417,7 @@ export function buildAiWorkerLanes(options?: {
     providerLabel: `Claude (${anthropicModel})`,
     laneLabel: `Claude #${i + 1}`,
     model: anthropicModel,
+    supportsVision: supportsVisionModel('anthropic', anthropicModel),
     apiKey,
   }));
 
@@ -423,10 +477,10 @@ export function getAiPoolStatusSummary(): AiPoolStatusSummary {
     }
   }
 
-  // Scale client concurrency safely with available lanes (3 minimum -> up to 12)
+  // Keep client batch concurrency conservative (1 sequential, max 2 staggered)
+  // to prevent serverless memory/timeout spikes and API rate-limit errors.
   const totalLanes = lanes.length;
-  const recommendedConcurrency =
-    totalLanes <= 1 ? 3 : Math.min(12, Math.max(4, totalLanes * 2));
+  const recommendedConcurrency = totalLanes <= 1 ? 1 : 2;
 
   return {
     totalLanes,
@@ -676,7 +730,8 @@ async function callAnthropicLane(params: {
 
 export function selectOrderedLanes(
   lanes: AiWorkerLane[],
-  preferredSlot?: number
+  preferredSlot?: number,
+  options?: { prioritizeGemini?: boolean }
 ): AiWorkerLane[] {
   if (lanes.length === 0) return [];
   const now = Date.now();
@@ -693,6 +748,26 @@ export function selectOrderedLanes(
     typeof preferredSlot === 'number' && Number.isFinite(preferredSlot) && preferredSlot >= 0
       ? Math.floor(preferredSlot)
       : globalRoundRobinCursor++;
+
+  if (options?.prioritizeGemini) {
+    const healthyGemini = rotateList(
+      healthy.filter((l) => l.provider === 'gemini'),
+      slot
+    );
+    const healthyOther = rotateList(
+      healthy.filter((l) => l.provider !== 'gemini'),
+      slot
+    );
+    const coolingGemini = rotateList(
+      cooling.filter((l) => l.provider === 'gemini'),
+      slot
+    );
+    const coolingOther = rotateList(
+      cooling.filter((l) => l.provider !== 'gemini'),
+      slot
+    );
+    return [...healthyGemini, ...healthyOther, ...coolingGemini, ...coolingOther];
+  }
 
   return [...rotateList(healthy, slot), ...rotateList(cooling, slot)];
 }
@@ -720,7 +795,20 @@ export async function runMultimodalJsonAcrossPool(params: {
     );
   }
 
-  const orderedLanes = selectOrderedLanes(allLanes, params.preferredSlot);
+  const hasMedia = params.parts.some((p) => 'inlineData' in p);
+  const candidateLanes = hasMedia
+    ? allLanes.filter((lane) => lane.supportsVision)
+    : allLanes;
+
+  if (hasMedia && candidateLanes.length === 0) {
+    throw new Error(
+      'Các model AI đang cấu hình (ví dụ Groq/OpenRouter chỉ đọc chữ) không hỗ trợ đọc ảnh bài làm. Vui lòng cấu hình GEMINI_API_KEY (gemini-2.5-flash) hoặc chọn model hỗ trợ vision.'
+    );
+  }
+
+  const orderedLanes = selectOrderedLanes(candidateLanes, params.preferredSlot, {
+    prioritizeGemini: hasMedia,
+  });
   const maxAttempts = Math.min(Math.max(orderedLanes.length, 2), 6);
   const baseTimeout = params.timeoutMs ?? 28_000;
 
@@ -801,8 +889,16 @@ export async function runMultimodalJsonAcrossPool(params: {
     } catch (err) {
       lastError = err;
       const msgLower = (err instanceof Error ? err.message : String(err)).toLowerCase();
+      const isVisionUnsupportedErr =
+        hasMedia &&
+        (msgLower.includes('image') ||
+          msgLower.includes('vision') ||
+          msgLower.includes('multimodal') ||
+          msgLower.includes('must be a string'));
+
       if (
         isQuotaOrRateLimitError(err) ||
+        isVisionUnsupportedErr ||
         msgLower.includes('(401)') ||
         msgLower.includes('(402)') ||
         msgLower.includes('(403)')
@@ -811,7 +907,14 @@ export async function runMultimodalJsonAcrossPool(params: {
       } else if (isTransientProviderError(err)) {
         laneCooldowns.set(lane.id, Date.now() + LANE_TRANSIENT_COOLDOWN_MS);
       }
-      if (!isTransientProviderError(err) && orderedLanes.length === 1 && !lane.fallbackModel) {
+
+      const hasMoreDistinctLanes = orderedLanes.length > i + 1;
+      if (
+        !isTransientProviderError(err) &&
+        !isVisionUnsupportedErr &&
+        !hasMoreDistinctLanes &&
+        !lane.fallbackModel
+      ) {
         throw err;
       }
       console.warn(

@@ -220,41 +220,60 @@ export class ApiValidationError extends Error {
   }
 }
 
+function sanitizeErrorForClient(raw: string): string {
+  return String(raw || 'Lỗi không xác định')
+    .replace(/AIza[A-Za-z0-9_-]{10,}/g, 'AIza***')
+    .replace(/gsk_[A-Za-z0-9_-]{10,}/g, 'gsk_***')
+    .replace(/sk-[A-Za-z0-9_-]{10,}/g, 'sk-***')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer ***');
+}
+
 export function mapAiErrorToHttp(error: unknown): {
   status: number;
-  body: { error: string };
+  body: { error: string; details?: string };
 } {
   if (error instanceof ApiValidationError) {
-    return { status: error.status, body: { error: error.message } };
+    return {
+      status: error.status,
+      body: { error: error.message, details: error.message },
+    };
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const message = sanitizeErrorForClient(rawMessage);
   const lower = message.toLowerCase();
-  console.error('Gemini API Error:', message);
+  console.error('AI Grading/Route Error:', message);
 
-  if (message.includes('GEMINI_API_KEY')) {
+  if (message.includes('Chưa có khóa AI nào') || message.includes('GEMINI_API_KEY')) {
     return {
       status: 503,
       body: {
-        error: 'Chưa cấu hình GEMINI_API_KEY trong phần Settings > Secrets (hoặc Environment Variables trên Vercel).',
+        error: message,
+        details: message,
       },
     };
   }
   if (
     message.includes('PERMISSION_DENIED') ||
     message.includes('API_KEY_INVALID') ||
-    lower.includes('api key not valid')
+    lower.includes('api key not valid') ||
+    lower.includes('(401)') ||
+    lower.includes('(403)')
   ) {
     return {
       status: 403,
       body: {
-        error: 'API key không hợp lệ hoặc thiếu quyền truy cập. Vui lòng kiểm tra Settings > Secrets.',
+        error: `API key không hợp lệ hoặc thiếu quyền truy cập (${message}).`,
+        details: message,
       },
     };
   }
-  if (message.includes('NOT_FOUND') || lower.includes('404')) {
+  if (message.includes('NOT_FOUND') || lower.includes('(404)')) {
     return {
       status: 404,
-      body: { error: 'Model Gemini yêu cầu hiện không khả dụng.' },
+      body: {
+        error: `Model AI không khả dụng hoặc không tìm thấy (${message}).`,
+        details: message,
+      },
     };
   }
   if (
@@ -266,7 +285,8 @@ export function mapAiErrorToHttp(error: unknown): {
     return {
       status: 504,
       body: {
-        error: 'Máy chủ AI phản hồi quá lâu do quá tải tạm thời. Bài làm đã được lưu an toàn, vui lòng thử chấm lại sau vài giây.',
+        error: `Máy chủ AI phản hồi quá lâu (${message}). Bài làm đã được lưu an toàn, vui lòng thử lại.`,
+        details: message,
       },
     };
   }
@@ -274,19 +294,26 @@ export function mapAiErrorToHttp(error: unknown): {
     return {
       status: 503,
       body: {
-        error: 'Hệ thống AI đang quá tải tạm thời. Vui lòng bấm Thử lại sau vài giây.',
+        error: `Hệ thống AI đang quá tải tạm thời (${message}). Vui lòng thử lại sau vài giây.`,
+        details: message,
       },
     };
   }
   if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
     return {
       status: 429,
-      body: { error: 'Đã vượt quá hạn mức gọi Gemini API. Vui lòng thử lại sau ít phút.' },
+      body: {
+        error: `Đã vượt quá hạn mức API AI (${message}). Vui lòng thử lại sau ít phút.`,
+        details: message,
+      },
     };
   }
   return {
     status: 500,
-    body: { error: `Không thể xử lý yêu cầu AI: ${message}` },
+    body: {
+      error: `Không thể xử lý yêu cầu AI: ${message}`,
+      details: message,
+    },
   };
 }
 
@@ -562,21 +589,22 @@ Hãy trả về ĐÚNG 1 JSON object chứa các khóa: "recognizedText" (string
     };
   };
 
-  const settled = await Promise.allSettled(
-    items.map((item, idx) => gradeSingleItem(item, idx))
-  );
   const results: Array<Awaited<ReturnType<typeof gradeSingleItem>>> = [];
   const failedQuestionIds: string[] = [];
   let firstError: unknown = null;
 
-  settled.forEach((outcome, idx) => {
-    if (outcome.status === 'fulfilled') {
-      results.push(outcome.value);
-    } else {
-      failedQuestionIds.push(String(items[idx].questionId));
-      if (!firstError) firstError = outcome.reason;
+  for (let idx = 0; idx < items.length; idx++) {
+    if (idx > 0) {
+      await sleep(350);
     }
-  });
+    try {
+      const value = await gradeSingleItem(items[idx], idx);
+      results.push(value);
+    } catch (err) {
+      failedQuestionIds.push(String(items[idx].questionId));
+      if (!firstError) firstError = err;
+    }
+  }
 
   if (results.length === 0 && firstError) {
     throw firstError;

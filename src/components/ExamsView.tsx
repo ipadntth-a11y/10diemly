@@ -1536,16 +1536,18 @@ export function ExamsView({
                 </span>
               </div>
               <p className="leading-relaxed">
-                Hệ thống đã lưu nhanh điểm trắc nghiệm và ảnh tự luận nén dưới 500 KB. Bấm nút bên phải để chia tải{' '}
+                Hệ thống đã lưu nhanh điểm trắc nghiệm và ảnh tự luận nén dưới 500 KB. Bấm nút bên phải để{' '}
                 <strong>
                   {aiPoolStatus
-                    ? `${aiPoolStatus.recommendedConcurrency} luồng song song qua ${aiPoolStatus.totalLanes} khóa/AI`
-                    : 'nhiều luồng song song'}
+                    ? aiPoolStatus.recommendedConcurrency <= 1
+                      ? 'chấm tuần tự từng bài (cách nhau 1,5 giây)'
+                      : `chấm tối đa ${aiPoolStatus.recommendedConcurrency} luồng ổn định (cách nhau 1,5 giây) qua ${aiPoolStatus.totalLanes} khóa/AI`
+                    : 'chấm tuần tự từng bài (cách nhau 1,5 giây)'}
                 </strong>
                 {aiPoolStatus && aiPoolStatus.providers.length > 0
                   ? ` (${aiPoolStatus.providers.map((p) => `${p.label} ×${p.laneCount}`).join(', ')})`
                   : ''}{' '}
-                chấm tự luận hàng loạt ngay.
+                cho các bài tự luận hàng loạt ngay.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2366,9 +2368,11 @@ export function ExamsView({
                   </h3>
                   <p className="text-xs text-[#597169] mt-0.5">
                     {batchPanelMode === 'regrade'
-                      ? `Tính lại điểm trắc nghiệm/Đúng-Sai/điền số theo đáp án mới nhất, đồng thời chia tải ${
-                          aiPoolStatus?.recommendedConcurrency || 3
-                        } luồng song song${
+                      ? `Tính lại điểm trắc nghiệm/Đúng-Sai/điền số theo đáp án mới nhất, đồng thời ${
+                          (aiPoolStatus?.recommendedConcurrency || 1) <= 1
+                            ? 'chạy tuần tự từng bài một (nghỉ 1,5 giây)'
+                            : `chạy tối đa ${aiPoolStatus?.recommendedConcurrency} luồng (cách nhau 1,5 giây)`
+                        }${
                           aiPoolStatus && aiPoolStatus.providers.length > 0
                             ? ` (${aiPoolStatus.providers.map((p) => `${p.label} ×${p.laneCount}`).join(', ')})`
                             : ''
@@ -2471,8 +2475,8 @@ export function ExamsView({
                       ? 'Đang AI chấm hàng loạt'
                       : 'Đang AI phân tích hàng loạt'}
                     {batchProgress.concurrency && batchProgress.concurrency > 1
-                      ? ` (${batchProgress.concurrency} luồng song song)`
-                      : ''}
+                      ? ` (${batchProgress.concurrency} luồng, nghỉ 1,5s)`
+                      : ' (tuần tự từng bài, nghỉ 1,5s)'}
                     : {batchProgress.completed}/{batchProgress.total} bài
                     {batchProgress.currentStudentName
                       ? ` — ${batchProgress.currentStudentName}`
@@ -2532,8 +2536,8 @@ export function ExamsView({
                     ? `Đã dừng sớm — hoàn tất ${batchResult.succeededCount} bài.`
                     : `Hoàn tất xử lý AI cho ${batchResult.succeededCount} bài nộp${
                         batchResult.concurrencyUsed && batchResult.concurrencyUsed > 1
-                          ? ` (${batchResult.concurrencyUsed} luồng song song)`
-                          : ''
+                          ? ` (${batchResult.concurrencyUsed} luồng ổn định)`
+                          : ' (tuần tự từng bài)'
                       }.`}
                 </div>
                 {batchResult.providerCounts &&
