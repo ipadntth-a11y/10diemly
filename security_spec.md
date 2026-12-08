@@ -9,6 +9,7 @@
 6. A `ParentMessage` at `/parentMessages/{messageId}` contains PII (`parentPhone`) and is strictly readable and writable only by its owning `teacherId == request.auth.uid`.
 7. A `ReferenceMaterial` at `/referenceMaterials/{materialId}` contains zero PII (only pedagogical question banks, formulas, and explanations) and can only be created, updated, or deleted by its owning `teacherId == request.auth.uid`. Reads/queries by students are permitted only when `resource.data.isActiveForAi == true`.
 8. All document IDs match `^[a-zA-Z0-9_\-]+$` (<= 128 chars), all strings enforce explicit `.size()` bounds, all arrays enforce `.size() <= MAX`, and all `createdAt`/`updatedAt`/`submittedAt` timestamps equal `request.time` on creation/update.
+9. A verified Google user (`email_verified == true`) may save permanent class binding fields on their own `/users/{uid}` document and link/append their entry in `/classRosters/{joinCode}` without shrinking `studentEntries` or altering `teacherId`, `classId`, `joinCode`, `className`, or `subject`.
 
 ## 2. The "Dirty Dozen" Payloads (All Must Return PERMISSION_DENIED)
 1. **Unauthenticated read/write**: Unauthenticated client requests `get /classes/cls_1` or `create /exams/ex_1`.

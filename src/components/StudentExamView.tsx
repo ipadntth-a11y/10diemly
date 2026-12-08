@@ -31,11 +31,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { PHYSICS_12_QUESTIONS } from '../data/seedData';
 import {
+  bindGoogleStudentToClass,
+  extractFriendlyFirestoreError,
   listPublishedExams,
   lookupClassRosterByJoinCode,
   lookupStudentByCode,
   normalizeJoinCode,
   normalizeStudentCode,
+  resolveGoogleStudentClassMatch,
   submitStudentExam,
   updateSubmissionGrading,
 } from '../services/firestoreService';
@@ -51,8 +54,12 @@ import {
 import {
   attachAiReviewToLocalJournalEntry,
   buildStudentJournalEntry,
+  listSubmissionsForSignedInStudent,
   loadStudentLearningHistory,
+  loadStudentSubmissionsHistory,
+  resolveStudentKey,
   upsertLocalJournalEntry,
+  upsertLocalStudentSubmission,
 } from '../services/studentJournalService';
 import type {
   ClassRoster,
@@ -100,6 +107,8 @@ import { StudentGuideAndPrivacyView } from './StudentGuideAndPrivacyView';
 import { StudentPracticeView } from './StudentPracticeView';
 import { StudentProgressView } from './StudentProgressView';
 import { TheoryReviewView } from './TheoryReviewView';
+import { WrongQuestionNotebookView } from './WrongQuestionNotebookView';
+import { extractWrongQuestionsFromSubmissions } from '../utils/physicsTopics';
 import {
   isExamAssignedToClass,
   isExamRestrictedToClasses,
@@ -135,7 +144,7 @@ interface StudentExamViewProps {
   initialExamCode?: string;
   initialStudentCode?: string;
   initialClassCode?: string;
-  initialStudentPage?: 'home' | 'exam' | 'theory' | 'lab' | 'progress' | 'guide';
+  initialStudentPage?: 'home' | 'exam' | 'wrong_bank' | 'theory' | 'lab' | 'progress' | 'guide';
   teacherExams?: Exam[];
   teacherClasses?: Classroom[];
   teacherReferenceMaterials?: ReferenceMaterial[];
@@ -224,7 +233,26 @@ export function StudentExamView({
   const [studentName, setStudentName] = useState(
     isTeacherPreview ? 'Nguyễn Hoàng Minh (Thử nghiệm)' : user?.displayName || ''
   );
-  const [className, setClassName] = useState(user ? '12A1' : '');
+  const [className, setClassName] = useState('');
+
+  // Google account automatic class matching & permanent binding state
+  const [googleBindState, setGoogleBindState] = useState<
+    'idle' | 'checking' | 'matched' | 'needs_binding'
+  >('idle');
+  const [googleMatchSource, setGoogleMatchSource] = useState<
+    'users' | 'classRosters' | null
+  >(null);
+  const [openRosters, setOpenRosters] = useState<ClassRoster[]>([]);
+  const [bindRoster, setBindRoster] = useState<ClassRoster | null>(null);
+  const [bindJoinCodeInput, setBindJoinCodeInput] = useState(initialClassCode || '');
+  const [bindSelectedEntry, setBindSelectedEntry] = useState<ClassRosterEntry | null>(null);
+  const [bindNameMode, setBindNameMode] = useState<'pick' | 'manual'>('pick');
+  const [bindCustomName, setBindCustomName] = useState('');
+  const [bindRosterSearch, setBindRosterSearch] = useState('');
+  const [bindLookupLoading, setBindLookupLoading] = useState(false);
+  const [savingBinding, setSavingBinding] = useState(false);
+  const [bindError, setBindError] = useState<string | null>(null);
+  const matchedUidRef = useRef<string | null>(null);
 
   // Exam-taking state
   const [phase, setPhase] = useState<'setup' | 'taking' | 'result'>('setup');
@@ -278,10 +306,12 @@ export function StudentExamView({
 
   // Student learning overview, theory review & journal state
   const [studentPage, setStudentPage] = useState<
-    'home' | 'practice' | 'exam' | 'theory' | 'lab' | 'progress' | 'guide'
+    'home' | 'practice' | 'exam' | 'wrong_bank' | 'theory' | 'lab' | 'progress' | 'guide'
   >(initialStudentPage);
   const [labTabIntent, setLabTabIntent] = useState<'sim' | 'virtual' | 'practice'>('sim');
   const [journalEntries, setJournalEntries] = useState<StudentJournalEntry[]>([]);
+  const [studentSubmissions, setStudentSubmissions] = useState<Submission[]>([]);
+  const [notebookTopicFilter, setNotebookTopicFilter] = useState<string>('all');
   const [journalLoading, setJournalLoading] = useState(false);
   const [masteredTheoryIds, setMasteredTheoryIds] = useState<Set<string>>(() =>
     loadMasteredFormIds()
@@ -468,6 +498,22 @@ export function StudentExamView({
     return map;
   }, [availableExams]);
 
+  const wrongNotebookItems = useMemo(
+    () => extractWrongQuestionsFromSubmissions(studentSubmissions, examsByIdMap),
+    [studentSubmissions, examsByIdMap]
+  );
+
+  const studentJournalKey = useMemo(
+    () =>
+      resolveStudentKey({
+        studentCode: resolvedStudentCode,
+        studentUid: resolvedGuestStudentUid || user?.uid,
+        studentName: studentName.trim(),
+        className: className.trim(),
+      }),
+    [resolvedStudentCode, resolvedGuestStudentUid, user?.uid, studentName, className]
+  );
+
   const refreshStudentJournal = useCallback(async () => {
     const hasIdentity = Boolean(
       user?.uid ||
@@ -478,6 +524,7 @@ export function StudentExamView({
     );
     if (!hasIdentity) {
       setJournalEntries([]);
+      setStudentSubmissions([]);
       return;
     }
     setJournalLoading(true);
@@ -490,16 +537,31 @@ export function StudentExamView({
           ...availableExams.map((e) => e.teacherId),
         ])
       );
-      const list = await loadStudentLearningHistory({
-        user,
-        teacherIds,
-        examsById: examsByIdMap,
-        studentCode: resolvedStudentCode,
-        studentUid: resolvedGuestStudentUid,
-        studentName: studentName.trim(),
-        className: className.trim(),
-      });
+      const remoteSubs = user?.uid
+        ? await listSubmissionsForSignedInStudent(user.uid)
+        : undefined;
+      const [list, subsList] = await Promise.all([
+        loadStudentLearningHistory({
+          user,
+          teacherIds,
+          examsById: examsByIdMap,
+          studentCode: resolvedStudentCode,
+          studentUid: resolvedGuestStudentUid,
+          studentName: studentName.trim(),
+          className: className.trim(),
+          prefetchedRemoteSubmissions: remoteSubs,
+        }),
+        loadStudentSubmissionsHistory({
+          user,
+          studentCode: resolvedStudentCode,
+          studentUid: resolvedGuestStudentUid,
+          studentName: studentName.trim(),
+          className: className.trim(),
+          prefetchedRemoteSubmissions: remoteSubs,
+        }),
+      ]);
       setJournalEntries(list);
+      setStudentSubmissions(subsList);
     } finally {
       setJournalLoading(false);
     }
@@ -673,13 +735,241 @@ export function StudentExamView({
     }
   };
 
+  const applyMatchedGoogleStudent = useCallback(
+    (
+      roster: ClassRoster,
+      entry: ClassRosterEntry | null,
+      fallbackName: string,
+      source: 'users' | 'classRosters'
+    ) => {
+      const resolvedName = entry?.fullName || fallbackName || user?.displayName || '';
+      setLoadedRoster(roster);
+      setClassCodeInput(roster.joinCode);
+      setSelectedRosterEntry(entry);
+      setStudentName(resolvedName);
+      setClassName(roster.className);
+      setEntryMode('class');
+      setClassLookupError(null);
+      setBindError(null);
+
+      if (entry?.studentCode) {
+        setStudentCodeInput(entry.studentCode);
+        setVerifiedStudent({
+          studentCode: entry.studentCode,
+          studentName: resolvedName,
+          classId: roster.classId,
+          className: roster.className,
+          teacherId: roster.teacherId,
+        });
+      } else {
+        setVerifiedStudent(null);
+      }
+
+      if (roster.teacherId !== 'sample_teacher') {
+        const classMatchExam = availableExams.find(
+          (e) =>
+            e.teacherId === roster.teacherId &&
+            isExamAssignedToClass(e, { classId: roster.classId, className: roster.className })
+        );
+        if (classMatchExam) {
+          setSelectedExam(classMatchExam);
+        }
+      }
+
+      setGoogleMatchSource(source);
+      setGoogleBindState('matched');
+    },
+    [availableExams, user?.displayName]
+  );
+
+  const selectBindRoster = useCallback(
+    (roster: ClassRoster, hintName = '') => {
+      setBindRoster(roster);
+      setBindJoinCodeInput(roster.joinCode);
+      setBindRosterSearch('');
+      setBindError(null);
+
+      const entries = roster.studentEntries || [];
+      const cleanHint = (hintName || user?.displayName || '').trim().toLowerCase();
+      const nameHit = cleanHint
+        ? entries.find((s) => s.fullName.trim().toLowerCase() === cleanHint) || null
+        : null;
+
+      if (entries.length === 0) {
+        setBindSelectedEntry(null);
+        setBindNameMode('manual');
+        setBindCustomName((prev) => (prev.trim() ? prev : user?.displayName || ''));
+      } else if (nameHit) {
+        setBindSelectedEntry(nameHit);
+        setBindNameMode('pick');
+        setBindCustomName(nameHit.fullName);
+      } else {
+        setBindSelectedEntry(null);
+        setBindNameMode('pick');
+      }
+    },
+    [user?.displayName]
+  );
+
+  const handleFindBindRosterByCode = useCallback(
+    async (rawCode?: string) => {
+      const code = normalizeJoinCode(rawCode ?? bindJoinCodeInput);
+      if (code.length < 3) {
+        setBindError('Vui lòng nhập Mã lớp hợp lệ (tối thiểu 3 ký tự, VD: LY12A1).');
+        return null;
+      }
+      setBindLookupLoading(true);
+      setBindError(null);
+      try {
+        const hit = await lookupClassRosterByJoinCode(code);
+        if (!hit) {
+          setBindError(`Không tìm thấy lớp học có mã "${code}". Vui lòng kiểm tra lại Mã lớp từ thầy cô.`);
+          return null;
+        }
+        setOpenRosters((prev) => {
+          const exists = prev.some((r) => normalizeJoinCode(r.joinCode) === normalizeJoinCode(hit.joinCode));
+          return exists ? prev.map((r) => (normalizeJoinCode(r.joinCode) === normalizeJoinCode(hit.joinCode) ? hit : r)) : [hit, ...prev];
+        });
+        selectBindRoster(hit, user?.displayName || '');
+        return hit;
+      } finally {
+        setBindLookupLoading(false);
+      }
+    },
+    [bindJoinCodeInput, selectBindRoster, user?.displayName]
+  );
+
+  const handleSaveGoogleBinding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || isTeacherPreview || savingBinding) return;
+
+    let targetRoster = bindRoster;
+    if (!targetRoster && bindJoinCodeInput.trim().length >= 3) {
+      targetRoster = await handleFindBindRosterByCode(bindJoinCodeInput);
+    }
+    if (!targetRoster) {
+      setBindError('Vui lòng chọn lớp từ danh sách hoặc nhập đúng Mã lớp.');
+      return;
+    }
+
+    const usePick = bindNameMode === 'pick' && (targetRoster.studentEntries || []).length > 0;
+    const chosenEntry = usePick ? bindSelectedEntry : null;
+    const typedName = bindCustomName.trim();
+
+    if (usePick && !chosenEntry) {
+      setBindError('Vui lòng bấm chọn đúng Họ và tên của bạn trong lớp (hoặc chuyển sang Tự nhập Họ và tên).');
+      return;
+    }
+    if (!usePick && !typedName) {
+      setBindError('Vui lòng nhập đầy đủ Họ và tên của bạn.');
+      return;
+    }
+
+    setSavingBinding(true);
+    setBindError(null);
+    try {
+      const saved = await bindGoogleStudentToClass({
+        user,
+        roster: targetRoster,
+        selectedEntry: chosenEntry,
+        customFullName: typedName,
+      });
+      setOpenRosters((prev) => {
+        const normCode = normalizeJoinCode(saved.roster.joinCode);
+        const exists = prev.some((r) => normalizeJoinCode(r.joinCode) === normCode);
+        return exists
+          ? prev.map((r) => (normalizeJoinCode(r.joinCode) === normCode ? saved.roster : r))
+          : [saved.roster, ...prev];
+      });
+      applyMatchedGoogleStudent(saved.roster, saved.entry, saved.entry.fullName, 'users');
+    } catch (err) {
+      setBindError(extractFriendlyFirestoreError(err));
+    } finally {
+      setSavingBinding(false);
+    }
+  };
+
   useEffect(() => {
-    if (initialClassCode && availableExams.length > 0 && !loadedRoster) {
+    if (!user || isTeacherPreview) {
+      matchedUidRef.current = null;
+      setGoogleBindState('idle');
+      setGoogleMatchSource(null);
+      return;
+    }
+    if (matchedUidRef.current === user.uid) return;
+
+    let active = true;
+    matchedUidRef.current = user.uid;
+    setGoogleBindState('checking');
+    setBindError(null);
+
+    resolveGoogleStudentClassMatch(user)
+      .then((res) => {
+        if (!active) return;
+        setOpenRosters(res.openRosters);
+        if (res.matched && res.roster) {
+          applyMatchedGoogleStudent(
+            res.roster,
+            res.entry,
+            res.studentName,
+            res.source || 'classRosters'
+          );
+          return;
+        }
+
+        setGoogleMatchSource(null);
+        setBindCustomName(res.studentName || user.displayName || '');
+        const initCode = normalizeJoinCode(initialClassCode);
+        const preselected =
+          (initCode
+            ? res.openRosters.find((r) => normalizeJoinCode(r.joinCode) === initCode) || null
+            : null) || (res.openRosters.length === 1 ? res.openRosters[0] : null);
+
+        if (preselected) {
+          selectBindRoster(preselected, user.displayName || '');
+        } else if (initCode.length >= 3) {
+          setBindJoinCodeInput(initCode);
+          void lookupClassRosterByJoinCode(initCode).then((found) => {
+            if (!active) return;
+            if (found) {
+              selectBindRoster(found, user.displayName || '');
+            } else {
+              setBindRoster(null);
+              setBindSelectedEntry(null);
+            }
+          });
+        } else {
+          setBindRoster(null);
+          setBindSelectedEntry(null);
+          setBindNameMode('pick');
+        }
+        setGoogleBindState('needs_binding');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setBindError(extractFriendlyFirestoreError(err));
+        setBindCustomName(user.displayName || '');
+        setGoogleBindState('needs_binding');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    user,
+    isTeacherPreview,
+    initialClassCode,
+    applyMatchedGoogleStudent,
+    selectBindRoster,
+  ]);
+
+  useEffect(() => {
+    if ((!user || isTeacherPreview) && initialClassCode && availableExams.length > 0 && !loadedRoster) {
       void lookupClassByCode(initialClassCode);
     } else if (!user && initialStudentCode && availableExams.length > 0 && !verifiedStudent) {
       void verifyStudentCode(initialStudentCode);
     }
-  }, [user, initialClassCode, initialStudentCode, availableExams]);
+  }, [user, isTeacherPreview, initialClassCode, initialStudentCode, availableExams]);
 
   const activeStudentClass =
     entryMode === 'class' && loadedRoster
@@ -1326,6 +1616,7 @@ export function StudentExamView({
 
       if (!privacySettings.sharedDeviceMode) {
         upsertLocalJournalEntry(buildStudentJournalEntry(latestResult, exam));
+        upsertLocalStudentSubmission(latestResult);
         void refreshStudentJournal();
       }
 
@@ -1479,6 +1770,7 @@ export function StudentExamView({
 
       if (!privacySettings.sharedDeviceMode) {
         upsertLocalJournalEntry(buildStudentJournalEntry(finalResult, examSnapshot));
+        upsertLocalStudentSubmission(finalResult);
         markStreakActivityToday();
         void refreshStudentJournal();
       }
@@ -1643,8 +1935,11 @@ export function StudentExamView({
         });
       }
 
-      upsertLocalJournalEntry(buildStudentJournalEntry(nextResult, selectedExam));
-      void refreshStudentJournal();
+      if (!privacySettings.sharedDeviceMode) {
+        upsertLocalJournalEntry(buildStudentJournalEntry(nextResult, selectedExam));
+        upsertLocalStudentSubmission(nextResult);
+        void refreshStudentJournal();
+      }
       await fetchStudentReview(
         selectedExam,
         nextAnswers,
@@ -1665,12 +1960,13 @@ export function StudentExamView({
   handleSubmitRef.current = handleSubmitExam;
 
   const studentNavItems: Array<{
-    id: 'home' | 'practice' | 'theory' | 'lab' | 'exam' | 'progress' | 'guide';
+    id: 'home' | 'practice' | 'wrong_bank' | 'theory' | 'lab' | 'exam' | 'progress' | 'guide';
     label: string;
     icon: typeof Home;
   }> = [
     { id: 'home', label: 'Khám phá', icon: Home },
     { id: 'practice', label: 'Luyện tập', icon: BookOpen },
+    { id: 'wrong_bank', label: 'Sổ tay câu sai', icon: Flag },
     { id: 'theory', label: 'Ôn luyện lí thuyết', icon: Lightbulb },
     { id: 'lab', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
     { id: 'exam', label: 'Phòng thi', icon: BookOpen },
@@ -1737,7 +2033,16 @@ export function StudentExamView({
                       }`}
                       strokeWidth={2.2}
                     />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1 text-left">{item.label}</span>
+                    {item.id === 'wrong_bank' && wrongNotebookItems.length > 0 && (
+                      <span
+                        className={`text-[11px] font-extrabold tabular-nums shrink-0 ${
+                          isActive ? 'text-amber-200' : 'text-[#B91C1C]'
+                        }`}
+                      >
+                        {wrongNotebookItems.length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1923,6 +2228,271 @@ export function StudentExamView({
         )}
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8">
+        {phase !== 'taking' && user && !isTeacherPreview && googleBindState === 'checking' && (
+          <div className="mb-5 px-4 py-3 rounded-xl bg-white border border-indigo-200 flex items-center gap-2.5 text-xs font-semibold text-[#4338CA] shadow-2xs">
+            <Loader2 className="w-4 h-4 animate-spin text-[#6D28D9] shrink-0" />
+            <span>
+              Đang đối chiếu email{' '}
+              <strong className="text-[#1E1B4B]">{user.email || user.displayName}</strong> với danh sách lớp học...
+            </span>
+          </div>
+        )}
+
+        {phase !== 'taking' && user && !isTeacherPreview && googleBindState === 'needs_binding' && (
+          <section
+            aria-label="Liên kết lớp học với tài khoản Google"
+            className="mb-6 bg-white border border-indigo-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-[0_8px_24px_rgba(79,70,229,0.08)]"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 pb-3 border-b border-indigo-100">
+              <div>
+                <div className="text-[11px] font-bold tracking-[0.08em] text-[#6D28D9] uppercase">
+                  Hoàn tất hồ sơ vào lớp
+                </div>
+                <h2 className="text-lg sm:text-xl font-extrabold text-[#1E1B4B] mt-0.5">
+                  Chọn lớp &amp; Họ tên của bạn
+                </h2>
+                <p className="text-xs text-[#475569] mt-0.5">
+                  Tài khoản <strong className="text-[#1E1B4B]">{user.email || user.displayName}</strong> chưa có trong sổ điểm. Liên kết 1 lần để các lần đăng nhập sau vào thẳng lớp.
+                </p>
+              </div>
+              {loadedRoster && (
+                <button
+                  type="button"
+                  onClick={() => setGoogleBindState('matched')}
+                  className="text-xs font-semibold text-[#4F46E5] hover:text-[#312E81] underline cursor-pointer self-start shrink-0"
+                >
+                  Giữ lớp {loadedRoster.className}
+                </button>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveGoogleBinding} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="google-bind-class-select"
+                    className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
+                  >
+                    1. Chọn lớp đang mở
+                  </label>
+                  <select
+                    id="google-bind-class-select"
+                    value={bindRoster ? normalizeJoinCode(bindRoster.joinCode) : ''}
+                    onChange={(e) => {
+                      const code = normalizeJoinCode(e.target.value);
+                      const hit = openRosters.find((r) => normalizeJoinCode(r.joinCode) === code);
+                      if (hit) {
+                        selectBindRoster(hit, user.displayName || '');
+                      } else {
+                        setBindRoster(null);
+                        setBindSelectedEntry(null);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                  >
+                    <option value="">-- Chọn lớp trong danh sách ({openRosters.length} lớp) --</option>
+                    {openRosters.map((r) => (
+                      <option key={r.joinCode} value={normalizeJoinCode(r.joinCode)}>
+                        Lớp {r.className} · {r.subject} (Mã: {r.joinCode})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="google-bind-join-code"
+                    className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
+                  >
+                    Hoặc nhập Mã lớp
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="google-bind-join-code"
+                      type="text"
+                      value={bindJoinCodeInput}
+                      onChange={(e) => {
+                        setBindJoinCodeInput(e.target.value.toUpperCase());
+                        if (bindError) setBindError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleFindBindRosterByCode(bindJoinCodeInput);
+                        }
+                      }}
+                      placeholder="VD: LY12A1..."
+                      className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-sm font-mono uppercase text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                    />
+                    <button
+                      type="button"
+                      disabled={bindLookupLoading}
+                      onClick={() => void handleFindBindRosterByCode(bindJoinCodeInput)}
+                      className="px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-[#4338CA] hover:bg-indigo-50 whitespace-nowrap disabled:opacity-60 cursor-pointer"
+                    >
+                      {bindLookupLoading ? 'Đang tìm...' : 'Tìm lớp'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {bindRoster && (
+                <div className="p-4 rounded-xl bg-[#F5F7FF] border border-indigo-100 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[#047857] flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        Lớp {bindRoster.className} · {bindRoster.subject} ({bindRoster.studentEntries.length} học sinh)
+                      </span>
+                    </div>
+
+                    {bindRoster.studentEntries.length > 0 && (
+                      <div className="inline-flex p-0.5 rounded-lg bg-[#E0E7FF] text-[11px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBindNameMode('pick');
+                            setBindError(null);
+                          }}
+                          className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                            bindNameMode === 'pick'
+                              ? 'bg-white text-[#5B21B6] shadow-2xs'
+                              : 'text-[#475569] hover:text-[#1E1B4B]'
+                          }`}
+                        >
+                          Chọn tên trong lớp
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBindNameMode('manual');
+                            setBindSelectedEntry(null);
+                            if (!bindCustomName.trim()) {
+                              setBindCustomName(user.displayName || '');
+                            }
+                            setBindError(null);
+                          }}
+                          className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                            bindNameMode === 'manual'
+                              ? 'bg-white text-[#5B21B6] shadow-2xs'
+                              : 'text-[#475569] hover:text-[#1E1B4B]'
+                          }`}
+                        >
+                          Nhập tên mới
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {bindNameMode === 'pick' && bindRoster.studentEntries.length > 0 ? (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-[#1E1B4B]">
+                          2. Chọn đúng tên của bạn trong sổ điểm *
+                        </label>
+                        <div className="relative w-full sm:w-56">
+                          <Search className="w-3.5 h-3.5 text-[#6366F1] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={bindRosterSearch}
+                            onChange={(e) => setBindRosterSearch(e.target.value)}
+                            placeholder="Tìm nhanh tên bạn..."
+                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+                        {bindRoster.studentEntries
+                          .filter((s) => {
+                            const q = bindRosterSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              s.fullName.toLowerCase().includes(q) ||
+                              (s.studentCode || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .map((stu, idx) => {
+                            const isPicked = bindSelectedEntry?.id === stu.id;
+                            return (
+                              <button
+                                key={stu.id}
+                                type="button"
+                                onClick={() => {
+                                  setBindSelectedEntry(stu);
+                                  setBindCustomName(stu.fullName);
+                                  setBindError(null);
+                                }}
+                                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                                  isPicked
+                                    ? 'bg-[#EDE9FE] border-[#6D28D9] ring-1 ring-[#6D28D9]/35'
+                                    : 'bg-white border-indigo-100 hover:border-indigo-300'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-[#1E1B4B] truncate">
+                                    {idx + 1}. {stu.fullName}
+                                  </div>
+                                  {(stu.studentCode || stu.email) && (
+                                    <div className="text-[11px] text-[#5B21B6] truncate">
+                                      {stu.studentCode ? `Mã HS: ${stu.studentCode}` : ''}
+                                      {stu.studentCode && stu.email ? ' · ' : ''}
+                                      {stu.email ? 'Đã liên kết email' : ''}
+                                    </div>
+                                  )}
+                                </div>
+                                {isPicked && (
+                                  <CheckCircle2 className="w-4 h-4 text-[#6D28D9] shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label
+                        htmlFor="google-bind-custom-name"
+                        className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
+                      >
+                        2. Nhập Họ và tên của bạn *
+                      </label>
+                      <input
+                        id="google-bind-custom-name"
+                        type="text"
+                        value={bindCustomName}
+                        onChange={(e) => {
+                          setBindCustomName(e.target.value);
+                          if (bindError) setBindError(null);
+                        }}
+                        placeholder="Ví dụ: Nguyễn Văn An"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {bindError && (
+                <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                  {bindError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="submit"
+                  disabled={savingBinding || !bindRoster}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:opacity-95 text-white text-xs sm:text-sm font-bold disabled:opacity-55 cursor-pointer shadow-xs"
+                >
+                  {savingBinding && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{savingBinding ? 'Đang lưu liên kết...' : 'Lưu liên kết & Vào lớp'}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
         {phase !== 'taking' && studentPage === 'home' ? (
           <StudentExploreHome
             studentName={studentName}
@@ -1959,6 +2529,21 @@ export function StudentExamView({
               setPhase('setup');
             }}
           />
+        ) : phase !== 'taking' && studentPage === 'wrong_bank' ? (
+          <WrongQuestionNotebookView
+            studentName={maskedStudentName}
+            studentKey={studentJournalKey}
+            submissions={studentSubmissions}
+            examsById={examsByIdMap}
+            loading={journalLoading}
+            initialTopicFilter={notebookTopicFilter}
+            onRefresh={() => void refreshStudentJournal()}
+            onGoToExamRoom={() => {
+              setStudentPage('exam');
+              setPhase('setup');
+            }}
+            onGoToProgress={() => setStudentPage('progress')}
+          />
         ) : phase !== 'taking' && studentPage === 'theory' ? (
           <TheoryReviewView
             referenceMaterials={teacherReferenceMaterials}
@@ -1979,6 +2564,9 @@ export function StudentExamView({
             className={className.trim()}
             studentCode={maskedStudentCode}
             entries={journalEntries}
+            submissions={studentSubmissions}
+            examsById={examsByIdMap}
+            wrongQuestionsCount={wrongNotebookItems.length}
             loading={journalLoading}
             privacyMasked={privacySettings.maskIdentityOnScreen}
             onRefresh={() => void refreshStudentJournal()}
@@ -1994,6 +2582,10 @@ export function StudentExamView({
               setLabTabIntent('sim');
               setStudentPage('lab');
               setPhase('setup');
+            }}
+            onOpenWrongNotebook={(topic) => {
+              setNotebookTopicFilter(topic || 'all');
+              setStudentPage('wrong_bank');
             }}
             onOpenGuidePrivacy={() => setStudentPage('guide')}
             onRetakeExam={(examId, examCode) => {
@@ -2021,6 +2613,7 @@ export function StudentExamView({
             onUpdatePrivacySettings={setPrivacySettings}
             onAfterLocalWipe={() => {
               setJournalEntries([]);
+              setStudentSubmissions([]);
               setMasteredTheoryIds(new Set());
               setSolvedLabIds(new Set());
               setVerifiedStudent(null);
@@ -2099,6 +2692,63 @@ export function StudentExamView({
             </div>
 
             <form onSubmit={handleStartExam} className="space-y-5">
+              {user && !isTeacherPreview && googleBindState === 'matched' && loadedRoster ? (
+                <div className="p-4 sm:p-5 rounded-2xl bg-[#EEF2FF]/70 border border-indigo-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[#047857] flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
+                      <span>
+                        {googleMatchSource === 'classRosters'
+                          ? 'Đã tự động khớp email Google với sổ điểm lớp'
+                          : 'Đã xác nhận lớp & họ tên theo tài khoản Google'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenRosters((prev) =>
+                          prev.some((r) => normalizeJoinCode(r.joinCode) === normalizeJoinCode(loadedRoster.joinCode))
+                            ? prev
+                            : [loadedRoster, ...prev]
+                        );
+                        setBindRoster(loadedRoster);
+                        setBindJoinCodeInput(loadedRoster.joinCode);
+                        setBindSelectedEntry(selectedRosterEntry);
+                        setBindCustomName(studentName || user.displayName || '');
+                        setBindNameMode(loadedRoster.studentEntries.length > 0 ? 'pick' : 'manual');
+                        setBindError(null);
+                        setGoogleBindState('needs_binding');
+                      }}
+                      className="text-xs font-semibold text-[#4F46E5] hover:text-[#312E81] underline cursor-pointer"
+                    >
+                      Đổi lớp / liên kết
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-white rounded-xl border border-indigo-100 p-3.5">
+                    <div>
+                      <div className="text-[#475569]">Họ và tên trong sổ điểm</div>
+                      <div className="text-sm font-extrabold text-[#1E1B4B] mt-0.5">
+                        {studentName}
+                      </div>
+                      <div className="text-[11px] text-[#5B21B6] mt-0.5">
+                        {resolvedStudentCode ? `Mã HS: ${resolvedStudentCode} · ` : ''}
+                        {user.email || user.displayName}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#475569]">Lớp học</div>
+                      <div className="text-sm font-extrabold text-[#1E1B4B] mt-0.5">
+                        Lớp {loadedRoster.className}
+                      </div>
+                      <div className="text-[11px] text-[#475569] mt-0.5">
+                        {loadedRoster.subject} · Mã lớp: <span className="font-mono font-semibold text-[#4338CA]">{loadedRoster.joinCode}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
               {/* Entry Mode Switcher */}
               <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#EEF2FF] gap-1">
                 <button
@@ -2460,6 +3110,8 @@ export function StudentExamView({
                     />
                   </div>
                 </div>
+              )}
+                </>
               )}
 
               {/* Step 3: Select Exam */}

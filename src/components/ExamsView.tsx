@@ -84,6 +84,7 @@ import {
   parseExamJsonText,
   referenceItemToExamQuestion,
 } from '../utils/jsonExamImporter';
+import { PHYSICS_TOPIC_PRESETS } from '../utils/physicsTopics';
 import {
   auditParsedQuestions,
   buildQuestionBankJson,
@@ -147,6 +148,7 @@ export function ExamsView({
   const [createMode, setCreateMode] = useState<'word' | 'json' | 'bank' | 'ai' | 'template'>('word');
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState('Vật lí');
+  const [newTopic, setNewTopic] = useState('');
   const [newExamCode, setNewExamCode] = useState('');
   const [newDuration, setNewDuration] = useState(45);
   const [newAssignedClassIds, setNewAssignedClassIds] = useState<string[]>([]);
@@ -806,6 +808,11 @@ export function ExamsView({
         ? Math.floor(newActiveQuestionCount)
         : undefined;
 
+    const cleanTopic = newTopic.trim();
+    const enrichedQuestions = cleanTopic
+      ? questionsToUse.map((q) => (q.topic?.trim() ? q : { ...q, topic: cleanTopic }))
+      : questionsToUse;
+
     setGenerating(true);
     try {
       const id = await createExam(teacherId, {
@@ -815,13 +822,14 @@ export function ExamsView({
             ? 'Đề ôn tập mẫu — Vật lí 12'
             : `Đề kiểm tra ${newSubject}`),
         subject: newSubject.trim() || 'Vật lí',
+        ...(cleanTopic ? { topic: cleanTopic } : {}),
         ...(newExamCode.trim() ? { examCode: newExamCode.trim() } : {}),
         durationMinutes: newDuration,
         isPublished: true,
         shuffleQuestions: newShuffleQuestions,
         shuffleOptions: newShuffleOptions,
         ...(resolvedLimit ? { activeQuestionCount: resolvedLimit } : {}),
-        questions: questionsToUse,
+        questions: enrichedQuestions,
         assignedClassIds: cleanClassIds,
         assignedClassNames: cleanClassNames,
       });
@@ -838,6 +846,7 @@ export function ExamsView({
       setJsonWarnings([]);
       setBankSelectedQuestions([]);
       setNewTitle('');
+      setNewTopic('');
       setNewExamCode('');
       setNewAssignedClassIds([]);
       setNewShuffleQuestions(false);
@@ -2987,6 +2996,12 @@ export function ExamsView({
 
                   <div className="text-xs text-[#597169] flex flex-wrap items-center gap-2 tabular-nums">
                     <span>{exam.subject}</span>
+                    {exam.topic && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-[#0F4C3F]">{exam.topic}</span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span>
                       {exam.activeQuestionCount &&
@@ -3246,6 +3261,26 @@ export function ExamsView({
                     className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm tabular-nums focus:outline-none focus:border-[#0F4C3F]"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                  Chuyên đề Vật lí toàn đề (tuỳ chọn — giúp học sinh tự động thống kê theo chuyên đề)
+                </label>
+                <input
+                  type="text"
+                  list="create-exam-topic-presets"
+                  maxLength={160}
+                  value={newTopic}
+                  onChange={(e) => setNewTopic(e.target.value)}
+                  placeholder="Chọn hoặc nhập chuyên đề (VD: Dao động cơ, Sóng cơ, Khí lí tưởng, Từ trường...)"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                />
+                <datalist id="create-exam-topic-presets">
+                  {PHYSICS_TOPIC_PRESETS.map((topicName) => (
+                    <option key={topicName} value={topicName} />
+                  ))}
+                </datalist>
               </div>
 
               {/* Class assignment picker during exam creation */}

@@ -30,13 +30,25 @@ service cloud.firestore {
     // Validation Blueprints
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'seeded', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'seeded',
+          'boundClassJoinCode', 'boundClassId', 'boundClassName', 'boundTeacherId',
+          'boundStudentName', 'boundStudentCode', 'boundRosterEntryId',
+          'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.role in ['teacher', 'student']
         && data.seeded is bool
+        && (!('boundClassJoinCode' in data) || (data.boundClassJoinCode is string && data.boundClassJoinCode.size() >= 3 && data.boundClassJoinCode.size() <= 30 && data.boundClassJoinCode.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('boundClassId' in data) || isValidId(data.boundClassId))
+        && (!('boundClassName' in data) || (data.boundClassName is string && data.boundClassName.size() >= 1 && data.boundClassName.size() <= 100))
+        && (!('boundTeacherId' in data) || isValidId(data.boundTeacherId))
+        && (!('boundStudentName' in data) || (data.boundStudentName is string && data.boundStudentName.size() >= 1 && data.boundStudentName.size() <= 120))
+        && (!('boundStudentCode' in data) || (data.boundStudentCode is string && data.boundStudentCode.size() <= 40))
+        && (!('boundRosterEntryId' in data) || isValidId(data.boundRosterEntryId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -59,7 +71,7 @@ service cloud.firestore {
 
     function isValidStudentRecord(data) {
       return data.keys().hasAll(['id', 'classId', 'teacherId', 'fullName', 'studentCode', 'parentPhone', 'parentName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'classId', 'teacherId', 'fullName', 'studentCode', 'parentPhone', 'parentName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'classId', 'teacherId', 'fullName', 'studentCode', 'parentPhone', 'parentName', 'email', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.classId)
         && isValidId(data.teacherId)
@@ -68,18 +80,20 @@ service cloud.firestore {
         && data.studentCode is string && data.studentCode.size() <= 40
         && data.parentPhone is string && data.parentPhone.size() <= 30
         && data.parentName is string && data.parentName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidExam(data) {
       return data.keys().hasAll(['id', 'teacherId', 'title', 'subject', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'teacherId', 'title', 'subject', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'teacherId', 'title', 'subject', 'topic', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.teacherId)
         && data.teacherId == request.auth.uid
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 160))
         && data.examCode is string && data.examCode.size() >= 3 && data.examCode.size() <= 30 && data.examCode.matches('^[a-zA-Z0-9_\\-]+$')
         && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 300
         && data.isPublished is bool
@@ -132,12 +146,11 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidClassRoster(data) {
+    function isValidClassRosterShape(data) {
       return data.keys().hasAll(['id', 'teacherId', 'classId', 'className', 'subject', 'joinCode', 'studentEntries', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'teacherId', 'classId', 'className', 'subject', 'joinCode', 'studentEntries', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.teacherId)
-        && data.teacherId == request.auth.uid
         && isValidId(data.classId)
         && data.className is string && data.className.size() >= 1 && data.className.size() <= 100
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
@@ -146,6 +159,10 @@ service cloud.firestore {
         && (data.studentEntries.size() == 0 || data.studentEntries[0] is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidClassRoster(data) {
+      return isValidClassRosterShape(data) && data.teacherId == request.auth.uid;
     }
 
     function isValidParentMessage(data) {
@@ -252,7 +269,12 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'seeded', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'role', 'seeded',
+          'boundClassJoinCode', 'boundClassId', 'boundClassName', 'boundTeacherId',
+          'boundStudentName', 'boundStudentCode', 'boundRosterEntryId',
+          'updatedAt'
+        ]);
     }
 
     // /classes/{classId}
@@ -297,7 +319,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && get(/databases/$(database)/documents/classes/$(classId)).data.teacherId == request.auth.uid
-          && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'studentCode', 'parentPhone', 'parentName', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'studentCode', 'parentPhone', 'parentName', 'email', 'updatedAt']);
         allow delete: if isVerified() && isValidId(classId) && isValidId(studentId)
           && existing().teacherId == request.auth.uid
           && get(/databases/$(database)/documents/classes/$(classId)).data.teacherId == request.auth.uid;
@@ -338,16 +360,33 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/classes/$(incoming().classId))
         && get(/databases/$(database)/documents/classes/$(incoming().classId)).data.teacherId == request.auth.uid;
-      allow update: if isVerified() && isValidId(joinCode)
-        && existing().teacherId == request.auth.uid
-        && isValidClassRoster(incoming())
-        && incoming().id == existing().id
-        && incoming().teacherId == existing().teacherId
-        && incoming().classId == existing().classId
-        && incoming().joinCode == existing().joinCode
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['className', 'subject', 'studentEntries', 'updatedAt']);
+      allow update: if isVerified() && isValidId(joinCode) && (
+        (
+          existing().teacherId == request.auth.uid
+          && isValidClassRoster(incoming())
+          && incoming().id == existing().id
+          && incoming().teacherId == existing().teacherId
+          && incoming().classId == existing().classId
+          && incoming().joinCode == existing().joinCode
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['className', 'subject', 'studentEntries', 'updatedAt'])
+        ) || (
+          request.auth.token.email is string
+          && isValidClassRosterShape(incoming())
+          && incoming().id == existing().id
+          && incoming().teacherId == existing().teacherId
+          && incoming().classId == existing().classId
+          && incoming().className == existing().className
+          && incoming().subject == existing().subject
+          && incoming().joinCode == existing().joinCode
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().studentEntries.size() >= existing().studentEntries.size()
+          && incoming().studentEntries.size() <= existing().studentEntries.size() + 1
+          && incoming().diff(existing()).affectedKeys().hasOnly(['studentEntries', 'updatedAt'])
+        )
+      );
       allow delete: if isVerified() && isValidId(joinCode) && existing().teacherId == request.auth.uid;
     }
 
@@ -369,7 +408,7 @@ service cloud.firestore {
         && incoming().teacherId == existing().teacherId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'topic', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'updatedAt']);
       allow delete: if isVerified() && isValidId(examId) && existing().teacherId == request.auth.uid;
     }
 

@@ -29,9 +29,10 @@ import {
   analyzeStudentProgressWithAi,
   type AnalyzeStudentProgressOutput,
 } from '../services/geminiService';
-import type { EffortLevel, StudentJournalEntry } from '../types';
+import type { EffortLevel, Exam, StudentJournalEntry, Submission } from '../types';
 import { downloadCsvRows } from '../utils/exportReports';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
+import { computeTopicStatsFromSubmissions } from '../utils/physicsTopics';
 import {
   computeStudentProgression,
   LAB_UPDATED_EVENT,
@@ -47,12 +48,16 @@ interface StudentProgressViewProps {
   className: string;
   studentCode?: string;
   entries: StudentJournalEntry[];
+  submissions?: Submission[];
+  examsById?: Map<string, Exam>;
+  wrongQuestionsCount?: number;
   loading: boolean;
   privacyMasked?: boolean;
   onRefresh: () => void;
   onGoToExamRoom: () => void;
   onGoToTheory?: () => void;
   onGoToLab?: () => void;
+  onOpenWrongNotebook?: (topic?: string) => void;
   onOpenGuidePrivacy?: () => void;
   onRetakeExam: (examId: string, examCode?: string) => void;
 }
@@ -106,12 +111,16 @@ export function StudentProgressView({
   className,
   studentCode,
   entries,
+  submissions = [],
+  examsById = new Map(),
+  wrongQuestionsCount = 0,
   loading,
   privacyMasked = false,
   onRefresh,
   onGoToExamRoom,
   onGoToTheory,
   onGoToLab,
+  onOpenWrongNotebook,
   onOpenGuidePrivacy,
   onRetakeExam,
 }: StudentProgressViewProps) {
@@ -402,6 +411,11 @@ export function StudentProgressView({
     return { width, height, padL, padR, padT, padB, innerH, coords, polyline, areaPath };
   }, [chronologicalEntries]);
 
+  const topicReport = useMemo(
+    () => computeTopicStatsFromSubmissions(submissions, examsById),
+    [submissions, examsById]
+  );
+
   return (
     <div className="space-y-6">
       {/* Header Banner aligned with outer cover Sky-Lavender palette */}
@@ -492,6 +506,16 @@ export function StudentProgressView({
             >
               <FlaskConical className="w-3.5 h-3.5 text-[#6D28D9]" />
               <span>Thí nghiệm (+15 XP)</span>
+            </button>
+          )}
+          {onOpenWrongNotebook && (
+            <button
+              type="button"
+              onClick={() => onOpenWrongNotebook()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#FCA5A5] bg-[#FEF2F2] text-xs font-bold text-[#B91C1C] hover:bg-red-100/70 cursor-pointer tabular-nums"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#DC2626]" />
+              <span>Sổ tay câu sai ({wrongQuestionsCount})</span>
             </button>
           )}
           <button
@@ -761,6 +785,162 @@ export function StudentProgressView({
               </div>
             </div>
           </div>
+
+          {/* Personalized Physics Topic Statistics & Priority Review Recommendations */}
+          {topicReport.topics.length > 0 && (
+            <section className="bg-white border border-indigo-100 rounded-3xl p-6 space-y-5 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-indigo-50">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#1E1B4B]">
+                    Thống kê theo chuyên đề Vật lí &amp; Gợi ý ưu tiên ôn tập
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                    Tổng hợp tự động tỉ lệ làm đúng qua {topicReport.totalQuestionsAnalyzed} lượt câu hỏi thuộc {topicReport.topics.length} chuyên đề
+                  </p>
+                </div>
+                {onOpenWrongNotebook && wrongQuestionsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenWrongNotebook()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-xs font-bold text-[#4338CA] hover:bg-indigo-100 cursor-pointer tabular-nums"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-[#6D28D9]" />
+                    <span>Mở Sổ tay câu sai ({wrongQuestionsCount} câu)</span>
+                  </button>
+                )}
+              </div>
+
+              {topicReport.priorityRecommendations.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#B45309]">
+                    Chuyên đề cần ưu tiên ôn tập ngay
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {topicReport.priorityRecommendations.map((rec) => {
+                      const isHigh = rec.priority === 'high';
+                      return (
+                        <div
+                          key={rec.topic}
+                          className={`p-4 rounded-2xl border space-y-2.5 flex flex-col justify-between ${
+                            isHigh
+                              ? 'bg-[#FEF2F2]/70 border-[#FECACA]'
+                              : 'bg-amber-50/75 border-amber-200'
+                          }`}
+                        >
+                          <div className="space-y-1.5">
+                            <div
+                              className={`text-[11px] font-extrabold uppercase tracking-wider tabular-nums ${
+                                isHigh ? 'text-[#B91C1C]' : 'text-[#9A3412]'
+                              }`}
+                            >
+                              {isHigh ? 'Ưu tiên cao' : 'Cần củng cố'} · {rec.accuracyPct}% đúng ({rec.correctCount}/{rec.attemptCount} câu)
+                            </div>
+                            <h3 className="text-sm font-extrabold text-[#1E1B4B]">
+                              {rec.topic}
+                            </h3>
+                            <p className="text-xs text-slate-600 leading-relaxed">
+                              {rec.reason}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {onOpenWrongNotebook && rec.wrongCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenWrongNotebook(rec.topic)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#4F46E5] text-white text-[11px] font-bold hover:bg-[#4338CA] cursor-pointer tabular-nums"
+                              >
+                                <Sparkles className="w-3 h-3 text-amber-200" />
+                                <span>Luyện {rec.wrongCount} câu sai</span>
+                              </button>
+                            )}
+                            {onGoToTheory && (
+                              <button
+                                type="button"
+                                onClick={onGoToTheory}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-[11px] font-bold text-[#4338CA] hover:bg-[#F5F7FF] cursor-pointer"
+                              >
+                                <span>Ôn lí thuyết</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-[#5B21B6]">
+                  Tỉ lệ làm đúng từng chuyên đề
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {topicReport.topics.map((stat) => {
+                    const barColor =
+                      stat.status === 'strong'
+                        ? 'bg-emerald-500'
+                        : stat.status === 'developing'
+                          ? 'bg-amber-500'
+                          : 'bg-[#DC2626]';
+                    const statusLabel =
+                      stat.status === 'strong'
+                        ? 'Vững vàng'
+                        : stat.status === 'developing'
+                          ? 'Đang tiến bộ'
+                          : 'Cần ưu tiên ôn';
+                    const statusColor =
+                      stat.status === 'strong'
+                        ? 'text-emerald-700'
+                        : stat.status === 'developing'
+                          ? 'text-[#B45309]'
+                          : 'text-[#B91C1C]';
+
+                    return (
+                      <div
+                        key={stat.topic}
+                        className="p-3.5 rounded-2xl bg-[#FAFBFD] border border-indigo-100 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="font-extrabold text-[#1E1B4B] truncate">
+                              {stat.topic}
+                            </span>
+                            <span aria-hidden="true" className="text-slate-400">·</span>
+                            <span className={`font-bold ${statusColor}`}>{statusLabel}</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                            <span className="font-mono font-bold text-[#4338CA]">
+                              {stat.correctCount}/{stat.attemptCount} câu ({stat.accuracyPct}%)
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="h-2.5 rounded-full bg-indigo-100/80 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                            style={{ width: `${Math.max(stat.accuracyPct, 4)}%` }}
+                          />
+                        </div>
+
+                        {stat.wrongCount > 0 && onOpenWrongNotebook && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => onOpenWrongNotebook(stat.topic)}
+                              className="text-[11px] font-bold text-[#6D28D9] hover:underline cursor-pointer tabular-nums"
+                            >
+                              Xem {stat.wrongCount} câu sai &amp; luyện 5 bài tương tự →
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Trend Chart + Type Skill Breakdown */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

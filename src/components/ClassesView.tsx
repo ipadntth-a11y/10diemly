@@ -95,6 +95,7 @@ export function ClassesView({
   const [singleName, setSingleName] = useState('');
   const [singlePhone, setSinglePhone] = useState('');
   const [singleCode, setSingleCode] = useState('');
+  const [singleEmail, setSingleEmail] = useState('');
   const [savingStudents, setSavingStudents] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
 
@@ -104,6 +105,7 @@ export function ClassesView({
   const [editCode, setEditCode] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editParentName, setEditParentName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -150,7 +152,8 @@ export function ClassesView({
       return (
         s.fullName.toLowerCase().includes(q) ||
         s.studentCode.toLowerCase().includes(q) ||
-        s.parentPhone.toLowerCase().includes(q)
+        s.parentPhone.toLowerCase().includes(q) ||
+        (s.email || '').toLowerCase().includes(q)
       );
     })
     .sort((a, b) =>
@@ -247,6 +250,7 @@ export function ClassesView({
       studentCode?: string;
       parentPhone?: string;
       parentName?: string;
+      email?: string;
     }[] = [];
 
     if (singleName.trim()) {
@@ -255,6 +259,7 @@ export function ClassesView({
         studentCode: singleCode.trim(),
         parentPhone: singlePhone.trim(),
         parentName: `Phụ huynh em ${singleName.trim().split(' ').slice(-1)[0]}`,
+        ...(singleEmail.trim() ? { email: singleEmail.trim() } : {}),
       });
     }
 
@@ -269,6 +274,7 @@ export function ClassesView({
             fullName: parts[0],
             parentPhone: parts[1] || '',
             studentCode: parts[2] || '',
+            ...(parts[3] ? { email: parts[3] } : {}),
             parentName: `Phụ huynh em ${parts[0].split(' ').slice(-1)[0]}`,
           });
         }
@@ -292,6 +298,7 @@ export function ClassesView({
       setSingleName('');
       setSinglePhone('');
       setSingleCode('');
+      setSingleEmail('');
       setBulkText('');
       setShowImportModal(false);
     } catch (err) {
@@ -315,6 +322,7 @@ export function ClassesView({
           studentCode: editCode.trim(),
           parentPhone: editPhone.trim(),
           parentName: editParentName.trim(),
+          email: editEmail.trim(),
         },
         {
           teacherId,
@@ -925,7 +933,12 @@ export function ClassesView({
                         <tr key={stu.id} className="hover:bg-[#F8FAF9] transition-colors align-top">
                           <td className="py-3 pr-4 text-[#597169] tabular-nums">{idx + 1}</td>
                           <td className="py-3 pr-4 font-medium text-[#0D221D]">
-                            {stu.fullName}
+                            <div>{stu.fullName}</div>
+                            {stu.email && (
+                              <div className="text-[11px] font-normal text-[#597169] truncate max-w-[220px]">
+                                {stu.email}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 pr-4 font-mono text-xs text-[#4A615A]">
                             {stu.studentCode || '—'}
@@ -1109,6 +1122,7 @@ export function ClassesView({
                               setEditCode(stu.studentCode);
                               setEditPhone(stu.parentPhone);
                               setEditParentName(stu.parentName);
+                              setEditEmail(stu.email || '');
                             }}
                             title="Sửa thông tin"
                             className="p-1.5 rounded-lg text-[#4A615A] hover:text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
@@ -1280,17 +1294,24 @@ export function ClassesView({
                     className="w-full px-3 py-2 rounded-lg border border-[#CEDCD6] bg-white text-sm focus:outline-none focus:border-[#0F4C3F]"
                   />
                 </div>
+                <input
+                  type="email"
+                  value={singleEmail}
+                  onChange={(e) => setSingleEmail(e.target.value)}
+                  placeholder="Email Google HS (tuỳ chọn — tự nhận diện khi đăng nhập)"
+                  className="w-full px-3 py-2 rounded-lg border border-[#CEDCD6] bg-white text-sm focus:outline-none focus:border-[#0F4C3F]"
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#0D221D] mb-1.5">
-                  Hoặc dán danh sách nhiều học sinh (mỗi dòng 1 em: Họ tên, SĐT, Mã HS)
+                  Hoặc dán danh sách nhiều học sinh (mỗi dòng 1 em: Họ tên, SĐT, Mã HS, Email Google)
                 </label>
                 <textarea
                   rows={5}
                   value={bulkText}
                   onChange={(e) => setBulkText(e.target.value)}
-                  placeholder={'Trần Minh Khang, 0901234567, HS1210\nLê Ngọc Hân, 0912345678, HS1211'}
+                  placeholder={'Trần Minh Khang, 0901234567, HS1210, khang@gmail.com\nLê Ngọc Hân, 0912345678, HS1211'}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCD6] text-sm font-mono focus:outline-none focus:border-[#0F4C3F]"
                 />
               </div>
@@ -1383,6 +1404,18 @@ export function ClassesView({
                   value={editPhone}
                   onChange={(e) => setEditPhone(e.target.value)}
                   placeholder="09xxxxxxxx"
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm focus:outline-none focus:border-[#0F4C3F]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                  Email Google (tự động vào lớp khi đăng nhập)
+                </label>
+                <input
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  placeholder="hocsinh@gmail.com"
                   className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm focus:outline-none focus:border-[#0F4C3F]"
                 />
               </div>

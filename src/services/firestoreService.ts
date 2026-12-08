@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -41,6 +42,12 @@ import {
 } from '../utils/examScoring';
 import { recompressDataUrlToBudget } from '../utils/imageUtils';
 import { compareStudentsByCode } from '../utils/formatters';
+import {
+  applyStudentBindingToEntries,
+  findMatchingEntryInRoster,
+  mergeRosterEntriesPreservingLinks,
+  normalizeStudentEmail,
+} from '../utils/googleStudentMatch';
 import { syncStudentJournalsForTeacher } from './studentJournalService';
 
 function makeSafeId(prefix: string): string {
@@ -114,17 +121,6 @@ function buildStudentCodeDocId(teacherId: string, normalizedCode: string): strin
   return `${teacherId}_${normalizedCode}`;
 }
 
-function buildClassRosterEntries(students: StudentRecord[]): ClassRosterEntry[] {
-  return [...students]
-    .sort(compareStudentsByCode)
-    .slice(0, 200)
-    .map((s) => ({
-      id: s.id,
-      fullName: clampStr(s.fullName, 120) || 'Học sinh',
-      studentCode: normalizeStudentCode(s.studentCode),
-    }));
-}
-
 async function syncSingleClassRoster(
   cls: Classroom,
   students: StudentRecord[]
@@ -132,9 +128,12 @@ async function syncSingleClassRoster(
   const joinCode = normalizeJoinCode(cls.joinCode);
   if (joinCode.length < 3) return;
   const rosterRef = doc(db, 'classRosters', joinCode);
-  const studentEntries = buildClassRosterEntries(students);
   try {
     const existingSnap = await getDoc(rosterRef);
+    const existingEntries = existingSnap.exists()
+      ? (existingSnap.data() as ClassRoster).studentEntries
+      : [];
+    const studentEntries = mergeRosterEntriesPreservingLinks(students, existingEntries);
     if (existingSnap.exists()) {
       await updateDoc(rosterRef, {
         className: clampStr(cls.name, 100) || 'Lớp',
@@ -1368,7 +1367,13 @@ export async function addStudentsToClass(
   classId: string,
   teacherId: string,
   currentCount: number,
-  students: { fullName: string; studentCode?: string; parentPhone?: string; parentName?: string }[],
+  students: {
+    fullName: string;
+    studentCode?: string;
+    parentPhone?: string;
+    parentName?: string;
+    email?: string;
+  }[],
   className = ''
 ): Promise<void> {
   const valid = students.filter((s) => s.fullName.trim().length > 0);
@@ -1403,6 +1408,7 @@ export async function addStudentsToClass(
   valid.slice(0, 200).forEach((stu) => {
     const id = makeSafeId('stu');
     const normCode = normalizeStudentCode(stu.studentCode);
+    const normEmail = normalizeStudentEmail(stu.email);
     const ref = doc(db, 'classes', classId, 'students', id);
     batch.set(ref, {
       id,
@@ -1412,6 +1418,7 @@ export async function addStudentsToClass(
       studentCode: normCode || clampStr(stu.studentCode || '', 40),
       parentPhone: clampStr(stu.parentPhone || '', 30),
       parentName: clampStr(stu.parentName || '', 120),
+      ...(normEmail ? { email: normEmail } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1461,17 +1468,25 @@ export async function addStudentsToClass(
 export async function updateStudentRecord(
   classId: string,
   studentId: string,
-  patch: { fullName: string; studentCode: string; parentPhone: string; parentName: string },
+  patch: {
+    fullName: string;
+    studentCode: string;
+    parentPhone: string;
+    parentName: string;
+    email?: string;
+  },
   meta?: { teacherId?: string; className?: string; previousCode?: string }
 ): Promise<void> {
   const path = `classes/${classId}/students/${studentId}`;
   const normCode = normalizeStudentCode(patch.studentCode);
+  const normEmail = normalizeStudentEmail(patch.email);
   try {
     await updateDoc(doc(db, 'classes', classId, 'students', studentId), {
       fullName: clampStr(patch.fullName, 120),
       studentCode: normCode || clampStr(patch.studentCode, 40),
       parentPhone: clampStr(patch.parentPhone, 30),
       parentName: clampStr(patch.parentName, 120),
+      ...(patch.email !== undefined ? { email: normEmail } : {}),
       updatedAt: serverTimestamp(),
     });
 
@@ -1568,8 +1583,10 @@ export function hydrateExam(raw: Exam): Exam {
       ? Math.round(rawLimit)
       : undefined;
 
+  const cleanTopic = clampStr(raw.topic, 160);
   return {
     ...raw,
+    ...(cleanTopic ? { topic: cleanTopic } : {}),
     shuffleQuestions,
     shuffleOptions,
     ...(activeQuestionCount ? { activeQuestionCount } : {}),
@@ -1691,6 +1708,7 @@ export async function createExam(
   input: {
     title: string;
     subject: string;
+    topic?: string;
     examCode?: string;
     durationMinutes: number;
     isPublished: boolean;
@@ -1724,6 +1742,7 @@ export async function createExam(
     );
   }
 
+  const cleanExamTopic = clampStr(input.topic, 160);
   const questions = sanitizeExamQuestions(input.questions, {
     shuffleQuestions: input.shuffleQuestions,
     shuffleOptions: input.shuffleOptions,
@@ -1743,6 +1762,7 @@ export async function createExam(
       teacherId,
       title: clampStr(input.title, 200) || 'Đề kiểm tra mới',
       subject: clampStr(input.subject, 80) || 'Vật lí',
+      ...(cleanExamTopic ? { topic: cleanExamTopic } : {}),
       examCode,
       durationMinutes: Math.min(Math.max(Math.round(input.durationMinutes || 45), 1), 300),
       isPublished: Boolean(input.isPublished),
@@ -1764,6 +1784,7 @@ export async function updateExam(
   patch: {
     title?: string;
     subject?: string;
+    topic?: string;
     examCode?: string;
     durationMinutes?: number;
     questions?: ExamQuestion[];
@@ -1838,6 +1859,9 @@ export async function updateExam(
   }
   if (patch.subject !== undefined) {
     updatePayload.subject = clampStr(patch.subject, 80) || 'Vật lí';
+  }
+  if (patch.topic !== undefined) {
+    updatePayload.topic = clampStr(patch.topic, 160);
   }
   if (patch.examCode !== undefined) {
     const normalizedCode = normalizeExamCode(patch.examCode);
@@ -2231,6 +2255,48 @@ export async function lookupStudentByCode(
   return null;
 }
 
+function buildSampleFallbackRosters(): ClassRoster[] {
+  return SEED_CLASSES.map((sampleHit) => ({
+    id: sampleHit.joinCode,
+    teacherId: 'sample_teacher',
+    classId: sampleHit.idSuffix,
+    className: sampleHit.name,
+    subject: sampleHit.subject,
+    joinCode: sampleHit.joinCode,
+    studentEntries: [...sampleHit.students]
+      .sort(compareStudentsByCode)
+      .map((s, idx) => ({
+        id: `sample_${sampleHit.idSuffix}_${idx + 1}`,
+        fullName: s.fullName,
+        studentCode: normalizeStudentCode(s.studentCode),
+      })),
+  }));
+}
+
+export async function listOpenClassRosters(): Promise<ClassRoster[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'classRosters'), where('joinCode', '>=', ''), limit(100))
+    );
+    const rows = snap.docs.map((d) => {
+      const data = d.data() as ClassRoster;
+      return {
+        ...data,
+        studentEntries: Array.isArray(data.studentEntries)
+          ? [...data.studentEntries].sort(compareStudentsByCode)
+          : [],
+      };
+    });
+    if (rows.length > 0) {
+      rows.sort((a, b) => a.className.localeCompare(b.className, 'vi'));
+      return rows;
+    }
+  } catch (err) {
+    console.warn('Could not list open classRosters:', err);
+  }
+  return buildSampleFallbackRosters();
+}
+
 export async function lookupClassRosterByJoinCode(
   rawJoinCode: string
 ): Promise<ClassRoster | null> {
@@ -2274,6 +2340,235 @@ export async function lookupClassRosterByJoinCode(
   }
 
   return null;
+}
+
+export interface GoogleStudentClassMatchResult {
+  matched: boolean;
+  source?: 'users' | 'classRosters';
+  roster: ClassRoster | null;
+  entry: ClassRosterEntry | null;
+  studentName: string;
+  studentCode: string;
+  openRosters: ClassRoster[];
+  profile: UserProfile | null;
+}
+
+export async function resolveGoogleStudentClassMatch(
+  user: User
+): Promise<GoogleStudentClassMatchResult> {
+  const emailNorm = normalizeStudentEmail(user.email);
+  let profile: UserProfile | null = null;
+  try {
+    profile = await ensureStudentProfile(user);
+  } catch {
+    try {
+      profile = await getUserProfile(user.uid);
+    } catch {
+      profile = null;
+    }
+  }
+
+  const openRosters = await listOpenClassRosters();
+
+  // Priority 1: Scan all open classRosters for direct email or linkedUid match
+  for (const roster of openRosters) {
+    const entryHit = findMatchingEntryInRoster(roster, {
+      email: emailNorm,
+      uid: user.uid,
+    });
+    if (entryHit) {
+      const resolvedName = entryHit.fullName || profile?.boundStudentName || user.displayName || 'Học sinh';
+      const resolvedCode = normalizeStudentCode(entryHit.studentCode || profile?.boundStudentCode);
+      // Sync back to users/{uid} if missing or out-of-date
+      if (
+        profile &&
+        (profile.boundClassJoinCode !== roster.joinCode ||
+          profile.boundStudentName !== resolvedName ||
+          profile.boundRosterEntryId !== entryHit.id)
+      ) {
+        try {
+          await updateDoc(doc(db, 'users', user.uid), {
+            displayName: clampStr(resolvedName, 120),
+            boundClassJoinCode: roster.joinCode,
+            boundClassId: roster.classId,
+            boundClassName: clampStr(roster.className, 100),
+            boundTeacherId: roster.teacherId,
+            boundStudentName: clampStr(resolvedName, 120),
+            boundStudentCode: resolvedCode,
+            boundRosterEntryId: entryHit.id,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (syncErr) {
+          console.warn('Could not backfill users profile binding:', syncErr);
+        }
+      }
+      return {
+        matched: true,
+        source: 'classRosters',
+        roster,
+        entry: entryHit,
+        studentName: resolvedName,
+        studentCode: resolvedCode,
+        openRosters,
+        profile,
+      };
+    }
+  }
+
+  // Priority 2: Match saved binding in users/{uid} (same verified Google account email)
+  if (profile?.boundClassJoinCode) {
+    const joinCode = normalizeJoinCode(profile.boundClassJoinCode);
+    const targetRoster =
+      openRosters.find((r) => normalizeJoinCode(r.joinCode) === joinCode) ||
+      (await lookupClassRosterByJoinCode(joinCode));
+
+    if (targetRoster) {
+      const entryHit = findMatchingEntryInRoster(targetRoster, {
+        email: emailNorm,
+        uid: user.uid,
+        rosterEntryId: profile.boundRosterEntryId,
+        studentCode: profile.boundStudentCode,
+        studentName: profile.boundStudentName,
+      });
+      const resolvedName =
+        entryHit?.fullName || profile.boundStudentName || user.displayName || 'Học sinh';
+      const resolvedCode = normalizeStudentCode(
+        entryHit?.studentCode || profile.boundStudentCode
+      );
+      const fallbackEntry: ClassRosterEntry | null =
+        entryHit ||
+        (profile.boundStudentName
+          ? {
+              id: profile.boundRosterEntryId || makeSafeId('gstu'),
+              fullName: resolvedName,
+              studentCode: resolvedCode,
+              ...(emailNorm ? { email: emailNorm } : {}),
+              linkedUid: user.uid,
+            }
+          : null);
+
+      return {
+        matched: true,
+        source: 'users',
+        roster: targetRoster,
+        entry: fallbackEntry,
+        studentName: resolvedName,
+        studentCode: resolvedCode,
+        openRosters,
+        profile,
+      };
+    }
+  }
+
+  return {
+    matched: false,
+    roster: null,
+    entry: null,
+    studentName: user.displayName || '',
+    studentCode: '',
+    openRosters,
+    profile,
+  };
+}
+
+export async function bindGoogleStudentToClass(params: {
+  user: User;
+  roster: ClassRoster;
+  selectedEntry?: ClassRosterEntry | null;
+  customFullName?: string;
+}): Promise<{
+  roster: ClassRoster;
+  entry: ClassRosterEntry;
+}> {
+  const { user, roster, selectedEntry, customFullName } = params;
+  const studentEmail = normalizeStudentEmail(user.email || 'hocsinh@diem10.edu.vn');
+  const candidateName = clampStr(
+    selectedEntry?.fullName || customFullName || user.displayName,
+    120
+  );
+  if (!candidateName) {
+    throw new Error('Vui lòng chọn hoặc nhập họ và tên của bạn.');
+  }
+
+  const newEntryId = makeSafeId('gstu');
+  let finalRoster: ClassRoster = roster;
+  let finalEntry: ClassRosterEntry;
+
+  // 1. Save binding permanently into classRosters/{joinCode} if backed by Firestore
+  const joinCode = normalizeJoinCode(roster.joinCode);
+  const rosterRef = doc(db, 'classRosters', joinCode);
+  let persistedInRoster = false;
+
+  if (roster.teacherId !== 'sample_teacher' && joinCode.length >= 3) {
+    try {
+      const freshSnap = await getDoc(rosterRef);
+      if (freshSnap.exists()) {
+        const freshData = freshSnap.data() as ClassRoster;
+        const applied = applyStudentBindingToEntries(freshData.studentEntries || [], {
+          uid: user.uid,
+          email: studentEmail,
+          selectedEntry,
+          customFullName: candidateName,
+          newEntryId,
+        });
+        await updateDoc(rosterRef, {
+          studentEntries: applied.entries,
+          updatedAt: serverTimestamp(),
+        });
+        finalEntry = applied.boundEntry;
+        finalRoster = {
+          ...freshData,
+          studentEntries: [...applied.entries].sort(compareStudentsByCode),
+        };
+        persistedInRoster = true;
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `classRosters/${joinCode}`);
+    }
+  }
+
+  if (!persistedInRoster) {
+    const applied = applyStudentBindingToEntries(roster.studentEntries || [], {
+      uid: user.uid,
+      email: studentEmail,
+      selectedEntry,
+      customFullName: candidateName,
+      newEntryId,
+    });
+    finalEntry = applied.boundEntry;
+    finalRoster = {
+      ...roster,
+      studentEntries: [...applied.entries].sort(compareStudentsByCode),
+    };
+  }
+
+  // 2. Save permanent binding into users/{user.uid}
+  await ensureStudentProfile(user);
+  const safeStudentCode = normalizeStudentCode(finalEntry!.studentCode);
+  const safeRosterId = (roster.classId || joinCode).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeTeacherId = roster.teacherId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeEntryId = finalEntry!.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      displayName: clampStr(finalEntry!.fullName, 120),
+      boundClassJoinCode: joinCode,
+      boundClassId: safeRosterId,
+      boundClassName: clampStr(roster.className, 100) || 'Lớp',
+      boundTeacherId: safeTeacherId,
+      boundStudentName: clampStr(finalEntry!.fullName, 120),
+      boundStudentCode: safeStudentCode,
+      boundRosterEntryId: safeEntryId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+  }
+
+  return {
+    roster: finalRoster,
+    entry: finalEntry!,
+  };
 }
 
 export async function listPublishedExams(): Promise<Exam[]> {

@@ -17,6 +17,7 @@ import type {
   GenerateExplanationsInput,
   GenerateExplanationsOutput,
   GenerateRemedialPracticeInput,
+  GenerateSimilarPracticeInput,
   GenerateStudentReviewInput,
   GenerateStudentReviewOutput,
   GradeEssayInput,
@@ -28,6 +29,7 @@ import type {
   ParseReferenceWordOutput,
   ParseWordExamInput,
   ParseWordExamOutput,
+  SimilarPracticeOutput,
 } from './geminiService';
 import type { RemedialPracticeData } from '../components/RemedialPracticePanel';
 
@@ -480,6 +482,65 @@ export async function runBrowserGeminiFallback<TResponse>(
       return (await fallbackSimpleJson<RemedialPracticeData>(
         `Từ các câu sai sau, soạn bộ câu hỏi ôn tập tương tự mới, trả JSON { focusSummary, practiceQuestions }:\n${JSON.stringify(p.wrongQuestions.slice(0, 6))}`
       )) as TResponse;
+    }
+    case '/api/ai/generate-similar-practice': {
+      const p = payload as GenerateSimilarPracticeInput;
+      const out = await fallbackSimpleJson<Partial<SimilarPracticeOutput>>(
+        `Bạn là giáo viên Vật lí THPT. Dựa trên câu hỏi gốc thuộc chuyên đề "${p.topic}" sau đây, hãy tạo ĐÚNG 5 câu hỏi mới tương tự (cùng quy luật/công thức, THAY ĐỔI SỐ LIỆU), tự chấm được ngay (mcq 4 phương án, true_false 4 ý, hoặc short_answer điền số). Mỗi câu có "explanation" giải từng bước bằng LaTeX $...$. Trả JSON { focusTopic, formulaReminder, practiceQuestions: [{ type, focusTopic, prompt, options, correctOption, statements, correctAnswer, explanation }] }.\nCâu hỏi gốc:\n${JSON.stringify(p.question)}`
+      );
+      const stamp = Date.now().toString(36);
+      const normalized = (Array.isArray(out.practiceQuestions) ? out.practiceQuestions : [])
+        .slice(0, 5)
+        .map((q, idx) => {
+          const rawType = String(q?.type || 'mcq');
+          const type =
+            rawType === 'true_false' || rawType === 'short_answer' ? rawType : 'mcq';
+          return {
+            id: `sim_fb_${idx + 1}_${stamp}`,
+            index: idx + 1,
+            sourceQuestionIndex: Number(p.question?.index || 1),
+            focusTopic: String(q?.focusTopic || out.focusTopic || p.topic || 'Vật lí'),
+            type,
+            prompt: String(q?.prompt || ''),
+            ...(type === 'mcq'
+              ? {
+                  options:
+                    Array.isArray(q?.options) && q.options.length >= 4
+                      ? q.options.slice(0, 4).map(String)
+                      : ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'],
+                  correctOption:
+                    typeof q?.correctOption === 'number'
+                      ? Math.min(Math.max(Math.round(q.correctOption), 0), 3)
+                      : 0,
+                }
+              : {}),
+            ...(type === 'true_false'
+              ? {
+                  statements:
+                    Array.isArray(q?.statements) && q.statements.length >= 4
+                      ? q.statements.slice(0, 4).map((st) => ({
+                          text: String(st?.text || ''),
+                          isTrue: Boolean(st?.isTrue),
+                        }))
+                      : [
+                          { text: 'Ý a', isTrue: true },
+                          { text: 'Ý b', isTrue: false },
+                          { text: 'Ý c', isTrue: true },
+                          { text: 'Ý d', isTrue: false },
+                        ],
+                }
+              : {}),
+            ...(type === 'short_answer'
+              ? { correctAnswer: String(q?.correctAnswer || '').slice(0, 40) }
+              : {}),
+            explanation: String(q?.explanation || ''),
+          };
+        });
+      return {
+        focusTopic: String(out.focusTopic || p.topic || 'Vật lí'),
+        formulaReminder: String(out.formulaReminder || ''),
+        practiceQuestions: normalized,
+      } as TResponse;
     }
     case '/api/ai/student-review': {
       const p = payload as GenerateStudentReviewInput;

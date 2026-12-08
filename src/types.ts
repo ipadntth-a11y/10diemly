@@ -84,6 +84,7 @@ export interface StudentRecord {
   studentCode: string;
   parentPhone: string;
   parentName: string;
+  email?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -93,6 +94,7 @@ export interface Exam {
   teacherId: string;
   title: string;
   subject: string;
+  topic?: string;
   examCode: string;
   durationMinutes: number;
   isPublished: boolean;
@@ -173,6 +175,13 @@ export interface UserProfile {
   displayName: string;
   role: 'teacher' | 'student';
   seeded: boolean;
+  boundClassJoinCode?: string;
+  boundClassId?: string;
+  boundClassName?: string;
+  boundTeacherId?: string;
+  boundStudentName?: string;
+  boundStudentCode?: string;
+  boundRosterEntryId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -192,6 +201,9 @@ export interface ClassRosterEntry {
   id: string;
   fullName: string;
   studentCode: string;
+  email?: string;
+  linkedEmail?: string;
+  linkedUid?: string;
 }
 
 export interface ClassRoster {

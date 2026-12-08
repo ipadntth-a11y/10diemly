@@ -13,7 +13,6 @@ import {
 import { db } from '../firebase';
 import type {
   ClassRoster,
-  ClassRosterEntry,
   Classroom,
   Exam,
   ExamQuestion,
@@ -32,6 +31,10 @@ import {
   sanitizeExamQuestions,
 } from './firestoreService';
 import { sanitizeReferenceItem } from './referenceBankService';
+import {
+  mergeRosterEntriesPreservingLinks,
+  normalizeStudentEmail,
+} from '../utils/googleStudentMatch';
 import { compareStudentsByCode } from '../utils/formatters';
 import { syncStudentJournalsForTeacher } from './studentJournalService';
 
@@ -41,6 +44,7 @@ export interface BackupStudentItem {
   studentCode: string;
   parentPhone: string;
   parentName: string;
+  email?: string;
 }
 
 export interface BackupClassItem {
@@ -223,6 +227,7 @@ export async function exportTeacherBackupJson(params: {
             studentCode: s.studentCode || '',
             parentPhone: s.parentPhone || '',
             parentName: s.parentName || '',
+            ...(s.email ? { email: s.email } : {}),
           };
         });
       } catch {
@@ -239,6 +244,7 @@ export async function exportTeacherBackupJson(params: {
                 studentCode: e.studentCode || '',
                 parentPhone: '',
                 parentName: '',
+                ...(e.email || e.linkedEmail ? { email: e.email || e.linkedEmail } : {}),
               }));
             }
           } catch {
@@ -611,7 +617,7 @@ export async function importTeacherBackupJson(
         // Empty set fallback
       }
 
-      const rosterEntries: ClassRosterEntry[] = [];
+      const restoredStudentRecords: StudentRecord[] = [];
       let batch = writeBatch(db);
       let opsInBatch = 0;
 
@@ -638,6 +644,7 @@ export async function importTeacherBackupJson(
         const studentCodeValue = normCode || clampStr(stu.studentCode || '', 40);
         const parentPhone = clampStr(stu.parentPhone || '', 30);
         const parentName = clampStr(stu.parentName || '', 120);
+        const emailNorm = normalizeStudentEmail(stu.email);
 
         const stuRef = doc(db, 'classes', cls.id, 'students', stuId);
         if (existingStuIds.has(stuId)) {
@@ -646,6 +653,7 @@ export async function importTeacherBackupJson(
             studentCode: studentCodeValue,
             parentPhone,
             parentName,
+            ...(emailNorm ? { email: emailNorm } : {}),
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -658,6 +666,7 @@ export async function importTeacherBackupJson(
             studentCode: studentCodeValue,
             parentPhone,
             parentName,
+            ...(emailNorm ? { email: emailNorm } : {}),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -665,10 +674,15 @@ export async function importTeacherBackupJson(
         opsInBatch++;
         studentsCount++;
 
-        rosterEntries.push({
+        restoredStudentRecords.push({
           id: stuId,
+          classId: cls.id,
+          teacherId,
           fullName,
           studentCode: normCode,
+          parentPhone,
+          parentName,
+          ...(emailNorm ? { email: emailNorm } : {}),
         });
 
         if (normCode) {
@@ -717,24 +731,26 @@ export async function importTeacherBackupJson(
         // Non-critical count update
       }
 
-      // Sync non-PII classRoster document
+      // Sync non-PII classRoster document (preserving Google student links)
       try {
-        const sortedEntries = [...rosterEntries]
-          .sort(compareStudentsByCode)
-          .slice(0, 200);
         const rosterRef = doc(db, 'classRosters', cls.joinCode);
         const existingRosterSnap = await getDoc(rosterRef);
         if (existingRosterSnap.exists()) {
           const existingRoster = existingRosterSnap.data() as ClassRoster;
           if (existingRoster.teacherId === teacherId && existingRoster.classId === cls.id) {
+            const mergedEntries = mergeRosterEntriesPreservingLinks(
+              restoredStudentRecords,
+              existingRoster.studentEntries
+            );
             await updateDoc(rosterRef, {
               className: cls.name,
               subject: cls.subject,
-              studentEntries: sortedEntries,
+              studentEntries: mergedEntries,
               updatedAt: serverTimestamp(),
             });
           }
         } else {
+          const mergedEntries = mergeRosterEntriesPreservingLinks(restoredStudentRecords, []);
           await setDoc(rosterRef, {
             id: cls.joinCode,
             teacherId,
@@ -742,7 +758,7 @@ export async function importTeacherBackupJson(
             className: cls.name,
             subject: cls.subject,
             joinCode: cls.joinCode,
-            studentEntries: sortedEntries,
+            studentEntries: mergedEntries,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });

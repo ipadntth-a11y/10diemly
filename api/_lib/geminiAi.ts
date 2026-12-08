@@ -1333,6 +1333,175 @@ Quy tắc:
   };
 }
 
+export async function runGenerateSimilarPractice(body: Record<string, unknown>) {
+  const { topic, examTitle, question, previousStudentAnswer } = body as {
+    topic?: string;
+    examTitle?: string;
+    question?: {
+      id?: string;
+      index?: number;
+      type?: string;
+      prompt?: string;
+      options?: string[];
+      correctOption?: number;
+      statements?: { text: string; isTrue: boolean }[];
+      correctAnswer?: string;
+      explanation?: string;
+    };
+    previousStudentAnswer?: string;
+  };
+
+  if (!question || !String(question.prompt || '').trim()) {
+    throw new ApiValidationError('Thiếu nội dung câu hỏi gốc để tạo 5 bài luyện tương tự.');
+  }
+
+  const resolvedTopic = String(topic || 'Vật lí THPT').trim();
+  const srcType = String(question.type || 'mcq');
+  const targetTypeHint =
+    srcType === 'true_false'
+      ? 'Ưu tiên dùng dạng "true_false" (4 mệnh đề a, b, c, d) hoặc kết hợp "mcq" để tự chấm ngay.'
+      : srcType === 'short_answer'
+        ? 'Bắt buộc dùng dạng "short_answer" (điền đáp số ngắn gọn) để tự chấm ngay.'
+        : srcType === 'essay'
+          ? 'Chuyển thành 5 câu dạng "short_answer" (tính từng bước/đáp số cuối) hoặc "mcq" kiểm tra đúng công thức và kết quả tính toán của bài tự luận này để tự chấm ngay.'
+          : 'Bắt buộc dùng dạng "mcq" (4 lựa chọn A, B, C, D) để tự chấm ngay.';
+
+  const optionLetters = ['A', 'B', 'C', 'D'];
+  let originalKeyText = '';
+  if (srcType === 'mcq' && Array.isArray(question.options)) {
+    const cIdx = typeof question.correctOption === 'number' ? question.correctOption : 0;
+    originalKeyText = `Đáp án đúng: ${optionLetters[cIdx] || 'A'}. ${question.options[cIdx] || ''}`;
+  } else if (srcType === 'true_false' && Array.isArray(question.statements)) {
+    originalKeyText = question.statements
+      .map((st, idx) => `${'abcd'[idx]}) ${st.isTrue ? 'Đúng' : 'Sai'}: ${st.text}`)
+      .join(' | ');
+  } else if (question.correctAnswer) {
+    originalKeyText = `Đáp án đúng / barem: ${question.correctAnswer}`;
+  }
+
+  const prompt = `Bạn là giáo viên Vật lí THPT xuất sắc đang giúp học sinh luyện lại một câu từng làm sai trong "Sổ tay câu sai".
+Thông tin câu hỏi gốc:
+- Chuyên đề: ${resolvedTopic}
+- Đề gốc: ${examTitle || 'Đề Vật lí'}
+- Câu số: ${question.index || 1} (dạng ${srcType})
+- Đề bài gốc: ${question.prompt}
+${Array.isArray(question.options) && question.options.length > 0 ? `- Các phương án gốc:\n${question.options.map((o, i) => `  ${optionLetters[i] || i + 1}. ${o}`).join('\n')}` : ''}
+${originalKeyText ? `- ${originalKeyText}` : ''}
+${previousStudentAnswer ? `- Câu trả lời sai trước đây của học sinh: ${previousStudentAnswer}` : ''}
+${question.explanation ? `- Lời giải gốc: ${question.explanation}` : ''}
+
+YÊU CẦU BẮT BUỘC:
+1. Hãy tạo CHÍNH XÁC 5 câu hỏi luyện tập mới ("practiceQuestions" phải có ĐÚNG 5 phần tử) cùng dạng bài, cùng quy luật/công thức Vật lí với câu hỏi gốc ở trên, nhưng THAY ĐỔI SỐ LIỆU, điều kiện đầu hoặc đối tượng vật lí để học sinh tự tính lại và không học vẹt đáp án.
+2. ${targetTypeHint}
+   - Nếu "type": "mcq" -> "options" gồm đúng 4 chuỗi KHÔNG có tiền tố A./B./C./D., "correctOption" từ 0..3.
+   - Nếu "type": "true_false" -> "statements" gồm đúng 4 phần tử { "text": string, "isTrue": boolean }.
+   - Nếu "type": "short_answer" -> "correctAnswer" là đáp số ngắn gọn chuẩn xác (VD: "2,5" hoặc "120" hoặc "-4").
+3. Tính toán thật cẩn thận từng câu, kiểm tra lại đơn vị SI, công thức và đáp số trước khi xuất JSON để đáp án đúng chính xác tuyệt đối 100%.
+4. Điền "formulaReminder": 1-2 dòng tóm tắt công thức Vật lí cốt lõi và lưu ý đơn vị/bẫy thường gặp cho dạng bài này.
+5. Mỗi câu BẮT BUỘC có "explanation" trình bày lời giải từng bước rõ ràng (áp dụng công thức -> thay số -> đơn vị -> kết luận). Tất cả công thức viết bằng LaTeX chuẩn trong $...$ hoặc $$...$$ (escape \\ đúng chuẩn JSON).`;
+
+  const response = await generateContentWithRetry({
+    contents: prompt,
+    timeoutMs: 32_000,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          focusTopic: { type: Type.STRING },
+          formulaReminder: { type: Type.STRING },
+          practiceQuestions: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                type: { type: Type.STRING },
+                focusTopic: { type: Type.STRING },
+                prompt: { type: Type.STRING },
+                options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                correctOption: { type: Type.INTEGER },
+                statements: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      text: { type: Type.STRING },
+                      isTrue: { type: Type.BOOLEAN },
+                    },
+                  },
+                },
+                correctAnswer: { type: Type.STRING },
+                explanation: { type: Type.STRING },
+              },
+              required: ['type', 'prompt', 'explanation'],
+            },
+          },
+        },
+        required: ['focusTopic', 'formulaReminder', 'practiceQuestions'],
+      },
+    },
+  });
+
+  const parsed = parseAiJson<{
+    focusTopic?: string;
+    formulaReminder?: string;
+    practiceQuestions?: Record<string, unknown>[];
+  }>(response.text);
+
+  const stamp = Date.now().toString(36);
+  const rawList = Array.isArray(parsed.practiceQuestions) ? parsed.practiceQuestions : [];
+  const normalized = rawList.slice(0, 5).map((q: Record<string, unknown>, idx: number) => {
+    const rawType = String(q.type || 'mcq');
+    const type = rawType === 'true_false' || rawType === 'short_answer' ? rawType : 'mcq';
+    return {
+      id: `sim_${idx + 1}_${stamp}`,
+      index: idx + 1,
+      sourceQuestionIndex: Number(question.index || 1),
+      focusTopic: String(q.focusTopic || parsed.focusTopic || resolvedTopic),
+      type,
+      prompt: String(q.prompt || ''),
+      ...(type === 'mcq'
+        ? {
+            options:
+              Array.isArray(q.options) && q.options.length >= 4
+                ? q.options.slice(0, 4).map(String)
+                : ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'],
+            correctOption:
+              typeof q.correctOption === 'number'
+                ? Math.min(Math.max(Math.round(q.correctOption), 0), 3)
+                : 0,
+          }
+        : {}),
+      ...(type === 'true_false'
+        ? {
+            statements:
+              Array.isArray(q.statements) && q.statements.length >= 4
+                ? q.statements.slice(0, 4).map((st: { text?: string; isTrue?: boolean }) => ({
+                    text: String(st?.text || ''),
+                    isTrue: Boolean(st?.isTrue),
+                  }))
+                : [
+                    { text: 'Ý a', isTrue: true },
+                    { text: 'Ý b', isTrue: false },
+                    { text: 'Ý c', isTrue: true },
+                    { text: 'Ý d', isTrue: false },
+                  ],
+          }
+        : {}),
+      ...(type === 'short_answer'
+        ? { correctAnswer: String(q.correctAnswer || '').slice(0, 40) }
+        : {}),
+      explanation: String(q.explanation || ''),
+    };
+  });
+
+  return {
+    focusTopic: String(parsed.focusTopic || resolvedTopic),
+    formulaReminder: String(parsed.formulaReminder || ''),
+    practiceQuestions: normalized,
+  };
+}
+
 export async function runStudentReview(body: Record<string, unknown>) {
   const {
     studentName,

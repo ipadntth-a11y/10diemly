@@ -11,6 +11,7 @@ import {
   runGenerateExam,
   runGenerateExplanations,
   runGenerateRemedialPractice,
+  runGenerateSimilarPractice,
   runGradeEssay,
   runGradePhoto,
   runParseReferencePdf,
@@ -56,6 +57,7 @@ app.post('/api/ai/generate-exam', wrapExpressHandler(runGenerateExam));
 app.post('/api/ai/parse-word-exam', wrapExpressHandler(runParseWordExam));
 app.post('/api/ai/generate-explanations', wrapExpressHandler(runGenerateExplanations));
 app.post('/api/ai/generate-remedial-practice', wrapExpressHandler(runGenerateRemedialPractice));
+app.post('/api/ai/generate-similar-practice', wrapExpressHandler(runGenerateSimilarPractice));
 app.post('/api/ai/student-review', wrapExpressHandler(runStudentReview));
 app.post('/api/ai/analyze-student-progress', wrapExpressHandler(runAnalyzeStudentProgress));
 app.post('/api/ai/parse-reference-word', wrapExpressHandler(runParseReferenceWord));

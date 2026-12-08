@@ -32,6 +32,7 @@ import type {
 } from '../types';
 import { compressExamPhoto } from '../utils/imageUtils';
 import { parseExamJsonText } from '../utils/jsonExamImporter';
+import { PHYSICS_TOPIC_PRESETS } from '../utils/physicsTopics';
 import {
   COGNITIVE_LEVEL_LABEL,
   QUESTION_FORMAT_LABEL,
@@ -133,6 +134,7 @@ export function ExamEditorModal({
 }: ExamEditorModalProps) {
   const [title, setTitle] = useState(exam.title);
   const [subject, setSubject] = useState(exam.subject);
+  const [examTopic, setExamTopic] = useState(exam.topic || '');
   const [examCode, setExamCode] = useState(exam.examCode);
   const [durationMinutes, setDurationMinutes] = useState(exam.durationMinutes);
   const [assignedClassIds, setAssignedClassIds] = useState<string[]>(() =>
@@ -389,6 +391,7 @@ export function ExamEditorModal({
       await updateExam(exam.id, {
         title: title.trim() || exam.title,
         subject: subject.trim() || exam.subject,
+        topic: examTopic.trim(),
         examCode: normalizedExamCode,
         durationMinutes,
         shuffleQuestions,
@@ -492,6 +495,59 @@ export function ExamEditorModal({
                 onChange={(e) => setDurationMinutes(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] text-sm text-[#0D221D] tabular-nums focus:outline-none focus:border-[#0F4C3F]"
               />
+            </div>
+          </div>
+
+          {/* Exam-wide Physics Topic Tagging */}
+          <datalist id="physics-topic-presets">
+            {PHYSICS_TOPIC_PRESETS.map((topicName) => (
+              <option key={topicName} value={topicName} />
+            ))}
+          </datalist>
+          <div className="p-3 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
+            <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
+              <label className="text-xs font-semibold text-[#3A524A] whitespace-nowrap">
+                Chuyên đề Vật lí (toàn đề):
+              </label>
+              <input
+                type="text"
+                list="physics-topic-presets"
+                maxLength={160}
+                value={examTopic}
+                onChange={(e) => setExamTopic(e.target.value)}
+                placeholder="Chọn hoặc nhập chuyên đề (VD: Dao động cơ, Khí lí tưởng, Từ trường...)"
+                className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={!examTopic.trim()}
+                onClick={() => {
+                  const tag = examTopic.trim();
+                  if (!tag) return;
+                  setQuestions((prev) =>
+                    prev.map((q) => (q.topic?.trim() ? q : { ...q, topic: tag }))
+                  );
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] disabled:opacity-45 cursor-pointer"
+                title="Gắn chuyên đề này cho các câu chưa có thẻ chuyên đề"
+              >
+                Gắn câu chưa có thẻ
+              </button>
+              <button
+                type="button"
+                disabled={!examTopic.trim()}
+                onClick={() => {
+                  const tag = examTopic.trim();
+                  if (!tag) return;
+                  setQuestions((prev) => prev.map((q) => ({ ...q, topic: tag })));
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] disabled:opacity-45 cursor-pointer"
+                title="Gắn chuyên đề này cho tất cả câu hỏi trong đề"
+              >
+                Áp dụng cả đề
+              </button>
             </div>
           </div>
 
@@ -907,6 +963,7 @@ export function ExamEditorModal({
 
                         <input
                           type="text"
+                          list="physics-topic-presets"
                           value={q.topic || ''}
                           onChange={(e) =>
                             updateQuestionAt(idx, (prev) => ({
@@ -914,8 +971,8 @@ export function ExamEditorModal({
                               topic: e.target.value,
                             }))
                           }
-                          placeholder="Chuyên đề (VD: Nhiệt học)"
-                          className="w-40 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                          placeholder="Chuyên đề Vật lí (VD: Nhiệt học)"
+                          className="w-44 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
                         />
                       </div>
 

@@ -533,3 +533,42 @@ export async function parseReferencePdfChunkWithAi(
     input
   );
 }
+
+// 12. Generate 5 similar physics practice questions (with changed numbers) for Wrong-Question Notebook
+export interface SimilarPracticeQuestionInput {
+  id: string;
+  index: number;
+  type: 'mcq' | 'true_false' | 'short_answer' | 'essay';
+  prompt: string;
+  options?: string[];
+  correctOption?: number;
+  statements?: { text: string; isTrue: boolean }[];
+  correctAnswer?: string;
+  explanation?: string;
+}
+
+export interface GenerateSimilarPracticeInput {
+  topic: string;
+  examTitle: string;
+  question: SimilarPracticeQuestionInput;
+  previousStudentAnswer?: string;
+}
+
+export interface SimilarPracticeOutput {
+  focusTopic: string;
+  formulaReminder: string;
+  practiceQuestions: import('../components/RemedialPracticePanel').PracticeQuestion[];
+}
+
+export async function generateSimilarPracticeWithAi(
+  input: GenerateSimilarPracticeInput
+): Promise<SimilarPracticeOutput> {
+  if (!input.question?.prompt?.trim()) {
+    throw new Error('Thiếu nội dung câu hỏi gốc để tạo 5 bài luyện tương tự.');
+  }
+  return postAiEndpoint<SimilarPracticeOutput>(
+    '/api/ai/generate-similar-practice',
+    input
+  );
+}
+

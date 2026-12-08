@@ -25,7 +25,9 @@ import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
 import { summarizeExamResultStats } from '../utils/examScoring';
 
 const LOCAL_JOURNAL_STORAGE_KEY = 'diem10_student_journal_v1';
+const LOCAL_SUBMISSIONS_STORAGE_KEY = 'diem10_student_submissions_v1';
 const MAX_LOCAL_ENTRIES = 120;
+const MAX_LOCAL_SUBMISSIONS = 60;
 const MAX_FIRESTORE_ENTRIES = 60;
 
 function sanitizeIdPart(raw: string | undefined | null): string {
@@ -311,6 +313,149 @@ export function loadLocalJournalEntriesForStudent(identity: {
   );
 }
 
+interface LocalSubmissionBucket {
+  studentKey: string;
+  submissions: Array<Omit<Submission, 'submittedAt'> & { submittedAtMs: number }>;
+}
+
+function trimSubmissionForLocalCache(
+  submission: Submission
+): Omit<Submission, 'submittedAt'> & { submittedAtMs: number } {
+  const submittedAtMs = timestampToMs(submission.submittedAt) || Date.now();
+  return {
+    ...submission,
+    submittedAtMs,
+    answers: (submission.answers || []).map((ans) => {
+      const { imageDataUrl: _dropImage, ...rest } = ans;
+      return rest;
+    }),
+  };
+}
+
+function readLocalSubmissionBuckets(): Record<string, LocalSubmissionBucket> {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_SUBMISSIONS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, LocalSubmissionBucket>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalSubmissionBuckets(
+  buckets: Record<string, LocalSubmissionBucket>
+): void {
+  try {
+    window.localStorage.setItem(LOCAL_SUBMISSIONS_STORAGE_KEY, JSON.stringify(buckets));
+  } catch {
+    // Ignore storage quota errors safely
+  }
+}
+
+export function upsertLocalStudentSubmission(submission: Submission): void {
+  if (!submission?.id || submission.id === 'local_preview') return;
+  const key = resolveStudentKey({
+    studentCode: submission.studentCode,
+    studentUid: submission.studentUid,
+    studentName: submission.studentName,
+    className: submission.className,
+  });
+  const trimmed = trimSubmissionForLocalCache(submission);
+  const buckets = readLocalSubmissionBuckets();
+  const existing = buckets[key]?.submissions || [];
+  const idx = existing.findIndex((s) => s.id === trimmed.id);
+  const nextList =
+    idx >= 0
+      ? existing.map((s, i) => (i === idx ? trimmed : s))
+      : [trimmed, ...existing];
+
+  nextList.sort((a, b) => (b.submittedAtMs || 0) - (a.submittedAtMs || 0));
+  buckets[key] = {
+    studentKey: key,
+    submissions: nextList.slice(0, MAX_LOCAL_SUBMISSIONS),
+  };
+  writeLocalSubmissionBuckets(buckets);
+}
+
+export function loadLocalSubmissionsForStudent(identity: {
+  studentCode?: string;
+  studentUid?: string;
+  studentName?: string;
+  className?: string;
+}): Submission[] {
+  const buckets = readLocalSubmissionBuckets();
+  const primaryKey = resolveStudentKey(identity);
+  const normCode = normalizeCodeAscii(identity.studentCode);
+  const normName = (identity.studentName || '').trim().toLowerCase();
+  const normClass = (identity.className || '').trim().toLowerCase();
+  const normUid = sanitizeIdPart(identity.studentUid);
+
+  const collected = new Map<string, Submission & { submittedAtMs?: number }>();
+  const hydrateLocal = (
+    item: Omit<Submission, 'submittedAt'> & { submittedAtMs?: number }
+  ): Submission => ({
+    ...item,
+    submittedAt: item.submittedAtMs || Date.now(),
+  });
+
+  (buckets[primaryKey]?.submissions || []).forEach((s) =>
+    collected.set(s.id, hydrateLocal(s))
+  );
+
+  Object.values(buckets).forEach((bucket) => {
+    (bucket.submissions || []).forEach((s) => {
+      const matchCode = Boolean(normCode && normalizeCodeAscii(s.studentCode) === normCode);
+      const matchUid = Boolean(
+        normUid && normUid !== 'guest' && sanitizeIdPart(s.studentUid) === normUid
+      );
+      const matchNameClass = Boolean(
+        normName &&
+          (s.studentName || '').trim().toLowerCase() === normName &&
+          (!normClass || (s.className || '').trim().toLowerCase() === normClass)
+      );
+      if ((matchCode || matchUid || matchNameClass) && !collected.has(s.id)) {
+        collected.set(s.id, hydrateLocal(s));
+      }
+    });
+  });
+
+  return Array.from(collected.values()).sort(
+    (a, b) => timestampToMs(b.submittedAt) - timestampToMs(a.submittedAt)
+  );
+}
+
+export async function loadStudentSubmissionsHistory(params: {
+  user: User | null;
+  studentCode?: string;
+  studentUid?: string;
+  studentName?: string;
+  className?: string;
+  prefetchedRemoteSubmissions?: Submission[];
+}): Promise<Submission[]> {
+  const localSubs = loadLocalSubmissionsForStudent({
+    studentCode: params.studentCode,
+    studentUid: params.studentUid || params.user?.uid,
+    studentName: params.studentName,
+    className: params.className,
+  });
+
+  const merged = new Map<string, Submission>();
+  localSubs.forEach((s) => merged.set(s.id, s));
+
+  const remoteSubs =
+    params.prefetchedRemoteSubmissions ??
+    (params.user?.uid ? await listSubmissionsForSignedInStudent(params.user.uid) : []);
+
+  remoteSubs.forEach((sub) => {
+    merged.set(sub.id, sub);
+  });
+
+  return Array.from(merged.values()).sort(
+    (a, b) => timestampToMs(b.submittedAt) - timestampToMs(a.submittedAt)
+  );
+}
+
 export async function listSubmissionsForSignedInStudent(
   uid: string
 ): Promise<Submission[]> {
@@ -349,6 +494,7 @@ export async function loadStudentLearningHistory(params: {
   studentUid?: string;
   studentName?: string;
   className?: string;
+  prefetchedRemoteSubmissions?: Submission[];
 }): Promise<StudentJournalEntry[]> {
   const localEntries = loadLocalJournalEntriesForStudent({
     studentCode: params.studentCode,
@@ -369,7 +515,9 @@ export async function loadStudentLearningHistory(params: {
 
   // 1. If user is authenticated via Google, pull live submissions directly
   if (params.user?.uid) {
-    const remoteSubs = await listSubmissionsForSignedInStudent(params.user.uid);
+    const remoteSubs =
+      params.prefetchedRemoteSubmissions ??
+      (await listSubmissionsForSignedInStudent(params.user.uid));
     remoteSubs.forEach((sub) => {
       const entry = buildStudentJournalEntry(
         sub,
