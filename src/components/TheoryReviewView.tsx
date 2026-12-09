@@ -7,8 +7,11 @@ import {
   ChevronRight,
   Circle,
   Compass,
+  Download,
+  ExternalLink,
   FileText,
   FlaskConical,
+  GraduationCap,
   Layers,
   Maximize2,
   Search,
@@ -18,14 +21,17 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  GRADE_CURRICULUM_PACKS,
+  type PhysicsGradeId,
+} from '../data/physicsTheoryCurriculum';
+import {
   getChapterTheme,
   getTopicIllustration,
 } from '../data/theoryVisualThemes';
-import {
-  VAT_LI_12_THEORY_CHAPTERS,
-  type TheoryChapter,
-  type TheoryForm,
-  type TheoryTopic,
+import type {
+  TheoryChapter,
+  TheoryForm,
+  TheoryTopic,
 } from '../data/vatLi12TheoryData';
 import type { ReferenceMaterial, StudentJournalEntry } from '../types';
 import {
@@ -36,11 +42,13 @@ import {
 } from '../utils/studentGamification';
 import { MathText } from './MathText';
 import { TheoryDiagram } from './TheoryDiagramSvg';
+import { TheoryTopicSchematic } from './TheoryTopicSchematic';
 
 interface TheoryReviewViewProps {
   referenceMaterials?: ReferenceMaterial[];
   roleLabel?: 'teacher' | 'student';
   entries?: StudentJournalEntry[];
+  initialGrade?: PhysicsGradeId;
   onOpenProgress?: () => void;
 }
 
@@ -50,8 +58,7 @@ function formMatchesQuery(form: TheoryForm, query: string): boolean {
   if (
     form.code.toLowerCase().includes(q) ||
     form.title.toLowerCase().includes(q) ||
-    form.recognition.toLowerCase().includes(q) ||
-    form.sourceLabel.toLowerCase().includes(q)
+    form.recognition.toLowerCase().includes(q)
   ) {
     return true;
   }
@@ -96,12 +103,14 @@ export function TheoryReviewView({
   referenceMaterials = [],
   roleLabel = 'teacher',
   entries = [],
+  initialGrade = '12',
   onOpenProgress,
 }: TheoryReviewViewProps) {
+  const [activeGrade, setActiveGrade] = useState<PhysicsGradeId>(initialGrade);
   const [selectedChapterId, setSelectedChapterId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTopicId, setSelectedTopicId] = useState<string>(
-    VAT_LI_12_THEORY_CHAPTERS[0]?.topics[0]?.id || ''
+    GRADE_CURRICULUM_PACKS[initialGrade].chapters[0]?.topics[0]?.id || ''
   );
   const [activeFormFilterId, setActiveFormFilterId] = useState<string | null>(null);
   const [masteredIds, setMasteredIds] = useState<Set<string>>(() => loadMasteredFormIds());
@@ -121,6 +130,15 @@ export function TheoryReviewView({
   } | null>(null);
 
   useEffect(() => {
+    setActiveGrade(initialGrade);
+    setSelectedChapterId('all');
+    setActiveFormFilterId(null);
+    setSelectedTopicId(
+      GRADE_CURRICULUM_PACKS[initialGrade].chapters[0]?.topics[0]?.id || ''
+    );
+  }, [initialGrade]);
+
+  useEffect(() => {
     const syncMastered = () => {
       setMasteredIds(loadMasteredFormIds());
     };
@@ -132,25 +150,39 @@ export function TheoryReviewView({
     };
   }, []);
 
+  const activeGradeMeta = GRADE_CURRICULUM_PACKS[activeGrade];
+  const gradeChapters = activeGradeMeta.chapters;
+
   const progression = useMemo(
     () => computeStudentProgression(entries, masteredIds),
     [entries, masteredIds]
   );
 
-  const allFormsCount = useMemo(
-    () =>
-      VAT_LI_12_THEORY_CHAPTERS.reduce(
-        (sum, ch) => sum + ch.topics.reduce((ts, t) => ts + t.forms.length, 0),
-        0
-      ),
-    []
-  );
+  const gradeFormStats = useMemo(() => {
+    const allIds = gradeChapters.flatMap((ch) =>
+      ch.topics.flatMap((t) => t.forms.map((f) => f.id))
+    );
+    const done = allIds.filter((id) => masteredIds.has(id)).length;
+    return {
+      total: allIds.length,
+      done,
+      pct: allIds.length > 0 ? Math.round((done / allIds.length) * 100) : 0,
+    };
+  }, [gradeChapters, masteredIds]);
+
+  const handleSelectGrade = (grade: PhysicsGradeId) => {
+    setActiveGrade(grade);
+    setSelectedChapterId('all');
+    setActiveFormFilterId(null);
+    const firstTopic = GRADE_CURRICULUM_PACKS[grade].chapters[0]?.topics[0]?.id || '';
+    setSelectedTopicId(firstTopic);
+  };
 
   const filteredChapters = useMemo(() => {
     const baseChapters: TheoryChapter[] =
       selectedChapterId === 'all'
-        ? VAT_LI_12_THEORY_CHAPTERS
-        : VAT_LI_12_THEORY_CHAPTERS.filter((ch) => ch.id === selectedChapterId);
+        ? gradeChapters
+        : gradeChapters.filter((ch) => ch.id === selectedChapterId);
 
     const q = searchQuery.trim();
     if (!q) return baseChapters;
@@ -169,7 +201,23 @@ export function TheoryReviewView({
         return { ...ch, topics: matchedTopics };
       })
       .filter((ch) => ch.topics.length > 0);
-  }, [selectedChapterId, searchQuery]);
+  }, [gradeChapters, selectedChapterId, searchQuery]);
+
+  const otherGradeSearchMatches = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q) return [];
+    return (['10', '11', '12'] as PhysicsGradeId[])
+      .filter((g) => g !== activeGrade)
+      .map((g) => {
+        const pack = GRADE_CURRICULUM_PACKS[g];
+        const count = pack.chapters.reduce(
+          (sum, ch) => sum + ch.topics.filter((t) => topicMatchesQuery(t, q)).length,
+          0
+        );
+        return { grade: g, label: pack.label, count };
+      })
+      .filter((item) => item.count > 0);
+  }, [activeGrade, searchQuery]);
 
   const flatVisibleTopics = useMemo(
     () =>
@@ -203,7 +251,9 @@ export function TheoryReviewView({
       ? flatVisibleTopics[activeEntryIndex]
       : flatVisibleTopics[0] || null;
 
-  const activeTheme = getChapterTheme(activeEntry?.chapter.id || 'ch1_nhiet');
+  const activeTheme = getChapterTheme(
+    activeEntry?.chapter.id || gradeChapters[0]?.id || 'ch1_nhiet'
+  );
   const activeIllustration = activeEntry
     ? getTopicIllustration(activeEntry.topic.id, activeEntry.chapter.id)
     : null;
@@ -258,11 +308,79 @@ export function TheoryReviewView({
     [referenceMaterials]
   );
 
-  const progressPct =
-    allFormsCount > 0 ? Math.round((masteredIds.size / allFormsCount) * 100) : 0;
+  const progressPct = gradeFormStats.pct;
 
   return (
     <div className="space-y-6">
+      {/* Grade Switcher Bar (Vật lí 10 · Vật lí 11 · Vật lí 12) */}
+      <div
+        role="tablist"
+        aria-label="Chọn khối lớp Vật lí"
+        className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+      >
+        {(['10', '11', '12'] as PhysicsGradeId[]).map((gradeKey) => {
+          const meta = GRADE_CURRICULUM_PACKS[gradeKey];
+          const isSelected = activeGrade === gradeKey;
+          const totalInGrade = meta.chapters.reduce(
+            (s, c) => s + c.topics.reduce((ts, t) => ts + t.forms.length, 0),
+            0
+          );
+          const doneInGrade = meta.chapters.reduce(
+            (s, c) =>
+              s +
+              c.topics.reduce(
+                (ts, t) => ts + t.forms.filter((f) => masteredIds.has(f.id)).length,
+                0
+              ),
+            0
+          );
+
+          return (
+            <button
+              key={gradeKey}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => handleSelectGrade(gradeKey)}
+              className={`text-left px-4 py-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                isSelected
+                  ? roleLabel === 'student'
+                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] border-transparent text-white shadow-[0_10px_24px_-10px_rgba(79,70,229,0.55)]'
+                    : 'bg-slate-900 border-slate-900 text-white shadow-sm'
+                  : 'bg-white border-slate-200 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/30'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <GraduationCap
+                    className={`w-4 h-4 shrink-0 ${
+                      isSelected ? 'text-amber-300' : 'text-indigo-600'
+                    }`}
+                  />
+                  <span className="text-sm font-extrabold whitespace-nowrap">
+                    {meta.label}
+                  </span>
+                </div>
+                <div
+                  className={`text-[11px] truncate mt-0.5 ${
+                    isSelected ? 'text-indigo-100' : 'text-slate-500'
+                  }`}
+                >
+                  {meta.chapters.length} chương · {totalInGrade} dạng bài học
+                </div>
+              </div>
+              <span
+                className={`text-xs font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                  isSelected ? 'text-amber-200' : 'text-emerald-700'
+                }`}
+              >
+                {doneInGrade}/{totalInGrade}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Editorial Header with Vibrant Chapter Palette */}
       <header
         className={`rounded-3xl p-5 sm:p-6 space-y-5 ${
@@ -278,7 +396,7 @@ export function TheoryReviewView({
                 roleLabel === 'student' ? 'text-[#6D28D9]' : 'text-sky-700'
               }`}
             >
-              Ôn luyện kiến thức lí thuyết · Hình minh họa &amp; sơ đồ trực quan
+              {activeGradeMeta.label} · {activeGradeMeta.programSubtitle}
             </div>
             <h1
               className={`text-2xl sm:text-3xl text-balance ${
@@ -287,16 +405,17 @@ export function TheoryReviewView({
                   : 'font-serif font-semibold text-slate-900'
               }`}
             >
-              Hệ thống Lí thuyết theo Chủ đề &amp; Dạng bài
+              Bài học &amp; Hệ thống Lí thuyết {activeGradeMeta.label}
             </h1>
             <p
               className={`text-sm max-w-3xl leading-relaxed ${
                 roleLabel === 'student' ? 'text-[#312E81]/85 font-medium' : 'text-slate-600'
               }`}
             >
-              {roleLabel === 'teacher'
-                ? 'Tài liệu trình chiếu & ôn tập lí thuyết thuần túy (không chứa câu hỏi bài tập), phân màu theo từng Chương, kèm tranh minh họa khoa học và đồ thị tương tác.'
-                : 'Học nhanh toàn bộ khái niệm, định luật, công thức chuẩn đơn vị SI qua hình minh họa sinh động. Mỗi dạng nắm vững được cộng +25 XP (+50 XP khi trọn chương) để thăng cấp danh hiệu!'}
+              {activeGradeMeta.description}{' '}
+              {roleLabel === 'student'
+                ? 'Mỗi dạng nắm vững được cộng +25 XP (+50 XP khi trọn chương)!'
+                : 'Tài liệu trình chiếu & ôn tập lí thuyết thuần túy, phân màu theo từng Chương.'}
             </p>
           </div>
 
@@ -351,7 +470,7 @@ export function TheoryReviewView({
                   roleLabel === 'student' ? 'text-[#4338CA]' : 'text-emerald-800'
                 }`}
               >
-                <span>Tiến độ ghi nhớ</span>
+                <span>Tiến độ {activeGradeMeta.shortLabel}</span>
                 <span className="tabular-nums">{progressPct}%</span>
               </div>
               <div
@@ -361,7 +480,7 @@ export function TheoryReviewView({
                     : 'font-serif font-semibold text-emerald-950'
                 }`}
               >
-                {masteredIds.size}/{allFormsCount} dạng
+                {gradeFormStats.done}/{gradeFormStats.total} dạng
               </div>
               <div
                 className={`w-full h-1.5 rounded-full mt-1.5 overflow-hidden ${
@@ -402,10 +521,10 @@ export function TheoryReviewView({
                   : 'bg-white/90 border-indigo-100 text-[#312E81] hover:bg-white'
               }`}
             >
-              Tất cả ({VAT_LI_12_THEORY_CHAPTERS.length} chương)
+              Tất cả ({gradeChapters.length} chương)
             </button>
 
-            {VAT_LI_12_THEORY_CHAPTERS.map((ch) => {
+            {gradeChapters.map((ch) => {
               const active = selectedChapterId === ch.id;
               const chTheme = getChapterTheme(ch.id);
               return (
@@ -434,7 +553,7 @@ export function TheoryReviewView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm định luật, công thức, dạng..."
+              placeholder={`Tìm định luật, công thức ${activeGradeMeta.shortLabel}...`}
               className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-sky-600 focus:bg-white"
             />
             {searchQuery && (
@@ -509,14 +628,28 @@ export function TheoryReviewView({
 
       {/* Main Split Workspace */}
       {flatVisibleTopics.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
           <BookOpen className="w-8 h-8 text-sky-500 mx-auto" />
           <div className="font-serif text-lg font-semibold text-slate-900">
-            Không tìm thấy chủ đề lí thuyết phù hợp
+            Không tìm thấy chủ đề phù hợp trong {activeGradeMeta.label}
           </div>
           <p className="text-xs text-slate-600">
-            Thử nhập từ khóa ngắn hơn (ví dụ: Boyle, Charles, nhiệt dung, động năng, phóng xạ) hoặc chọn Tất cả chương.
+            Thử nhập từ khóa ngắn hơn hoặc chuyển sang khối lớp bên dưới nếu từ khóa thuộc chương trình khác.
           </p>
+          {otherGradeSearchMatches.length > 0 && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              {otherGradeSearchMatches.map((m) => (
+                <button
+                  key={m.grade}
+                  type="button"
+                  onClick={() => handleSelectGrade(m.grade)}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                >
+                  Tìm thấy {m.count} chủ đề ở {m.label} →
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -659,14 +792,10 @@ export function TheoryReviewView({
                         {activeEntry.topic.summary}
                       </p>
                     </div>
-
-                    <div className="text-[11px] text-slate-600 pt-2.5 border-t border-slate-900/10">
-                      Nguồn biên soạn: {activeEntry.chapter.sourceNote}
-                    </div>
                   </div>
 
-                  {/* Topic Scientific Illustration Card */}
-                  {activeIllustration && (
+                  {/* Topic Scientific Illustration / Vector Schematic Card */}
+                  {activeIllustration ? (
                     <div className="xl:col-span-5 flex flex-col">
                       <div
                         className={`relative flex-1 min-h-[190px] rounded-xl overflow-hidden border ${activeTheme.illustrationFrameClass} group`}
@@ -724,6 +853,14 @@ export function TheoryReviewView({
                         )}
                       </div>
                     </div>
+                  ) : (
+                    <div className="xl:col-span-5 flex flex-col">
+                      <TheoryTopicSchematic
+                        chapterId={activeEntry.chapter.id}
+                        captionTitle={activeEntry.topic.title}
+                        captionSubtitle={activeEntry.topic.summary}
+                      />
+                    </div>
                   )}
                 </div>
               </div>
@@ -740,7 +877,7 @@ export function TheoryReviewView({
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100">
                       <div className="space-y-1">
                         <div className={`text-xs font-bold ${activeTheme.kickerColorClass}`}>
-                          {form.code} · {form.sourceLabel}
+                          {form.code}
                         </div>
                         <h3 className="font-serif text-xl font-semibold text-slate-900">
                           {form.title}
@@ -956,6 +1093,60 @@ export function TheoryReviewView({
           )}
         </div>
       )}
+
+      {/* Grade Reference PDF Pack */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+            <div>
+              <h2 className="font-serif text-lg font-semibold text-slate-900">
+                Tài liệu PDF Sổ tay &amp; Tóm tắt công thức ({activeGradeMeta.label})
+              </h2>
+              <p className="text-xs text-slate-600">
+                Mở xem trực tiếp hoặc tải về các bộ tài liệu gốc đã được hệ thống phân chia vào từng chương học của {activeGradeMeta.shortLabel}.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {activeGradeMeta.sourcePdfs.map((pdf) => (
+            <div
+              key={pdf.id}
+              className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3"
+            >
+              <div className="space-y-1">
+                <div className="text-xs font-bold text-slate-900 leading-snug">
+                  {pdf.title}
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  {pdf.subtitle}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <a
+                  href={pdf.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold hover:bg-indigo-700 transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Xem PDF</span>
+                </a>
+                <a
+                  href={pdf.url}
+                  download
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-[11px] font-semibold hover:bg-slate-100 transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Tải về</span>
+                </a>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
 
       {/* Optional Supplementary Theory Notes from Teacher's Reference Bank */}
       {theorySummariesFromBank.length > 0 && (

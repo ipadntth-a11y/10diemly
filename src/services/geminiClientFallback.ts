@@ -650,6 +650,35 @@ export async function runBrowserGeminiFallback<TResponse>(
         items: Array.isArray(out.items) ? (out.items as ReferenceQuestionItem[]) : [],
       } as TResponse;
     }
+    case '/api/ai/solve-hint': {
+      const p = payload as {
+        subject?: string;
+        topic?: string;
+        questionType?: string;
+        prompt?: string;
+        options?: string[];
+        statements?: string[];
+      };
+      const out = await fallbackSimpleJson<{
+        keyFormula?: string;
+        firstStep?: string;
+        conceptReminder?: string;
+        watchOut?: string;
+      }>(
+        `Bạn là giáo viên Vật lí THPT gợi ý hướng giải cho học sinh luyện tập.\nCâu hỏi (${p.questionType || 'mcq'}, chuyên đề ${p.topic || 'Vật lí'}): ${String(p.prompt || '').slice(0, 2000)}\nQUY TẮC TUYỆT ĐỐI: KHÔNG được tiết lộ đáp án cuối cùng, KHÔNG ghi kết quả cuối bằng số, KHÔNG chỉ ra A/B/C/D hay Đúng/Sai.\nChỉ trả JSON { keyFormula, firstStep, conceptReminder, watchOut } dùng LaTeX $...$.`
+      );
+      return {
+        keyFormula: String(out.keyFormula || ''),
+        firstStep: String(out.firstStep || ''),
+        conceptReminder: String(out.conceptReminder || ''),
+        watchOut: String(out.watchOut || ''),
+        hintedBy: {
+          provider: 'Google Gemini (Trình duyệt dự phòng)',
+          model: DIRECT_GEMINI_MODEL,
+          laneLabel: 'Gemini Client Fallback',
+        },
+      } as TResponse;
+    }
     default:
       throw new Error(`Không hỗ trợ fallback trực tiếp cho endpoint ${endpoint}.`);
   }

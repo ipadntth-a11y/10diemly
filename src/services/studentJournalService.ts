@@ -425,6 +425,36 @@ export function loadLocalSubmissionsForStudent(identity: {
   );
 }
 
+export function loadLocalSubmissionsForClass(params: {
+  className?: string;
+  classJoinCode?: string;
+}): Submission[] {
+  const buckets = readLocalSubmissionBuckets();
+  const normClass = (params.className || '').trim().toLowerCase();
+  const normJoin = normalizeCodeAscii(params.classJoinCode);
+  if (!normClass && !normJoin) return [];
+
+  const collected = new Map<string, Submission>();
+  Object.values(buckets).forEach((bucket) => {
+    (bucket.submissions || []).forEach((item) => {
+      const itemClass = (item.className || '').trim().toLowerCase();
+      const itemJoin = normalizeCodeAscii(item.classJoinCode);
+      const matchesClass = Boolean(normClass && itemClass === normClass);
+      const matchesJoin = Boolean(normJoin && itemJoin === normJoin);
+      if ((matchesClass || matchesJoin) && !collected.has(item.id)) {
+        collected.set(item.id, {
+          ...item,
+          submittedAt: item.submittedAtMs || Date.now(),
+        });
+      }
+    });
+  });
+
+  return Array.from(collected.values()).sort(
+    (a, b) => timestampToMs(b.submittedAt) - timestampToMs(a.submittedAt)
+  );
+}
+
 export async function loadStudentSubmissionsHistory(params: {
   user: User | null;
   studentCode?: string;

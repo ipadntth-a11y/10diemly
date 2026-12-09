@@ -18,6 +18,7 @@ import {
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import { PHYSICS_SHOWCASE_IMAGES } from '../data/physicsShowcaseAssets';
+import type { PhysicsGradeId } from '../data/physicsTheoryCurriculum';
 
 interface LandingViewProps {
   user: User | null;
@@ -30,7 +31,8 @@ interface LandingViewProps {
     examCode?: string,
     studentCode?: string,
     classCode?: string,
-    initialPage?: 'home' | 'exam' | 'theory' | 'lab' | 'progress'
+    initialPage?: 'home' | 'exam' | 'theory' | 'lab' | 'progress',
+    initialTheoryGrade?: PhysicsGradeId
   ) => void;
   onSignOut: () => Promise<void>;
   authError: string | null;
@@ -119,6 +121,11 @@ export function LandingView({
     );
   };
 
+  const resolvedSelectedGrade: PhysicsGradeId =
+    activeGrade === '10' || activeGrade === '11' || activeGrade === '12'
+      ? activeGrade
+      : '12';
+
   const discoveryTopics: Array<{
     id: string;
     title: string;
@@ -126,40 +133,124 @@ export function LandingView({
     imgKey: keyof typeof PHYSICS_SHOWCASE_IMAGES;
     cardGradient: string;
     targetPage: 'theory' | 'lab';
-  }> = [
-    {
-      id: 'thermal',
-      title: 'Vật lí nhiệt',
-      subtitle: 'Nhiệt dung riêng, nóng chảy & hoá hơi',
-      imgKey: 'thermal',
-      cardGradient: 'from-[#EEF2FF] via-[#E8EEFF] to-[#E0E7FF]',
-      targetPage: 'theory',
-    },
-    {
-      id: 'ideal_gas',
-      title: 'Khí lí tưởng',
-      subtitle: 'Boyle, Charles & chuyển động Brown',
-      imgKey: 'idealGas',
-      cardGradient: 'from-[#E0F2FE] via-[#E8EEFF] to-[#EDE9FE]',
-      targetPage: 'lab',
-    },
-    {
-      id: 'magnetism',
-      title: 'Từ trường',
-      subtitle: 'Từ phổ, đường sức & từ thông 3D',
-      imgKey: 'magnetism',
-      cardGradient: 'from-[#F3E8FF] via-[#EAE8FF] to-[#E0F2FE]',
-      targetPage: 'lab',
-    },
-    {
-      id: 'nuclear',
-      title: 'Hạt nhân',
-      subtitle: 'Năng lượng liên kết & phản ứng hạt nhân',
-      imgKey: 'nuclear',
-      cardGradient: 'from-[#E0F7FA] via-[#E8F1FF] to-[#F3E8FF]',
-      targetPage: 'theory',
-    },
-  ];
+    targetGrade: PhysicsGradeId;
+  }> =
+    activeGrade === '10'
+      ? [
+          {
+            id: 'vl10_donghoc',
+            title: 'Động học & Chuyển động ném',
+            subtitle: 'Độ dịch chuyển, đồ thị v-t, rơi tự do & ném xiên',
+            imgKey: 'vl10Kinematics',
+            cardGradient: 'from-[#EEF2FF] via-[#E8EEFF] to-[#E0E7FF]',
+            targetPage: 'theory',
+            targetGrade: '10',
+          },
+          {
+            id: 'vl10_newton',
+            title: 'Động lực học Newton',
+            subtitle: '3 định luật Newton, ma sát, Archimedes & cân bằng',
+            imgKey: 'vl10Dynamics',
+            cardGradient: 'from-[#E0F2FE] via-[#E8EEFF] to-[#EDE9FE]',
+            targetPage: 'theory',
+            targetGrade: '10',
+          },
+          {
+            id: 'vl10_nangluong',
+            title: 'Công, Cơ năng & Động lượng',
+            subtitle: 'Bảo toàn cơ năng, xung lượng & va chạm mềm/đàn hồi',
+            imgKey: 'vl10EnergyMomentum',
+            cardGradient: 'from-[#F3E8FF] via-[#EAE8FF] to-[#E0F2FE]',
+            targetPage: 'theory',
+            targetGrade: '10',
+          },
+          {
+            id: 'vl10_trondeu',
+            title: 'Tròn đều, Hooke & Chất lưu',
+            subtitle: 'Lực hướng tâm, độ cứng lò xo & áp suất Pascal',
+            imgKey: 'vl10CircularFluid',
+            cardGradient: 'from-[#E0F7FA] via-[#E8F1FF] to-[#F3E8FF]',
+            targetPage: 'theory',
+            targetGrade: '10',
+          },
+        ]
+      : activeGrade === '11'
+        ? [
+            {
+              id: 'vl11_daodong',
+              title: 'Dao động điều hòa',
+              subtitle: 'Đường tròn lượng giác, năng lượng, con lắc & cộng hưởng',
+              imgKey: 'vl11Oscillation',
+              cardGradient: 'from-[#EEF2FF] via-[#E8EEFF] to-[#E0E7FF]',
+              targetPage: 'theory',
+              targetGrade: '11',
+            },
+            {
+              id: 'vl11_song',
+              title: 'Sóng cơ, Giao thoa & Sóng dừng',
+              subtitle: 'Thang sóng điện từ, khe Young & sóng dừng trên dây',
+              imgKey: 'vl11Wave',
+              cardGradient: 'from-[#E0F2FE] via-[#E8EEFF] to-[#EDE9FE]',
+              targetPage: 'theory',
+              targetGrade: '11',
+            },
+            {
+              id: 'vl11_dientruong',
+              title: 'Điện trường & Tụ điện',
+              subtitle: 'Định luật Coulomb, công lực điện, ghép tụ & năng lượng',
+              imgKey: 'vl11Electrostatics',
+              cardGradient: 'from-[#F3E8FF] via-[#EAE8FF] to-[#E0F2FE]',
+              targetPage: 'theory',
+              targetGrade: '11',
+            },
+            {
+              id: 'vl11_dongdien',
+              title: 'Dòng điện & Mạch toàn phần',
+              subtitle: 'Định luật Ohm, ghép nguồn, Joule-Lenz & siêu dẫn',
+              imgKey: 'vl11Circuit',
+              cardGradient: 'from-[#E0F7FA] via-[#E8F1FF] to-[#F3E8FF]',
+              targetPage: 'theory',
+              targetGrade: '11',
+            },
+          ]
+        : [
+            {
+              id: 'thermal',
+              title: 'Vật lí nhiệt',
+              subtitle: 'Nhiệt dung riêng, nóng chảy & hoá hơi',
+              imgKey: 'thermal',
+              cardGradient: 'from-[#EEF2FF] via-[#E8EEFF] to-[#E0E7FF]',
+              targetPage: 'theory',
+              targetGrade: '12',
+            },
+            {
+              id: 'ideal_gas',
+              title: 'Khí lí tưởng',
+              subtitle: 'Boyle, Charles & chuyển động Brown',
+              imgKey: 'idealGas',
+              cardGradient: 'from-[#E0F2FE] via-[#E8EEFF] to-[#EDE9FE]',
+              targetPage: 'lab',
+              targetGrade: '12',
+            },
+            {
+              id: 'magnetism',
+              title: 'Từ trường',
+              subtitle: 'Từ phổ, đường sức & từ thông 3D',
+              imgKey: 'magnetism',
+              cardGradient: 'from-[#F3E8FF] via-[#EAE8FF] to-[#E0F2FE]',
+              targetPage: 'lab',
+              targetGrade: '12',
+            },
+            {
+              id: 'nuclear',
+              title: 'Hạt nhân & Lượng tử',
+              subtitle: 'Năng lượng liên kết, phóng xạ & chẩn đoán y học',
+              imgKey: 'nuclear',
+              cardGradient: 'from-[#E0F7FA] via-[#E8F1FF] to-[#F3E8FF]',
+              targetPage: 'theory',
+              targetGrade: '12',
+            },
+          ];
 
   const activeGradeInfo =
     GRADE_TABS.find((t) => t.id === activeGrade) || GRADE_TABS[2];
@@ -202,7 +293,8 @@ export function LandingView({
                   examCodeInput.trim() || undefined,
                   studentCodeInput.trim() || undefined,
                   classCodeInput.trim() || undefined,
-                  'theory'
+                  'theory',
+                  resolvedSelectedGrade
                 )
               }
               className="inline-flex items-center gap-1.5 hover:text-[#6D28D9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -362,9 +454,28 @@ export function LandingView({
               );
             })}
           </div>
-          <p className="text-xs font-medium text-[#4C1D95]/80 text-center">
-            {activeGradeInfo.label}: {activeGradeInfo.note}
-          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-[#4C1D95]/85 text-center">
+            <span>
+              {activeGradeInfo.label}: {activeGradeInfo.note}
+            </span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() =>
+                onEnterStudentMode(
+                  examCodeInput.trim() || undefined,
+                  studentCodeInput.trim() || undefined,
+                  classCodeInput.trim() || undefined,
+                  'theory',
+                  resolvedSelectedGrade
+                )
+              }
+              className="inline-flex items-center gap-1 font-extrabold text-[#6D28D9] hover:underline cursor-pointer"
+            >
+              <span>Mở toàn bộ bài học {activeGradeInfo.label}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Section: Hôm nay bạn muốn khám phá gì? */}
@@ -384,7 +495,8 @@ export function LandingView({
                     examCodeInput.trim() || undefined,
                     studentCodeInput.trim() || undefined,
                     classCodeInput.trim() || undefined,
-                    topic.targetPage
+                    topic.targetPage,
+                    topic.targetGrade
                   )
                 }
                 className={`group text-left rounded-3xl p-4 bg-gradient-to-b ${topic.cardGradient} border-2 border-white shadow-[0_12px_28px_-12px_rgba(79,70,229,0.22)] hover:-translate-y-1 transition-transform duration-200 flex flex-col justify-between cursor-pointer`}
@@ -399,7 +511,7 @@ export function LandingView({
                   </p>
                 </div>
 
-                <div className="rounded-2xl overflow-hidden bg-white/60 aspect-[4/3]">
+                <div className="rounded-2xl overflow-hidden bg-white/60 aspect-[4/3] flex">
                   {!failedImgs[topic.imgKey] ? (
                     <img
                       src={PHYSICS_SHOWCASE_IMAGES[topic.imgKey]}

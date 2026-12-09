@@ -36,6 +36,7 @@ import { PHYSICS_12_QUESTIONS } from '../data/seedData';
 import {
   bindGoogleStudentToClass,
   extractFriendlyFirestoreError,
+  listOpenClassRosters,
   listPublishedExams,
   lookupClassRosterByJoinCode,
   lookupClassRosterForStudent,
@@ -49,8 +50,10 @@ import {
 } from '../services/firestoreService';
 import {
   generateRemedialPracticeWithAi,
+  generateSolveHintWithAi,
   generateStudentReviewWithAi,
   gradeEssayWithAi,
+  type SolveHintOutput,
 } from '../services/geminiService';
 import {
   fetchActiveReferenceMaterialsForTeacher,
@@ -136,9 +139,12 @@ import {
 import {
   calculateEntryXp,
   computeStudentProgression,
+  CONQUERED_QUESTIONS_UPDATED_EVENT,
   LAB_UPDATED_EVENT,
+  loadConqueredQuestionKeys,
   loadMasteredFormIds,
   loadSolvedLabIds,
+  recordConqueredQuestions,
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
 import {
@@ -149,12 +155,15 @@ import {
   type StudentPrivacySettings,
 } from '../utils/studentPrivacy';
 
+import type { PhysicsGradeId } from '../data/physicsTheoryCurriculum';
+
 interface StudentExamViewProps {
   user: User | null;
   initialExamCode?: string;
   initialStudentCode?: string;
   initialClassCode?: string;
   initialStudentPage?: 'home' | 'exam' | 'wrong_bank' | 'theory' | 'lab' | 'progress' | 'guide';
+  initialTheoryGrade?: PhysicsGradeId;
   teacherExams?: Exam[];
   teacherClasses?: Classroom[];
   teacherReferenceMaterials?: ReferenceMaterial[];
@@ -180,24 +189,99 @@ function buildFallbackSampleExam(): Exam {
   };
 }
 
-const VALID_SHORT_CHAR = /^[0-9\-,.]$/;
+const PENDING_SUBMISSION_STORAGE_KEY = 'diem10_pending_submission_v1';
 
-function normalizeShortInputChar(ch: string): string {
-  if (/^[\u2212\u2012\u2013\u2014\u2015\uFE63\uFF0D]$/.test(ch)) return '-';
-  if (/^[,，،]$/.test(ch)) return ',';
-  if (/^[\uFF0E·]$/.test(ch)) return '.';
-  return ch;
+interface PendingSubmissionBackup {
+  submissionId: string;
+  exam: Exam;
+  studentUid: string;
+  studentCode?: string;
+  classJoinCode?: string;
+  studentName: string;
+  className: string;
+  durationSeconds: number;
+  violationCount: number;
+  canonicalAnswers: StudentAnswer[];
+  displayAnswers: StudentAnswer[];
+  aiImageSnapshot: Record<string, { base64: string; mimeType: string }>;
+  storageImageSnapshot: Record<string, string>;
+  textAnswerSnapshot: Record<string, string>;
+  reason?: string;
+  needsPostSubmitPinBanner?: boolean;
+  errorMessage: string;
+  savedAtIso: string;
 }
 
-function normalizeShortInputString(raw: string, maxChars = 6): string {
-  return raw
-    .replace(/\s+/g, '')
-    .split('')
-    .map(normalizeShortInputChar)
-    .filter((ch) => VALID_SHORT_CHAR.test(ch))
-    .slice(0, maxChars)
-    .join('');
+function loadPendingSubmissionFromLocalStorage(): PendingSubmissionBackup | null {
+  try {
+    const raw = window.localStorage.getItem(PENDING_SUBMISSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingSubmissionBackup;
+    if (!parsed || !parsed.submissionId || !parsed.exam?.id || !Array.isArray(parsed.canonicalAnswers)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
+
+function savePendingSubmissionToLocalStorage(backup: PendingSubmissionBackup): void {
+  try {
+    window.localStorage.setItem(PENDING_SUBMISSION_STORAGE_KEY, JSON.stringify(backup));
+  } catch {
+    // If localStorage quota is tight because of base64 photos, store a compact text-preserved backup
+    try {
+      const compactBackup: PendingSubmissionBackup = {
+        ...backup,
+        aiImageSnapshot: {},
+        storageImageSnapshot: {},
+        canonicalAnswers: backup.canonicalAnswers.map((a) => ({
+          ...a,
+          imageDataUrl: undefined,
+        })),
+        displayAnswers: backup.displayAnswers.map((a) => ({
+          ...a,
+          imageDataUrl: undefined,
+        })),
+      };
+      window.localStorage.setItem(PENDING_SUBMISSION_STORAGE_KEY, JSON.stringify(compactBackup));
+    } catch {
+      // Ignore secondary storage errors
+    }
+  }
+}
+
+function clearPendingSubmissionFromLocalStorage(): void {
+  try {
+    window.localStorage.removeItem(PENDING_SUBMISSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
+const MATH_PHYSICS_QUICK_SYMBOLS: Array<{
+  label: string;
+  token: string;
+  cursorBackOffset?: number;
+  title: string;
+}> = [
+  { label: '√()', token: '\\sqrt{}', cursorBackOffset: 1, title: 'Chèn căn thức \\sqrt{}' },
+  { label: 'x²', token: '^2', title: 'Chèn số mũ bình phương (^2)' },
+  { label: 'a/b', token: '\\frac{}{}', cursorBackOffset: 3, title: 'Chèn phân số \\frac{}{}' },
+  { label: 'π', token: '\\pi', title: 'Chèn hằng số Pi (\\pi)' },
+  { label: 'ω', token: '\\omega', title: 'Chèn tần số góc Omega (\\omega)' },
+  { label: 'φ', token: '\\varphi', title: 'Chèn pha ban đầu Phi (\\varphi)' },
+  { label: 'Δ', token: '\\Delta', title: 'Chèn độ biến thiên Delta (\\Delta)' },
+  { label: 'Ω', token: '\\Omega', title: 'Chèn đơn vị điện trở Ohm (\\Omega)' },
+  { label: '±', token: '±', title: 'Dấu cộng trừ (±)' },
+  { label: '×', token: '\\times', title: 'Dấu nhân (×)' },
+  { label: '·', token: '·', title: 'Dấu nhân chấm (·)' },
+  { label: '³', token: '^3', title: 'Số mũ bậc 3 (^3)' },
+  { label: '≈', token: '≈', title: 'Xấp xỉ (≈)' },
+  { label: '→', token: '\\to', title: 'Mũi tên suy ra (→)' },
+  { label: '$...$', token: '$...$', cursorBackOffset: 1, title: 'Chèn khung công thức LaTeX $...$' },
+];
 
 export function StudentExamView({
   user,
@@ -205,6 +289,7 @@ export function StudentExamView({
   initialStudentCode,
   initialClassCode,
   initialStudentPage = 'home',
+  initialTheoryGrade = '12',
   teacherExams = [],
   teacherClasses = [],
   teacherReferenceMaterials,
@@ -217,6 +302,7 @@ export function StudentExamView({
 
   const [selectedExam, setSelectedExam] = useState<Exam | null>(null);
   const [isPracticeMode, setIsPracticeMode] = useState(false);
+  const [examModeChoice, setExamModeChoice] = useState<'exam' | 'practice'>('exam');
   const [examCodeInput, setExamCodeInput] = useState(initialExamCode || '');
   const [entryMode, setEntryMode] = useState<'class' | 'code' | 'manual'>(() => {
     if (initialClassCode) return 'class';
@@ -292,6 +378,11 @@ export function StudentExamView({
 
   const [submitting, setSubmitting] = useState(false);
   const [submittingNote, setSubmittingNote] = useState<string | null>(null);
+  const [pendingSubmissionBackup, setPendingSubmissionBackup] =
+    useState<PendingSubmissionBackup | null>(() => loadPendingSubmissionFromLocalStorage());
+  const [submissionErrorMsg, setSubmissionErrorMsg] = useState<string | null>(null);
+  const [showSubmissionErrorModal, setShowSubmissionErrorModal] = useState(false);
+  const [retryingPendingSubmit, setRetryingPendingSubmit] = useState(false);
   const [instantSaveNotice, setInstantSaveNotice] = useState<string | null>(null);
   const [backgroundEssayGrading, setBackgroundEssayGrading] = useState(false);
   const [submittedResult, setSubmittedResult] = useState<Submission | null>(null);
@@ -314,6 +405,13 @@ export function StudentExamView({
   const [essayAutoError, setEssayAutoError] = useState<string | null>(null);
   const [retryingEssayAi, setRetryingEssayAi] = useState(false);
 
+  // Practice mode AI smart hints & live mastery tracking
+  const [practiceHints, setPracticeHints] = useState<Record<string, SolveHintOutput>>({});
+  const [expandedHintIds, setExpandedHintIds] = useState<Set<string>>(new Set());
+  const [hintLoadingId, setHintLoadingId] = useState<string | null>(null);
+  const [hintErrors, setHintErrors] = useState<Record<string, string>>({});
+  const [conqueredRetryIds, setConqueredRetryIds] = useState<string[]>([]);
+
   // First-time 4-digit PIN setup for non-Google students
   const [showFirstTimePinModal, setShowFirstTimePinModal] = useState(false);
   const [firstTimePinInput, setFirstTimePinInput] = useState('');
@@ -334,6 +432,7 @@ export function StudentExamView({
     | 'progress'
     | 'guide'
   >(initialStudentPage);
+  const [theoryGradeIntent, setTheoryGradeIntent] = useState<PhysicsGradeId>(initialTheoryGrade);
   const [labTabIntent, setLabTabIntent] = useState<'sim' | 'virtual' | 'practice'>('sim');
   const [journalEntries, setJournalEntries] = useState<StudentJournalEntry[]>([]);
   const [studentSubmissions, setStudentSubmissions] = useState<Submission[]>([]);
@@ -343,6 +442,9 @@ export function StudentExamView({
     loadMasteredFormIds()
   );
   const [solvedLabIds, setSolvedLabIds] = useState<Set<string>>(() => loadSolvedLabIds());
+  const [conqueredQuestionKeys, setConqueredQuestionKeys] = useState<Set<string>>(() =>
+    loadConqueredQuestionKeys()
+  );
   const [streakRefreshTick, setStreakRefreshTick] = useState(0);
   const [privacySettings, setPrivacySettings] = useState<StudentPrivacySettings>(() =>
     loadStudentPrivacySettings()
@@ -352,17 +454,20 @@ export function StudentExamView({
     const syncAll = () => {
       setMasteredTheoryIds(loadMasteredFormIds());
       setSolvedLabIds(loadSolvedLabIds());
+      setConqueredQuestionKeys(loadConqueredQuestionKeys());
       setStreakRefreshTick((t) => t + 1);
       setPrivacySettings(loadStudentPrivacySettings());
     };
     window.addEventListener(THEORY_UPDATED_EVENT, syncAll);
     window.addEventListener(LAB_UPDATED_EVENT, syncAll);
+    window.addEventListener(CONQUERED_QUESTIONS_UPDATED_EVENT, syncAll);
     window.addEventListener(DAILY_STREAK_UPDATED_EVENT, syncAll);
     window.addEventListener(PRIVACY_UPDATED_EVENT, syncAll);
     window.addEventListener('storage', syncAll);
     return () => {
       window.removeEventListener(THEORY_UPDATED_EVENT, syncAll);
       window.removeEventListener(LAB_UPDATED_EVENT, syncAll);
+      window.removeEventListener(CONQUERED_QUESTIONS_UPDATED_EVENT, syncAll);
       window.removeEventListener(DAILY_STREAK_UPDATED_EVENT, syncAll);
       window.removeEventListener(PRIVACY_UPDATED_EVENT, syncAll);
       window.removeEventListener('storage', syncAll);
@@ -378,10 +483,49 @@ export function StudentExamView({
     );
   }, [selectedExam, teacherClasses]);
 
-  const studentProgression = useMemo(
-    () => computeStudentProgression(journalEntries, masteredTheoryIds, solvedLabIds),
-    [journalEntries, masteredTheoryIds, solvedLabIds]
-  );
+  const selectableClassRosters = useMemo(() => {
+    const byCode = new Map<string, ClassRoster>();
+    openRosters.forEach((r) => {
+      const code = normalizeJoinCode(r.joinCode);
+      if (code) byCode.set(code, r);
+    });
+    teacherClasses.forEach((cls) => {
+      const code = normalizeJoinCode(cls.joinCode);
+      if (!code || byCode.has(code)) return;
+      byCode.set(code, {
+        id: code,
+        teacherId: cls.teacherId,
+        classId: cls.id,
+        className: cls.name,
+        subject: cls.subject || 'Vật lí',
+        joinCode: cls.joinCode,
+        studentEntries: [],
+      });
+    });
+    return Array.from(byCode.values()).sort((a, b) =>
+      a.className.localeCompare(b.className, 'vi', { numeric: true })
+    );
+  }, [openRosters, teacherClasses]);
+
+  useEffect(() => {
+    let active = true;
+    listOpenClassRosters()
+      .then((rosters) => {
+        if (!active || rosters.length === 0) return;
+        setOpenRosters((prev) => {
+          const merged = new Map<string, ClassRoster>();
+          prev.forEach((r) => merged.set(normalizeJoinCode(r.joinCode), r));
+          rosters.forEach((r) => merged.set(normalizeJoinCode(r.joinCode), r));
+          return Array.from(merged.values());
+        });
+      })
+      .catch(() => {
+        // Ignore network errors while preloading class dropdown
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const dailyStreak = useMemo(
     () => {
@@ -392,6 +536,26 @@ export function StudentExamView({
       return computeDailyStreakSummary(msList);
     },
     [journalEntries, streakRefreshTick]
+  );
+
+  const studentProgression = useMemo(
+    () =>
+      computeStudentProgression(
+        journalEntries,
+        masteredTheoryIds,
+        solvedLabIds,
+        conqueredQuestionKeys,
+        dailyStreak.streakCount,
+        studentSubmissions
+      ),
+    [
+      journalEntries,
+      masteredTheoryIds,
+      solvedLabIds,
+      conqueredQuestionKeys,
+      dailyStreak.streakCount,
+      studentSubmissions,
+    ]
   );
 
   const studentInitials = useMemo(() => {
@@ -408,30 +572,39 @@ export function StudentExamView({
   const [showViolationModal, setShowViolationModal] = useState(false);
   const [needsPhotoReturnFullscreen, setNeedsPhotoReturnFullscreen] = useState(false);
 
-  const shortBoxRefs = useRef<Record<string, (HTMLInputElement | null)[]>>({});
-  const activeShortBoxIdxRef = useRef<Record<string, number>>({});
+  const shortInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const essayTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const activeExamOptionMapsRef = useRef<Record<string, number[]>>({});
 
-  const insertEssaySymbol = (questionId: string, token: string) => {
-    const el = essayTextareaRefs.current[questionId];
+  const insertMathSymbol = (
+    questionId: string,
+    token: string,
+    cursorBackOffset = 0,
+    targetKind: 'short' | 'essay' = 'essay'
+  ) => {
+    const el =
+      targetKind === 'short'
+        ? shortInputRefs.current[questionId]
+        : essayTextareaRefs.current[questionId];
     const current = shortAnswers[questionId] || '';
+    const inserted = token === '$...$' ? '$$' : token;
+
     if (!el) {
       setShortAnswers((prev) => ({
         ...prev,
-        [questionId]: `${current}${token}`,
+        [questionId]: `${current}${inserted}`,
       }));
       return;
     }
+
     const start = el.selectionStart ?? current.length;
     const end = el.selectionEnd ?? current.length;
-    const inserted = token === '$...$' ? '$$' : token;
     const nextValue = `${current.slice(0, start)}${inserted}${current.slice(end)}`;
     setShortAnswers((prev) => ({
       ...prev,
       [questionId]: nextValue,
     }));
-    const nextCursor = token === '$...$' ? start + 1 : start + inserted.length;
+    const nextCursor = Math.max(start, start + inserted.length - cursorBackOffset);
     requestAnimationFrame(() => {
       el.focus();
       el.setSelectionRange(nextCursor, nextCursor);
@@ -446,6 +619,7 @@ export function StudentExamView({
   const lastViolationAtRef = useRef(0);
   const isSubmittingRef = useRef(false);
   const phaseRef = useRef(phase);
+  const isPracticeModeRef = useRef(isPracticeMode);
   const handleSubmitRef = useRef<
     (overrideViolations?: number, reason?: string, firstTimePinOverride?: string) => Promise<void>
   >(async () => {});
@@ -453,6 +627,10 @@ export function StudentExamView({
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
+
+  useEffect(() => {
+    isPracticeModeRef.current = isPracticeMode;
+  }, [isPracticeMode]);
 
   useEffect(() => {
     if (selectedExam && selectedExam.questions[currentIdx]) {
@@ -1025,11 +1203,16 @@ export function StudentExamView({
             className: verifiedStudent.className,
           }
         : entryMode === 'manual' && className.trim()
-          ? {
-              teacherId: undefined,
-              classId: undefined,
-              className: className.trim(),
-            }
+          ? (() => {
+              const matched = selectableClassRosters.find(
+                (r) => r.className.trim().toLowerCase() === className.trim().toLowerCase()
+              );
+              return {
+                teacherId: matched?.teacherId,
+                classId: matched?.classId,
+                className: matched?.className || className.trim(),
+              };
+            })()
           : null;
 
   const isRealTeacherClass =
@@ -1124,6 +1307,7 @@ export function StudentExamView({
 
   const recordViolation = () => {
     if (phaseRef.current !== 'taking' || isSubmittingRef.current) return;
+    if (isPracticeModeRef.current) return;
     if (photoExemptRef.current) return;
 
     const now = Date.now();
@@ -1173,17 +1357,23 @@ export function StudentExamView({
 
   // Dedicated auto-submit effect on timeout: runs cleanly after latest render/answer state commits
   useEffect(() => {
-    if (phase === 'taking' && remainingSeconds <= 0 && !isSubmittingRef.current) {
+    if (
+      phase === 'taking' &&
+      remainingSeconds <= 0 &&
+      !isSubmittingRef.current &&
+      !pendingSubmissionBackup &&
+      !submissionErrorMsg
+    ) {
       void handleSubmitRef.current(
         violationCountRef.current,
         'Hết thời gian làm bài, hệ thống đã tự động thu bài.'
       );
     }
-  }, [phase, remainingSeconds]);
+  }, [phase, remainingSeconds, pendingSubmissionBackup, submissionErrorMsg]);
 
-  // Fullscreen + anti-tab-switch + window-blur monitoring
+  // Fullscreen + anti-tab-switch + window-blur monitoring (disabled in Mastery Practice Mode)
   useEffect(() => {
-    if (phase !== 'taking') return;
+    if (phase !== 'taking' || isPracticeMode) return;
 
     const onVisibility = () => {
       if (document.hidden) {
@@ -1225,7 +1415,7 @@ export function StudentExamView({
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
     };
-  }, [phase]);
+  }, [phase, isPracticeMode]);
 
   const resetAndStartExam = async (
     targetExam: Exam,
@@ -1241,6 +1431,7 @@ export function StudentExamView({
     setSelectedExam(prepared.deliveredExam);
     if (opts?.practiceMode !== undefined) {
       setIsPracticeMode(opts.practiceMode);
+      setExamModeChoice(opts.practiceMode ? 'practice' : 'exam');
     }
     setRemainingSeconds(Math.max(1, prepared.deliveredExam.durationMinutes || 45) * 60);
     setElapsedSeconds(0);
@@ -1263,6 +1454,10 @@ export function StudentExamView({
     setEssayAiImages({});
     setEssayPhotoStats({});
     setCompressingPhoto(false);
+    setSubmissionErrorMsg(null);
+    setShowSubmissionErrorModal(false);
+    setPendingSubmissionBackup(null);
+    clearPendingSubmissionFromLocalStorage();
     setInstantSaveNotice(null);
     setBackgroundEssayGrading(false);
     setQuestionSeconds({});
@@ -1275,6 +1470,11 @@ export function StudentExamView({
     setPracticeData(null);
     setPracticeError(null);
     setPracticeLoading(false);
+    setPracticeHints({});
+    setExpandedHintIds(new Set());
+    setHintLoadingId(null);
+    setHintErrors({});
+    setConqueredRetryIds([]);
     setResultTab('all');
     setStudentPage('exam');
     setPhase('taking');
@@ -1283,47 +1483,119 @@ export function StudentExamView({
     }
   };
 
+  const handleRequestPracticeHint = async (question: ExamQuestion) => {
+    if (!selectedExam) return;
+    if (practiceHints[question.id]) {
+      setExpandedHintIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(question.id)) next.delete(question.id);
+        else next.add(question.id);
+        return next;
+      });
+      return;
+    }
+
+    setHintLoadingId(question.id);
+    setHintErrors((prev) => {
+      const next = { ...prev };
+      delete next[question.id];
+      return next;
+    });
+    setExpandedHintIds((prev) => {
+      const next = new Set(prev);
+      next.add(question.id);
+      return next;
+    });
+
+    try {
+      const hint = await generateSolveHintWithAi({
+        subject: selectedExam.subject,
+        topic: question.topic || selectedExam.topic || selectedExam.title,
+        questionType: question.type,
+        prompt: question.prompt,
+        ...(question.type === 'mcq' && question.options
+          ? { options: question.options }
+          : {}),
+        ...(question.type === 'true_false' && question.statements
+          ? { statements: question.statements.map((st) => st.text) }
+          : {}),
+      });
+      setPracticeHints((prev) => ({
+        ...prev,
+        [question.id]: hint,
+      }));
+    } catch (err) {
+      setHintErrors((prev) => ({
+        ...prev,
+        [question.id]:
+          err instanceof Error ? err.message : 'Chưa tải được gợi ý hướng giải lúc này.',
+      }));
+    } finally {
+      setHintLoadingId(null);
+    }
+  };
+
   const handleStartExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedExam) return;
 
-    if (entryMode === 'class' && !(isTeacherPreview && !classCodeInput.trim() && studentName.trim())) {
-      let activeRoster = loadedRoster;
-      if (!activeRoster || normalizeJoinCode(classCodeInput) !== activeRoster.joinCode) {
-        activeRoster = await lookupClassByCode(classCodeInput);
-        if (!activeRoster) return;
-        if (!user) {
-          setClassLookupError('Đã tải danh sách lớp. Vui lòng bấm chọn tên của bạn ở dưới rồi bắt đầu.');
+    const chosenPractice = examModeChoice === 'practice';
+
+    if (!chosenPractice) {
+      if (entryMode === 'class' && !(isTeacherPreview && !classCodeInput.trim() && studentName.trim())) {
+        let activeRoster = loadedRoster;
+        if (!activeRoster || normalizeJoinCode(classCodeInput) !== activeRoster.joinCode) {
+          if (!classCodeInput.trim()) {
+            setClassLookupError('Vui lòng chọn lớp học của bạn từ danh sách thả xuống.');
+            return;
+          }
+          activeRoster = await lookupClassByCode(classCodeInput);
+          if (!activeRoster) return;
+          if (!user) {
+            setClassLookupError('Đã tải danh sách lớp. Vui lòng bấm chọn tên của bạn ở dưới rồi bắt đầu.');
+            return;
+          }
+        }
+        if (!selectedRosterEntry && !user) {
+          setClassLookupError('Vui lòng bấm chọn đúng họ và tên của bạn trong danh sách lớp.');
+          return;
+        }
+        if (!studentName.trim()) {
+          setClassLookupError('Vui lòng chọn tên của bạn trong danh sách lớp.');
+          return;
+        }
+      } else if (entryMode === 'code' && !user) {
+        const normalizedInput = normalizeStudentCode(studentCodeInput);
+        let activeVerified = verifiedStudent;
+        if (!activeVerified || activeVerified.studentCode !== normalizedInput) {
+          activeVerified = await verifyStudentCode(studentCodeInput);
+        }
+        if (!activeVerified) return;
+      } else {
+        if (!studentName.trim()) {
+          setClassLookupError('Vui lòng nhập đầy đủ họ và tên học sinh.');
+          return;
+        }
+        if (!className.trim() && selectableClassRosters.length > 0 && !isTeacherPreview) {
+          setClassLookupError('Vui lòng chọn lớp học của bạn từ danh sách thả xuống.');
           return;
         }
       }
-      if (!selectedRosterEntry && !user) {
-        setClassLookupError('Vui lòng bấm chọn đúng họ và tên của bạn trong danh sách lớp.');
+
+      if (examRestrictedMismatch && !isTeacherPreview) {
+        setClassLookupError(
+          `Đề "${selectedExam.title}" không được giao cho Lớp ${activeStudentClass?.className || ''}. Vui lòng chọn đề khác trong danh sách đề của lớp.`
+        );
         return;
       }
-      if (!studentName.trim()) {
-        setClassLookupError('Vui lòng chọn tên của bạn trong danh sách lớp.');
-        return;
-      }
-    } else if (entryMode === 'code' && !user) {
-      const normalizedInput = normalizeStudentCode(studentCodeInput);
-      let activeVerified = verifiedStudent;
-      if (!activeVerified || activeVerified.studentCode !== normalizedInput) {
-        activeVerified = await verifyStudentCode(studentCodeInput);
-      }
-      if (!activeVerified) return;
     } else if (!studentName.trim()) {
-      return;
+      setStudentName(user?.displayName || 'Học sinh tự luyện');
     }
 
-    if (examRestrictedMismatch && !isTeacherPreview) {
-      setClassLookupError(
-        `Đề "${selectedExam.title}" không được giao cho Lớp ${activeStudentClass?.className || ''}. Vui lòng chọn đề khác trong danh sách đề của lớp.`
-      );
-      return;
-    }
-
-    await resetAndStartExam(selectedExam, { practiceMode: false, enterFs: true });
+    await resetAndStartExam(selectedExam, {
+      practiceMode: chosenPractice,
+      enterFs: !chosenPractice,
+    });
   };
 
   const fetchStudentReview = async (
@@ -1697,6 +1969,99 @@ export function StudentExamView({
     }
   };
 
+  const finalizeSuccessfulSubmission = async (params: {
+    examSnapshot: Exam;
+    finalResult: Submission;
+    displayAnswers: StudentAnswer[];
+    aiImageSnapshot: Record<string, { base64: string; mimeType: string }>;
+    storageImageSnapshot: Record<string, string>;
+    textAnswerSnapshot: Record<string, string>;
+    reason?: string;
+    needsPostSubmitPinBanner: boolean;
+  }) => {
+    const {
+      examSnapshot,
+      finalResult,
+      displayAnswers,
+      aiImageSnapshot,
+      storageImageSnapshot,
+      textAnswerSnapshot,
+      reason,
+      needsPostSubmitPinBanner,
+    } = params;
+
+    setSelectedExam(examSnapshot);
+    setSubmittedResult(finalResult);
+    setPendingSubmissionBackup(null);
+    setSubmissionErrorMsg(null);
+    setShowSubmissionErrorModal(false);
+    clearPendingSubmissionFromLocalStorage();
+
+    if (!privacySettings.sharedDeviceMode) {
+      upsertLocalJournalEntry(buildStudentJournalEntry(finalResult, examSnapshot));
+      upsertLocalStudentSubmission(finalResult);
+      const conqueredKeys = displayAnswers
+        .filter((a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001))
+        .map((a) => `q_${examSnapshot.id}_${a.questionId}`);
+      if (conqueredKeys.length > 0) {
+        recordConqueredQuestions(conqueredKeys);
+      }
+      markStreakActivityToday();
+      void refreshStudentJournal();
+    }
+
+    if (reason) setForcedReason(reason);
+    setShowViolationModal(false);
+    setNeedsPhotoReturnFullscreen(false);
+    await exitFullscreenSafe();
+
+    const hasPendingEssayWork = displayAnswers.some((ans) => {
+      if (ans.type !== 'essay') return false;
+      const resolved = resolveEssayImageForAnswer(
+        ans,
+        displayAnswers,
+        examSnapshot.questions
+      );
+      return (ans.textAnswer ?? '').trim().length > 0 || Boolean(resolved.imageDataUrl);
+    });
+
+    const hasWrongOrPartial = examSnapshot.questions.some((q, idx) => {
+      const a = displayAnswers[idx];
+      if (!a) return true;
+      const status = getQuestionGradingStatus(q, a, displayAnswers, examSnapshot.questions);
+      return status === 'wrong' || status === 'partial' || status === 'unanswered';
+    });
+
+    setEssayAutoError(null);
+    setPostSubmitPinSavedMsg(null);
+    setPostSubmitPinBanner(needsPostSubmitPinBanner);
+    setInstantSaveNotice(
+      isPracticeModeRef.current
+        ? 'Đã hoàn thành lượt luyện tập! Xem chi tiết giải thích từng câu sai và luyện lại để chinh phục mục tiêu > 80%.'
+        : hasPendingEssayWork
+          ? 'Nộp bài thành công! Phần trắc nghiệm đã chấm ngay và bài tự luận đã lưu an toàn lên hệ thống với trạng thái «Chờ AI chấm».'
+          : 'Nộp bài thành công! Kết quả bài làm của bạn đã được lưu vào hệ thống.'
+    );
+    setConqueredRetryIds([]);
+    setStudentReview(null);
+    setReviewError(null);
+    setPracticeData(null);
+    setPracticeError(null);
+    setResultTab(hasWrongOrPartial ? 'wrong_review' : 'all');
+    setStudentPage('exam');
+    setPhase('result');
+
+    // Stage 2: Non-blocking background AI essay grading & review after Firestore confirmation
+    void runBackgroundEssayGrading({
+      exam: examSnapshot,
+      baseResult: finalResult,
+      initialAnswers: displayAnswers,
+      aiImageSnapshot,
+      storageImageSnapshot,
+      textAnswerSnapshot,
+    });
+  };
+
   const handleSubmitExam = async (
     overrideViolations?: number,
     reason?: string,
@@ -1708,18 +2073,22 @@ export function StudentExamView({
     let activePinRoster = loadedRoster;
     let activePinEntry = selectedRosterEntry;
     if (!user && !isTeacherPreview && !isPracticeMode && verifiedStudent && (!activePinRoster || !activePinEntry)) {
-      const resolved = await lookupClassRosterForStudent({
-        joinCode: activePinRoster?.joinCode,
-        classId: verifiedStudent.classId,
-        teacherId: verifiedStudent.teacherId,
-        studentCode: verifiedStudent.studentCode,
-        studentName: verifiedStudent.studentName,
-      });
-      if (resolved) {
-        activePinRoster = resolved.roster;
-        activePinEntry = resolved.entry;
-        setLoadedRoster(resolved.roster);
-        if (resolved.entry) setSelectedRosterEntry(resolved.entry);
+      try {
+        const resolved = await lookupClassRosterForStudent({
+          joinCode: activePinRoster?.joinCode,
+          classId: verifiedStudent.classId,
+          teacherId: verifiedStudent.teacherId,
+          studentCode: verifiedStudent.studentCode,
+          studentName: verifiedStudent.studentName,
+        });
+        if (resolved) {
+          activePinRoster = resolved.roster;
+          activePinEntry = resolved.entry;
+          setLoadedRoster(resolved.roster);
+          if (resolved.entry) setSelectedRosterEntry(resolved.entry);
+        }
+      } catch {
+        // Proceed cleanly so network issue during PIN lookup surfaces cleanly at submission save
       }
     }
 
@@ -1747,13 +2116,62 @@ export function StudentExamView({
 
     isSubmittingRef.current = true;
     setSubmitting(true);
-    setSubmittingNote('Đang lưu bài làm vào hệ thống...');
+    setSubmissionErrorMsg(null);
+    setSubmittingNote('Đang lưu bài làm lên Firebase...');
     const finalViolations = overrideViolations ?? violationCountRef.current;
 
     const examSnapshot = selectedExam;
     const aiImgSnapshot = { ...essayAiImages };
     const storageImgSnapshot = { ...shortAnswerImages };
     const textSnapshot = { ...shortAnswers };
+
+    const gradedAnswers: StudentAnswer[] = gradeExamFromDraft(examSnapshot.questions, {
+      mcqSelections,
+      tfSelections,
+      shortBoxes,
+      shortAnswers: textSnapshot,
+      shortAnswerImages: storageImgSnapshot,
+      questionSeconds,
+    });
+
+    const canonicalAnswersForCloud = remapAnswersToCanonicalIndices(
+      gradedAnswers,
+      activeExamOptionMapsRef.current
+    );
+
+    const canPersistByCode =
+      !user &&
+      Boolean(verifiedStudent) &&
+      examSnapshot.id !== 'sample_vl12' &&
+      verifiedStudent!.teacherId === examSnapshot.teacherId;
+
+    const canPersistByClass =
+      !user &&
+      Boolean(activePinRoster && activePinEntry) &&
+      examSnapshot.id !== 'sample_vl12' &&
+      activePinRoster!.teacherId === examSnapshot.teacherId;
+
+    const cleanRosterStuId = activePinEntry
+      ? activePinEntry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
+      : 'stu';
+    const resolvedGuestUid = verifiedStudent
+      ? `code_${verifiedStudent.studentCode}`
+      : activePinRoster
+        ? `cls_${activePinRoster.joinCode}_${cleanRosterStuId}`
+        : resolvedGuestStudentUid || 'guest';
+    const submissionUid = user ? user.uid : resolvedGuestUid;
+    const resolvedClassJoinCode = activePinRoster?.joinCode || loadedRoster?.joinCode;
+    const resolvedSubmitStudentCode =
+      verifiedStudent?.studentCode || selectedRosterEntry?.studentCode || undefined;
+
+    const submissionId =
+      pendingSubmissionBackup && pendingSubmissionBackup.exam.id === examSnapshot.id
+        ? pendingSubmissionBackup.submissionId
+        : `sub_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+    const needsPostSubmitPinBanner = Boolean(
+      needsFirstTimePinSetup && !firstTimePinOverride && !activePinEntry?.pinHash
+    );
 
     try {
       // If a first-time PIN was entered, persist pinHash into classRosters before/with submission
@@ -1786,71 +2204,46 @@ export function StudentExamView({
         }
       }
 
-      // Stage 1: Instant deterministic grading + immediate Firestore save (< 1s)
-      const gradedAnswers: StudentAnswer[] = gradeExamFromDraft(examSnapshot.questions, {
-        mcqSelections,
-        tfSelections,
-        shortBoxes,
-        shortAnswers: textSnapshot,
-        shortAnswerImages: storageImgSnapshot,
-        questionSeconds,
-      });
-
-      const hasPendingEssayWork = gradedAnswers.some((ans) => {
-        if (ans.type !== 'essay') return false;
-        const resolved = resolveEssayImageForAnswer(
-          ans,
-          gradedAnswers,
-          examSnapshot.questions
-        );
-        return (ans.textAnswer ?? '').trim().length > 0 || Boolean(resolved.imageDataUrl);
-      });
-
-      const canPersistByCode =
-        !user &&
-        Boolean(verifiedStudent) &&
+      const requiresCloudSave =
+        !isPracticeMode &&
         examSnapshot.id !== 'sample_vl12' &&
-        verifiedStudent!.teacherId === examSnapshot.teacherId;
-
-      const canPersistByClass =
-        !user &&
-        Boolean(activePinRoster && activePinEntry) &&
-        examSnapshot.id !== 'sample_vl12' &&
-        activePinRoster!.teacherId === examSnapshot.teacherId;
+        examSnapshot.teacherId !== 'sample_teacher';
 
       let finalResult: Submission;
-      if (
-        !isPracticeMode &&
-        ((user && examSnapshot.id !== 'sample_vl12') || canPersistByCode || canPersistByClass)
-      ) {
-        const cleanRosterStuId = activePinEntry
-          ? activePinEntry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
-          : 'stu';
-        const resolvedGuestUid = verifiedStudent
-          ? `code_${verifiedStudent.studentCode}`
-          : `cls_${activePinRoster!.joinCode}_${cleanRosterStuId}`;
-        const canonicalAnswersForCloud = remapAnswersToCanonicalIndices(
-          gradedAnswers,
-          activeExamOptionMapsRef.current
-        );
+      if (requiresCloudSave) {
+        if (!user && !canPersistByCode && !canPersistByClass) {
+          throw new Error(
+            'Không thể lưu bài lên hệ thống do lớp học hoặc học sinh chưa khớp với giáo viên ra đề. Vui lòng kiểm tra lại lớp đã chọn hoặc đăng nhập Google.'
+          );
+        }
+
         const saved = await submitStudentExam({
+          submissionId,
           exam: examSnapshot,
-          studentUid: user ? user.uid : resolvedGuestUid,
-          studentCode: verifiedStudent?.studentCode || selectedRosterEntry?.studentCode || undefined,
-          classJoinCode: loadedRoster?.joinCode,
+          studentUid: submissionUid,
+          studentCode: resolvedSubmitStudentCode,
+          classJoinCode: resolvedClassJoinCode,
           studentName: studentName.trim(),
           className: className.trim(),
           durationSeconds: elapsedSeconds,
           violationCount: finalViolations,
           answers: canonicalAnswersForCloud,
         });
-        const sessionDisplayResult: Submission =
+
+        finalResult =
           Object.keys(activeExamOptionMapsRef.current).length > 0
             ? { ...saved, answers: gradedAnswers }
             : saved;
-        finalResult = sessionDisplayResult;
-        setSubmittedResult(sessionDisplayResult);
       } else {
+        const hasPendingEssayWork = gradedAnswers.some((ans) => {
+          if (ans.type !== 'essay') return false;
+          const resolved = resolveEssayImageForAnswer(
+            ans,
+            gradedAnswers,
+            examSnapshot.questions
+          );
+          return (ans.textAnswer ?? '').trim().length > 0 || Boolean(resolved.imageDataUrl);
+        });
         const total = Number(
           gradedAnswers.reduce((sum, a) => sum + a.score, 0).toFixed(2)
         );
@@ -1862,10 +2255,8 @@ export function StudentExamView({
           examId: examSnapshot.id,
           examTitle: examSnapshot.title,
           teacherId: examSnapshot.teacherId,
-          studentUid: verifiedStudent
-            ? `code_${verifiedStudent.studentCode}`
-            : resolvedGuestStudentUid || 'guest',
-          ...(verifiedStudent ? { studentCode: verifiedStudent.studentCode } : {}),
+          studentUid: submissionUid,
+          ...(resolvedSubmitStudentCode ? { studentCode: resolvedSubmitStudentCode } : {}),
           studentName: studentName.trim() || 'Học sinh tự luyện',
           className: className.trim(),
           durationSeconds: elapsedSeconds,
@@ -1878,60 +2269,133 @@ export function StudentExamView({
           parentPhone: '',
           answers: gradedAnswers,
         };
-        setSubmittedResult(finalResult);
       }
 
-      if (!privacySettings.sharedDeviceMode) {
-        upsertLocalJournalEntry(buildStudentJournalEntry(finalResult, examSnapshot));
-        upsertLocalStudentSubmission(finalResult);
-        markStreakActivityToday();
-        void refreshStudentJournal();
-      }
-
-      if (reason) setForcedReason(reason);
-      setShowViolationModal(false);
-      setNeedsPhotoReturnFullscreen(false);
-      await exitFullscreenSafe();
-
-      const hasWrongOrPartial = examSnapshot.questions.some((q, idx) => {
-        const a = gradedAnswers[idx];
-        if (!a) return true;
-        const status = getQuestionGradingStatus(q, a, gradedAnswers, examSnapshot.questions);
-        return status === 'wrong' || status === 'partial' || status === 'unanswered';
-      });
-
-      setEssayAutoError(null);
-      setPostSubmitPinSavedMsg(null);
-      setPostSubmitPinBanner(
-        Boolean(needsFirstTimePinSetup && !firstTimePinOverride && !activePinEntry?.pinHash)
-      );
-      setInstantSaveNotice(
-        hasPendingEssayWork
-          ? 'Nộp bài thành công! Phần trắc nghiệm đã chấm ngay và bài tự luận đã lưu an toàn với trạng thái «Chờ AI chấm».'
-          : 'Nộp bài thành công! Kết quả bài làm của bạn đã được lưu vào hệ thống.'
-      );
-      setStudentReview(null);
-      setReviewError(null);
-      setPracticeData(null);
-      setPracticeError(null);
-      setResultTab(hasWrongOrPartial ? 'wrong_review' : 'all');
-      setPhase('result');
-
-      // Stage 2: Non-blocking background AI essay grading & review after instant confirmation
-      void runBackgroundEssayGrading({
-        exam: examSnapshot,
-        baseResult: finalResult,
-        initialAnswers: gradedAnswers,
+      await finalizeSuccessfulSubmission({
+        examSnapshot,
+        finalResult,
+        displayAnswers: gradedAnswers,
         aiImageSnapshot: aiImgSnapshot,
         storageImageSnapshot: storageImgSnapshot,
         textAnswerSnapshot: textSnapshot,
+        reason,
+        needsPostSubmitPinBanner,
       });
+    } catch (submitErr) {
+      const friendlyMsg = extractFriendlyFirestoreError(submitErr);
+      const backup: PendingSubmissionBackup = {
+        submissionId,
+        exam: examSnapshot,
+        studentUid: submissionUid,
+        ...(resolvedSubmitStudentCode ? { studentCode: resolvedSubmitStudentCode } : {}),
+        ...(resolvedClassJoinCode ? { classJoinCode: resolvedClassJoinCode } : {}),
+        studentName: studentName.trim(),
+        className: className.trim(),
+        durationSeconds: elapsedSeconds,
+        violationCount: finalViolations,
+        canonicalAnswers: canonicalAnswersForCloud,
+        displayAnswers: gradedAnswers,
+        aiImageSnapshot: aiImgSnapshot,
+        storageImageSnapshot: storageImgSnapshot,
+        textAnswerSnapshot: textSnapshot,
+        ...(reason ? { reason } : {}),
+        needsPostSubmitPinBanner,
+        errorMessage: friendlyMsg,
+        savedAtIso: new Date().toISOString(),
+      };
+      savePendingSubmissionToLocalStorage(backup);
+      setPendingSubmissionBackup(backup);
+      setSubmissionErrorMsg(friendlyMsg);
+      setShowSubmissionErrorModal(true);
     } finally {
       setSubmitting(false);
       setSubmittingNote(null);
       isSubmittingRef.current = false;
     }
   };
+
+  const handleRetryPendingSubmission = useCallback(
+    async (backupOverride?: PendingSubmissionBackup) => {
+      const target = backupOverride || pendingSubmissionBackup;
+      if (!target || isSubmittingRef.current) return;
+
+      isSubmittingRef.current = true;
+      setRetryingPendingSubmit(true);
+      try {
+        const saved = await submitStudentExam({
+          submissionId: target.submissionId,
+          exam: target.exam,
+          studentUid: target.studentUid,
+          studentCode: target.studentCode,
+          classJoinCode: target.classJoinCode,
+          studentName: target.studentName,
+          className: target.className,
+          durationSeconds: target.durationSeconds,
+          violationCount: target.violationCount,
+          answers: target.canonicalAnswers,
+        });
+
+        const sessionDisplayResult: Submission =
+          target.displayAnswers.length > 0
+            ? { ...saved, answers: target.displayAnswers }
+            : saved;
+
+        await finalizeSuccessfulSubmission({
+          examSnapshot: target.exam,
+          finalResult: sessionDisplayResult,
+          displayAnswers: target.displayAnswers,
+          aiImageSnapshot: target.aiImageSnapshot,
+          storageImageSnapshot: target.storageImageSnapshot,
+          textAnswerSnapshot: target.textAnswerSnapshot,
+          reason: target.reason,
+          needsPostSubmitPinBanner: Boolean(target.needsPostSubmitPinBanner),
+        });
+      } catch (retryErr) {
+        const friendlyMsg = extractFriendlyFirestoreError(retryErr);
+        const updatedBackup: PendingSubmissionBackup = {
+          ...target,
+          errorMessage: friendlyMsg,
+          savedAtIso: new Date().toISOString(),
+        };
+        savePendingSubmissionToLocalStorage(updatedBackup);
+        setPendingSubmissionBackup(updatedBackup);
+        setSubmissionErrorMsg(friendlyMsg);
+        setShowSubmissionErrorModal(true);
+      } finally {
+        setRetryingPendingSubmit(false);
+        isSubmittingRef.current = false;
+      }
+    },
+    [pendingSubmissionBackup]
+  );
+
+  // Automatic retry when browser regains internet connectivity or periodically for transient errors
+  useEffect(() => {
+    if (!pendingSubmissionBackup) return;
+
+    const handleOnline = () => {
+      void handleRetryPendingSubmission(pendingSubmissionBackup);
+    };
+    window.addEventListener('online', handleOnline);
+
+    const isSizeBlocked = /1\s*mb|dung lượng/i.test(pendingSubmissionBackup.errorMessage);
+    const intervalId = isSizeBlocked
+      ? undefined
+      : window.setInterval(() => {
+          if (
+            typeof navigator !== 'undefined' &&
+            navigator.onLine !== false &&
+            !isSubmittingRef.current
+          ) {
+            void handleRetryPendingSubmission(pendingSubmissionBackup);
+          }
+        }, 12000);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      if (intervalId !== undefined) window.clearInterval(intervalId);
+    };
+  }, [pendingSubmissionBackup, handleRetryPendingSubmission]);
 
   const handleRetryAutoGradeEssays = async () => {
     if (!selectedExam || !submittedResult || retryingEssayAi) return;
@@ -2240,23 +2704,32 @@ export function StudentExamView({
             </div>
 
             <div className="flex items-center gap-3 shrink-0">
-              {!isFullscreen && (
-                <button
-                  type="button"
-                  onClick={enterFullscreen}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 border border-amber-300/40 text-amber-100 text-xs font-semibold hover:bg-white/25 whitespace-nowrap cursor-pointer"
-                >
-                  <Maximize2 className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Bật toàn màn hình</span>
-                </button>
+              {isPracticeMode ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-300/45 text-emerald-100 text-xs font-bold whitespace-nowrap">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Chế độ Luyện tập · Mục tiêu &gt; 80%</span>
+                </span>
+              ) : (
+                <>
+                  {!isFullscreen && (
+                    <button
+                      type="button"
+                      onClick={enterFullscreen}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 border border-amber-300/40 text-amber-100 text-xs font-semibold hover:bg-white/25 whitespace-nowrap cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 text-amber-300" />
+                      <span>Bật toàn màn hình</span>
+                    </button>
+                  )}
+                  <span
+                    className={`text-xs font-semibold tabular-nums ${
+                      violationCount > 0 ? 'text-amber-300' : 'text-indigo-100'
+                    }`}
+                  >
+                    Thoát: {violationCount}/{MAX_ALLOWED_EXITS} lần
+                  </span>
+                </>
               )}
-              <span
-                className={`text-xs font-semibold tabular-nums ${
-                  violationCount > 0 ? 'text-amber-300' : 'text-indigo-100'
-                }`}
-              >
-                Thoát: {violationCount}/{MAX_ALLOWED_EXITS} lần
-              </span>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#1E1B4B]/70 border border-amber-300/45 font-mono text-sm font-semibold text-amber-200 tabular-nums">
                 <Clock className="w-3.5 h-3.5 text-amber-300" />
                 <span>{formatDurationMMSS(remainingSeconds)}</span>
@@ -2627,16 +3100,28 @@ export function StudentExamView({
             journalEntries={journalEntries}
             progression={studentProgression}
             streak={dailyStreak}
-            onSelectExamToStart={(exam) => {
+            activeClassRoster={loadedRoster}
+            selectableClassRosters={selectableClassRosters}
+            privacyMaskIdentity={privacySettings.maskIdentityOnScreen}
+            onSelectExamToStart={(exam, practiceMode) => {
               setSelectedExam(exam);
+              setExamModeChoice(practiceMode ? 'practice' : 'exam');
               setStudentPage('exam');
               setPhase('setup');
             }}
             onGoToExamRoom={() => {
+              setExamModeChoice('exam');
               setStudentPage('exam');
               setPhase('setup');
             }}
-            onGoToTheory={() => setStudentPage('theory')}
+            onGoToPracticeRoom={() => {
+              setExamModeChoice('practice');
+              setStudentPage('practice');
+            }}
+            onGoToTheory={(grade) => {
+              if (grade) setTheoryGradeIntent(grade);
+              setStudentPage('theory');
+            }}
             onGoToLab={(tab) => {
               setLabTabIntent(tab);
               setStudentPage('lab');
@@ -2676,6 +3161,7 @@ export function StudentExamView({
             referenceMaterials={teacherReferenceMaterials}
             roleLabel="student"
             entries={journalEntries}
+            initialGrade={theoryGradeIntent}
             onOpenProgress={() => setStudentPage('progress')}
           />
         ) : phase !== 'taking' && studentPage === 'lab' ? (
@@ -2772,6 +3258,52 @@ export function StudentExamView({
             {/* PHASE 1: SETUP */}
             {phase === 'setup' && (
               <div className="max-w-2xl mx-auto space-y-4">
+                {pendingSubmissionBackup && (
+                  <div className="rounded-2xl border-2 border-[#FCA5A5] bg-[#FEF2F2] p-4 sm:p-5 space-y-3 shadow-xs">
+                    <div className="flex items-start gap-3">
+                      <AlertTriangle className="w-5 h-5 text-[#B91C1C] shrink-0 mt-0.5" />
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <div className="text-sm font-extrabold text-[#991B1B]">
+                          Có bài làm đang chờ gửi lại lên hệ thống
+                        </div>
+                        <p className="text-xs text-[#7F1D1D] leading-relaxed">
+                          Bài thi <strong>{pendingSubmissionBackup.exam.title}</strong> ({pendingSubmissionBackup.studentName} · Lớp {pendingSubmissionBackup.className}) đã được lưu tạm an toàn trên thiết bị của bạn vì lần gửi trước gặp sự cố:{' '}
+                          <strong>{pendingSubmissionBackup.errorMessage}</strong>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={retryingPendingSubmit}
+                        onClick={() => void handleRetryPendingSubmission()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        {retryingPendingSubmit ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {retryingPendingSubmit ? 'Đang gửi lại bài làm...' : 'Gửi lại bài làm'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={retryingPendingSubmit}
+                        onClick={() => {
+                          setPendingSubmissionBackup(null);
+                          setSubmissionErrorMsg(null);
+                          clearPendingSubmissionFromLocalStorage();
+                        }}
+                        className="px-3 py-2 rounded-xl border border-[#FECACA] bg-white text-xs font-semibold text-[#7F1D1D] hover:bg-rose-50 cursor-pointer"
+                      >
+                        Xoá bản lưu tạm
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="bg-white border border-indigo-100 rounded-2xl p-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
                   <div className="inline-flex flex-wrap gap-1.5">
                     <button
@@ -2973,16 +3505,58 @@ export function StudentExamView({
               {/* MODE 1: JOIN CLASS & PICK STUDENT NAME */}
               {entryMode === 'class' && (
                 <div className="p-4 sm:p-5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 space-y-4">
-                  <div>
-                    <label
-                      htmlFor="setup-class-code"
-                      className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
-                    >
-                      Bước 1: Nhập Mã lớp học *
-                    </label>
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
-                        <Users className="w-4 h-4 text-[#6366F1] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <div className="space-y-3">
+                    <div>
+                      <label
+                        htmlFor="setup-class-select"
+                        className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
+                      >
+                        Bước 1: Chọn lớp học của bạn *
+                      </label>
+                      <div className="relative">
+                        <Users className="w-4 h-4 text-[#6366F1] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <select
+                          id="setup-class-select"
+                          value={loadedRoster ? normalizeJoinCode(loadedRoster.joinCode) : ''}
+                          disabled={lookingUpClass}
+                          onChange={(e) => {
+                            const code = normalizeJoinCode(e.target.value);
+                            if (!code) {
+                              setLoadedRoster(null);
+                              setSelectedRosterEntry(null);
+                              setClassCodeInput('');
+                              if (!user) {
+                                setStudentName('');
+                                setClassName('');
+                                setVerifiedStudent(null);
+                              }
+                              return;
+                            }
+                            setClassCodeInput(code);
+                            void lookupClassByCode(code);
+                          }}
+                          className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm font-semibold text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                        >
+                          <option value="">
+                            -- Chọn đúng lớp học trong danh sách ({selectableClassRosters.length} lớp) --
+                          </option>
+                          {selectableClassRosters.map((r) => (
+                            <option key={r.joinCode} value={normalizeJoinCode(r.joinCode)}>
+                              Lớp {r.className} · {r.subject} (Mã lớp: {r.joinCode})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="setup-class-code"
+                        className="block text-[11px] font-semibold text-[#475569] mb-1"
+                      >
+                        Hoặc nhập nhanh Mã lớp (nếu lớp chưa hiển thị)
+                      </label>
+                      <div className="flex gap-2">
                         <input
                           id="setup-class-code"
                           type="text"
@@ -2999,22 +3573,22 @@ export function StudentExamView({
                             }
                           }}
                           placeholder="Ví dụ: 12A1_XXXX hoặc LY12A1..."
-                          className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm font-mono uppercase text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                          className="flex-1 px-3.5 py-2 rounded-xl border border-indigo-200 bg-white text-xs sm:text-sm font-mono uppercase text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
                         />
+                        <button
+                          type="button"
+                          disabled={lookingUpClass}
+                          onClick={() => void lookupClassByCode(classCodeInput)}
+                          className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-xs font-bold hover:opacity-95 whitespace-nowrap disabled:opacity-60 cursor-pointer shadow-2xs"
+                        >
+                          {lookingUpClass ? 'Đang mở lớp...' : 'Vào lớp'}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        disabled={lookingUpClass}
-                        onClick={() => void lookupClassByCode(classCodeInput)}
-                        className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-xs font-bold hover:opacity-95 whitespace-nowrap disabled:opacity-60 cursor-pointer shadow-2xs"
-                      >
-                        {lookingUpClass ? 'Đang mở lớp...' : 'Vào lớp'}
-                      </button>
                     </div>
 
                     {/* Quick class shortcuts for assigned classes or teacher preview */}
                     {assignedClassesForExam.length > 0 ? (
-                      <div className="mt-2.5 p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-1.5">
+                      <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-1.5">
                         <div className="text-[11px] font-bold text-[#4338CA] flex items-center gap-1.5">
                           <Sparkles className="w-3.5 h-3.5 text-[#6366F1]" />
                           <span>Lớp đã được giao cho đề này (bấm để chọn nhanh):</span>
@@ -3037,7 +3611,7 @@ export function StudentExamView({
                         </div>
                       </div>
                     ) : isTeacherPreview && teacherClasses.length > 0 ? (
-                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span className="text-[#475569] font-medium">Lớp của thầy cô:</span>
                         {teacherClasses.slice(0, 6).map((cls) => (
                           <button
@@ -3055,7 +3629,7 @@ export function StudentExamView({
                         ))}
                       </div>
                     ) : !loadedRoster ? (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[#475569]">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#475569]">
                         <span>Chưa có mã lớp? Thử lớp mẫu:</span>
                         {(['LY12A1', 'LY12A2', 'LY12A5'] as const).map((sampleCode) => (
                           <button
@@ -3252,34 +3826,65 @@ export function StudentExamView({
                 </div>
               )}
 
-              {/* MODE 3 (Signed-in user manual fallback) */}
+              {/* MODE 3 (Signed-in user manual fallback with standardized class dropdown) */}
               {entryMode === 'manual' && user && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                      Họ và tên học sinh *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={studentName}
-                      onChange={(e) => setStudentName(e.target.value)}
-                      placeholder="Nguyễn Văn An"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                    />
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-[#475569] mb-1.5">
+                        Họ và tên học sinh *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={studentName}
+                        onChange={(e) => {
+                          setStudentName(e.target.value);
+                          if (classLookupError) setClassLookupError(null);
+                        }}
+                        placeholder="Nguyễn Văn An"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="manual-class-select"
+                        className="block text-xs font-semibold text-[#475569] mb-1.5"
+                      >
+                        Chọn lớp *
+                      </label>
+                      <select
+                        id="manual-class-select"
+                        required={!isTeacherPreview && selectableClassRosters.length > 0}
+                        value={className}
+                        onChange={(e) => {
+                          const chosen = e.target.value;
+                          setClassName(chosen);
+                          if (classLookupError) setClassLookupError(null);
+                          const hit = selectableClassRosters.find(
+                            (r) => r.className.trim().toLowerCase() === chosen.trim().toLowerCase()
+                          );
+                          if (hit) {
+                            setLoadedRoster(hit);
+                            setClassCodeInput(hit.joinCode);
+                          }
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                      >
+                        <option value="">-- Chọn lớp học --</option>
+                        {selectableClassRosters.map((r) => (
+                          <option key={r.joinCode} value={r.className}>
+                            Lớp {r.className}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                      Lớp
-                    </label>
-                    <input
-                      type="text"
-                      value={className}
-                      onChange={(e) => setClassName(e.target.value)}
-                      placeholder="12A1"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                    />
-                  </div>
+                  {classLookupError && (
+                    <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                      {classLookupError}
+                    </div>
+                  )}
                 </div>
               )}
                 </>
@@ -3346,8 +3951,64 @@ export function StudentExamView({
                 </div>
               </div>
 
+              {/* Step 4: Choose Exam Mode vs Mastery Practice Mode */}
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-[#1E1B4B]">
+                  Chọn chế độ làm bài
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setExamModeChoice('exam')}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
+                      examModeChoice === 'exam'
+                        ? 'bg-[#EEF2FF] border-[#4F46E5] ring-2 ring-[#4F46E5]/25'
+                        : 'bg-white border-indigo-100 hover:border-indigo-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#1E1B4B]">
+                        Chế độ Kiểm tra
+                      </span>
+                      <span className="text-[11px] font-bold text-[#4338CA]">Chính thức</span>
+                    </div>
+                    <p className="text-[11px] text-[#475569] leading-relaxed">
+                      Bật toàn màn hình, giới hạn thoát tối đa {MAX_ALLOWED_EXITS} lần và lưu điểm lên sổ lớp của giáo viên.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setExamModeChoice('practice')}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
+                      examModeChoice === 'practice'
+                        ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/25'
+                        : 'bg-white border-indigo-100 hover:border-emerald-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#1E1B4B]">
+                        Chế độ Luyện tập
+                      </span>
+                      <span className="text-[11px] font-bold text-emerald-700">
+                        Chinh phục &gt; 80%
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#475569] leading-relaxed">
+                      Làm lại không giới hạn, có nút «Gợi ý hướng giải» AI ở từng câu và «Luyện lại các câu sai» cho tới khi vượt 80%.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
               {selectedExam && (
-                <div className="p-4 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-[#475569] space-y-1.5">
+                <div
+                  className={`p-4 rounded-xl border text-xs text-[#475569] space-y-1.5 ${
+                    examModeChoice === 'practice'
+                      ? 'bg-emerald-50/75 border-emerald-200'
+                      : 'bg-amber-50/80 border-amber-200'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="font-bold text-[#1E1B4B]">{selectedExam.title}</div>
                     <span className="font-mono font-bold text-[#B45309]">
@@ -3369,7 +4030,7 @@ export function StudentExamView({
                       </>
                     )}
                   </div>
-                  {examRestrictedMismatch && (
+                  {examRestrictedMismatch && examModeChoice === 'exam' && (
                     <div
                       className={`p-2.5 rounded-lg border text-xs ${
                         isTeacherPreview
@@ -3390,23 +4051,48 @@ export function StudentExamView({
                           }. Vui lòng chọn đề đúng lớp ${activeStudentClass?.className || 'của bạn'}.`}
                     </div>
                   )}
-                  <div className="pt-1.5 border-t border-amber-200/80 text-[#334155] leading-relaxed">
-                    <strong>Quy chế phòng thi:</strong> Hệ thống sẽ bật{' '}
-                    <strong>toàn màn hình</strong> khi bắt đầu. Thoát toàn màn hình hoặc
-                    chuyển cửa sổ sẽ bị ghi nhận (chỉ miễn khi{' '}
-                    <strong>chụp ảnh câu tự luận</strong>). Cho phép thoát tối đa{' '}
-                    <strong>{MAX_ALLOWED_EXITS} lần</strong> — quá {MAX_ALLOWED_EXITS}{' '}
-                    lần sẽ <strong>ép buộc nộp bài</strong>.
+                  <div
+                    className={`pt-1.5 border-t leading-relaxed ${
+                      examModeChoice === 'practice'
+                        ? 'border-emerald-200 text-emerald-950'
+                        : 'border-amber-200/80 text-[#334155]'
+                    }`}
+                  >
+                    {examModeChoice === 'practice' ? (
+                      <>
+                        <strong>Chế độ Luyện tập chinh phục:</strong> Không khóa toàn màn hình, tự do dùng nút{' '}
+                        <strong>«Gợi ý hướng giải»</strong> để xem công thức và bước biến đổi đầu tiên (không lộ đáp án). Sau khi nộp sẽ hiện giải thích chi tiết và nút{' '}
+                        <strong>«Luyện lại các câu sai»</strong> cho tới khi đạt <strong>&gt; 80%</strong>.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Quy chế phòng thi:</strong> Hệ thống sẽ bật{' '}
+                        <strong>toàn màn hình</strong> khi bắt đầu. Thoát toàn màn hình hoặc
+                        chuyển cửa sổ sẽ bị ghi nhận (chỉ miễn khi{' '}
+                        <strong>chụp ảnh câu tự luận</strong>). Cho phép thoát tối đa{' '}
+                        <strong>{MAX_ALLOWED_EXITS} lần</strong> — quá {MAX_ALLOWED_EXITS}{' '}
+                        lần sẽ <strong>ép buộc nộp bài</strong>.
+                      </>
+                    )}
                   </div>
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={!selectedExam || (examRestrictedMismatch && !isTeacherPreview)}
-                className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] text-white text-sm font-extrabold transition-all disabled:opacity-60 cursor-pointer shadow-[0_6px_18px_rgba(255,107,0,0.28)]"
+                disabled={
+                  !selectedExam ||
+                  (examModeChoice === 'exam' && examRestrictedMismatch && !isTeacherPreview)
+                }
+                className={`w-full py-3.5 px-4 rounded-xl text-white text-sm font-extrabold transition-all disabled:opacity-60 cursor-pointer ${
+                  examModeChoice === 'practice'
+                    ? 'bg-gradient-to-r from-[#059669] to-[#4F46E5] hover:brightness-105 shadow-[0_6px_18px_rgba(5,150,105,0.28)]'
+                    : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] shadow-[0_6px_18px_rgba(255,107,0,0.28)]'
+                }`}
               >
-                Bắt đầu làm bài (Bật toàn màn hình)
+                {examModeChoice === 'practice'
+                  ? 'Bắt đầu Luyện tập (Chinh phục > 80%)'
+                  : 'Bắt đầu làm bài (Bật toàn màn hình)'}
               </button>
             </form>
           </div>
@@ -3469,6 +4155,40 @@ export function StudentExamView({
               </div>
             )}
 
+            {submissionErrorMsg && (
+              <div className="p-4 rounded-2xl bg-[#FEF2F2] border-2 border-[#FCA5A5] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#7F1D1D] shadow-xs">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-[#B91C1C] shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="text-sm font-extrabold text-[#991B1B]">
+                      Chưa thể hoàn tất nộp bài lên hệ thống Firebase
+                    </div>
+                    <p className="leading-relaxed">
+                      <strong>Nguyên nhân:</strong> {submissionErrorMsg}
+                    </p>
+                    <p className="text-[11px] text-[#991B1B] font-medium">
+                      Toàn bộ đáp án của bạn vẫn được giữ nguyên và đã sao lưu tạm vào bộ nhớ trình duyệt để tự động thử gửi lại.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={retryingPendingSubmit || submitting}
+                  onClick={() => void handleRetryPendingSubmission()}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] text-white text-xs font-extrabold whitespace-nowrap cursor-pointer disabled:opacity-60 shrink-0 shadow-xs"
+                >
+                  {retryingPendingSubmit ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-4 h-4" />
+                  )}
+                  <span>
+                    {retryingPendingSubmit ? 'Đang gửi lại...' : 'Gửi lại bài làm'}
+                  </span>
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Active Question Card */}
               <div className="lg:col-span-8 bg-white border border-indigo-100 rounded-2xl p-6 space-y-6 shadow-[0_8px_24px_rgba(79,70,229,0.06)]">
@@ -3516,7 +4236,7 @@ export function StudentExamView({
                                     : 'space-y-5'
                                 }
                               >
-                                <div className="flex items-center justify-between gap-3 pb-3 border-b border-indigo-100">
+                                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-indigo-100">
                                   <div className="text-xs font-semibold text-[#475569]">
                                     <span className="font-bold text-[#4F46E5]">
                                       Câu {itemQ.index}/{selectedExam.questions.length}
@@ -3526,31 +4246,99 @@ export function StudentExamView({
                                       {itemQ.maxScore} điểm
                                     </span>
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setFlaggedIds((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(itemQ.id)) next.delete(itemQ.id);
-                                        else next.add(itemQ.id);
-                                        return next;
-                                      });
-                                    }}
-                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                                      itemFlagged
-                                        ? 'bg-amber-50 border border-amber-200 text-[#B45309]'
-                                        : 'text-[#475569] hover:bg-[#F5F7FF]'
-                                    }`}
-                                  >
-                                    <Flag className="w-3.5 h-3.5" />
-                                    <span>{itemFlagged ? 'Đã đánh dấu' : 'Xem lại sau'}</span>
-                                  </button>
+                                  <div className="flex items-center gap-2">
+                                    {isPracticeMode && (
+                                      <button
+                                        type="button"
+                                        disabled={hintLoadingId === itemQ.id}
+                                        onClick={() => void handleRequestPracticeHint(itemQ)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#EEF2FF] border border-indigo-200 text-xs font-bold text-[#4338CA] hover:bg-[#E0E7FF] cursor-pointer disabled:opacity-60"
+                                      >
+                                        {hintLoadingId === itemQ.id ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4F46E5]" />
+                                        ) : (
+                                          <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B]" />
+                                        )}
+                                        <span>
+                                          {hintLoadingId === itemQ.id
+                                            ? 'Đang tạo gợi ý...'
+                                            : practiceHints[itemQ.id]
+                                              ? expandedHintIds.has(itemQ.id)
+                                                ? 'Ẩn gợi ý'
+                                                : 'Xem gợi ý hướng giải'
+                                              : 'Gợi ý hướng giải'}
+                                        </span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setFlaggedIds((prev) => {
+                                          const next = new Set(prev);
+                                          if (next.has(itemQ.id)) next.delete(itemQ.id);
+                                          else next.add(itemQ.id);
+                                          return next;
+                                        });
+                                      }}
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                                        itemFlagged
+                                          ? 'bg-amber-50 border border-amber-200 text-[#B45309]'
+                                          : 'text-[#475569] hover:bg-[#F5F7FF]'
+                                      }`}
+                                    >
+                                      <Flag className="w-3.5 h-3.5" />
+                                      <span>{itemFlagged ? 'Đã đánh dấu' : 'Xem lại sau'}</span>
+                                    </button>
+                                  </div>
                                 </div>
 
                                 <MathText
                                   text={itemQ.prompt}
                                   className="text-base text-[#1E1B4B] leading-relaxed whitespace-pre-line"
                                 />
+
+                                {isPracticeMode &&
+                                  expandedHintIds.has(itemQ.id) &&
+                                  (hintErrors[itemQ.id] || practiceHints[itemQ.id]) && (
+                                    <div className="p-3.5 rounded-xl bg-sky-50/90 border border-sky-200 text-xs text-[#0F172A] space-y-2">
+                                      {hintErrors[itemQ.id] ? (
+                                        <div className="text-[#B91C1C] font-semibold">
+                                          {hintErrors[itemQ.id]}
+                                        </div>
+                                      ) : (
+                                        <>
+                                          <div className="flex items-center justify-between gap-2 text-[#0369A1] font-extrabold uppercase tracking-wider text-[11px]">
+                                            <span className="inline-flex items-center gap-1.5">
+                                              <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B]" />
+                                              Gợi ý hướng giải (không tiết lộ đáp án)
+                                            </span>
+                                          </div>
+                                          {practiceHints[itemQ.id].keyFormula && (
+                                            <div>
+                                              <span className="font-bold text-[#1E1B4B]">
+                                                Công thức / Định luật:{' '}
+                                              </span>
+                                              <MathText text={practiceHints[itemQ.id].keyFormula} inline />
+                                            </div>
+                                          )}
+                                          {practiceHints[itemQ.id].firstStep && (
+                                            <div>
+                                              <span className="font-bold text-[#1E1B4B]">
+                                                Bước biến đổi đầu tiên:{' '}
+                                              </span>
+                                              <MathText text={practiceHints[itemQ.id].firstStep} inline />
+                                            </div>
+                                          )}
+                                          {practiceHints[itemQ.id].watchOut && (
+                                            <div className="text-[#9A3412]">
+                                              <span className="font-bold">Lưu ý: </span>
+                                              <MathText text={practiceHints[itemQ.id].watchOut} inline />
+                                            </div>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
 
                                 {itemQ.imageUrls && itemQ.imageUrls.length > 0 && (
                                   <div className="flex flex-wrap gap-3">
@@ -3575,30 +4363,35 @@ export function StudentExamView({
                                 )}
 
                                 <div className="space-y-2">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="space-y-1.5">
                                     <label className="block text-xs font-semibold text-[#475569]">
                                       {isMultiEssayScreen
                                         ? `Đáp số / lời giải câu ${itemQ.index} (gõ trực tiếp, không bắt buộc chụp ảnh)`
                                         : 'Đáp số / lời giải tự luận (gõ trực tiếp, không bắt buộc chụp ảnh nếu chỉ điền kết quả)'}
                                     </label>
-                                    <div className="flex flex-wrap items-center gap-1">
-                                      {['±', '×', '÷', '²', '³', '√', '≈', '→', 'Δ', 'Ω', '$...$'].map(
-                                        (sym) => (
-                                          <button
-                                            key={sym}
-                                            type="button"
-                                            onClick={() => insertEssaySymbol(itemQ.id, sym)}
-                                            title={
-                                              sym === '$...$'
-                                                ? 'Chèn khung công thức LaTeX'
-                                                : `Chèn ký hiệu ${sym}`
-                                            }
-                                            className="px-2 py-0.5 rounded-lg border border-indigo-200 bg-white text-[11px] font-semibold text-[#4338CA] hover:bg-[#EDE9FE] cursor-pointer"
-                                          >
-                                            {sym}
-                                          </button>
-                                        )
-                                      )}
+                                    <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-[#F5F7FF] border border-indigo-100">
+                                      <span className="text-[11px] font-semibold text-[#5B21B6] mr-1">
+                                        Chèn nhanh:
+                                      </span>
+                                      {MATH_PHYSICS_QUICK_SYMBOLS.map((sym) => (
+                                        <button
+                                          key={sym.label}
+                                          type="button"
+                                          onMouseDown={(e) => e.preventDefault()}
+                                          onClick={() =>
+                                            insertMathSymbol(
+                                              itemQ.id,
+                                              sym.token,
+                                              sym.cursorBackOffset || 0,
+                                              'essay'
+                                            )
+                                          }
+                                          title={sym.title}
+                                          className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-white text-xs font-bold text-[#4338CA] hover:bg-[#EDE9FE] hover:border-[#6D28D9] cursor-pointer transition-colors"
+                                        >
+                                          {sym.label}
+                                        </button>
+                                      ))}
                                     </div>
                                   </div>
                                   <textarea
@@ -3816,7 +4609,7 @@ export function StudentExamView({
 
                   return (
                     <>
-                      <div className="flex items-center justify-between gap-3 pb-3 border-b border-indigo-100">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-indigo-100">
                         <div className="text-xs font-semibold text-[#475569]">
                           <span className="font-bold text-[#4F46E5]">
                             Câu {q.index}/{selectedExam.questions.length}
@@ -3826,31 +4619,107 @@ export function StudentExamView({
                             {q.maxScore} điểm
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFlaggedIds((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(q.id)) next.delete(q.id);
-                              else next.add(q.id);
-                              return next;
-                            });
-                          }}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                            isFlagged
-                              ? 'bg-amber-50 border border-amber-200 text-[#B45309]'
-                              : 'text-[#475569] hover:bg-[#F5F7FF]'
-                          }`}
-                        >
-                          <Flag className="w-3.5 h-3.5" />
-                          <span>{isFlagged ? 'Đã đánh dấu' : 'Xem lại sau'}</span>
-                        </button>
+                        <div className="flex items-center gap-2">
+                          {isPracticeMode && (
+                            <button
+                              type="button"
+                              disabled={hintLoadingId === q.id}
+                              onClick={() => void handleRequestPracticeHint(q)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#EEF2FF] border border-indigo-200 text-xs font-bold text-[#4338CA] hover:bg-[#E0E7FF] cursor-pointer disabled:opacity-60"
+                            >
+                              {hintLoadingId === q.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4F46E5]" />
+                              ) : (
+                                <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B]" />
+                              )}
+                              <span>
+                                {hintLoadingId === q.id
+                                  ? 'Đang tạo gợi ý...'
+                                  : practiceHints[q.id]
+                                    ? expandedHintIds.has(q.id)
+                                      ? 'Ẩn gợi ý'
+                                      : 'Xem gợi ý hướng giải'
+                                    : 'Gợi ý hướng giải'}
+                              </span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFlaggedIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(q.id)) next.delete(q.id);
+                                else next.add(q.id);
+                                return next;
+                              });
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                              isFlagged
+                                ? 'bg-amber-50 border border-amber-200 text-[#B45309]'
+                                : 'text-[#475569] hover:bg-[#F5F7FF]'
+                            }`}
+                          >
+                            <Flag className="w-3.5 h-3.5" />
+                            <span>{isFlagged ? 'Đã đánh dấu' : 'Xem lại sau'}</span>
+                          </button>
+                        </div>
                       </div>
 
                       <MathText
                         text={q.prompt}
                         className="text-base text-[#1E1B4B] leading-relaxed whitespace-pre-line"
                       />
+
+                      {isPracticeMode &&
+                        expandedHintIds.has(q.id) &&
+                        (hintErrors[q.id] || practiceHints[q.id]) && (
+                          <div className="p-3.5 rounded-xl bg-sky-50/90 border border-sky-200 text-xs text-[#0F172A] space-y-2">
+                            {hintErrors[q.id] ? (
+                              <div className="text-[#B91C1C] font-semibold">
+                                {hintErrors[q.id]}
+                              </div>
+                            ) : (
+                              <>
+                                <div className="flex items-center justify-between gap-2 text-[#0369A1] font-extrabold uppercase tracking-wider text-[11px]">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B]" />
+                                    Gợi ý hướng giải (không tiết lộ đáp án)
+                                  </span>
+                                </div>
+                                {practiceHints[q.id].keyFormula && (
+                                  <div>
+                                    <span className="font-bold text-[#1E1B4B]">
+                                      Công thức / Định luật:{' '}
+                                    </span>
+                                    <MathText text={practiceHints[q.id].keyFormula} inline />
+                                  </div>
+                                )}
+                                {practiceHints[q.id].firstStep && (
+                                  <div>
+                                    <span className="font-bold text-[#1E1B4B]">
+                                      Bước biến đổi đầu tiên:{' '}
+                                    </span>
+                                    <MathText text={practiceHints[q.id].firstStep} inline />
+                                  </div>
+                                )}
+                                {practiceHints[q.id].conceptReminder && (
+                                  <div className="text-[#334155]">
+                                    <span className="font-bold text-[#1E1B4B]">
+                                      Tư duy cốt lõi:{' '}
+                                    </span>
+                                    <MathText text={practiceHints[q.id].conceptReminder} inline />
+                                  </div>
+                                )}
+                                {practiceHints[q.id].watchOut && (
+                                  <div className="text-[#9A3412]">
+                                    <span className="font-bold">Lưu ý: </span>
+                                    <MathText text={practiceHints[q.id].watchOut} inline />
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
 
                       {q.imageUrls && q.imageUrls.length > 0 && (
                         <div className="flex flex-wrap gap-3">
@@ -3965,335 +4834,100 @@ export function StudentExamView({
 
                       {q.type === 'short_answer' && (() => {
                         const isFillBlankMode = q.questionFormat === 'fill_blank';
-
-                        if (isFillBlankMode) {
-                          return (
-                            <div className="p-5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 space-y-2.5">
-                              <label className="block text-xs font-bold text-[#1E1B4B] uppercase tracking-wider">
-                                Điền từ / giá trị vào chỗ trống
-                              </label>
-                              <input
-                                type="text"
-                                value={shortAnswers[q.id] || ''}
-                                onChange={(e) =>
-                                  setShortAnswers((prev) => ({
-                                    ...prev,
-                                    [q.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="Nhập nội dung cần điền vào chỗ trống..."
-                                className="w-full px-4 py-2.5 rounded-xl border-2 border-[#C7D2FE] bg-white text-sm font-medium text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                              />
-                            </div>
-                          );
-                        }
-
-                        const boxes: [string, string, string, string] =
-                          shortBoxes[q.id] || ['', '', '', ''];
-                        const joinedVal = (
-                          shortAnswers[q.id] ?? boxes.join('')
-                        ).trim();
-
-                        const updateBoxes = (
-                          nextBoxes: [string, string, string, string]
-                        ) => {
-                          setShortBoxes((prev) => ({
-                            ...prev,
-                            [q.id]: nextBoxes,
-                          }));
-                          setShortAnswers((prev) => ({
-                            ...prev,
-                            [q.id]: nextBoxes.join('').trim(),
-                          }));
-                        };
-
-                        const syncFromContinuousString = (rawVal: string) => {
-                          const normalized = normalizeShortInputString(rawVal, 6);
-                          const chars = normalized.split('');
-                          const nextBoxes: [string, string, string, string] = [
-                            chars[0] || '',
-                            chars[1] || '',
-                            chars[2] || '',
-                            chars[3] || '',
-                          ];
-                          setShortBoxes((prev) => ({
-                            ...prev,
-                            [q.id]: nextBoxes,
-                          }));
-                          setShortAnswers((prev) => ({
-                            ...prev,
-                            [q.id]: normalized,
-                          }));
-                        };
-
-                        const insertQuickChar = (ch: string) => {
-                          const targetIdxRaw = activeShortBoxIdxRef.current[q.id];
-                          const firstEmpty = boxes.findIndex((b) => !b);
-                          const targetIdx =
-                            typeof targetIdxRaw === 'number' &&
-                            targetIdxRaw >= 0 &&
-                            targetIdxRaw <= 3
-                              ? targetIdxRaw
-                              : firstEmpty >= 0
-                                ? firstEmpty
-                                : 3;
-                          const next = [...boxes] as [
-                            string,
-                            string,
-                            string,
-                            string,
-                          ];
-                          next[targetIdx] = ch;
-                          updateBoxes(next);
-                          const nextFocus = Math.min(3, targetIdx + 1);
-                          activeShortBoxIdxRef.current[q.id] = nextFocus;
-                          shortBoxRefs.current[q.id]?.[nextFocus]?.focus();
-                        };
-
-                        const handleQuickBackspace = () => {
-                          const targetIdxRaw = activeShortBoxIdxRef.current[q.id];
-                          let idx =
-                            typeof targetIdxRaw === 'number' &&
-                            targetIdxRaw >= 0 &&
-                            targetIdxRaw <= 3
-                              ? targetIdxRaw
-                              : 3;
-                          const next = [...boxes] as [
-                            string,
-                            string,
-                            string,
-                            string,
-                          ];
-                          if (!next[idx] && idx > 0) {
-                            idx = idx - 1;
-                          }
-                          next[idx] = '';
-                          updateBoxes(next);
-                          activeShortBoxIdxRef.current[q.id] = idx;
-                          shortBoxRefs.current[q.id]?.[idx]?.focus();
-                        };
+                        const currentVal = shortAnswers[q.id] || '';
 
                         return (
-                          <div className="p-5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 space-y-3.5">
+                          <div className="p-5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <label className="text-xs font-bold text-[#1E1B4B] uppercase tracking-wider">
-                                Phiếu điền số (4 ô)
+                              <label
+                                htmlFor={`short-answer-input-${q.id}`}
+                                className="text-xs font-bold text-[#1E1B4B] uppercase tracking-wider"
+                              >
+                                {isFillBlankMode
+                                  ? 'Điền từ / biểu thức vào chỗ trống'
+                                  : 'Đáp án trả lời ngắn (hỗ trợ số thập phân, căn thức, phân số & ký hiệu Vật lí)'}
                               </label>
-                              <span className="text-xs text-[#475569]">
-                                Hỗ trợ chữ số{' '}
-                                <span className="font-mono font-semibold">0–9</span>, dấu trừ{' '}
-                                <span className="font-mono font-semibold">-</span> và dấu phẩy{' '}
-                                <span className="font-mono font-semibold">,</span> (hoặc{' '}
-                                <span className="font-mono font-semibold">.</span>)
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-                              {[0, 1, 2, 3].map((boxIdx) => (
-                                <input
-                                  key={boxIdx}
-                                  ref={(el) => {
-                                    if (!shortBoxRefs.current[q.id]) {
-                                      shortBoxRefs.current[q.id] = [
-                                        null,
-                                        null,
-                                        null,
-                                        null,
-                                      ];
-                                    }
-                                    shortBoxRefs.current[q.id][boxIdx] = el;
-                                  }}
-                                  type="text"
-                                  inputMode="text"
-                                  autoComplete="off"
-                                  autoCorrect="off"
-                                  spellCheck={false}
-                                  aria-label={`Ô số ${boxIdx + 1} câu ${q.index}`}
-                                  value={boxes[boxIdx]}
-                                  onFocus={(e) => {
-                                    activeShortBoxIdxRef.current[q.id] = boxIdx;
-                                    e.currentTarget.select();
-                                  }}
-                                  onChange={(e) => {
-                                    const rawVal = e.target.value.replace(/\s+/g, '');
-                                    if (!rawVal) {
-                                      const next = [...boxes] as [
-                                        string,
-                                        string,
-                                        string,
-                                        string,
-                                      ];
-                                      next[boxIdx] = '';
-                                      updateBoxes(next);
-                                      return;
-                                    }
-
-                                    const prevChar = boxes[boxIdx];
-                                    if (prevChar && rawVal.length === 2) {
-                                      const candidate =
-                                        rawVal[0] === prevChar
-                                          ? rawVal[1]
-                                          : rawVal[1] === prevChar
-                                            ? rawVal[0]
-                                            : rawVal.slice(-1);
-                                      const norm = normalizeShortInputChar(candidate);
-                                      if (!VALID_SHORT_CHAR.test(norm)) {
-                                        return;
-                                      }
-                                      const next = [...boxes] as [
-                                        string,
-                                        string,
-                                        string,
-                                        string,
-                                      ];
-                                      next[boxIdx] = norm;
-                                      updateBoxes(next);
-                                      if (boxIdx < 3) {
-                                        activeShortBoxIdxRef.current[q.id] = boxIdx + 1;
-                                        shortBoxRefs.current[q.id]?.[boxIdx + 1]?.focus();
-                                      }
-                                      return;
-                                    }
-
-                                    const validChars = rawVal
-                                      .split('')
-                                      .map(normalizeShortInputChar)
-                                      .filter((ch) => VALID_SHORT_CHAR.test(ch));
-                                    if (validChars.length === 0) {
-                                      return;
-                                    }
-
-                                    const next = [...boxes] as [
-                                      string,
-                                      string,
-                                      string,
-                                      string,
-                                    ];
-                                    let lastFilled = boxIdx;
-                                    validChars
-                                      .slice(0, 4 - boxIdx)
-                                      .forEach((ch, offset) => {
-                                        next[boxIdx + offset] = ch;
-                                        lastFilled = boxIdx + offset;
-                                      });
-                                    updateBoxes(next);
-                                    const nextFocus = Math.min(3, lastFilled + 1);
-                                    activeShortBoxIdxRef.current[q.id] = nextFocus;
-                                    shortBoxRefs.current[q.id]?.[nextFocus]?.focus();
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Backspace') {
-                                      e.preventDefault();
-                                      const next = [...boxes] as [
-                                        string,
-                                        string,
-                                        string,
-                                        string,
-                                      ];
-                                      if (next[boxIdx]) {
-                                        next[boxIdx] = '';
-                                        updateBoxes(next);
-                                      } else if (boxIdx > 0) {
-                                        next[boxIdx - 1] = '';
-                                        updateBoxes(next);
-                                        activeShortBoxIdxRef.current[q.id] = boxIdx - 1;
-                                        shortBoxRefs.current[q.id]?.[boxIdx - 1]?.focus();
-                                      }
-                                    } else if (e.key === 'Delete') {
-                                      e.preventDefault();
-                                      const next = [...boxes] as [
-                                        string,
-                                        string,
-                                        string,
-                                        string,
-                                      ];
-                                      next[boxIdx] = '';
-                                      updateBoxes(next);
-                                    } else if (e.key === 'ArrowLeft' && boxIdx > 0) {
-                                      e.preventDefault();
-                                      activeShortBoxIdxRef.current[q.id] = boxIdx - 1;
-                                      shortBoxRefs.current[q.id]?.[boxIdx - 1]?.focus();
-                                    } else if (e.key === 'ArrowRight' && boxIdx < 3) {
-                                      e.preventDefault();
-                                      activeShortBoxIdxRef.current[q.id] = boxIdx + 1;
-                                      shortBoxRefs.current[q.id]?.[boxIdx + 1]?.focus();
-                                    }
-                                  }}
-                                  onPaste={(e) => {
-                                    e.preventDefault();
-                                    const pasted = normalizeShortInputString(
-                                      e.clipboardData.getData('text'),
-                                      6
-                                    );
-                                    if (!pasted) return;
-                                    syncFromContinuousString(pasted);
-                                    const focusIdx = Math.min(3, pasted.length);
-                                    activeShortBoxIdxRef.current[q.id] = focusIdx;
-                                    shortBoxRefs.current[q.id]?.[focusIdx]?.focus();
-                                  }}
-                                  placeholder="·"
-                                  className="w-13 h-13 sm:w-14 sm:h-14 rounded-xl border-2 border-indigo-200 bg-white text-center font-mono text-2xl font-bold text-[#1E1B4B] tabular-nums focus:outline-none focus:border-[#4F46E5] focus:ring-2 focus:ring-indigo-300/40 transition-all"
-                                />
-                              ))}
-
-                              {joinedVal && (
+                              {currentVal.trim() && (
                                 <button
                                   type="button"
-                                  onClick={() => syncFromContinuousString('')}
-                                  className="px-2.5 py-1.5 rounded-lg text-xs text-[#475569] hover:text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                                  onClick={() =>
+                                    setShortAnswers((prev) => ({
+                                      ...prev,
+                                      [q.id]: '',
+                                    }))
+                                  }
+                                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-[#475569] hover:text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
                                 >
                                   Xoá hết
                                 </button>
                               )}
                             </div>
 
-                            {/* Quick-tap symbols & continuous fallback input (immune to mobile/IME limits) */}
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              <span className="text-[11px] font-medium text-[#475569]">
+                            {/* Mobile-friendly quick-insert math & physics symbols */}
+                            <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-white border border-indigo-100">
+                              <span className="text-[11px] font-semibold text-[#5B21B6] mr-1">
                                 Chèn nhanh:
                               </span>
-                              {[
-                                { ch: '-', label: 'Dấu trừ (-)' },
-                                { ch: ',', label: 'Dấu phẩy (,)' },
-                                { ch: '.', label: 'Dấu chấm (.)' },
-                              ].map((btn) => (
+                              {MATH_PHYSICS_QUICK_SYMBOLS.map((sym) => (
                                 <button
-                                  key={btn.ch}
+                                  key={sym.label}
                                   type="button"
                                   onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => insertQuickChar(btn.ch)}
-                                  className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-[#EDE9FE] hover:border-[#6D28D9] text-xs font-mono font-bold text-[#1E1B4B] cursor-pointer transition-colors"
+                                  onClick={() =>
+                                    insertMathSymbol(
+                                      q.id,
+                                      sym.token,
+                                      sym.cursorBackOffset || 0,
+                                      'short'
+                                    )
+                                  }
+                                  title={sym.title}
+                                  className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-[#F5F7FF] hover:bg-[#EDE9FE] hover:border-[#6D28D9] text-xs font-bold text-[#4338CA] cursor-pointer transition-colors"
                                 >
-                                  {btn.label}
+                                  {sym.label}
                                 </button>
                               ))}
-                              <button
-                                type="button"
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={handleQuickBackspace}
-                                className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-rose-50 hover:border-rose-300 text-xs font-semibold text-[#475569] hover:text-rose-700 cursor-pointer transition-colors"
-                              >
-                                Lùi ⌫
-                              </button>
-
-                              <input
-                                type="text"
-                                inputMode="text"
-                                autoComplete="off"
-                                value={joinedVal}
-                                onChange={(e) => syncFromContinuousString(e.target.value)}
-                                placeholder="Hoặc gõ liền mạch (VD: -2,5)"
-                                aria-label={`Ô nhập nhanh liền mạch câu ${q.index}`}
-                                className="sm:ml-auto w-full sm:w-52 px-3 py-1.5 rounded-lg border border-indigo-200 bg-white font-mono text-xs font-semibold text-[#4F46E5] focus:outline-none focus:border-[#4F46E5]"
-                              />
                             </div>
 
-                            <div className="text-xs text-[#334155] tabular-nums">
-                              Đáp số đã điền:{' '}
-                              <strong className="font-mono text-sm text-[#4F46E5]">
-                                {joinedVal || '(chưa điền)'}
-                              </strong>
-                            </div>
+                            <input
+                              id={`short-answer-input-${q.id}`}
+                              ref={(el) => {
+                                shortInputRefs.current[q.id] = el;
+                              }}
+                              type="text"
+                              inputMode="text"
+                              autoComplete="off"
+                              spellCheck={false}
+                              value={currentVal}
+                              onChange={(e) =>
+                                setShortAnswers((prev) => ({
+                                  ...prev,
+                                  [q.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                isFillBlankMode
+                                  ? 'Nhập từ, giá trị hoặc công thức cần điền...'
+                                  : 'Ví dụ: -2,5 hoặc 2\\sqrt{3} hoặc \\frac{3}{2} hoặc 10\\pi...'
+                              }
+                              className="w-full px-4 py-3 rounded-xl border-2 border-[#C7D2FE] bg-white text-base font-medium text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5] focus:ring-2 focus:ring-indigo-300/40"
+                            />
+
+                            {containsLatexFormula(currentVal) ? (
+                              <div className="p-2.5 rounded-xl bg-white border border-indigo-100 text-xs text-[#1E1B4B]">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5B21B6] mr-2">
+                                  Xem trước công thức:
+                                </span>
+                                <MathText text={currentVal} inline className="font-semibold" />
+                              </div>
+                            ) : (
+                              <div className="text-xs text-[#334155]">
+                                Đáp số đã nhập:{' '}
+                                <strong className="font-mono text-sm text-[#4F46E5]">
+                                  {currentVal.trim() || '(chưa điền)'}
+                                </strong>
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -4387,16 +5021,94 @@ export function StudentExamView({
                   })()}
                 </div>
 
+                {submissionErrorMsg && (
+                  <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] space-y-2 text-xs text-[#7F1D1D]">
+                    <div className="font-bold text-[#991B1B] flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>Gửi bài thất bại — đáp án vẫn được giữ</span>
+                    </div>
+                    <p className="leading-relaxed">{submissionErrorMsg}</p>
+                    <button
+                      type="button"
+                      disabled={retryingPendingSubmit || submitting}
+                      onClick={() => void handleRetryPendingSubmission()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#B91C1C] hover:bg-[#991B1B] text-white font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>
+                        {retryingPendingSubmit ? 'Đang gửi lại...' : 'Gửi lại bài làm'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || retryingPendingSubmit}
                   onClick={() => handleSubmitExam()}
                   className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] text-white text-sm font-extrabold transition-all disabled:opacity-60 cursor-pointer shadow-[0_6px_18px_rgba(255,107,0,0.28)]"
                 >
                   <Send className="w-4 h-4 text-amber-100" />
-                  <span>{submitting ? submittingNote || 'Đang nộp bài...' : 'Nộp bài ngay'}</span>
+                  <span>
+                    {submitting
+                      ? submittingNote || 'Đang lưu lên Firebase...'
+                      : retryingPendingSubmit
+                        ? 'Đang gửi lại bài làm...'
+                        : 'Nộp bài ngay'}
+                  </span>
                 </button>
               </aside>
+            </div>
+          </div>
+        )}
+
+        {/* SUBMISSION FAILURE & RETRY MODAL */}
+        {phase === 'taking' && submissionErrorMsg && showSubmissionErrorModal && (
+          <div className="fixed inset-0 z-50 bg-[#1E1B4B]/65 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white border-2 border-[#FCA5A5] rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-lg font-extrabold text-[#991B1B]">
+                    Nộp bài chưa thành công
+                  </h2>
+                  <p className="text-xs text-[#7F1D1D] leading-relaxed">
+                    Bài làm của bạn chưa thể lưu lên hệ thống Firebase. Toàn bộ đáp án đã chọn vẫn được giữ nguyên và đã lưu tạm vào trình duyệt.
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#7F1D1D] leading-relaxed">
+                <strong>Chi tiết lỗi:</strong> {submissionErrorMsg}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={retryingPendingSubmit || submitting}
+                  onClick={() => setShowSubmissionErrorModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-[#475569] hover:text-[#1E1B4B] cursor-pointer"
+                >
+                  Đóng để kiểm tra bài
+                </button>
+                <button
+                  type="button"
+                  disabled={retryingPendingSubmit || submitting}
+                  onClick={() => void handleRetryPendingSubmission()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                >
+                  {retryingPendingSubmit ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {retryingPendingSubmit ? 'Đang gửi lại...' : 'Gửi lại bài làm'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -5212,6 +5924,98 @@ export function StudentExamView({
                 </div>
               </div>
 
+              {/* Practice Mastery Progress Banner (>80% target) */}
+              {isPracticeMode && (() => {
+                const conqueredSet = new Set(conqueredRetryIds);
+                const recoveredPoints = wrongEntries.reduce((sum, entry) => {
+                  if (!conqueredSet.has(entry.q.id)) return sum;
+                  return sum + Math.max(0, entry.q.maxScore - (entry.ans?.score || 0));
+                }, 0);
+                const effectiveTotal = Math.min(
+                  resultStats.maxScore,
+                  resultStats.totalScore + recoveredPoints
+                );
+                const masteryPct =
+                  resultStats.maxScore > 0
+                    ? Math.round((effectiveTotal / resultStats.maxScore) * 100)
+                    : 0;
+                const masteryAchieved = masteryPct > 80;
+                const remainingWrong = Math.max(
+                  0,
+                  wrongEntries.length - conqueredRetryIds.length
+                );
+
+                return (
+                  <section
+                    aria-label="Tiến độ Chế độ Luyện tập chinh phục"
+                    className={`rounded-2xl border p-5 space-y-3 ${
+                      masteryAchieved
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                        : 'bg-white border-indigo-200 text-[#1E1B4B]'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-[#5B21B6]">
+                          Chế độ Luyện tập chinh phục · Mục tiêu &gt; 80%
+                        </div>
+                        <div className="text-base sm:text-lg font-extrabold tabular-nums">
+                          {masteryAchieved
+                            ? `Chúc mừng! Bạn đã chinh phục ${masteryPct}% bài luyện tập`
+                            : `Hiện đạt ${masteryPct}% — Cần vượt mốc 80% để hoàn tất chinh phục`}
+                        </div>
+                        <p className="text-xs text-[#475569] leading-relaxed">
+                          {masteryAchieved
+                            ? 'Bạn đã nắm chắc kiến thức trọng tâm của đề này. Có thể làm lại câu sai còn lại hoặc chuyển sang đề mới.'
+                            : `Còn ${remainingWrong} câu chưa trọn vẹn. Xem giải thích chi tiết từng câu sai bên dưới hoặc bấm «Luyện lại các câu sai» để nâng tỷ lệ lên trên 80%.`}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {wrongEntries.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setResultTab('retry_wrong')}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold hover:opacity-95 cursor-pointer shadow-xs"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>
+                              Luyện lại các câu sai ({remainingWrong || wrongEntries.length})
+                            </span>
+                          </button>
+                        )}
+                        {wrongEntries.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setResultTab('wrong_review')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-[#4338CA] hover:bg-[#F5F7FF] cursor-pointer"
+                          >
+                            <span>Xem giải thích câu sai</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold tabular-nums text-[#475569]">
+                        <span>Mức chinh phục hiện tại: {masteryPct}%</span>
+                        <span>Ngưỡng đạt: &gt; 80%</span>
+                      </div>
+                      <div className="h-2.5 rounded-full bg-indigo-100 overflow-hidden relative">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            masteryAchieved
+                              ? 'bg-emerald-600'
+                              : 'bg-gradient-to-r from-[#FF8A00] to-[#6D28D9]'
+                          }`}
+                          style={{ width: `${Math.max(4, Math.min(100, masteryPct))}%` }}
+                        />
+                      </div>
+                    </div>
+                  </section>
+                );
+              })()}
+
               {/* 6-Metric Result Summary Table */}
               <section
                 aria-label="Bảng kết quả làm bài"
@@ -5743,6 +6547,7 @@ export function StudentExamView({
                     q: w.q,
                     prevAnswer: w.ans,
                   }))}
+                  onConqueredIdsChange={setConqueredRetryIds}
                   onRetakeExam={() =>
                     void resetAndStartExam(selectedExam, {
                       practiceMode: isPracticeMode,

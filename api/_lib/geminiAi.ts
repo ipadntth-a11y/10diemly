@@ -1575,6 +1575,75 @@ NGUYÊN TẮC PHẢN HỒI:
   };
 }
 
+export async function runSolveHint(body: Record<string, unknown>) {
+  const { subject, topic, questionType, prompt, options, statements } = body as {
+    subject?: string;
+    topic?: string;
+    questionType?: string;
+    prompt?: string;
+    options?: string[];
+    statements?: string[];
+  };
+
+  const cleanPrompt = String(prompt || '').trim();
+  if (!cleanPrompt) {
+    throw new ApiValidationError('Thiếu nội dung câu hỏi để tạo gợi ý hướng giải.');
+  }
+
+  const safeOptions = Array.isArray(options)
+    ? options.slice(0, 4).map((opt, idx) => `${'ABCD'[idx]}. ${String(opt || '').slice(0, 300)}`)
+    : [];
+  const safeStatements = Array.isArray(statements)
+    ? statements.slice(0, 4).map((st, idx) => `${'abcd'[idx]}) ${String(st || '').slice(0, 300)}`)
+    : [];
+
+  const aiPrompt = `Bạn là giáo viên Vật lí THPT tại Việt Nam đang gợi ý hướng tư duy cho học sinh trong Chế độ Luyện tập.
+
+Thông tin câu hỏi:
+- Môn học: ${String(subject || 'Vật lí')}
+- Chuyên đề: ${String(topic || 'Tổng hợp')}
+- Dạng câu: ${String(questionType || 'mcq')}
+- Đề bài: ${cleanPrompt.slice(0, 2200)}
+${safeOptions.length > 0 ? `- Các phương án lựa chọn (chỉ để tham khảo ngữ cảnh, KHÔNG chọn đáp án):\n${safeOptions.join('\n')}` : ''}
+${safeStatements.length > 0 ? `- Các mệnh đề a, b, c, d (KHÔNG kết luận Đúng hay Sai):\n${safeStatements.join('\n')}` : ''}
+
+QUY TẮC TUYỆT ĐỐI BẮT BUỘC:
+1. TUYỆT ĐỐI KHÔNG tiết lộ đáp án cuối cùng, KHÔNG ghi kết quả bằng số cuối cùng, KHÔNG nói chọn A/B/C/D, KHÔNG kết luận ý a/b/c/d là Đúng hay Sai.
+2. Chỉ đưa ra:
+   - "keyFormula": Công thức Vật lí hoặc định luật cốt lõi liên quan (dùng LaTeX $...$).
+   - "firstStep": Bước tóm tắt dữ kiện, đổi đơn vị chuẩn SI hoặc phép biến đổi công thức ĐẦU TIÊN để học sinh tự thay số tính tiếp (dùng LaTeX $...$).
+   - "conceptReminder": Lời nhắc ngắn 1-2 câu về bản chất hiện tượng giúp định hướng tư duy.
+   - "watchOut": 1 lưu ý bẫy đơn vị/dấu/điều kiện áp dụng hay nhầm nhất ở dạng bài này.
+3. Trả về ĐÚNG 1 JSON object có đủ 4 khóa trên.`;
+
+  const response = await runMultimodalJsonAcrossPool({
+    timeoutMs: 20_000,
+    parts: [{ text: aiPrompt }],
+    geminiConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          keyFormula: { type: Type.STRING },
+          firstStep: { type: Type.STRING },
+          conceptReminder: { type: Type.STRING },
+          watchOut: { type: Type.STRING },
+        },
+        required: ['keyFormula', 'firstStep', 'conceptReminder', 'watchOut'],
+      },
+    },
+  });
+
+  const parsed = parseAiJson<Record<string, unknown>>(response.text);
+  return {
+    keyFormula: String(parsed.keyFormula || '').slice(0, 500),
+    firstStep: String(parsed.firstStep || '').slice(0, 900),
+    conceptReminder: String(parsed.conceptReminder || '').slice(0, 500),
+    watchOut: String(parsed.watchOut || '').slice(0, 400),
+    ...(response.laneLabel ? { hintedBy: response.laneLabel } : {}),
+  };
+}
+
 export async function runAnalyzeStudentProgress(body: Record<string, unknown>) {
   const { studentName, attempts, typeStats } = body as {
     studentName?: string;

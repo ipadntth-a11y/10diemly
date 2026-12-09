@@ -116,6 +116,9 @@ function AppShell() {
   const [studentInitialPage, setStudentInitialPage] = useState<
     'home' | 'exam' | 'theory' | 'lab' | 'progress'
   >(() => (initialHints.hasStudentEntryParams ? 'exam' : 'home'));
+  const [studentInitialTheoryGrade, setStudentInitialTheoryGrade] = useState<
+    '10' | '11' | '12'
+  >('12');
   const [activeTab, setActiveTab] = useState<TeacherNavTab>('overview');
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
   const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(null);
@@ -466,6 +469,7 @@ function AppShell() {
         initialStudentCode={studentCodeHint}
         initialClassCode={studentClassCodeHint}
         initialStudentPage={studentInitialPage}
+        initialTheoryGrade={studentInitialTheoryGrade}
         teacherExams={exams}
         teacherClasses={classes}
         teacherReferenceMaterials={referenceMaterials}
@@ -492,13 +496,16 @@ function AppShell() {
           writeStoredRole('teacher');
           setRoute('teacher');
         }}
-        onEnterStudentMode={(code, stuCode, clsCode, initialPage) => {
+        onEnterStudentMode={(code, stuCode, clsCode, initialPage, initialTheoryGrade) => {
           setStudentExamCode(code);
           setStudentCodeHint(stuCode);
           setStudentClassCodeHint(clsCode);
           setStudentInitialPage(
             initialPage || (code || stuCode || clsCode ? 'exam' : 'home')
           );
+          if (initialTheoryGrade) {
+            setStudentInitialTheoryGrade(initialTheoryGrade);
+          }
           setRoute('student');
         }}
         onSignOut={handleSignOut}

@@ -1,4 +1,4 @@
-import { VAT_LI_12_THEORY_CHAPTERS } from '../data/vatLi12TheoryData';
+import { ALL_THEORY_CHAPTERS } from '../data/physicsTheoryCurriculum';
 import type {
   BankQuestionFormat,
   CognitiveLevel,
@@ -157,6 +157,32 @@ function splitAcceptedVariants(rawKey: string): string[] {
   return [trimmed];
 }
 
+function normalizeMathExpressionForCompare(val: string): string {
+  return (val ?? '')
+    .normalize('NFC')
+    .replace(/\$/g, '')
+    .replace(/[\u2212\u2012\u2013\u2014\u2015\uFE63\uFF0D]/g, '-')
+    .replace(/[,，،]/g, '.')
+    .replace(/\\dfrac|\\tfrac/g, '\\frac')
+    .replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1/$2')
+    .replace(/\\sqrt\s*\{([^{}]+)\}/g, '√($1)')
+    .replace(/√([0-9A-Za-z]+)/g, '√($1)')
+    .replace(/\^\{([^{}]+)\}/g, '^$1')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/\\pi\b/g, 'π')
+    .replace(/\\omega\b/g, 'ω')
+    .replace(/\\varphi\b|\\phi\b/g, 'φ')
+    .replace(/\\Delta\b/g, 'Δ')
+    .replace(/\\delta\b/g, 'δ')
+    .replace(/\\Omega\b/g, 'Ω')
+    .replace(/\\times|\\cdot/g, '*')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\pm/g, '±')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
 export function isShortOrFillBlankCorrect(
   studentRaw: string,
   correctRaw: string,
@@ -169,6 +195,7 @@ export function isShortOrFillBlankCorrect(
   const acceptedKeys = splitAcceptedVariants(keyTrim);
   const normStudentNum = normalizeNumericAnswer(studentTrim);
   const studentIsNumeric = /^-?\d+(?:\.\d+)?$/.test(normStudentNum);
+  const normStudentMath = normalizeMathExpressionForCompare(studentTrim);
 
   for (const variant of acceptedKeys) {
     const normKeyNum = normalizeNumericAnswer(variant);
@@ -184,6 +211,9 @@ export function isShortOrFillBlankCorrect(
 
     if (questionFormat === 'fill_blank' || !keyIsNumeric) {
       if (normalizeFillBlankText(studentTrim) === normalizeFillBlankText(variant)) {
+        return true;
+      }
+      if (normStudentMath && normStudentMath === normalizeMathExpressionForCompare(variant)) {
         return true;
       }
     } else if (normStudentNum.length > 0 && normStudentNum === normKeyNum) {
@@ -693,7 +723,7 @@ export function buildStudyRecommendations(params: {
   weakTopics.slice(0, 3).forEach((t, idx) => {
     const isPhysics = /vật l[íi]|physics/i.test(exam.subject || '');
     const matchedTheory = isPhysics
-      ? VAT_LI_12_THEORY_CHAPTERS.find(
+      ? ALL_THEORY_CHAPTERS.find(
           (ch) =>
             ch.title.toLowerCase().includes(t.topic.toLowerCase()) ||
             ch.topics.some((tp) =>

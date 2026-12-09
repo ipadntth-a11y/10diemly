@@ -330,7 +330,7 @@ export function containsLatexFormula(text?: string | null): boolean {
     /\\(?:frac|dfrac|tfrac|binom|sqrt|vec|overrightarrow|overline|underline|widehat|int|iint|sum|prod|lim|begin|alpha|beta|gamma|delta|Delta|lambda|omega|Omega|pi|theta|phi|varphi|mu|cdot|times|div|pm|le|leq|ge|geq|ne|neq|approx|infty|in|notin|subset|cup|cap|forall|exists|Rightarrow|Leftrightarrow|rightarrow|to|perp|parallel|angle|triangle|sin|cos|tan|cot|tg|cotg|log|ln|degree|R|N|Z|Q|C)\b/.test(
       text
     ) ||
-    /[A-Za-z0-9)\]}](?:\^\{[^{}]+\}|_\{[^{}]+\})/.test(text)
+    /[A-Za-z0-9)\]}](?:\^\{[^{}]+\}|_\{[^{}]+\}|\^[0-9A-Za-z+-]+|_[0-9A-Za-z+-]+)/.test(text)
   );
 }
 

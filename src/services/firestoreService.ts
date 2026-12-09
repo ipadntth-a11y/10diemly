@@ -54,6 +54,7 @@ import { hashStudentPin, isValidFourDigitPin, normalizeFourDigitPin } from '../u
 import {
   fetchStudentJournalDoc,
   loadLocalJournalEntriesForStudent,
+  loadLocalSubmissionsForClass,
   loadLocalSubmissionsForStudent,
   resolveStudentKey,
   syncStudentJournalsForTeacher,
@@ -87,19 +88,36 @@ function safeCode(val: string | undefined | null, fallback: string, max: number)
 
 export function extractFriendlyFirestoreError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
+  let inner = raw;
   try {
     const parsed = JSON.parse(raw);
-    const inner = String(parsed?.error || raw);
-    if (inner.includes('permission-denied') || inner.includes('Missing or insufficient permissions')) {
-      return 'Tài khoản chưa đủ quyền ghi dữ liệu hoặc phiên đăng nhập vừa hết hạn. Vui lòng thử tải lại trang hoặc đăng nhập lại.';
-    }
-    if (inner.includes('unavailable') || inner.includes('offline')) {
-      return 'Mất kết nối tới máy chủ Firestore. Vui lòng kiểm tra mạng và thử lại.';
-    }
-    return inner;
+    inner = String(parsed?.error || raw);
   } catch {
-    return raw;
+    inner = raw;
   }
+  const lower = inner.toLowerCase();
+  if (
+    lower.includes('1048576') ||
+    lower.includes('exceeds the maximum allowed size') ||
+    lower.includes('vượt quá giới hạn 1 mb') ||
+    lower.includes('payload') && lower.includes('1 mb')
+  ) {
+    return 'Dung lượng bài làm vượt quá giới hạn 1 MB của hệ thống (thường do ảnh chụp hoặc nội dung quá lớn). Vui lòng giảm bớt ảnh rồi bấm "Gửi lại bài làm".';
+  }
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return 'Tài khoản hoặc thông tin lớp học chưa đủ quyền ghi bài làm lên Firebase. Vui lòng kiểm tra lại lớp đã chọn hoặc đăng nhập lại rồi bấm "Gửi lại bài làm".';
+  }
+  if (
+    lower.includes('unavailable') ||
+    lower.includes('offline') ||
+    lower.includes('mất kết nối') ||
+    lower.includes('hết thời gian chờ') ||
+    lower.includes('deadline-exceeded') ||
+    lower.includes('network')
+  ) {
+    return 'Kết nối mạng yếu hoặc mất kết nối tới Firebase nên bài làm chưa được lưu lên máy chủ. Hệ thống đã giữ nguyên đáp án và sẽ tự động thử gửi lại.';
+  }
+  return inner;
 }
 
 export function normalizeStudentCode(val: string | undefined | null): string {
@@ -2638,7 +2656,39 @@ export async function fitSubmissionAnswersToBudget(
   );
 }
 
+function estimatePayloadUtf8Bytes(obj: unknown): number {
+  try {
+    const json = JSON.stringify(obj);
+    return new TextEncoder().encode(json).length;
+  } catch {
+    return 0;
+  }
+}
+
+async function withFirestoreTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<T> {
+  let timerId: number | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timerId = window.setTimeout(() => {
+          reject(new Error(timeoutMessage));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+    }
+  }
+}
+
 export async function submitStudentExam(input: {
+  submissionId?: string;
   exam: Exam;
   studentUid: string;
   studentCode?: string;
@@ -2649,7 +2699,14 @@ export async function submitStudentExam(input: {
   violationCount: number;
   answers: StudentAnswer[];
 }): Promise<Submission> {
-  const id = makeSafeId('sub');
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error(
+      'Thiết bị đang mất kết nối mạng (offline). Đáp án của bạn vẫn được giữ nguyên và đã lưu tạm trên máy.'
+    );
+  }
+
+  const rawProvidedId = String(input.submissionId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
+  const id = rawProvidedId.length >= 6 ? rawProvidedId : makeSafeId('sub');
   const maxScore = Number(
     input.exam.questions.reduce((acc, q) => acc + q.maxScore, 0).toFixed(2)
   );
@@ -2698,8 +2755,20 @@ export async function submitStudentExam(input: {
     updatedAt: serverTimestamp(),
   };
 
+  // Firestore document limit is 1 MiB (1,048,576 bytes); keep clear safety headroom for server field overhead
+  const estimatedBytes = estimatePayloadUtf8Bytes(payload);
+  if (estimatedBytes > 960_000) {
+    throw new Error(
+      `Dung lượng bài làm (${Math.round(estimatedBytes / 1024)} KB) vượt quá giới hạn 1 MB của Firebase. Vui lòng xóa bớt hoặc giảm kích thước ảnh chụp rồi bấm "Gửi lại bài làm".`
+    );
+  }
+
   try {
-    await setDoc(doc(db, 'submissions', id), payload);
+    await withFirestoreTimeout(
+      setDoc(doc(db, 'submissions', id), payload),
+      22_000,
+      'Hết thời gian chờ khi lưu bài lên Firebase do mạng yếu (offline/timeout).'
+    );
     return payload;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `submissions/${id}`);
@@ -3636,5 +3705,208 @@ export async function fetchSubmissionsForRosterStudent(params: {
     journalReviewsBySubId,
   };
 }
+
+export interface ClassBreakthroughLeaderEntry {
+  studentKey: string;
+  studentName: string;
+  studentCode?: string;
+  attemptsCount: number;
+  firstScore10: number;
+  latestScore10: number;
+  bestScore10: number;
+  avgScore10: number;
+  improvementDelta10: number;
+  conqueredQuestions: number;
+  breakthroughScore: number;
+}
+
+const classLeaderboardCache = new Map<
+  string,
+  { fetchedAt: number; entries: ClassBreakthroughLeaderEntry[] }
+>();
+
+export async function fetchClassBreakthroughLeaderboard(
+  roster: ClassRoster,
+  forceRefresh = false
+): Promise<ClassBreakthroughLeaderEntry[]> {
+  const joinCode = normalizeJoinCode(roster.joinCode);
+  const cacheKey = `${roster.teacherId}_${joinCode || normalizeFullNameKey(roster.className)}`;
+  const cached = classLeaderboardCache.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < 60_000) {
+    return cached.entries;
+  }
+
+  const targetClassKey = normalizeFullNameKey(roster.className);
+  const byId = new Map<string, Submission>();
+
+  const acceptSubmission = (sub: Submission) => {
+    if (!sub || !sub.id) return;
+    const subJoin = sub.classJoinCode ? normalizeJoinCode(sub.classJoinCode) : '';
+    const subClassKey = normalizeFullNameKey(sub.className);
+    const sameJoin = Boolean(joinCode && subJoin && subJoin === joinCode);
+    const sameClass = Boolean(targetClassKey && subClassKey === targetClassKey);
+    if (!sameJoin && !sameClass) return;
+
+    const clean = sanitizeSubmissionForStudentLookup(sub);
+    const prev = byId.get(clean.id);
+    if (!prev || toMillis(clean.updatedAt) >= toMillis(prev.updatedAt)) {
+      byId.set(clean.id, clean);
+    }
+  };
+
+  // Include same-device local submissions for immediate reflection
+  loadLocalSubmissionsForClass({
+    className: roster.className,
+    classJoinCode: joinCode,
+  }).forEach(acceptSubmission);
+
+  if (roster.teacherId && roster.teacherId !== 'sample_teacher') {
+    let loadedViaRangeQuery = false;
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'submissions'),
+          where('teacherId', '==', roster.teacherId),
+          where('studentName', '>=', ''),
+          limit(250)
+        )
+      );
+      snap.docs.forEach((d) => acceptSubmission(d.data() as Submission));
+      loadedViaRangeQuery = true;
+    } catch {
+      // Fall back to equality queries per roster student (does not require composite index)
+    }
+
+    if (!loadedViaRangeQuery && Array.isArray(roster.studentEntries) && roster.studentEntries.length > 0) {
+      const entries = roster.studentEntries.slice(0, 60);
+      const chunkSize = 15;
+      for (let i = 0; i < entries.length; i += chunkSize) {
+        const chunk = entries.slice(i, i + chunkSize);
+        await Promise.all(
+          chunk.map(async (stu) => {
+            try {
+              const snap = await getDocs(
+                query(
+                  collection(db, 'submissions'),
+                  where('teacherId', '==', roster.teacherId),
+                  where('studentName', '==', stu.fullName)
+                )
+              );
+              snap.docs.forEach((d) => acceptSubmission(d.data() as Submission));
+            } catch {
+              // Skip individual read error cleanly
+            }
+          })
+        );
+      }
+    }
+  }
+
+  // Group submissions by student within the class
+  const grouped = new Map<
+    string,
+    {
+      studentKey: string;
+      studentName: string;
+      studentCode?: string;
+      subs: Submission[];
+    }
+  >();
+
+  byId.forEach((sub) => {
+    const cleanName = (sub.studentName || '').trim();
+    if (!cleanName || cleanName === 'Học sinh tự luyện') return;
+    const normCode = normalizeStudentCode(sub.studentCode);
+    const key = normCode ? `code_${normCode}` : `name_${normalizeFullNameKey(cleanName)}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.subs.push(sub);
+      if (!existing.studentCode && normCode) {
+        existing.studentCode = normCode;
+      }
+    } else {
+      grouped.set(key, {
+        studentKey: key,
+        studentName: cleanName,
+        ...(normCode ? { studentCode: normCode } : {}),
+        subs: [sub],
+      });
+    }
+  });
+
+  const leaderboard: ClassBreakthroughLeaderEntry[] = [];
+  grouped.forEach((group) => {
+    const chronological = [...group.subs].sort(
+      (a, b) => toMillis(a.submittedAt) - toMillis(b.submittedAt)
+    );
+    const scores10 = chronological.map((s) => {
+      const maxS = Number(s.maxScore || 0);
+      const totS = Number(s.totalScore || 0);
+      return maxS > 0 ? Number(((totS / maxS) * 10).toFixed(2)) : 0;
+    });
+    const firstScore10 = scores10[0] ?? 0;
+    const latestScore10 = scores10[scores10.length - 1] ?? 0;
+    const bestScore10 = scores10.length > 0 ? Math.max(...scores10) : 0;
+    const avgScore10 =
+      scores10.length > 0
+        ? Number((scores10.reduce((sum, v) => sum + v, 0) / scores10.length).toFixed(2))
+        : 0;
+    const improvementDelta10 =
+      scores10.length >= 2
+        ? Number(Math.max(latestScore10 - firstScore10, bestScore10 - firstScore10).toFixed(2))
+        : 0;
+
+    const conqueredSet = new Set<string>();
+    chronological.forEach((sub) => {
+      (sub.answers || []).forEach((ans) => {
+        if (ans.isCorrect || (ans.maxScore > 0 && ans.score >= ans.maxScore - 0.001)) {
+          conqueredSet.add(`${sub.examId}_${ans.questionId}`);
+        }
+      });
+    });
+
+    const positiveClimb = Math.max(0, improvementDelta10);
+    const breakthroughScore = Number(
+      (
+        positiveClimb * 12 +
+        latestScore10 * 3.5 +
+        bestScore10 * 2.5 +
+        Math.min(chronological.length, 6) * 1.5
+      ).toFixed(2)
+    );
+
+    leaderboard.push({
+      studentKey: group.studentKey,
+      studentName: group.studentName,
+      studentCode: group.studentCode,
+      attemptsCount: chronological.length,
+      firstScore10,
+      latestScore10,
+      bestScore10,
+      avgScore10,
+      improvementDelta10,
+      conqueredQuestions: conqueredSet.size,
+      breakthroughScore,
+    });
+  });
+
+  leaderboard.sort((a, b) => {
+    if (b.breakthroughScore !== a.breakthroughScore) {
+      return b.breakthroughScore - a.breakthroughScore;
+    }
+    if (b.bestScore10 !== a.bestScore10) {
+      return b.bestScore10 - a.bestScore10;
+    }
+    return b.attemptsCount - a.attemptsCount;
+  });
+
+  classLeaderboardCache.set(cacheKey, {
+    fetchedAt: Date.now(),
+    entries: leaderboard,
+  });
+
+  return leaderboard;
+}
+
 
 

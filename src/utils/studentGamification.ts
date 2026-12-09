@@ -1,11 +1,13 @@
-import { VAT_LI_12_THEORY_CHAPTERS } from '../data/vatLi12TheoryData';
-import type { StudentJournalEntry } from '../types';
+import { ALL_THEORY_CHAPTERS } from '../data/physicsTheoryCurriculum';
+import type { StudentJournalEntry, Submission } from '../types';
 import { markStreakActivityToday } from './dailyStreak';
 
 export const MASTERED_THEORY_STORAGE_KEY = 'diem10_theory_mastered_forms_v1';
 export const THEORY_UPDATED_EVENT = 'diem10-theory-updated';
 export const SOLVED_LAB_STORAGE_KEY = 'diem10_lab_solved_questions_v1';
 export const LAB_UPDATED_EVENT = 'diem10-lab-updated';
+export const CONQUERED_QUESTIONS_STORAGE_KEY = 'diem10_conquered_questions_v1';
+export const CONQUERED_QUESTIONS_UPDATED_EVENT = 'diem10-conquered-questions-updated';
 
 export interface RankTier {
   level: number;
@@ -119,6 +121,7 @@ export interface StudentProgressionSummary {
   labXp: number;
   examXp: number;
   solvedLabCount: number;
+  conqueredQuestionsCount: number;
   masteredFormsCount: number;
   totalFormsCount: number;
   completedChaptersCount: number;
@@ -185,6 +188,45 @@ export function saveSolvedLabIds(ids: Set<string>): void {
   }
 }
 
+export function loadConqueredQuestionKeys(): Set<string> {
+  try {
+    const raw = localStorage.getItem(CONQUERED_QUESTIONS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((x): x is string => typeof x === 'string'));
+    }
+    return new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function recordConqueredQuestions(keys: string[]): void {
+  if (!Array.isArray(keys) || keys.length === 0) return;
+  try {
+    const existing = loadConqueredQuestionKeys();
+    let changed = false;
+    for (const k of keys) {
+      const clean = String(k || '').trim();
+      if (clean && !existing.has(clean)) {
+        existing.add(clean);
+        changed = true;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(
+        CONQUERED_QUESTIONS_STORAGE_KEY,
+        JSON.stringify(Array.from(existing).slice(-800))
+      );
+      markStreakActivityToday();
+      window.dispatchEvent(new CustomEvent(CONQUERED_QUESTIONS_UPDATED_EVENT));
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
 export function calculateTheoryXp(masteredIds: Set<string>): {
   theoryXp: number;
   masteredFormsCount: number;
@@ -196,7 +238,7 @@ export function calculateTheoryXp(masteredIds: Set<string>): {
   let masteredFormsCount = 0;
   let completedChaptersCount = 0;
 
-  for (const ch of VAT_LI_12_THEORY_CHAPTERS) {
+  for (const ch of ALL_THEORY_CHAPTERS) {
     const chFormIds = ch.topics.flatMap((t) => t.forms.map((f) => f.id));
     totalFormsCount += chFormIds.length;
     const chDone = chFormIds.filter((id) => masteredIds.has(id)).length;
@@ -212,7 +254,7 @@ export function calculateTheoryXp(masteredIds: Set<string>): {
     masteredFormsCount,
     totalFormsCount,
     completedChaptersCount,
-    totalChaptersCount: VAT_LI_12_THEORY_CHAPTERS.length,
+    totalChaptersCount: ALL_THEORY_CHAPTERS.length,
   };
 }
 
@@ -307,12 +349,30 @@ export function getRankForXp(totalXp: number): {
 export function computeStudentProgression(
   entries: StudentJournalEntry[],
   masteredIds: Set<string>,
-  solvedLabIds?: Set<string>
+  solvedLabIds?: Set<string>,
+  conqueredQuestionKeys?: Set<string>,
+  streakCount = 0,
+  submissions?: Submission[]
 ): StudentProgressionSummary {
   const theoryStats = calculateTheoryXp(masteredIds);
   const resolvedLabIds = solvedLabIds ?? loadSolvedLabIds();
   const solvedLabCount = resolvedLabIds.size;
   const labXp = solvedLabCount * 15;
+
+  const uniqueConqueredSet = new Set<string>(
+    conqueredQuestionKeys ?? loadConqueredQuestionKeys()
+  );
+  resolvedLabIds.forEach((labId) => uniqueConqueredSet.add(`lab_${labId}`));
+  if (Array.isArray(submissions)) {
+    submissions.forEach((sub) => {
+      (sub.answers || []).forEach((ans) => {
+        if (ans.isCorrect || (ans.maxScore > 0 && ans.score >= ans.maxScore - 0.001)) {
+          uniqueConqueredSet.add(`q_${sub.examId}_${ans.questionId}`);
+        }
+      });
+    });
+  }
+  const conqueredQuestionsCount = uniqueConqueredSet.size;
 
   const perEntryXp: Record<string, EntryXpBreakdown> = {};
   let examXp = 0;
@@ -343,6 +403,22 @@ export function computeStudentProgression(
   const rankInfo = getRankForXp(totalXp);
 
   const badges: StudentHonorBadge[] = [
+    {
+      id: 'streak_3_days',
+      title: 'Chuỗi Ôn Tập Bền Bỉ',
+      description: 'Duy trì ôn luyện hoặc làm bài tối thiểu 3 ngày liên tiếp.',
+      unlocked: streakCount >= 3,
+      progressLabel: `${Math.min(streakCount, 3)}/3 ngày`,
+      toneClass: 'bg-orange-50 border-orange-300 text-orange-950',
+    },
+    {
+      id: 'conquered_20_questions',
+      title: 'Chinh Phục 20+ Câu Hỏi',
+      description: 'Giải đúng và chinh phục từ 20 câu hỏi trắc nghiệm, luyện tập hoặc thực hành.',
+      unlocked: conqueredQuestionsCount >= 20,
+      progressLabel: `${Math.min(conqueredQuestionsCount, 20)}/20 câu`,
+      toneClass: 'bg-violet-50 border-violet-300 text-violet-950',
+    },
     {
       id: 'theory_scholar',
       title: 'Chinh Phục Lí Thuyết',
@@ -407,6 +483,7 @@ export function computeStudentProgression(
     labXp,
     examXp,
     solvedLabCount,
+    conqueredQuestionsCount,
     masteredFormsCount: theoryStats.masteredFormsCount,
     totalFormsCount: theoryStats.totalFormsCount,
     completedChaptersCount: theoryStats.completedChaptersCount,

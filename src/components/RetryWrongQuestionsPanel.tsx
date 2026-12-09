@@ -17,12 +17,14 @@ import {
 } from '../utils/examScoring';
 import { formatScore } from '../utils/formatters';
 import { MathText } from './MathText';
+import { recordConqueredQuestions } from '../utils/studentGamification';
 
 interface RetryWrongQuestionsPanelProps {
   exam: Exam;
   wrongItems: Array<{ q: ExamQuestion; prevAnswer: StudentAnswer | undefined }>;
   onRetakeExam?: () => void;
   onOpenAiPractice?: () => void;
+  onConqueredIdsChange?: (conqueredIds: string[]) => void;
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
@@ -33,12 +35,14 @@ export function RetryWrongQuestionsPanel({
   wrongItems,
   onRetakeExam,
   onOpenAiPractice,
+  onConqueredIdsChange,
 }: RetryWrongQuestionsPanelProps) {
   const [activeSubsetIds, setActiveSubsetIds] = useState<string[] | null>(null);
   const [mcqSelections, setMcqSelections] = useState<Record<string, number>>({});
   const [tfSelections, setTfSelections] = useState<Record<string, (boolean | null)[]>>({});
   const [shortAnswers, setShortAnswers] = useState<Record<string, string>>({});
   const [checked, setChecked] = useState(false);
+  const [conqueredSessionIds, setConqueredSessionIds] = useState<string[]>([]);
 
   useEffect(() => {
     setActiveSubsetIds(null);
@@ -46,6 +50,7 @@ export function RetryWrongQuestionsPanel({
     setTfSelections({});
     setShortAnswers({});
     setChecked(false);
+    setConqueredSessionIds([]);
   }, [exam.id, wrongItems.length]);
 
   const displayedItems = useMemo(() => {
@@ -104,6 +109,20 @@ export function RetryWrongQuestionsPanel({
   const handleCheck = () => {
     setChecked(true);
     markStreakActivityToday();
+
+    const newlyConquered = autoQuestions
+      .filter(({ q }) => {
+        const graded = gradedMap.get(q.id);
+        return Boolean(graded && graded.score >= q.maxScore - 0.001);
+      })
+      .map(({ q }) => q.id);
+
+    if (newlyConquered.length > 0) {
+      const merged = Array.from(new Set([...conqueredSessionIds, ...newlyConquered]));
+      setConqueredSessionIds(merged);
+      onConqueredIdsChange?.(merged);
+      recordConqueredQuestions(newlyConquered.map((qId) => `q_${exam.id}_${qId}`));
+    }
   };
 
   const handleResetAll = () => {

@@ -17,6 +17,7 @@ import {
   runParseReferencePdf,
   runParseReferenceWord,
   runParseWordExam,
+  runSolveHint,
   runStudentReview,
 } from './api/_lib/geminiAi.ts';
 
@@ -62,6 +63,7 @@ app.post('/api/ai/student-review', wrapExpressHandler(runStudentReview));
 app.post('/api/ai/analyze-student-progress', wrapExpressHandler(runAnalyzeStudentProgress));
 app.post('/api/ai/parse-reference-word', wrapExpressHandler(runParseReferenceWord));
 app.post('/api/ai/parse-reference-pdf', wrapExpressHandler(runParseReferencePdf));
+app.post('/api/ai/solve-hint', wrapExpressHandler(runSolveHint));
 
 // Ensure /api/* routes always return JSON even on 404 or body-parser/express errors
 app.use('/api', (_req: Request, res: Response) => {

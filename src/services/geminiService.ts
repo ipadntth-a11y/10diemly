@@ -572,3 +572,31 @@ export async function generateSimilarPracticeWithAi(
   );
 }
 
+// 13. Smart Socratic solve hint (formula + first transformation step, NEVER reveals final answer)
+export interface SolveHintInput {
+  subject?: string;
+  topic?: string;
+  questionType: 'mcq' | 'true_false' | 'short_answer' | 'essay';
+  prompt: string;
+  options?: string[];
+  statements?: string[];
+}
+
+export interface SolveHintOutput {
+  keyFormula: string;
+  firstStep: string;
+  conceptReminder: string;
+  watchOut: string;
+  hintedBy?: AiLaneAttribution;
+}
+
+export async function generateSolveHintWithAi(
+  input: SolveHintInput
+): Promise<SolveHintOutput> {
+  if (!input.prompt?.trim()) {
+    throw new Error('Thiếu nội dung câu hỏi để gợi ý hướng giải.');
+  }
+  return postAiEndpoint<SolveHintOutput>('/api/ai/solve-hint', input);
+}
+
+
