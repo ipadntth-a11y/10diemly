@@ -6,16 +6,17 @@ import type {
   ExamQuestion,
   ReferenceDifficulty,
   ReferenceQuestionItem,
-} from '../../src/types.js';
+} from '../../src/types.ts';
 import {
   BACKUP_TEXT_MODEL,
   callGeminiRest,
+  COMPAT_FALLBACK_GEMINI_MODEL,
   ESSAY_GRADING_MODEL,
   getAiPoolStatusSummary,
   PRIMARY_TEXT_MODEL,
   runMultimodalJsonAcrossPool,
   type MultimodalPart,
-} from './multiAiPool.js';
+} from './multiAiPool.ts';
 
 export { ESSAY_GRADING_MODEL, PRIMARY_TEXT_MODEL, BACKUP_TEXT_MODEL, getAiPoolStatusSummary };
 
@@ -193,8 +194,8 @@ async function generateContentWithRetry(params: {
   if (params.preferFastEssayModel) {
     attempts = [
       { model: ESSAY_GRADING_MODEL, delayMs: 0, timeoutMs: Math.min(baseTimeout, 26_000) },
-      { model: ESSAY_GRADING_MODEL, delayMs: 250, timeoutMs: baseTimeout },
-      { model: BACKUP_TEXT_MODEL, delayMs: 400, timeoutMs: baseTimeout },
+      { model: BACKUP_TEXT_MODEL, delayMs: 250, timeoutMs: baseTimeout },
+      { model: COMPAT_FALLBACK_GEMINI_MODEL, delayMs: 300, timeoutMs: baseTimeout },
     ];
   } else {
     const preferBackupFirst = Date.now() < primaryCooldownUntil;
@@ -202,12 +203,12 @@ async function generateContentWithRetry(params: {
       ? [
           { model: BACKUP_TEXT_MODEL, delayMs: 0, timeoutMs: baseTimeout + 2000 },
           { model: ESSAY_GRADING_MODEL, delayMs: 250, timeoutMs: baseTimeout + 2000 },
-          { model: PRIMARY_TEXT_MODEL, delayMs: 250, timeoutMs: baseTimeout },
+          { model: COMPAT_FALLBACK_GEMINI_MODEL, delayMs: 250, timeoutMs: baseTimeout },
         ]
       : [
           { model: PRIMARY_TEXT_MODEL, delayMs: 0, timeoutMs: Math.min(baseTimeout, 18_000) },
           { model: BACKUP_TEXT_MODEL, delayMs: 180, timeoutMs: baseTimeout + 2000 },
-          { model: ESSAY_GRADING_MODEL, delayMs: 300, timeoutMs: baseTimeout + 2000 },
+          { model: COMPAT_FALLBACK_GEMINI_MODEL, delayMs: 300, timeoutMs: baseTimeout + 2000 },
         ];
   }
 

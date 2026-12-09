@@ -83,9 +83,10 @@ export type MultimodalPart =
   | { text: string }
   | { inlineData: { mimeType: string; data: string } };
 
-export const ESSAY_GRADING_MODEL = 'gemini-2.5-flash';
+export const ESSAY_GRADING_MODEL = 'gemini-4-hydrogen';
 export const PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
 export const BACKUP_TEXT_MODEL = 'gemini-3.1-flash-lite';
+export const COMPAT_FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const LANE_QUOTA_COOLDOWN_MS = 35_000;
 const LANE_TRANSIENT_COOLDOWN_MS = 12_000;
@@ -244,7 +245,7 @@ export function buildAiWorkerLanes(options?: {
 }): AiWorkerLane[] {
   const preferFast = options?.preferFastEssayModel !== false;
   const geminiModel = preferFast ? ESSAY_GRADING_MODEL : PRIMARY_TEXT_MODEL;
-  const geminiFallback = preferFast ? ESSAY_GRADING_MODEL : BACKUP_TEXT_MODEL;
+  const geminiFallback = BACKUP_TEXT_MODEL;
 
   const rawByDeclared: Array<[AiProviderKind, string[]]> = [
     [
@@ -313,7 +314,7 @@ export function buildAiWorkerLanes(options?: {
   const openrouterModels = splitKeyList(
     process.env.OPENROUTER_MODELS ||
       process.env.OPENROUTER_MODEL ||
-      'google/gemini-2.5-flash,openai/gpt-4o-mini'
+      'openai/gpt-4o-mini,google/gemini-3.1-flash-lite'
   );
   const anthropicModel =
     String(process.env.ANTHROPIC_MODEL ?? '').trim() || 'claude-3-5-haiku-latest';
@@ -504,6 +505,16 @@ export function isQuotaOrRateLimitError(error: unknown): boolean {
     message.includes('rate_limit') ||
     message.includes('too many requests') ||
     message.includes('quota')
+  );
+}
+
+export function isModelNotFoundError(error: unknown): boolean {
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    message.includes('(404)') ||
+    message.includes('not_found') ||
+    message.includes('no longer available') ||
+    message.includes('is not found')
   );
 }
 
@@ -855,7 +866,7 @@ export async function runMultimodalJsonAcrossPool(params: {
 
   if (hasMedia && candidateLanes.length === 0) {
     throw new Error(
-      'Các model AI đang cấu hình (ví dụ Groq/OpenRouter chỉ đọc chữ) không hỗ trợ đọc ảnh bài làm. Vui lòng cấu hình GEMINI_API_KEY (gemini-2.5-flash) hoặc chọn model hỗ trợ vision.'
+      'Các model AI đang cấu hình (ví dụ Groq/OpenRouter chỉ đọc chữ) không hỗ trợ đọc ảnh bài làm. Vui lòng cấu hình GEMINI_API_KEY (gemini-4-hydrogen) hoặc chọn model hỗ trợ vision.'
     );
   }
 
@@ -869,25 +880,58 @@ export async function runMultimodalJsonAcrossPool(params: {
 
   for (let i = 0; i < maxAttempts; i++) {
     const lane = orderedLanes[i % orderedLanes.length];
-    const isFirstGeminiFallback =
-      lane.provider === 'gemini' &&
-      i > 0 &&
-      orderedLanes.length === 1 &&
-      Boolean(lane.fallbackModel);
-    const activeModel =
-      isFirstGeminiFallback && lane.fallbackModel ? lane.fallbackModel : lane.model;
+    let activeModel = lane.model;
 
     try {
       let text = '';
       if (lane.provider === 'gemini') {
-        text = await callGeminiRest({
-          apiKey: lane.apiKey,
-          model: activeModel,
-          parts: params.parts,
-          geminiConfig: params.geminiConfig,
-          timeoutMs: baseTimeout,
-          laneLabel: lane.laneLabel,
-        });
+        const geminiModels = Array.from(
+          new Set(
+            [
+              lane.model,
+              lane.fallbackModel,
+              ESSAY_GRADING_MODEL,
+              BACKUP_TEXT_MODEL,
+              COMPAT_FALLBACK_GEMINI_MODEL,
+            ].filter((m): m is string => Boolean(m && m.trim()))
+          )
+        );
+        let geminiErr: unknown;
+        let geminiDone = false;
+        for (let mIdx = 0; mIdx < geminiModels.length; mIdx++) {
+          const candidateModel = geminiModels[mIdx];
+          activeModel = candidateModel;
+          try {
+            text = await callGeminiRest({
+              apiKey: lane.apiKey,
+              model: candidateModel,
+              parts: params.parts,
+              geminiConfig: params.geminiConfig,
+              timeoutMs: baseTimeout,
+              laneLabel: lane.laneLabel,
+            });
+            geminiDone = true;
+            break;
+          } catch (mErr) {
+            geminiErr = mErr;
+            const hasMoreModels = mIdx < geminiModels.length - 1;
+            if (
+              hasMoreModels &&
+              (isModelNotFoundError(mErr) ||
+                (orderedLanes.length === 1 && isTransientProviderError(mErr)))
+            ) {
+              console.warn(
+                `Gemini model ${candidateModel} unavailable on ${lane.laneLabel}, trying fallback model:`,
+                mErr instanceof Error ? mErr.message : String(mErr)
+              );
+              continue;
+            }
+            throw mErr;
+          }
+        }
+        if (!geminiDone && geminiErr) {
+          throw geminiErr;
+        }
       } else if (lane.provider === 'openai') {
         text = await callOpenAiCompatibleLane({
           endpoint: 'https://api.openai.com/v1/chat/completions',
@@ -937,7 +981,8 @@ export async function runMultimodalJsonAcrossPool(params: {
       return {
         text,
         provider: lane.provider,
-        providerLabel: lane.providerLabel,
+        providerLabel:
+          lane.provider === 'gemini' ? `Gemini (${activeModel})` : lane.providerLabel,
         model: activeModel,
         laneLabel: lane.laneLabel,
       };
@@ -967,6 +1012,7 @@ export async function runMultimodalJsonAcrossPool(params: {
       if (
         !isTransientProviderError(err) &&
         !isVisionUnsupportedErr &&
+        !isModelNotFoundError(err) &&
         !hasMoreDistinctLanes &&
         !lane.fallbackModel
       ) {

@@ -18,7 +18,7 @@ import {
   runParseReferenceWord,
   runParseWordExam,
   runStudentReview,
-} from './api/_lib/geminiAi.js';
+} from './api/_lib/geminiAi.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

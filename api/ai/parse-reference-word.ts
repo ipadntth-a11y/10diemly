@@ -6,7 +6,7 @@ import {
   sendJson,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../_lib/geminiAi.js';
+} from '../_lib/geminiAi.ts';
 
 export default async function handler(
   req: VercelLikeRequest,

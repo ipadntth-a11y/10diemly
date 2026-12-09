@@ -33,7 +33,22 @@ import type {
 } from './geminiService';
 import type { RemedialPracticeData } from '../components/RemedialPracticePanel';
 
-const DIRECT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DIRECT_GEMINI_MODEL = 'gemini-4-hydrogen';
+const DIRECT_GEMINI_FALLBACK_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
+];
+
+function buildBrowserThinkingConfig(model: string): Record<string, unknown> {
+  if (model.startsWith('gemini-2.5')) {
+    return { thinkingConfig: { thinkingBudget: 0 } };
+  }
+  if (model.startsWith('gemini-3') || model.startsWith('gemini-4')) {
+    return { thinkingConfig: { thinkingLevel: 'LOW' } };
+  }
+  return {};
+}
 
 const SchemaType = {
   OBJECT: 'OBJECT',
@@ -120,60 +135,112 @@ async function callBrowserGeminiRest(params: {
   }
 
   let lastError: unknown;
-  for (let i = 0; i < keys.length; i++) {
-    const apiKey = keys[i];
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), params.timeoutMs ?? 45_000);
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${DIRECT_GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: params.parts }],
-          generationConfig: {
-            thinkingConfig: { thinkingBudget: 0 },
-            ...(params.generationConfig ?? {}),
-          },
-        }),
-        signal: controller.signal,
-      });
+  for (let m = 0; m < DIRECT_GEMINI_FALLBACK_MODELS.length; m++) {
+    const model = DIRECT_GEMINI_FALLBACK_MODELS[m];
+    let shouldTryNextModel = false;
 
-      const data = (await response.json().catch(() => ({}))) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-          finishReason?: string;
-        }>;
-        error?: { message?: string; status?: string };
+    for (let i = 0; i < keys.length; i++) {
+      const apiKey = keys[i];
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), params.timeoutMs ?? 45_000);
+
+      const sendRequest = async (includeThinking: boolean) => {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: params.parts }],
+            generationConfig: {
+              ...(includeThinking ? buildBrowserThinkingConfig(model) : {}),
+              ...(params.generationConfig ?? {}),
+            },
+          }),
+          signal: controller.signal,
+        });
+
+        const data = (await response.json().catch(() => ({}))) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+            finishReason?: string;
+          }>;
+          error?: { message?: string; status?: string };
+        };
+
+        return { response, data };
       };
 
-      if (!response.ok) {
-        const msg = data?.error?.message || `HTTP ${response.status}`;
-        const err = new Error(`Gemini trực tiếp (${response.status}): ${msg}`);
+      try {
+        let { response, data } = await sendRequest(true);
+        if (
+          !response.ok &&
+          response.status === 400 &&
+          String(data?.error?.message ?? '')
+            .toLowerCase()
+            .match(/thinking|thinkingbudget|thinkinglevel/)
+        ) {
+          ({ response, data } = await sendRequest(false));
+        }
+
+        if (!response.ok) {
+          const msg = data?.error?.message || `HTTP ${response.status}`;
+          const err = new Error(`Gemini trực tiếp (${response.status}): ${msg}`);
+          lastError = err;
+          const lowerMsg = msg.toLowerCase();
+          const isModelNotFound =
+            response.status === 404 ||
+            lowerMsg.includes('not_found') ||
+            lowerMsg.includes('no longer available') ||
+            lowerMsg.includes('is not found');
+
+          if (isModelNotFound && m < DIRECT_GEMINI_FALLBACK_MODELS.length - 1) {
+            shouldTryNextModel = true;
+            break;
+          }
+          if (
+            (response.status === 429 || response.status === 503 || response.status === 500) &&
+            i < keys.length - 1
+          ) {
+            continue;
+          }
+          if (
+            (response.status === 429 || response.status === 503 || response.status === 500) &&
+            m < DIRECT_GEMINI_FALLBACK_MODELS.length - 1
+          ) {
+            shouldTryNextModel = true;
+            break;
+          }
+          throw err;
+        }
+
+        const text = (data?.candidates?.[0]?.content?.parts || [])
+          .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+          .join('');
+        if (!text) {
+          throw new Error('Gemini trực tiếp trả về phản hồi trống.');
+        }
+        return text;
+      } catch (err) {
         lastError = err;
-        if ((response.status === 429 || response.status === 503) && i < keys.length - 1) {
-          continue;
+        if (shouldTryNextModel) break;
+        if (i < keys.length - 1) continue;
+        if (m < DIRECT_GEMINI_FALLBACK_MODELS.length - 1) {
+          shouldTryNextModel = true;
+          break;
         }
         throw err;
+      } finally {
+        window.clearTimeout(timer);
       }
+    }
 
-      const text = (data?.candidates?.[0]?.content?.parts || [])
-        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-        .join('');
-      if (!text) {
-        throw new Error('Gemini trực tiếp trả về phản hồi trống.');
-      }
-      return text;
-    } catch (err) {
-      lastError = err;
-      if (i < keys.length - 1) continue;
-      throw err;
-    } finally {
-      window.clearTimeout(timer);
+    if (!shouldTryNextModel) {
+      break;
     }
   }
 
