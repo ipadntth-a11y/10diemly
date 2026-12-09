@@ -83,8 +83,8 @@ export type MultimodalPart =
   | { text: string }
   | { inlineData: { mimeType: string; data: string } };
 
-export const ESSAY_GRADING_MODEL = 'gemini-4-hydrogen';
-export const PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
+export const ESSAY_GRADING_MODEL = 'gemini-3.5-flash-lite';
+export const PRIMARY_TEXT_MODEL = 'gemini-3.5-flash-lite';
 export const BACKUP_TEXT_MODEL = 'gemini-3.1-flash-lite';
 export const COMPAT_FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
@@ -314,7 +314,7 @@ export function buildAiWorkerLanes(options?: {
   const openrouterModels = splitKeyList(
     process.env.OPENROUTER_MODELS ||
       process.env.OPENROUTER_MODEL ||
-      'openai/gpt-4o-mini,google/gemini-3.1-flash-lite'
+      'openai/gpt-4o-mini,google/gemini-3.5-flash-lite'
   );
   const anthropicModel =
     String(process.env.ANTHROPIC_MODEL ?? '').trim() || 'claude-3-5-haiku-latest';
@@ -866,7 +866,7 @@ export async function runMultimodalJsonAcrossPool(params: {
 
   if (hasMedia && candidateLanes.length === 0) {
     throw new Error(
-      'Các model AI đang cấu hình (ví dụ Groq/OpenRouter chỉ đọc chữ) không hỗ trợ đọc ảnh bài làm. Vui lòng cấu hình GEMINI_API_KEY (gemini-4-hydrogen) hoặc chọn model hỗ trợ vision.'
+      'Các model AI đang cấu hình (ví dụ Groq/OpenRouter chỉ đọc chữ) không hỗ trợ đọc ảnh bài làm. Vui lòng cấu hình GEMINI_API_KEY (gemini-3.5-flash-lite) hoặc chọn model hỗ trợ vision.'
     );
   }
 

@@ -33,11 +33,10 @@ import type {
 } from './geminiService';
 import type { RemedialPracticeData } from '../components/RemedialPracticePanel';
 
-const DIRECT_GEMINI_MODEL = 'gemini-4-hydrogen';
+const DIRECT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DIRECT_GEMINI_FALLBACK_MODELS = [
-  'gemini-4-hydrogen',
-  'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
 ];
 
 function buildBrowserThinkingConfig(model: string): Record<string, unknown> {

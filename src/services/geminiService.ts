@@ -143,7 +143,7 @@ export async function fetchAiPoolStatus(): Promise<AiPoolStatus> {
                 provider: 'gemini',
                 label: 'Google Gemini (Dự phòng trình duyệt)',
                 laneCount: fallbackKeys.length,
-                models: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+                models: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
               },
             ]
           : [],
@@ -194,7 +194,7 @@ export async function analyzeStudentWithAi(
   return postAiEndpoint<AnalyzeStudentOutput>('/api/ai/analyze-student', input);
 }
 
-// 2. Grade short-answer / essay responses by structured Barem (runs gemini-4-hydrogen on server)
+// 2. Grade short-answer / essay responses by structured Barem (runs gemini-3.5-flash-lite on server)
 export interface GradeEssayItemInput {
   questionId: string;
   questionIndex?: number;
@@ -243,7 +243,7 @@ export async function gradeEssayWithAi(
   return postAiEndpoint<GradeEssayOutput>('/api/ai/grade-essay', input);
 }
 
-// 3. Standalone Photo Essay Grader (runs gemini-4-hydrogen on server)
+// 3. Standalone Photo Essay Grader (runs gemini-3.5-flash-lite on server)
 export interface GradePhotoInput {
   imageBase64: string;
   imageMimeType?: string;

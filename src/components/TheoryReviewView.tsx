@@ -7,8 +7,6 @@ import {
   ChevronRight,
   Circle,
   Compass,
-  Download,
-  ExternalLink,
   FileText,
   FlaskConical,
   GraduationCap,
@@ -1094,59 +1092,7 @@ export function TheoryReviewView({
         </div>
       )}
 
-      {/* Grade Reference PDF Pack */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5 shadow-2xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
-            <div>
-              <h2 className="font-serif text-lg font-semibold text-slate-900">
-                Tài liệu PDF Sổ tay &amp; Tóm tắt công thức ({activeGradeMeta.label})
-              </h2>
-              <p className="text-xs text-slate-600">
-                Mở xem trực tiếp hoặc tải về các bộ tài liệu gốc đã được hệ thống phân chia vào từng chương học của {activeGradeMeta.shortLabel}.
-              </p>
-            </div>
-          </div>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {activeGradeMeta.sourcePdfs.map((pdf) => (
-            <div
-              key={pdf.id}
-              className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3"
-            >
-              <div className="space-y-1">
-                <div className="text-xs font-bold text-slate-900 leading-snug">
-                  {pdf.title}
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed">
-                  {pdf.subtitle}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 pt-1">
-                <a
-                  href={pdf.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold hover:bg-indigo-700 transition-colors whitespace-nowrap"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Xem PDF</span>
-                </a>
-                <a
-                  href={pdf.url}
-                  download
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-[11px] font-semibold hover:bg-slate-100 transition-colors whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Tải về</span>
-                </a>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
 
       {/* Optional Supplementary Theory Notes from Teacher's Reference Bank */}
       {theorySummariesFromBank.length > 0 && (
