@@ -39,11 +39,17 @@ const DIRECT_GEMINI_FALLBACK_MODELS = [
   'gemini-3.1-flash-lite',
 ];
 
-function buildBrowserThinkingConfig(model: string): Record<string, unknown> {
-  if (model.startsWith('gemini-2.5')) {
-    return { thinkingConfig: { thinkingBudget: 0 } };
+function normalizeBrowserGeminiModel(model: string): string {
+  const m = String(model ?? '').trim().toLowerCase();
+  if (!m || m.includes('2.5') || m.includes('1.5') || m.includes('4-hydrogen') || m.includes('2.0') || m.includes('old')) {
+    return 'gemini-3.5-flash-lite';
   }
-  if (model.startsWith('gemini-3') || model.startsWith('gemini-4')) {
+  return model;
+}
+
+function buildBrowserThinkingConfig(model: string): Record<string, unknown> {
+  const norm = normalizeBrowserGeminiModel(model);
+  if (norm.startsWith('gemini-3') || norm.startsWith('gemini-4') || norm.startsWith('gemini-3.5')) {
     return { thinkingConfig: { thinkingLevel: 'LOW' } };
   }
   return {};
@@ -135,7 +141,7 @@ async function callBrowserGeminiRest(params: {
 
   let lastError: unknown;
   for (let m = 0; m < DIRECT_GEMINI_FALLBACK_MODELS.length; m++) {
-    const model = DIRECT_GEMINI_FALLBACK_MODELS[m];
+    const model = normalizeBrowserGeminiModel(DIRECT_GEMINI_FALLBACK_MODELS[m]);
     let shouldTryNextModel = false;
 
     for (let i = 0; i < keys.length; i++) {

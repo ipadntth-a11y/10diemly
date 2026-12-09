@@ -117,11 +117,17 @@ function uniqueKeys(
   );
 }
 
-export function buildThinkingConfigForModel(model: string): Record<string, unknown> {
-  if (model.startsWith('gemini-2.5')) {
-    return { thinkingConfig: { thinkingBudget: 0 } };
+export function normalizeGeminiModel(model: string): string {
+  const m = String(model ?? '').trim().toLowerCase();
+  if (!m || m.includes('2.5') || m.includes('1.5') || m.includes('4-hydrogen') || m.includes('2.0') || m.includes('old')) {
+    return 'gemini-3.5-flash-lite';
   }
-  if (model.startsWith('gemini-3') || model.startsWith('gemini-4')) {
+  return model;
+}
+
+export function buildThinkingConfigForModel(model: string): Record<string, unknown> {
+  const norm = normalizeGeminiModel(model);
+  if (norm.startsWith('gemini-3') || norm.startsWith('gemini-4') || norm.startsWith('gemini-3.5')) {
     return { thinkingConfig: { thinkingLevel: 'LOW' } };
   }
   return {};
@@ -547,19 +553,20 @@ export async function callGeminiRest(params: {
   timeoutMs?: number;
   laneLabel?: string;
 }): Promise<string> {
-  const label = params.laneLabel || `Gemini (${params.model})`;
+  const actualModel = normalizeGeminiModel(params.model);
+  const label = params.laneLabel || `Gemini (${actualModel})`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 28_000);
 
   const sendRest = async (includeThinking: boolean) => {
     const rawConfig: Record<string, unknown> = {
-      ...(includeThinking ? buildThinkingConfigForModel(params.model) : {}),
+      ...(includeThinking ? buildThinkingConfigForModel(actualModel) : {}),
       ...(params.geminiConfig ?? {}),
     };
     delete rawConfig.abortSignal;
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      params.model
+      actualModel
     )}:generateContent?key=${encodeURIComponent(params.apiKey)}`;
 
     const res = await fetch(url, {
