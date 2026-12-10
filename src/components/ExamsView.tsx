@@ -49,11 +49,9 @@ import {
   type BatchAiResult,
 } from '../services/batchGradingService';
 import {
-  fetchAiPoolStatus,
   generateExamWithAi,
   generateExplanationsWithAi,
   parseWordExamWithAi,
-  type AiPoolStatus,
 } from '../services/geminiService';
 import { selectRelevantReferenceContext } from '../services/referenceBankService';
 import type {
@@ -91,11 +89,20 @@ import {
   COGNITIVE_LEVEL_LABEL,
   QUESTION_FORMAT_LABEL,
 } from '../utils/questionBankAudit';
-import { resolveAssignedClassLabels } from '../utils/examAssignment';
+import {
+  examMatchesGradeFilter,
+  formatGradeLabel,
+  GRADE_LEVEL_OPTIONS,
+  inferExamGrade,
+  normalizeGradeKey,
+  resolveAssignedClassLabels,
+  type GradeKey,
+} from '../utils/examAssignment';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 import { compressExamPhoto } from '../utils/imageUtils';
 import { ClassStatsSection } from './ClassStatsSection';
 import { ExamEditorModal } from './ExamEditorModal';
+import { GradeClassAssignmentField } from './GradeClassAssignmentField';
 import { containsLatexFormula, MathText } from './MathText';
 import { PhotoEssayGraderModal } from './PhotoEssayGraderModal';
 
@@ -136,9 +143,14 @@ export function ExamsView({
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
 
+  // Exam list grade & class filter
+  const [examGradeFilter, setExamGradeFilter] = useState<'all' | GradeKey | 'unclassified'>('all');
+  const [examListClassFilter, setExamListClassFilter] = useState<string>('all');
+
   // Quick Edit Exam Code & Class Assignment Modal
   const [assigningExam, setAssigningExam] = useState<Exam | null>(null);
   const [assignExamCode, setAssignExamCode] = useState('');
+  const [assignGradeKey, setAssignGradeKey] = useState<GradeKey | ''>('');
   const [assignClassIds, setAssignClassIds] = useState<string[]>([]);
   const [savingAssignment, setSavingAssignment] = useState(false);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
@@ -148,6 +160,7 @@ export function ExamsView({
   const [createMode, setCreateMode] = useState<'word' | 'json' | 'bank' | 'ai' | 'template'>('word');
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState('Vật lí');
+  const [newGradeKey, setNewGradeKey] = useState<GradeKey | ''>('12');
   const [newTopic, setNewTopic] = useState('');
   const [newExamCode, setNewExamCode] = useState('');
   const [newDuration, setNewDuration] = useState(45);
@@ -219,7 +232,6 @@ export function ExamsView({
   const batchAbortRef = useRef(false);
   const [syncingExamId, setSyncingExamId] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
-  const [aiPoolStatus, setAiPoolStatus] = useState<AiPoolStatus | null>(null);
 
   useEffect(() => {
     if (openCreateModalSignal > 0) {
@@ -240,9 +252,6 @@ export function ExamsView({
     setBatchResult(null);
     setBatchProgress(null);
     batchAbortRef.current = true;
-    if (selectedExamId) {
-      void fetchAiPoolStatus().then((pool) => setAiPoolStatus(pool));
-    }
   }, [selectedExamId]);
 
   const activeExam = exams.find((e) => e.id === selectedExamId) || null;
@@ -257,6 +266,7 @@ export function ExamsView({
     setAssignmentError(null);
     setAssigningExam(exam);
     setAssignExamCode(exam.examCode);
+    setAssignGradeKey(normalizeGradeKey(exam.grade) || inferExamGrade(exam, classes) || '');
     setAssignClassIds(Array.isArray(exam.assignedClassIds) ? [...exam.assignedClassIds] : []);
   };
 
@@ -280,6 +290,7 @@ export function ExamsView({
     try {
       await updateExam(assigningExam.id, {
         examCode: normalized,
+        grade: assignGradeKey ? `Khối ${assignGradeKey}` : '',
         assignedClassIds: cleanIds,
         assignedClassNames: cleanNames,
       });
@@ -396,7 +407,11 @@ export function ExamsView({
       setWordDeclaredTotalScore(parsed.declaredTotalScore);
       setNewTitle(parsed.title);
       setNewSubject(parsed.subject);
-      if (parsed.grade) setWordGrade(parsed.grade);
+      if (parsed.grade) {
+        setWordGrade(parsed.grade);
+        const g = normalizeGradeKey(parsed.grade);
+        if (g) setNewGradeKey(g);
+      }
       setNewDuration(parsed.durationMinutes);
       if (parsed.questions.length === 0) {
         setCreateError(
@@ -543,7 +558,11 @@ export function ExamsView({
       }
       if (data.title && !newTitle.trim()) setNewTitle(data.title);
       if (data.subject) setNewSubject(data.subject);
-      if (data.grade) setWordGrade(data.grade);
+      if (data.grade) {
+        setWordGrade(data.grade);
+        const g = normalizeGradeKey(data.grade);
+        if (g) setNewGradeKey(g);
+      }
       if (data.declaredTotalScore !== undefined) {
         setWordDeclaredTotalScore(data.declaredTotalScore);
       }
@@ -813,6 +832,11 @@ export function ExamsView({
       ? questionsToUse.map((q) => (q.topic?.trim() ? q : { ...q, topic: cleanTopic }))
       : questionsToUse;
 
+    const resolvedGradeKey =
+      newGradeKey ||
+      normalizeGradeKey(wordGrade) ||
+      (createMode === 'template' ? '12' : '');
+
     setGenerating(true);
     try {
       const id = await createExam(teacherId, {
@@ -822,6 +846,7 @@ export function ExamsView({
             ? 'Đề ôn tập mẫu — Vật lí 12'
             : `Đề kiểm tra ${newSubject}`),
         subject: newSubject.trim() || 'Vật lí',
+        ...(resolvedGradeKey ? { grade: `Khối ${resolvedGradeKey}` } : {}),
         ...(cleanTopic ? { topic: cleanTopic } : {}),
         ...(newExamCode.trim() ? { examCode: newExamCode.trim() } : {}),
         durationMinutes: newDuration,
@@ -846,6 +871,7 @@ export function ExamsView({
       setJsonWarnings([]);
       setBankSelectedQuestions([]);
       setNewTitle('');
+      setNewGradeKey('12');
       setNewTopic('');
       setNewExamCode('');
       setNewAssignedClassIds([]);
@@ -1423,6 +1449,10 @@ export function ExamsView({
               {activeExam.title}
             </h1>
             <div className="text-sm text-[#4A615A] mt-1.5 flex flex-wrap items-center gap-2 tabular-nums">
+              <span className="font-semibold text-[#0F4C3F]">
+                {formatGradeLabel(inferExamGrade(activeExam, classes))}
+              </span>
+              <span aria-hidden="true">·</span>
               <span>{activeExam.subject}</span>
               <span aria-hidden="true">·</span>
               <span>
@@ -1453,13 +1483,18 @@ export function ExamsView({
               <span aria-hidden="true">·</span>
               <span>{activeExam.durationMinutes} phút</span>
               <span aria-hidden="true">·</span>
-              <span className="font-medium text-[#0F4C3F]">
-                Giao cho:{' '}
-                {(() => {
-                  const labels = resolveAssignedClassLabels(activeExam, classes);
-                  return labels.length > 0 ? `Lớp ${labels.join(', ')}` : 'Tất cả các lớp';
-                })()}
-              </span>
+              {(() => {
+                const labels = resolveAssignedClassLabels(activeExam, classes);
+                return labels.length > 0 ? (
+                  <span className="font-medium text-[#0F4C3F]">
+                    Giao cho: Lớp {labels.join(', ')}
+                  </span>
+                ) : (
+                  <span className="font-medium text-[#B45309]">
+                    Chưa giao lớp nào (HS chưa thấy)
+                  </span>
+                );
+              })()}
             </div>
           </div>
 
@@ -1549,17 +1584,8 @@ export function ExamsView({
                 </span>
               </div>
               <p className="leading-relaxed">
-                Hệ thống đã lưu nhanh điểm trắc nghiệm và ảnh tự luận trắng đen dưới 100 KB (tự động xóa ảnh gốc ngay sau khi AI chấm xong). Bấm nút bên phải để{' '}
-                <strong>
-                  {aiPoolStatus
-                    ? aiPoolStatus.recommendedConcurrency <= 1
-                      ? 'chấm tuần tự từng bài (cách nhau 1,5 giây)'
-                      : `chấm tối đa ${aiPoolStatus.recommendedConcurrency} luồng ổn định (cách nhau 1,5 giây) qua ${aiPoolStatus.totalLanes} khóa/AI`
-                    : 'chấm tuần tự từng bài (cách nhau 1,5 giây)'}
-                </strong>
-                {aiPoolStatus && aiPoolStatus.providers.length > 0
-                  ? ` (${aiPoolStatus.providers.map((p) => `${p.label} ×${p.laneCount}`).join(', ')})`
-                  : ''}{' '}
+                Hệ thống đã lưu nhanh điểm trắc nghiệm và ảnh tự luận dưới 100 KB (tự động xóa ảnh gốc ngay sau khi AI chấm xong). Bấm nút bên phải để{' '}
+                <strong>chấm tuần tự từng bài (cách nhau 1,5 giây)</strong>{' '}
                 cho các bài tự luận hàng loạt ngay.
               </p>
             </div>
@@ -2381,15 +2407,7 @@ export function ExamsView({
                   </h3>
                   <p className="text-xs text-[#597169] mt-0.5">
                     {batchPanelMode === 'regrade'
-                      ? `Tính lại điểm trắc nghiệm/Đúng-Sai/điền số theo đáp án mới nhất, đồng thời ${
-                          (aiPoolStatus?.recommendedConcurrency || 1) <= 1
-                            ? 'chạy tuần tự từng bài một (nghỉ 1,5 giây)'
-                            : `chạy tối đa ${aiPoolStatus?.recommendedConcurrency} luồng (cách nhau 1,5 giây)`
-                        }${
-                          aiPoolStatus && aiPoolStatus.providers.length > 0
-                            ? ` (${aiPoolStatus.providers.map((p) => `${p.label} ×${p.laneCount}`).join(', ')})`
-                            : ''
-                        } để AI chấm tự luận/ảnh theo barem 4 bước.`
+                      ? 'Tính lại điểm trắc nghiệm/Đúng-Sai/điền số theo đáp án mới nhất, đồng thời chạy tuần tự từng bài một (nghỉ 1,5 giây) để AI chấm tự luận/ảnh theo barem và lưu ngay điểm + nhận xét.'
                       : 'AI đối chiếu thời gian từng câu, tỉ lệ đúng của lớp và dấu hiệu đối phó để lưu phân tích chi tiết và lời phê ngắn gọn (1–2 câu).'}
                   </p>
                 </div>
@@ -2486,24 +2504,13 @@ export function ExamsView({
                   <div className="font-semibold text-[#7A580B]">
                     {batchProgress.phase === 'regrading'
                       ? 'Đang AI chấm hàng loạt'
-                      : 'Đang AI phân tích hàng loạt'}
-                    {batchProgress.concurrency && batchProgress.concurrency > 1
-                      ? ` (${batchProgress.concurrency} luồng, nghỉ 1,5s)`
-                      : ' (tuần tự từng bài, nghỉ 1,5s)'}
-                    : {batchProgress.completed}/{batchProgress.total} bài
+                      : 'Đang AI phân tích hàng loạt'}{' '}
+                    (tuần tự từng bài, nghỉ 1,5s): {batchProgress.completed}/
+                    {batchProgress.total} bài
                     {batchProgress.currentStudentName
                       ? ` — ${batchProgress.currentStudentName}`
                       : ''}
                   </div>
-                  {batchProgress.providerCounts &&
-                    Object.keys(batchProgress.providerCounts).length > 0 && (
-                      <div className="text-[11px] text-[#8A630D]">
-                        Phân bổ luồng AI:{' '}
-                        {Object.entries(batchProgress.providerCounts)
-                          .map(([lane, count]) => `${lane}: ${count} bài`)
-                          .join(' · ')}
-                      </div>
-                    )}
                 </div>
                 <button
                   type="button"
@@ -2547,21 +2554,8 @@ export function ExamsView({
                 <div className="font-semibold">
                   {batchResult.aborted
                     ? `Đã dừng sớm — hoàn tất ${batchResult.succeededCount} bài.`
-                    : `Hoàn tất xử lý AI cho ${batchResult.succeededCount} bài nộp${
-                        batchResult.concurrencyUsed && batchResult.concurrencyUsed > 1
-                          ? ` (${batchResult.concurrencyUsed} luồng ổn định)`
-                          : ' (tuần tự từng bài)'
-                      }.`}
+                    : `Hoàn tất xử lý AI cho ${batchResult.succeededCount} bài nộp (tuần tự từng bài).`}
                 </div>
-                {batchResult.providerCounts &&
-                  Object.keys(batchResult.providerCounts).length > 0 && (
-                    <div className="text-[11px] text-[#3A524A]">
-                      Đã chia tải qua:{' '}
-                      {Object.entries(batchResult.providerCounts)
-                        .map(([lane, count]) => `${lane} (${count} bài)`)
-                        .join(' · ')}
-                    </div>
-                  )}
                 {batchResult.failedItems.length > 0 && (
                   <div className="text-[#991B1B]">
                     Chưa xử lý được {batchResult.failedItems.length} bài:{' '}
@@ -2915,9 +2909,124 @@ export function ExamsView({
             Soạn đề đầu tiên
           </button>
         </div>
-      ) : (
+      ) : (() => {
+        const gradeCounts = {
+          '10': exams.filter((e) => inferExamGrade(e, classes) === '10').length,
+          '11': exams.filter((e) => inferExamGrade(e, classes) === '11').length,
+          '12': exams.filter((e) => inferExamGrade(e, classes) === '12').length,
+          unclassified: exams.filter((e) => inferExamGrade(e, classes) === null).length,
+        };
+        const visibleExams = exams.filter((exam) => {
+          if (!examMatchesGradeFilter(exam, examGradeFilter, classes)) return false;
+          if (examListClassFilter === 'unassigned') {
+            return resolveAssignedClassLabels(exam, classes).length === 0;
+          }
+          if (examListClassFilter !== 'all') {
+            const ids = Array.isArray(exam.assignedClassIds) ? exam.assignedClassIds : [];
+            const names = Array.isArray(exam.assignedClassNames) ? exam.assignedClassNames : [];
+            const targetCls = classes.find((c) => c.id === examListClassFilter);
+            const matchId = ids.includes(examListClassFilter);
+            const matchName = targetCls
+              ? names.some((n) => n.trim().toLowerCase() === targetCls.name.trim().toLowerCase())
+              : false;
+            return matchId || matchName;
+          }
+          return true;
+        });
+
+        return (
+          <div className="space-y-4">
+            {/* Grade & Assigned Class Filter Bar */}
+            <div className="bg-white border border-[#DAE5E0] rounded-2xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setExamGradeFilter('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    examGradeFilter === 'all'
+                      ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
+                      : 'bg-[#F8FAF9] text-[#3A524A] border-[#DAE5E0] hover:border-[#0F4C3F]'
+                  }`}
+                >
+                  Tất cả khối ({exams.length})
+                </button>
+                {GRADE_LEVEL_OPTIONS.map((opt) => {
+                  const active = examGradeFilter === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setExamGradeFilter(opt.key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
+                          : 'bg-[#F8FAF9] text-[#3A524A] border-[#DAE5E0] hover:border-[#0F4C3F]'
+                      }`}
+                    >
+                      {opt.label} ({gradeCounts[opt.key]})
+                    </button>
+                  );
+                })}
+                {gradeCounts.unclassified > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExamGradeFilter('unclassified')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      examGradeFilter === 'unclassified'
+                        ? 'bg-[#8A630D] text-white border-[#8A630D]'
+                        : 'bg-[#FDF8EB] text-[#8A630D] border-[#EAD8A6] hover:border-[#C89B2B]'
+                    }`}
+                  >
+                    Chưa phân khối ({gradeCounts.unclassified})
+                  </button>
+                )}
+              </div>
+
+              {classes.length > 0 && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <label
+                    htmlFor="teacher-exam-class-filter"
+                    className="text-xs font-medium text-[#597169] whitespace-nowrap"
+                  >
+                    Lọc lớp giao:
+                  </label>
+                  <select
+                    id="teacher-exam-class-filter"
+                    value={examListClassFilter}
+                    onChange={(e) => setExamListClassFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  >
+                    <option value="all">Tất cả lớp</option>
+                    <option value="unassigned">Chưa giao lớp nào</option>
+                    {classes.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        Lớp {cls.name} ({cls.grade || 'THPT'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {visibleExams.length === 0 ? (
+              <div className="bg-white border border-[#DAE5E0] rounded-2xl p-10 text-center space-y-2.5">
+                <p className="text-sm font-semibold text-[#0D221D]">
+                  Không có đề kiểm tra nào khớp bộ lọc khối / lớp đang chọn.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExamGradeFilter('all');
+                    setExamListClassFilter('all');
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg border border-[#CEDCD6] text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+                >
+                  Xem tất cả đề ({exams.length})
+                </button>
+              </div>
+            ) : (
         <div className="grid grid-cols-1 gap-4">
-          {exams.map((exam) => {
+          {visibleExams.map((exam) => {
             const examAllSubs = submissions.filter((s) => s.examId === exam.id);
             const subCount = examAllSubs.length;
             const pendingForCard = examAllSubs.filter(
@@ -2933,6 +3042,8 @@ export function ExamsView({
                     subCount
                   ).toFixed(2)
                 : '—';
+            const inferredGrade = inferExamGrade(exam, classes);
+            const assignedLabels = resolveAssignedClassLabels(exam, classes);
 
             return (
               <div
@@ -2995,6 +3106,14 @@ export function ExamsView({
                   </div>
 
                   <div className="text-xs text-[#597169] flex flex-wrap items-center gap-2 tabular-nums">
+                    <span
+                      className={`font-semibold ${
+                        inferredGrade ? 'text-[#0F4C3F]' : 'text-[#B45309]'
+                      }`}
+                    >
+                      {formatGradeLabel(inferredGrade)}
+                    </span>
+                    <span aria-hidden="true">·</span>
                     <span>{exam.subject}</span>
                     {exam.topic && (
                       <>
@@ -3029,13 +3148,19 @@ export function ExamsView({
                     <span aria-hidden="true">·</span>
                     <span className="font-semibold text-[#8A630D]">ĐTB: {avg}/10</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-medium text-[#0F4C3F]">
-                      Giao cho:{' '}
-                      {(() => {
-                        const labels = resolveAssignedClassLabels(exam, classes);
-                        return labels.length > 0 ? `Lớp ${labels.join(', ')}` : 'Tất cả các lớp';
-                      })()}
-                    </span>
+                    {assignedLabels.length > 0 ? (
+                      <span className="font-medium text-[#0F4C3F]">
+                        Giao cho: Lớp {assignedLabels.join(', ')}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openQuickAssignModal(exam)}
+                        className="font-semibold text-[#B45309] hover:underline cursor-pointer"
+                      >
+                        Chưa giao lớp nào (HS chưa thấy · Bấm để giao)
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -3140,7 +3265,10 @@ export function ExamsView({
             );
           })}
         </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
 
       {/* Create Exam Modal */}
       {showCreateModal && (
@@ -3283,47 +3411,18 @@ export function ExamsView({
                 </datalist>
               </div>
 
-              {/* Class assignment picker during exam creation */}
-              <div className="p-3 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-[#3A524A] mr-1">
-                  Phân đề cho lớp:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setNewAssignedClassIds([])}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                    newAssignedClassIds.length === 0
-                      ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
-                      : 'bg-white text-[#4A615A] border-[#CEDCD6] hover:border-[#0F4C3F]'
-                  }`}
-                >
-                  Tất cả các lớp
-                </button>
-                {classes.map((cls) => {
-                  const active = newAssignedClassIds.includes(cls.id);
-                  return (
-                    <button
-                      key={cls.id}
-                      type="button"
-                      onClick={() =>
-                        setNewAssignedClassIds((prev) =>
-                          prev.includes(cls.id)
-                            ? prev.filter((id) => id !== cls.id)
-                            : [...prev, cls.id]
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#FDF8EB] text-[#8A630D] border-[#C89B2B] font-semibold'
-                          : 'bg-white text-[#3A524A] border-[#CEDCD6] hover:border-[#0F4C3F]'
-                      }`}
-                    >
-                      <span>Lớp {cls.name}</span>
-                      <span className="text-[10px] font-mono opacity-75">({cls.joinCode})</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {/* Grade classification & Class assignment picker during exam creation */}
+              <GradeClassAssignmentField
+                gradeKey={newGradeKey}
+                onChangeGrade={(next) => {
+                  setNewGradeKey(next);
+                  if (next) setWordGrade(`Lớp ${next}`);
+                }}
+                classes={classes}
+                selectedClassIds={newAssignedClassIds}
+                onChangeClassIds={setNewAssignedClassIds}
+                titlePrefix="Phân loại & giao đề"
+              />
 
               {/* Delivery Config Strip during Exam Creation */}
               <div className="p-3 rounded-xl bg-[#FDF8EB]/70 border border-[#EAD8A6] flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
@@ -4615,63 +4714,14 @@ export function ExamsView({
                 </p>
               </div>
 
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-[#3A524A]">
-                  Chọn lớp được giao đề này:
-                </label>
-                <div className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setAssignClassIds([])}
-                    className={`w-full text-left px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between cursor-pointer ${
-                      assignClassIds.length === 0
-                        ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
-                        : 'bg-white text-[#3A524A] border-[#CEDCD6] hover:border-[#0F4C3F]'
-                    }`}
-                  >
-                    <span>Tất cả các lớp (mặc định — không giới hạn lớp)</span>
-                    {assignClassIds.length === 0 && <Check className="w-3.5 h-3.5 text-[#E5C665]" />}
-                  </button>
-
-                  {classes.length > 0 ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-0.5">
-                      {classes.map((cls) => {
-                        const checked = assignClassIds.includes(cls.id);
-                        return (
-                          <button
-                            key={cls.id}
-                            type="button"
-                            onClick={() =>
-                              setAssignClassIds((prev) =>
-                                prev.includes(cls.id)
-                                  ? prev.filter((id) => id !== cls.id)
-                                  : [...prev, cls.id]
-                              )
-                            }
-                            className={`px-3 py-2 rounded-xl border text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${
-                              checked
-                                ? 'bg-[#FDF8EB] text-[#8A630D] border-[#C89B2B] font-semibold'
-                                : 'bg-white text-[#0D221D] border-[#CEDCD6] hover:border-[#0F4C3F]'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="truncate">Lớp {cls.name}</div>
-                              <div className="text-[10px] font-mono text-[#597169]">
-                                Mã: {cls.joinCode}
-                              </div>
-                            </div>
-                            {checked && <Check className="w-3.5 h-3.5 text-[#8A630D] shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="text-xs text-[#597169] text-center py-2">
-                      Bạn chưa tạo lớp nào trong mục Lớp &amp; học sinh.
-                    </div>
-                  )}
-                </div>
-              </div>
+              <GradeClassAssignmentField
+                gradeKey={assignGradeKey}
+                onChangeGrade={setAssignGradeKey}
+                classes={classes}
+                selectedClassIds={assignClassIds}
+                onChangeClassIds={setAssignClassIds}
+                titlePrefix="Phân loại khối & giao đề"
+              />
 
               {assignmentError && (
                 <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">

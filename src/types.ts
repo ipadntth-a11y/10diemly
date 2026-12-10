@@ -94,6 +94,7 @@ export interface Exam {
   teacherId: string;
   title: string;
   subject: string;
+  grade?: string;
   topic?: string;
   examCode: string;
   durationMinutes: number;

@@ -87,12 +87,13 @@ service cloud.firestore {
 
     function isValidExam(data) {
       return data.keys().hasAll(['id', 'teacherId', 'title', 'subject', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'teacherId', 'title', 'subject', 'topic', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'teacherId', 'title', 'subject', 'grade', 'topic', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.teacherId)
         && data.teacherId == request.auth.uid
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
+        && (!('grade' in data) || (data.grade is string && data.grade.size() <= 30))
         && (!('topic' in data) || (data.topic is string && data.topic.size() <= 160))
         && data.examCode is string && data.examCode.size() >= 3 && data.examCode.size() <= 30 && data.examCode.matches('^[a-zA-Z0-9_\\-]+$')
         && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 300
@@ -423,7 +424,7 @@ service cloud.firestore {
         && incoming().teacherId == existing().teacherId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'topic', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'grade', 'topic', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'updatedAt']);
       allow delete: if isVerified() && isValidId(examId) && existing().teacherId == request.auth.uid;
     }
 

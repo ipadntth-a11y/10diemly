@@ -29,8 +29,16 @@ import {
   fetchClassBreakthroughLeaderboard,
   type ClassBreakthroughLeaderEntry,
 } from '../services/firestoreService';
-import type { ClassRoster, Exam, StudentJournalEntry } from '../types';
+import type { ClassRoster, Classroom, Exam, StudentJournalEntry } from '../types';
 import type { DailyStreakSummary } from '../utils/dailyStreak';
+import {
+  formatGradeLabel,
+  GRADE_LEVEL_OPTIONS,
+  inferExamGrade,
+  inferRosterGrade,
+  isExamAssignedToClass,
+  type GradeKey,
+} from '../utils/examAssignment';
 import type { StudentProgressionSummary } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
 
@@ -42,7 +50,9 @@ interface StudentExploreHomeProps {
   streak: DailyStreakSummary;
   activeClassRoster?: ClassRoster | null;
   selectableClassRosters?: ClassRoster[];
+  teacherClasses?: Classroom[];
   privacyMaskIdentity?: boolean;
+  onSelectClassJoinCode?: (joinCode: string) => void;
   onSelectExamToStart: (exam: Exam, practiceMode?: boolean) => void;
   onGoToExamRoom: () => void;
   onGoToPracticeRoom?: () => void;
@@ -62,7 +72,9 @@ export function StudentExploreHome({
   streak,
   activeClassRoster = null,
   selectableClassRosters = [],
+  teacherClasses = [],
   privacyMaskIdentity = false,
+  onSelectClassJoinCode,
   onSelectExamToStart,
   onGoToExamRoom,
   onGoToPracticeRoom,
@@ -75,10 +87,34 @@ export function StudentExploreHome({
   const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
   const [failedImgs, setFailedImgs] = useState<Record<string, boolean>>({});
   const [selectedLeaderboardJoinCode, setSelectedLeaderboardJoinCode] = useState<string>('');
+  const [browseGradeFilter, setBrowseGradeFilter] = useState<GradeKey>(() =>
+    (activeClassRoster ? inferRosterGrade(activeClassRoster, teacherClasses) : null) || '12'
+  );
   const [leaderboardRows, setLeaderboardRows] = useState<ClassBreakthroughLeaderEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [leaderboardReloadTick, setLeaderboardReloadTick] = useState(0);
+
+  const activeRosterGrade = useMemo(
+    () => (activeClassRoster ? inferRosterGrade(activeClassRoster, teacherClasses) : null),
+    [activeClassRoster, teacherClasses]
+  );
+
+  useEffect(() => {
+    if (activeRosterGrade) {
+      setBrowseGradeFilter(activeRosterGrade);
+    }
+  }, [activeRosterGrade]);
+
+  const effectiveGradeKey: GradeKey = activeRosterGrade || browseGradeFilter;
+  const rostersInSelectedGrade = useMemo(
+    () =>
+      selectableClassRosters.filter((r) => {
+        const g = inferRosterGrade(r, teacherClasses);
+        return g === null || g === effectiveGradeKey;
+      }),
+    [selectableClassRosters, teacherClasses, effectiveGradeKey]
+  );
 
   const effectiveLeaderboardRoster = useMemo(() => {
     if (selectedLeaderboardJoinCode) {
@@ -224,16 +260,42 @@ export function StudentExploreHome({
     });
   }, [domainFilter, searchQuery]);
 
+  const assignedExamsForActiveClass = useMemo(() => {
+    if (!activeClassRoster) return [];
+    const isRealClass =
+      Boolean(activeClassRoster.teacherId) &&
+      activeClassRoster.teacherId !== 'sample_teacher';
+    return availableExams.filter((ex) => {
+      if (isRealClass && ex.teacherId !== activeClassRoster.teacherId) {
+        return false;
+      }
+      const strictOk = isExamAssignedToClass(
+        ex,
+        {
+          classId: activeClassRoster.classId,
+          className: activeClassRoster.className,
+        },
+        { strict: isRealClass || ex.teacherId !== 'sample_teacher' }
+      );
+      if (!strictOk) return false;
+      if (activeRosterGrade) {
+        const exGrade = inferExamGrade(ex, teacherClasses);
+        if (exGrade && exGrade !== activeRosterGrade) return false;
+      }
+      return true;
+    });
+  }, [availableExams, activeClassRoster, activeRosterGrade, teacherClasses]);
+
   const filteredExams = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return availableExams.slice(0, 6);
-    return availableExams.filter(
+    if (!q) return assignedExamsForActiveClass.slice(0, 6);
+    return assignedExamsForActiveClass.filter(
       (ex) =>
         ex.title.toLowerCase().includes(q) ||
         ex.examCode.toLowerCase().includes(q) ||
         ex.subject.toLowerCase().includes(q)
     );
-  }, [availableExams, searchQuery]);
+  }, [assignedExamsForActiveClass, searchQuery]);
 
   const greetingName = studentName.trim() || 'bạn';
 
@@ -278,7 +340,7 @@ export function StudentExploreHome({
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#D8F3FF] via-[#E8EAFF] to-[#EAE0FF] border-2 border-white shadow-[0_18px_42px_-16px_rgba(79,70,229,0.28)] grid grid-cols-1 lg:grid-cols-12 items-stretch">
         <div className="lg:col-span-6 p-6 sm:p-8 flex flex-col justify-center space-y-3.5 z-10">
           <div className="text-[11px] font-extrabold tracking-[0.08em] uppercase text-[#6D28D9]">
-            HỌC QUA TRẢI NGHIỆM · VẬT LÍ 12
+            HỌC QUA TRẢI NGHIỆM · VẬT LÍ {effectiveGradeKey}
           </div>
           <h1 className="text-2xl sm:text-4xl font-extrabold leading-[1.15] text-balance">
             <span className="text-[#1E1B4B]">Chạm vào khoa học, </span>
@@ -918,13 +980,22 @@ export function StudentExploreHome({
         </aside>
       </div>
 
-      {/* Section: Bài kiểm tra nổi bật */}
+      {/* Section: Bài kiểm tra được giao theo Khối lớp */}
       <section className="space-y-3.5">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-lg sm:text-xl font-extrabold text-[#1E1B4B] flex items-center gap-2">
-            <Flame className="w-5 h-5 text-[#FF5500] fill-[#FF8A00] shrink-0" />
-            <span>Bài kiểm tra nổi bật</span>
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#1E1B4B] flex items-center gap-2">
+              <Flame className="w-5 h-5 text-[#FF5500] fill-[#FF8A00] shrink-0" />
+              <span>
+                {activeClassRoster
+                  ? `Đề được giao · ${formatGradeLabel(effectiveGradeKey)} · Lớp ${activeClassRoster.className}`
+                  : 'Đề kiểm tra được giao theo khối lớp'}
+              </span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Chỉ hiển thị các đề đã được giáo viên giao đúng cho lớp và khối học của bạn.
+            </p>
+          </div>
           <button
             type="button"
             onClick={onGoToExamRoom}
@@ -934,14 +1005,77 @@ export function StudentExploreHome({
           </button>
         </div>
 
-        {filteredExams.length === 0 ? (
+        {!activeClassRoster ? (
+          <div className="rounded-2xl bg-white border border-indigo-100 p-5 space-y-3.5 shadow-[0_10px_24px_-14px_rgba(79,70,229,0.14)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-[#1E1B4B]">
+                Chọn Khối lớp &amp; Lớp của bạn để xem đề được giao:
+              </div>
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EEF2FF]">
+                {GRADE_LEVEL_OPTIONS.map((opt) => {
+                  const active = browseGradeFilter === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setBrowseGradeFilter(opt.key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-white text-[#5B21B6] shadow-2xs'
+                          : 'text-[#475569] hover:text-[#1E1B4B]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {rostersInSelectedGrade.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {rostersInSelectedGrade.map((r) => (
+                  <button
+                    key={r.joinCode}
+                    type="button"
+                    onClick={() => {
+                      if (onSelectClassJoinCode) {
+                        onSelectClassJoinCode(r.joinCode);
+                      } else {
+                        onGoToExamRoom();
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-indigo-200 bg-[#F5F7FF] hover:bg-[#EDE9FE] hover:border-[#6D28D9] text-xs font-bold text-[#1E1B4B] transition-colors cursor-pointer"
+                  >
+                    Lớp {r.className} ({r.joinCode})
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500">
+                Chưa có lớp thuộc {formatGradeLabel(browseGradeFilter)}. Bạn có thể{' '}
+                <button
+                  type="button"
+                  onClick={onGoToExamRoom}
+                  className="font-bold text-[#6D28D9] underline cursor-pointer"
+                >
+                  nhập mã lớp trong Phòng thi
+                </button>{' '}
+                để xem đề được giao.
+              </div>
+            )}
+          </div>
+        ) : filteredExams.length === 0 ? (
           <div className="rounded-2xl bg-white border border-indigo-100 p-6 text-center text-sm text-slate-500">
-            Không tìm thấy bài kiểm tra nào khớp với từ khóa &ldquo;{searchQuery}&rdquo;.
+            {searchQuery.trim()
+              ? `Không tìm thấy đề được giao nào khớp với từ khóa "${searchQuery}".`
+              : `Lớp ${activeClassRoster.className} (${formatGradeLabel(effectiveGradeKey)}) hiện chưa được giao đề kiểm tra nào.`}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {filteredExams.map((exam) => {
               const latestAttempt = journalEntries.find((j) => j.examId === exam.id);
+              const examGrade = inferExamGrade(exam, teacherClasses);
               return (
                 <div
                   key={exam.id}
@@ -949,7 +1083,10 @@ export function StudentExploreHome({
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                      <span className="font-bold text-[#6D28D9]">{exam.subject}</span>
+                      <span className="font-bold text-[#6D28D9]">
+                        {examGrade ? `${formatGradeLabel(examGrade)} · ` : ''}
+                        {exam.subject}
+                      </span>
                       <span className="font-mono text-slate-500">Mã: {exam.examCode}</span>
                     </div>
                     <h3 className="font-extrabold text-sm text-[#1E1B4B] leading-snug line-clamp-2">

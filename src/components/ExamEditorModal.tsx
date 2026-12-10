@@ -30,6 +30,11 @@ import type {
   QuestionType,
   Submission,
 } from '../types';
+import {
+  inferExamGrade,
+  normalizeGradeKey,
+  type GradeKey,
+} from '../utils/examAssignment';
 import { compressExamPhoto } from '../utils/imageUtils';
 import { parseExamJsonText } from '../utils/jsonExamImporter';
 import { PHYSICS_TOPIC_PRESETS } from '../utils/physicsTopics';
@@ -37,6 +42,7 @@ import {
   COGNITIVE_LEVEL_LABEL,
   QUESTION_FORMAT_LABEL,
 } from '../utils/questionBankAudit';
+import { GradeClassAssignmentField } from './GradeClassAssignmentField';
 import { containsLatexFormula, MathText } from './MathText';
 
 type EditorFilter = 'all' | QuestionType;
@@ -134,6 +140,9 @@ export function ExamEditorModal({
 }: ExamEditorModalProps) {
   const [title, setTitle] = useState(exam.title);
   const [subject, setSubject] = useState(exam.subject);
+  const [gradeKey, setGradeKey] = useState<GradeKey | ''>(
+    () => normalizeGradeKey(exam.grade) || inferExamGrade(exam, classes) || ''
+  );
   const [examTopic, setExamTopic] = useState(exam.topic || '');
   const [examCode, setExamCode] = useState(exam.examCode);
   const [durationMinutes, setDurationMinutes] = useState(exam.durationMinutes);
@@ -391,6 +400,7 @@ export function ExamEditorModal({
       await updateExam(exam.id, {
         title: title.trim() || exam.title,
         subject: subject.trim() || exam.subject,
+        grade: gradeKey ? `Khối ${gradeKey}` : '',
         topic: examTopic.trim(),
         examCode: normalizedExamCode,
         durationMinutes,
@@ -551,51 +561,16 @@ export function ExamEditorModal({
             </div>
           </div>
 
-          {/* Class Assignment Strip */}
-          <div className="p-3 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] flex flex-wrap items-center gap-2 shrink-0">
-            <span className="text-xs font-semibold text-[#3A524A] mr-1">
-              Phân đề cho lớp:
-            </span>
-            <button
-              type="button"
-              onClick={() => setAssignedClassIds([])}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                assignedClassIds.length === 0
-                  ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
-                  : 'bg-white text-[#4A615A] border-[#CEDCD6] hover:border-[#0F4C3F]'
-              }`}
-            >
-              Tất cả các lớp
-            </button>
-            {classes.map((cls) => {
-              const checked = assignedClassIds.includes(cls.id);
-              return (
-                <button
-                  key={cls.id}
-                  type="button"
-                  onClick={() => {
-                    setAssignedClassIds((prev) =>
-                      prev.includes(cls.id)
-                        ? prev.filter((id) => id !== cls.id)
-                        : [...prev, cls.id]
-                    );
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                    checked
-                      ? 'bg-[#FDF8EB] text-[#8A630D] border-[#C89B2B] font-semibold'
-                      : 'bg-white text-[#3A524A] border-[#CEDCD6] hover:border-[#0F4C3F]'
-                  }`}
-                >
-                  <span>Lớp {cls.name}</span>
-                  <span className="text-[10px] font-mono opacity-75">({cls.joinCode})</span>
-                </button>
-              );
-            })}
-            {classes.length === 0 && (
-              <span className="text-[11px] text-[#597169]">
-                (Hãy tạo lớp ở mục Lớp &amp; học sinh để giao đề riêng cho từng lớp)
-              </span>
-            )}
+          {/* Grade Classification & Class Assignment Strip */}
+          <div className="shrink-0">
+            <GradeClassAssignmentField
+              gradeKey={gradeKey}
+              onChangeGrade={setGradeKey}
+              classes={classes}
+              selectedClassIds={assignedClassIds}
+              onChangeClassIds={setAssignedClassIds}
+              titlePrefix="Phân loại & giao đề"
+            />
           </div>
 
           {/* Delivery Config Strip: Shuffle Questions, Shuffle Options & Question Limit */}

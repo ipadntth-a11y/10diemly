@@ -205,6 +205,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "grade": {
+          "type": "string",
+          "maxLength": 30
+        },
         "topic": {
           "type": "string",
           "maxLength": 160

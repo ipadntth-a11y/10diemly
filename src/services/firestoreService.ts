@@ -1610,9 +1610,11 @@ export function hydrateExam(raw: Exam): Exam {
       ? Math.round(rawLimit)
       : undefined;
 
+  const cleanGrade = clampStr(raw.grade, 30);
   const cleanTopic = clampStr(raw.topic, 160);
   return {
     ...raw,
+    ...(cleanGrade ? { grade: cleanGrade } : {}),
     ...(cleanTopic ? { topic: cleanTopic } : {}),
     shuffleQuestions,
     shuffleOptions,
@@ -1735,6 +1737,7 @@ export async function createExam(
   input: {
     title: string;
     subject: string;
+    grade?: string;
     topic?: string;
     examCode?: string;
     durationMinutes: number;
@@ -1769,6 +1772,7 @@ export async function createExam(
     );
   }
 
+  const cleanExamGrade = clampStr(input.grade, 30);
   const cleanExamTopic = clampStr(input.topic, 160);
   const questions = sanitizeExamQuestions(input.questions, {
     shuffleQuestions: input.shuffleQuestions,
@@ -1789,6 +1793,7 @@ export async function createExam(
       teacherId,
       title: clampStr(input.title, 200) || 'Đề kiểm tra mới',
       subject: clampStr(input.subject, 80) || 'Vật lí',
+      ...(cleanExamGrade ? { grade: cleanExamGrade } : {}),
       ...(cleanExamTopic ? { topic: cleanExamTopic } : {}),
       examCode,
       durationMinutes: Math.min(Math.max(Math.round(input.durationMinutes || 45), 1), 300),
@@ -1811,6 +1816,7 @@ export async function updateExam(
   patch: {
     title?: string;
     subject?: string;
+    grade?: string;
     topic?: string;
     examCode?: string;
     durationMinutes?: number;
@@ -1886,6 +1892,9 @@ export async function updateExam(
   }
   if (patch.subject !== undefined) {
     updatePayload.subject = clampStr(patch.subject, 80) || 'Vật lí';
+  }
+  if (patch.grade !== undefined) {
+    updatePayload.grade = clampStr(patch.grade, 30);
   }
   if (patch.topic !== undefined) {
     updatePayload.topic = clampStr(patch.topic, 160);

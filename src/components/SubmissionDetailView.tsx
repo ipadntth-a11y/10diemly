@@ -459,11 +459,13 @@ export function SubmissionDetailView({
         : undefined;
       const chosenPending = pendingImg || partnerPendingImg;
       const effectiveUrl = !chosenPending ? resolvedImg.imageDataUrl : undefined;
+      const effectiveUrls = !chosenPending ? resolvedImg.imageUrls : undefined;
       return {
         questionId: a.questionId,
         questionIndex: q?.index,
         isSharedMultiQuestionImage: Boolean(
-          (chosenPending || effectiveUrl) && pairInfo?.isPair
+          (chosenPending || effectiveUrl || (effectiveUrls && effectiveUrls.length > 0)) &&
+            pairInfo?.isPair
         ),
         prompt: q?.prompt || '',
         correctAnswer: q?.correctAnswer || '',
@@ -472,6 +474,7 @@ export function SubmissionDetailView({
         imageBase64: chosenPending?.base64,
         imageMimeType: chosenPending?.mimeType,
         imageDataUrl: effectiveUrl,
+        imageUrls: effectiveUrls,
         maxScore: a.maxScore,
       };
     });
@@ -558,7 +561,9 @@ export function SubmissionDetailView({
       const stillPending = strippedAnswers.some(
         (a) =>
           a.type === 'essay' &&
-          ((a.textAnswer ?? '').trim().length > 0 || Boolean(a.imageDataUrl)) &&
+          ((a.textAnswer ?? '').trim().length > 0 ||
+            Boolean(a.imageDataUrl) ||
+            Boolean(a.imageUrls && a.imageUrls.length > 0)) &&
           !a.aiFeedback
       );
       await updateSubmissionGrading(submission.id, {
@@ -580,7 +585,8 @@ export function SubmissionDetailView({
       (a) =>
         a.type === 'essay' ||
         a.type === 'short_answer' ||
-        Boolean(a.imageDataUrl)
+        Boolean(a.imageDataUrl) ||
+        Boolean(a.imageUrls && a.imageUrls.length > 0)
     );
     if (shortAnswers.length === 0) {
       setAiError('Bài thi này không có câu tự luận hoặc ảnh bài làm.');
@@ -1616,13 +1622,7 @@ export function SubmissionDetailView({
                   </button>
                 </div>
                 <div className="leading-relaxed text-[11px]">
-                  {aiError.includes('2.5') || aiError.includes('gemini-2.5-flash') ? (
-                    <div>
-                      Hệ thống đã nâng cấp sang mô hình <strong>gemini-3.5-flash-lite</strong>. Vui lòng bấm <strong>Tải lại trang (F5)</strong> trên trình duyệt để nạp phiên bản mới nhất, hoặc thử bấm <strong>Thử chấm lại</strong> bên dưới.
-                    </div>
-                  ) : (
-                    aiError
-                  )}
+                  {aiError}
                 </div>
                 <div className="flex items-center gap-2 pt-1">
                   <button

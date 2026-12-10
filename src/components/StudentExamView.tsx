@@ -123,9 +123,16 @@ import {
   normalizeFourDigitPin,
 } from '../utils/studentPin';
 import {
+  formatGradeLabel,
+  GRADE_LEVEL_OPTIONS,
+  inferClassGrade,
+  inferExamGrade,
+  inferRosterGrade,
   isExamAssignedToClass,
   isExamRestrictedToClasses,
+  normalizeGradeKey,
   resolveAssignedClassLabels,
+  type GradeKey,
 } from '../utils/examAssignment';
 import {
   computeDailyStreakSummary,
@@ -348,6 +355,9 @@ export function StudentExamView({
   const [bindLookupLoading, setBindLookupLoading] = useState(false);
   const [savingBinding, setSavingBinding] = useState(false);
   const [bindError, setBindError] = useState<string | null>(null);
+  const [setupGradeFilter, setSetupGradeFilter] = useState<GradeKey | 'all'>('all');
+  const [bindGradeFilter, setBindGradeFilter] = useState<GradeKey | 'all'>('all');
+  const [examCodeLookupError, setExamCodeLookupError] = useState<string | null>(null);
   const matchedUidRef = useRef<string | null>(null);
 
   // Exam-taking state
@@ -670,17 +680,19 @@ export function StudentExamView({
   }, [user, teacherExams]);
 
   useEffect(() => {
-    if (!selectedExam && availableExams.length > 0) {
-      if (initialExamCode) {
-        const match = availableExams.find(
-          (e) => e.examCode.toLowerCase() === initialExamCode.toLowerCase()
-        );
-        setSelectedExam(match || availableExams[0]);
-      } else {
-        setSelectedExam(availableExams[0]);
+    if (!selectedExam && availableExams.length > 0 && initialExamCode) {
+      const match = availableExams.find(
+        (e) => e.examCode.toLowerCase() === initialExamCode.toLowerCase()
+      );
+      if (match) {
+        setSelectedExam(match);
+        const inferredGrade = inferExamGrade(match, teacherClasses);
+        if (inferredGrade) {
+          setSetupGradeFilter(inferredGrade);
+        }
       }
     }
-  }, [availableExams, initialExamCode, selectedExam]);
+  }, [availableExams, initialExamCode, selectedExam, teacherClasses]);
 
   const resolvedGuestStudentUid = useMemo(() => {
     if (verifiedStudent) return `code_${verifiedStudent.studentCode}`;
@@ -843,16 +855,20 @@ export function StudentExamView({
         }
       }
 
-      // Auto-select matching exam assigned to this student's class
+      // Auto-select matching exam assigned to this student's class & grade
       if (hit.teacherId !== 'sample_teacher') {
-        const classMatchExam = availableExams.find(
-          (e) =>
-            e.teacherId === hit.teacherId &&
-            isExamAssignedToClass(e, { classId: hit.classId, className: hit.className })
-        );
-        if (classMatchExam) {
-          setSelectedExam(classMatchExam);
-        }
+        const hitGrade =
+          (rosterMatch ? inferRosterGrade(rosterMatch.roster, teacherClasses) : null) ||
+          normalizeGradeKey(hit.className);
+        const classMatchExam = availableExams.find((e) => {
+          if (e.teacherId !== hit.teacherId) return false;
+          if (!isExamAssignedToClass(e, { classId: hit.classId, className: hit.className }, { strict: true })) {
+            return false;
+          }
+          const exGrade = inferExamGrade(e, teacherClasses);
+          return !hitGrade || !exGrade || exGrade === hitGrade;
+        });
+        setSelectedExam(classMatchExam || null);
       }
       return hit;
     } finally {
@@ -937,15 +953,18 @@ export function StudentExamView({
       }
 
       if (hit.teacherId !== 'sample_teacher') {
-        const classMatchExam = availableExams.find(
-          (e) =>
-            e.teacherId === hit.teacherId &&
-            isExamAssignedToClass(e, { classId: hit.classId, className: hit.className })
-        );
-        if (classMatchExam) {
-          setSelectedExam(classMatchExam);
-        }
+        const hitGrade = inferRosterGrade(hit, teacherClasses);
+        const classMatchExam = availableExams.find((e) => {
+          if (e.teacherId !== hit.teacherId) return false;
+          if (!isExamAssignedToClass(e, { classId: hit.classId, className: hit.className }, { strict: true })) {
+            return false;
+          }
+          const exGrade = inferExamGrade(e, teacherClasses);
+          return !hitGrade || !exGrade || exGrade === hitGrade;
+        });
+        setSelectedExam(classMatchExam || null);
       }
+      setExamCodeLookupError(null);
 
       return hit;
     } finally {
@@ -984,20 +1003,23 @@ export function StudentExamView({
       }
 
       if (roster.teacherId !== 'sample_teacher') {
-        const classMatchExam = availableExams.find(
-          (e) =>
-            e.teacherId === roster.teacherId &&
-            isExamAssignedToClass(e, { classId: roster.classId, className: roster.className })
-        );
-        if (classMatchExam) {
-          setSelectedExam(classMatchExam);
-        }
+        const rosterGrade = inferRosterGrade(roster, teacherClasses);
+        const classMatchExam = availableExams.find((e) => {
+          if (e.teacherId !== roster.teacherId) return false;
+          if (!isExamAssignedToClass(e, { classId: roster.classId, className: roster.className }, { strict: true })) {
+            return false;
+          }
+          const exGrade = inferExamGrade(e, teacherClasses);
+          return !rosterGrade || !exGrade || exGrade === rosterGrade;
+        });
+        setSelectedExam(classMatchExam || null);
       }
+      setExamCodeLookupError(null);
 
       setGoogleMatchSource(source);
       setGoogleBindState('matched');
     },
-    [availableExams, user?.displayName]
+    [availableExams, teacherClasses, user?.displayName]
   );
 
   const selectBindRoster = useCallback(
@@ -1219,29 +1241,144 @@ export function StudentExamView({
     Boolean(activeStudentClass?.teacherId) &&
     activeStudentClass?.teacherId !== 'sample_teacher';
 
-  const displayedExams = availableExams.filter((ex) => {
-    if (isRealTeacherClass && activeStudentClass) {
-      return (
-        ex.teacherId === activeStudentClass.teacherId &&
-        isExamAssignedToClass(ex, {
-          classId: activeStudentClass.classId,
-          className: activeStudentClass.className,
-        })
+  const activeStudentGrade = useMemo<GradeKey | null>(() => {
+    if (loadedRoster) {
+      return inferRosterGrade(loadedRoster, teacherClasses);
+    }
+    if (verifiedStudent) {
+      const matched = teacherClasses.find(
+        (c) =>
+          (verifiedStudent.classId && c.id === verifiedStudent.classId) ||
+          c.name.trim().toLowerCase() === verifiedStudent.className.trim().toLowerCase()
       );
+      if (matched) {
+        return inferClassGrade(matched) || normalizeGradeKey(verifiedStudent.className);
+      }
+      return normalizeGradeKey(verifiedStudent.className);
     }
-    if (activeStudentClass?.className && isExamRestrictedToClasses(ex)) {
-      return isExamAssignedToClass(ex, {
-        classId: activeStudentClass.classId,
-        className: activeStudentClass.className,
-      });
+    if (activeStudentClass?.className) {
+      return normalizeGradeKey(activeStudentClass.className);
     }
-    return true;
-  });
+    return null;
+  }, [loadedRoster, verifiedStudent, teacherClasses, activeStudentClass]);
+
+  useEffect(() => {
+    if (activeStudentGrade) {
+      setSetupGradeFilter(activeStudentGrade);
+    }
+  }, [activeStudentGrade]);
+
+  const rosterCountsByGrade = useMemo(() => {
+    const counts: Record<GradeKey, number> = { '10': 0, '11': 0, '12': 0 };
+    selectableClassRosters.forEach((r) => {
+      const g = inferRosterGrade(r, teacherClasses);
+      if (g) counts[g] += 1;
+    });
+    return counts;
+  }, [selectableClassRosters, teacherClasses]);
+
+  const filteredSetupRosters = useMemo(() => {
+    if (setupGradeFilter === 'all') return selectableClassRosters;
+    return selectableClassRosters.filter(
+      (r) => inferRosterGrade(r, teacherClasses) === setupGradeFilter
+    );
+  }, [selectableClassRosters, setupGradeFilter, teacherClasses]);
+
+  const filteredBindRosters = useMemo(() => {
+    if (bindGradeFilter === 'all') return openRosters;
+    return openRosters.filter(
+      (r) => inferRosterGrade(r, teacherClasses) === bindGradeFilter
+    );
+  }, [openRosters, bindGradeFilter, teacherClasses]);
+
+  const displayedExams = useMemo(() => {
+    if (!activeStudentClass) return [];
+    const targetGrade = activeStudentGrade || (setupGradeFilter !== 'all' ? setupGradeFilter : null);
+    return availableExams.filter((ex) => {
+      if (isRealTeacherClass) {
+        if (ex.teacherId !== activeStudentClass.teacherId) return false;
+        const assigned = isExamAssignedToClass(
+          ex,
+          {
+            classId: activeStudentClass.classId,
+            className: activeStudentClass.className,
+          },
+          { strict: true }
+        );
+        if (!assigned) return false;
+      } else {
+        // Sample/manual class without real teacherId: allow sample teacher exams or explicitly assigned exams only
+        if (ex.teacherId !== 'sample_teacher') {
+          const assigned = isExamAssignedToClass(
+            ex,
+            {
+              classId: activeStudentClass.classId,
+              className: activeStudentClass.className,
+            },
+            { strict: true }
+          );
+          if (!assigned) return false;
+        } else if (isExamRestrictedToClasses(ex)) {
+          const assigned = isExamAssignedToClass(
+            ex,
+            {
+              classId: activeStudentClass.classId,
+              className: activeStudentClass.className,
+            },
+            { strict: false }
+          );
+          if (!assigned) return false;
+        }
+      }
+
+      if (targetGrade) {
+        const exGrade = inferExamGrade(ex, teacherClasses);
+        if (exGrade && exGrade !== targetGrade) return false;
+      }
+      return true;
+    });
+  }, [
+    activeStudentClass,
+    activeStudentGrade,
+    setupGradeFilter,
+    availableExams,
+    isRealTeacherClass,
+    teacherClasses,
+  ]);
+
+  const examGradeMismatch = Boolean(
+    selectedExam &&
+      activeStudentGrade &&
+      (() => {
+        const exGrade = inferExamGrade(selectedExam, teacherClasses);
+        return Boolean(exGrade && exGrade !== activeStudentGrade);
+      })()
+  );
 
   const examRestrictedMismatch = Boolean(
     selectedExam &&
       activeStudentClass &&
-      ((isRealTeacherClass && selectedExam.teacherId !== activeStudentClass.teacherId) ||
+      (examGradeMismatch ||
+        (isRealTeacherClass &&
+          (selectedExam.teacherId !== activeStudentClass.teacherId ||
+            !isExamAssignedToClass(
+              selectedExam,
+              {
+                classId: activeStudentClass.classId,
+                className: activeStudentClass.className,
+              },
+              { strict: true }
+            ))) ||
+        (selectedExam.teacherId !== 'sample_teacher' &&
+          !isRealTeacherClass &&
+          !isExamAssignedToClass(
+            selectedExam,
+            {
+              classId: activeStudentClass.classId,
+              className: activeStudentClass.className,
+            },
+            { strict: true }
+          )) ||
         (isExamRestrictedToClasses(selectedExam) &&
           !isExamAssignedToClass(selectedExam, {
             classId: activeStudentClass.classId,
@@ -1250,14 +1387,32 @@ export function StudentExamView({
   );
 
   useEffect(() => {
-    if (!isRealTeacherClass || examCodeInput.trim()) return;
-    if (displayedExams.length > 0) {
-      const stillValid = selectedExam && displayedExams.some((e) => e.id === selectedExam.id);
-      if (!stillValid) {
-        setSelectedExam(displayedExams[0]);
-      }
+    if (phase !== 'setup') return;
+    if (
+      initialExamCode &&
+      selectedExam &&
+      selectedExam.examCode.toLowerCase() === initialExamCode.toLowerCase() &&
+      !activeStudentClass
+    ) {
+      return;
     }
-  }, [isRealTeacherClass, loadedRoster?.classId, verifiedStudent?.studentCode, availableExams]);
+    if (!activeStudentClass) {
+      if (selectedExam && !initialExamCode) {
+        setSelectedExam(null);
+      }
+      return;
+    }
+    const stillValid = selectedExam && displayedExams.some((e) => e.id === selectedExam.id);
+    if (!stillValid) {
+      setSelectedExam(displayedExams[0] || null);
+    }
+  }, [
+    phase,
+    activeStudentClass,
+    displayedExams,
+    selectedExam,
+    initialExamCode,
+  ]);
 
   const enterFullscreen = async () => {
     try {
@@ -1832,17 +1987,28 @@ export function StudentExamView({
         const aiImg = aiImageSnapshot[q.id] || aiImageSnapshot[pairInfo.primaryQuestionId];
         const storageImg =
           storageImageSnapshot[q.id] || storageImageSnapshot[pairInfo.primaryQuestionId];
+        const storageList = Array.isArray(storageImg)
+          ? storageImg
+          : storageImg
+            ? [storageImg]
+            : [];
         return {
           questionId: q.id,
           questionIndex: q.index,
-          isSharedMultiQuestionImage: Boolean((aiImg || storageImg) && pairInfo.isPair),
+          isSharedMultiQuestionImage: Boolean(
+            (aiImg || storageList.length > 0) && pairInfo.isPair
+          ),
           prompt: q.prompt,
           correctAnswer: q.correctAnswer || '',
           explanation: q.explanation || '',
           studentAnswer: textAnswerSnapshot[q.id] || '',
-          imageBase64: aiImg?.base64,
-          imageMimeType: aiImg?.mimeType,
-          imageDataUrl: !aiImg ? (Array.isArray(storageImg) ? storageImg[0] : storageImg) : undefined,
+          imageBase64: storageList.length <= 1 ? aiImg?.base64 : undefined,
+          imageMimeType: storageList.length <= 1 ? aiImg?.mimeType : undefined,
+          imageDataUrl: !aiImg && storageList.length === 1 ? storageList[0] : undefined,
+          imageUrls:
+            storageList.length > 1 || (!aiImg && storageList.length > 0)
+              ? storageList
+              : undefined,
           maxScore: q.maxScore,
         };
       });
@@ -1899,7 +2065,9 @@ export function StudentExamView({
       const stillPending = latestAnswers.some(
         (a) =>
           a.type === 'essay' &&
-          ((a.textAnswer ?? '').trim().length > 0 || Boolean(a.imageDataUrl)) &&
+          ((a.textAnswer ?? '').trim().length > 0 ||
+            Boolean(a.imageDataUrl) ||
+            Boolean(a.imageUrls && a.imageUrls.length > 0)) &&
           !a.aiFeedback
       );
 
@@ -2420,23 +2588,34 @@ export function StudentExamView({
               submittedResult.answers,
               selectedExam.questions
             )
-          : { imageDataUrl: undefined };
+          : { imageDataUrl: undefined, imageUrls: [] };
         const pairImg = shortAnswerImages[pairInfo.primaryQuestionId];
-        const fallbackStorageUrl =
-          resolvedImg.imageDataUrl || (Array.isArray(pairImg) ? pairImg[0] : pairImg);
+        const fallbackList =
+          resolvedImg.imageUrls && resolvedImg.imageUrls.length > 0
+            ? resolvedImg.imageUrls
+            : Array.isArray(pairImg)
+              ? pairImg
+              : pairImg
+                ? [pairImg]
+                : [];
+        const fallbackStorageUrl = resolvedImg.imageDataUrl || fallbackList[0];
         return {
           questionId: q.id,
           questionIndex: q.index,
           isSharedMultiQuestionImage: Boolean(
-            (aiImg || fallbackStorageUrl) && pairInfo.isPair
+            (aiImg || fallbackStorageUrl || fallbackList.length > 0) && pairInfo.isPair
           ),
           prompt: q.prompt,
           correctAnswer: q.correctAnswer || '',
           explanation: q.explanation || '',
           studentAnswer: ans?.textAnswer || '',
-          imageBase64: aiImg?.base64,
-          imageMimeType: aiImg?.mimeType,
-          imageDataUrl: !aiImg ? fallbackStorageUrl : undefined,
+          imageBase64: fallbackList.length <= 1 ? aiImg?.base64 : undefined,
+          imageMimeType: fallbackList.length <= 1 ? aiImg?.mimeType : undefined,
+          imageDataUrl: !aiImg && fallbackList.length <= 1 ? fallbackStorageUrl : undefined,
+          imageUrls:
+            fallbackList.length > 1 || (!aiImg && fallbackList.length > 0)
+              ? fallbackList
+              : undefined,
           maxScore: q.maxScore,
         };
       });
@@ -2491,7 +2670,9 @@ export function StudentExamView({
       const stillPending = nextAnswers.some(
         (a) =>
           a.type === 'essay' &&
-          ((a.textAnswer ?? '').trim().length > 0 || Boolean(a.imageDataUrl)) &&
+          ((a.textAnswer ?? '').trim().length > 0 ||
+            Boolean(a.imageDataUrl) ||
+            Boolean(a.imageUrls && a.imageUrls.length > 0)) &&
           !a.aiFeedback
       );
       const nextResult: Submission = {
@@ -2791,7 +2972,11 @@ export function StudentExamView({
                   onClick={() => setStudentPage('home')}
                   className="text-[#4F46E5] hover:text-[#6D28D9] cursor-pointer"
                 >
-                  Vật lí 12
+                  {activeStudentGrade
+                    ? `Vật lí ${activeStudentGrade}`
+                    : setupGradeFilter !== 'all'
+                      ? `Vật lí ${setupGradeFilter}`
+                      : 'Vật lí THPT'}
                 </button>
                 <span aria-hidden="true">/</span>
                 <span className="font-extrabold text-[#1E1B4B]">
@@ -2868,6 +3053,46 @@ export function StudentExamView({
             </div>
 
             <form onSubmit={handleSaveGoogleBinding} className="space-y-4">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-bold text-[#1E1B4B] mr-1">Lọc theo khối:</span>
+                <button
+                  type="button"
+                  onClick={() => setBindGradeFilter('all')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    bindGradeFilter === 'all'
+                      ? 'bg-[#4F46E5] text-white'
+                      : 'bg-[#F5F7FF] text-[#475569] hover:bg-indigo-100'
+                  }`}
+                >
+                  Tất cả ({openRosters.length})
+                </button>
+                {GRADE_LEVEL_OPTIONS.map((opt) => {
+                  const count = openRosters.filter(
+                    (r) => inferRosterGrade(r, teacherClasses) === opt.key
+                  ).length;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setBindGradeFilter(opt.key);
+                        if (bindRoster && inferRosterGrade(bindRoster, teacherClasses) !== opt.key) {
+                          setBindRoster(null);
+                          setBindSelectedEntry(null);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                        bindGradeFilter === opt.key
+                          ? 'bg-[#4F46E5] text-white'
+                          : 'bg-[#F5F7FF] text-[#475569] hover:bg-indigo-100'
+                      }`}
+                    >
+                      {opt.label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label
@@ -2891,12 +3116,15 @@ export function StudentExamView({
                     }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
                   >
-                    <option value="">-- Chọn lớp trong danh sách ({openRosters.length} lớp) --</option>
-                    {openRosters.map((r) => (
-                      <option key={r.joinCode} value={normalizeJoinCode(r.joinCode)}>
-                        Lớp {r.className} · {r.subject} (Mã: {r.joinCode})
-                      </option>
-                    ))}
+                    <option value="">-- Chọn lớp trong danh sách ({filteredBindRosters.length} lớp) --</option>
+                    {filteredBindRosters.map((r) => {
+                      const rGrade = inferRosterGrade(r, teacherClasses);
+                      return (
+                        <option key={r.joinCode} value={normalizeJoinCode(r.joinCode)}>
+                          {rGrade ? `${formatGradeLabel(rGrade)} · ` : ''}Lớp {r.className} · {r.subject} (Mã: {r.joinCode})
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -3103,7 +3331,12 @@ export function StudentExamView({
             streak={dailyStreak}
             activeClassRoster={loadedRoster}
             selectableClassRosters={selectableClassRosters}
+            teacherClasses={teacherClasses}
             privacyMaskIdentity={privacySettings.maskIdentityOnScreen}
+            onSelectClassJoinCode={(code) => {
+              setEntryMode('class');
+              void lookupClassByCode(code);
+            }}
             onSelectExamToStart={(exam, practiceMode) => {
               setSelectedExam(exam);
               setExamModeChoice(practiceMode ? 'practice' : 'exam');
@@ -3133,6 +3366,13 @@ export function StudentExamView({
           <StudentPracticeView
             availableExams={availableExams}
             journalEntries={journalEntries}
+            activeClassRoster={loadedRoster}
+            selectableClassRosters={selectableClassRosters}
+            teacherClasses={teacherClasses}
+            onSelectClassJoinCode={(code) => {
+              setEntryMode('class');
+              void lookupClassByCode(code);
+            }}
             onSelectExamToStart={(exam, isPractice) => {
               void resetAndStartExam(exam, { practiceMode: isPractice, enterFs: false });
             }}
@@ -3508,12 +3748,57 @@ export function StudentExamView({
                 <div className="p-4 sm:p-5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 space-y-4">
                   <div className="space-y-3">
                     <div>
-                      <label
-                        htmlFor="setup-class-select"
-                        className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
-                      >
-                        Bước 1: Chọn lớp học của bạn *
-                      </label>
+                      <div className="block text-xs font-bold text-[#1E1B4B] mb-2">
+                        Bước 1: Chọn Khối lớp &amp; Lớp học của bạn *
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setSetupGradeFilter('all')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                            setupGradeFilter === 'all'
+                              ? 'bg-[#4F46E5] text-white shadow-2xs'
+                              : 'bg-white border border-indigo-200 text-[#475569] hover:border-indigo-400'
+                          }`}
+                        >
+                          Tất cả khối ({selectableClassRosters.length})
+                        </button>
+                        {GRADE_LEVEL_OPTIONS.map((opt) => {
+                          const active = setupGradeFilter === opt.key;
+                          const count = rosterCountsByGrade[opt.key];
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => {
+                                setSetupGradeFilter(opt.key);
+                                if (
+                                  loadedRoster &&
+                                  inferRosterGrade(loadedRoster, teacherClasses) !== opt.key
+                                ) {
+                                  setLoadedRoster(null);
+                                  setSelectedRosterEntry(null);
+                                  setClassCodeInput('');
+                                  setExamCodeLookupError(null);
+                                  if (!user) {
+                                    setStudentName('');
+                                    setClassName('');
+                                    setVerifiedStudent(null);
+                                  }
+                                }
+                              }}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#4F46E5] text-white shadow-2xs'
+                                  : 'bg-white border border-indigo-200 text-[#4338CA] hover:border-indigo-400'
+                              }`}
+                            >
+                              {opt.label} ({count} lớp)
+                            </button>
+                          );
+                        })}
+                      </div>
+
                       <div className="relative">
                         <Users className="w-4 h-4 text-[#6366F1] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <select
@@ -3526,6 +3811,7 @@ export function StudentExamView({
                               setLoadedRoster(null);
                               setSelectedRosterEntry(null);
                               setClassCodeInput('');
+                              setExamCodeLookupError(null);
                               if (!user) {
                                 setStudentName('');
                                 setClassName('');
@@ -3539,13 +3825,16 @@ export function StudentExamView({
                           className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm font-semibold text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
                         >
                           <option value="">
-                            -- Chọn đúng lớp học trong danh sách ({selectableClassRosters.length} lớp) --
+                            -- Chọn đúng lớp {setupGradeFilter !== 'all' ? `Khối ${setupGradeFilter}` : ''} ({filteredSetupRosters.length} lớp) --
                           </option>
-                          {selectableClassRosters.map((r) => (
-                            <option key={r.joinCode} value={normalizeJoinCode(r.joinCode)}>
-                              Lớp {r.className} · {r.subject} (Mã lớp: {r.joinCode})
-                            </option>
-                          ))}
+                          {filteredSetupRosters.map((r) => {
+                            const rGrade = inferRosterGrade(r, teacherClasses);
+                            return (
+                              <option key={r.joinCode} value={normalizeJoinCode(r.joinCode)}>
+                                {rGrade ? `${formatGradeLabel(rGrade)} · ` : ''}Lớp {r.className} · {r.subject} (Mã lớp: {r.joinCode})
+                              </option>
+                            );
+                          })}
                         </select>
                       </div>
                     </div>
@@ -3873,11 +4162,14 @@ export function StudentExamView({
                         className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
                       >
                         <option value="">-- Chọn lớp học --</option>
-                        {selectableClassRosters.map((r) => (
-                          <option key={r.joinCode} value={r.className}>
-                            Lớp {r.className}
-                          </option>
-                        ))}
+                        {selectableClassRosters.map((r) => {
+                          const rGrade = inferRosterGrade(r, teacherClasses);
+                          return (
+                            <option key={r.joinCode} value={r.className}>
+                              {rGrade ? `${formatGradeLabel(rGrade)} · ` : ''}Lớp {r.className}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
                   </div>
@@ -3891,65 +4183,130 @@ export function StudentExamView({
                 </>
               )}
 
-              {/* Step 3: Select Exam */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                    Chọn đề kiểm tra
-                    {isRealTeacherClass && activeStudentClass?.className
-                      ? ` (Lớp ${activeStudentClass.className})`
-                      : ''}
-                  </label>
-                  {loadingExams ? (
-                    <div className="text-xs text-[#475569] py-2">Đang tải danh sách đề...</div>
-                  ) : displayedExams.length === 0 ? (
-                    <div className="px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50 text-xs text-[#B45309]">
-                      Lớp {activeStudentClass?.className || 'này'} hiện chưa được giao đề mở nào. Bạn có thể nhập trực tiếp Mã đề ở ô bên cạnh (nếu có).
+              {/* Step 3: Select Assigned Exam for Grade & Class */}
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-[#1E1B4B]">
+                      Bước 3: Chọn đề kiểm tra được giao *
                     </div>
-                  ) : (
-                    <select
-                      value={
-                        selectedExam && displayedExams.some((ex) => ex.id === selectedExam.id)
-                          ? selectedExam.id
-                          : ''
-                      }
-                      onChange={(e) => {
-                        const hit = displayedExams.find((ex) => ex.id === e.target.value);
-                        if (hit) setSelectedExam(hit);
-                      }}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                    >
-                      {!displayedExams.some((ex) => ex.id === selectedExam?.id) && (
-                        <option value="">-- Chọn đề của lớp --</option>
-                      )}
-                      {displayedExams.map((ex) => (
-                        <option key={ex.id} value={ex.id}>
-                          {ex.title} ({ex.questionCount} câu · {ex.durationMinutes} phút)
-                        </option>
-                      ))}
-                    </select>
+                    <p className="text-[11px] text-[#475569] mt-0.5">
+                      {activeStudentClass
+                        ? `Chỉ hiển thị các đề đã được giao cho Lớp ${activeStudentClass.className} (${formatGradeLabel(activeStudentGrade)}).`
+                        : 'Chọn Khối và Lớp của bạn ở trên để xem danh sách đề được giao.'}
+                    </p>
+                  </div>
+
+                  {activeStudentClass && (
+                    <div className="w-full sm:w-52">
+                      <label htmlFor="setup-exam-code" className="sr-only">
+                        Tìm mã đề được giao
+                      </label>
+                      <input
+                        id="setup-exam-code"
+                        type="text"
+                        value={examCodeInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setExamCodeInput(val);
+                          const clean = val.trim().toLowerCase();
+                          if (!clean) {
+                            setExamCodeLookupError(null);
+                            return;
+                          }
+                          const assignedHit = displayedExams.find(
+                            (ex) => ex.examCode.toLowerCase() === clean
+                          );
+                          if (assignedHit) {
+                            setSelectedExam(assignedHit);
+                            setExamCodeLookupError(null);
+                            return;
+                          }
+                          const anyHit = availableExams.find(
+                            (ex) => ex.examCode.toLowerCase() === clean
+                          );
+                          if (anyHit) {
+                            const hitGrade = inferExamGrade(anyHit, teacherClasses);
+                            setExamCodeLookupError(
+                              `Mã đề ${anyHit.examCode} (${formatGradeLabel(hitGrade)}) không được giao cho Lớp ${activeStudentClass.className}.`
+                            );
+                          } else {
+                            setExamCodeLookupError(null);
+                          }
+                        }}
+                        placeholder="Lọc nhanh mã đề..."
+                        className="w-full px-3 py-1.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-xs font-mono uppercase text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                      />
+                    </div>
                   )}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#475569] mb-1.5">
-                    Tìm mã đề (tuỳ chọn)
-                  </label>
-                  <input
-                    type="text"
-                    value={examCodeInput}
-                    onChange={(e) => {
-                      setExamCodeInput(e.target.value);
-                      const found = availableExams.find(
-                        (ex) =>
-                          ex.examCode.toLowerCase() === e.target.value.trim().toLowerCase()
+                {examCodeLookupError && (
+                  <div className="px-3.5 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] font-medium">
+                    {examCodeLookupError}
+                  </div>
+                )}
+
+                {loadingExams ? (
+                  <div className="text-xs text-[#475569] py-2">Đang tải danh sách đề...</div>
+                ) : !activeStudentClass ? (
+                  <div className="px-4 py-3.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-xs text-[#4338CA] font-medium">
+                    Vui lòng chọn <strong>Khối lớp</strong> và <strong>Lớp học</strong> của bạn ở Bước 1 trước — hệ thống chỉ hiển thị những đề được giao đúng cho lớp và khối của bạn để tránh làm nhầm đề.
+                  </div>
+                ) : displayedExams.length === 0 ? (
+                  <div className="px-4 py-3.5 rounded-xl border border-amber-200 bg-amber-50 text-xs text-[#B45309]">
+                    Lớp <strong>{activeStudentClass.className}</strong> ({formatGradeLabel(activeStudentGrade)}) hiện chưa được giao đề kiểm tra nào. Vui lòng kiểm tra lại đúng Khối/Lớp hoặc hỏi giáo viên phụ trách lớp.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {displayedExams.map((ex) => {
+                      const isSelected = selectedExam?.id === ex.id;
+                      const exGrade = inferExamGrade(ex, teacherClasses);
+                      const doneCount = journalEntries.filter((j) => j.examId === ex.id).length;
+                      return (
+                        <button
+                          key={ex.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedExam(ex);
+                            setExamCodeLookupError(null);
+                          }}
+                          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+                            isSelected
+                              ? 'bg-[#EEF2FF] border-[#4F46E5] ring-2 ring-[#4F46E5]/20 shadow-2xs'
+                              : 'bg-white border-indigo-100 hover:border-indigo-300'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="text-sm font-extrabold text-[#1E1B4B] leading-snug">
+                              {ex.title}
+                            </div>
+                            {isSelected && (
+                              <CheckCircle2 className="w-4 h-4 text-[#4F46E5] shrink-0 mt-0.5" />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#475569] font-semibold flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            <span className="text-[#4338CA]">
+                              {exGrade ? formatGradeLabel(exGrade) : formatGradeLabel(activeStudentGrade)}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{ex.questionCount} câu</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{ex.durationMinutes} phút</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono text-[#6D28D9]">{ex.examCode}</span>
+                            {doneCount > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[#047857]">Đã làm {doneCount} lần</span>
+                              </>
+                            )}
+                          </div>
+                        </button>
                       );
-                      if (found) setSelectedExam(found);
-                    }}
-                    placeholder="VD: VL12HK1"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-sm font-mono uppercase text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                  />
-                </div>
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Step 4: Choose Exam Mode vs Mastery Practice Mode */}
@@ -4018,7 +4375,7 @@ export function StudentExamView({
                   </div>
                   <div className="text-[#B45309] font-semibold flex flex-wrap items-center gap-2">
                     <span>
-                      {selectedExam.subject} · {selectedExam.questionCount} câu ·{' '}
+                      {formatGradeLabel(inferExamGrade(selectedExam, teacherClasses))} · {selectedExam.subject} · {selectedExam.questionCount} câu ·{' '}
                       {selectedExam.durationMinutes} phút
                     </span>
                     {isExamRestrictedToClasses(selectedExam) && (

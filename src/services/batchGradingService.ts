@@ -24,33 +24,33 @@ import {
 } from './firestoreService';
 import {
   analyzeStudentWithAi,
-  fetchAiPoolStatus,
   gradeEssayWithAi,
   type GradeEssayItemInput,
 } from './geminiService';
+
+const SEQUENTIAL_DELAY_MS = 1500;
 
 export interface BatchAiProgress {
   completed: number;
   total: number;
   currentStudentName: string;
   phase: 'regrading' | 'analyzing' | 'messaging';
-  concurrency?: number;
-  activeWorkers?: number;
-  providerCounts?: Record<string, number>;
 }
 
 export interface BatchAiResult {
   succeededCount: number;
   failedItems: Array<{ submissionId: string; studentName: string; error: string }>;
   aborted: boolean;
-  concurrencyUsed?: number;
-  providerCounts?: Record<string, number>;
 }
 
 export interface ClassQuestionStat {
   avgSeconds: number;
   correctPct: number;
   sampleSize: number;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export function buildClassQuestionStatsMap(
@@ -159,11 +159,12 @@ export function isAiGradeableAnswer(
   q?: ExamQuestion
 ): boolean {
   if (ans.type === 'essay' || q?.type === 'essay') return true;
-  if (Boolean(ans.imageDataUrl)) return true;
+  if (Boolean(ans.imageDataUrl) || Boolean(ans.imageUrls && ans.imageUrls.length > 0)) {
+    return true;
+  }
   if (ans.type === 'short_answer' || q?.type === 'short_answer') {
     const trimmed = (ans.textAnswer || '').trim();
     const normKey = normalizeShortNumeric(q?.correctAnswer || '');
-    // Long descriptive text or open-ended short_answer without numeric key
     if (trimmed.length > 25) return true;
     if (trimmed.length > 0 && normKey.length === 0) return true;
   }
@@ -204,44 +205,6 @@ function formatEffortWarning(sub: Submission, exam?: Exam): string | undefined {
   return undefined;
 }
 
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  staggerMs: number,
-  shouldAbort: () => boolean,
-  worker: (item: T, index: number) => Promise<void>
-): Promise<boolean> {
-  let cursor = 0;
-  let aborted = false;
-  const workerCount = Math.min(Math.max(1, concurrency), items.length);
-
-  const runner = async (workerIdx: number) => {
-    if (workerIdx > 0 && staggerMs > 0) {
-      await new Promise((r) => setTimeout(r, Math.round(staggerMs / 2) * workerIdx));
-    }
-    while (true) {
-      if (shouldAbort()) {
-        aborted = true;
-        return;
-      }
-      const idx = cursor++;
-      if (idx >= items.length) return;
-      await worker(items[idx], idx);
-      if (shouldAbort()) {
-        aborted = true;
-        return;
-      }
-      if (staggerMs > 0 && cursor < items.length) {
-        await new Promise((r) => setTimeout(r, staggerMs));
-      }
-    }
-  };
-
-  const workers = Array.from({ length: workerCount }, (_v, wIdx) => runner(wIdx));
-  await Promise.all(workers);
-  return aborted;
-}
-
 export async function analyzeSingleSubmissionWithAi(options: {
   submission: Submission;
   exam: Exam | undefined;
@@ -249,11 +212,9 @@ export async function analyzeSingleSubmissionWithAi(options: {
   classStatsByQId?: Map<string, ClassQuestionStat>;
   overwriteComment?: boolean;
   persistToFirestore?: boolean;
-  preferredSlot?: number;
 }): Promise<{
   aiAnalysis: string;
   teacherComment: string;
-  laneLabel?: string;
 }> {
   const {
     submission,
@@ -261,7 +222,6 @@ export async function analyzeSingleSubmissionWithAi(options: {
     allExamSubmissions,
     overwriteComment = true,
     persistToFirestore = true,
-    preferredSlot,
   } = options;
 
   const statsMap =
@@ -280,7 +240,6 @@ export async function analyzeSingleSubmissionWithAi(options: {
     maxScore: submission.maxScore,
     durationSeconds: submission.durationSeconds,
     violationCount: submission.violationCount,
-    preferredSlot,
     effortSummary: {
       level: effort.label,
       riskScore: effort.riskScore,
@@ -308,7 +267,6 @@ export async function analyzeSingleSubmissionWithAi(options: {
   return {
     aiAnalysis: aiResult.analysis,
     teacherComment: nextComment,
-    laneLabel: aiResult.analyzedBy?.laneLabel,
   };
 }
 
@@ -348,303 +306,272 @@ export async function batchRegradeSubmissionsWithAi(options: {
     existingMessages.map((m) => [m.submissionId, m])
   );
 
-  const pool = await fetchAiPoolStatus();
-  const concurrency = Math.min(
-    Math.max(1, targetSubmissions.length),
-    Math.min(2, Math.max(1, pool.recommendedConcurrency || 1))
-  );
-  const staggerMs = 1500;
-
   let completed = 0;
-  let activeWorkers = 0;
   let succeededCount = 0;
-  const providerCounts: Record<string, number> = {};
+  let aborted = false;
   const failedItems: BatchAiResult['failedItems'] = [];
 
-  const aborted = await runWithConcurrency(
-    targetSubmissions,
-    concurrency,
-    staggerMs,
-    shouldAbort,
-    async (sub, idx) => {
-      activeWorkers++;
+  for (let i = 0; i < targetSubmissions.length; i++) {
+    if (shouldAbort()) {
+      aborted = true;
+      break;
+    }
+
+    const sub = targetSubmissions[i];
+    onProgress?.({
+      completed,
+      total: targetSubmissions.length,
+      currentStudentName: sub.studentName,
+      phase: 'regrading',
+    });
+
+    try {
+      // 1. Re-score deterministic objective questions against latest exam keys
+      const ansByQId = new Map<string, StudentAnswer>(
+        sub.answers.map((a) => [a.questionId, a])
+      );
+      const rescoredAnswers: StudentAnswer[] = exam.questions.map((q) => {
+        const ans = ansByQId.get(q.id);
+        if (!ans) {
+          return {
+            questionId: q.id,
+            type: q.type,
+            timeSpentSeconds: 0,
+            score: 0,
+            maxScore: q.maxScore,
+            isCorrect: false,
+          };
+        }
+        if (isAiGradeableAnswer(ans, q)) {
+          return { ...ans, type: q.type, maxScore: q.maxScore };
+        }
+        return rescoreObjectiveAnswer(ans, q);
+      });
+
+      // 2. Collect essay / photo / open-text short_answer targets for AI grading
+      const aiTargets = rescoredAnswers.filter((ans) =>
+        isAiGradeableAnswer(ans, qMap.get(ans.questionId))
+      );
+
+      let essayOverallNote = '';
+      let finalAnswers = rescoredAnswers;
+      let hasPartialEssayFailure = false;
+
+      if (aiTargets.length > 0) {
+        const nonBlankQuestionIds = new Set<string>();
+        const blankQuestionIds = new Set<string>();
+        const items: GradeEssayItemInput[] = [];
+
+        for (const ans of aiTargets) {
+          const q = qMap.get(ans.questionId);
+          const resolvedImg = resolveEssayImageForAnswer(
+            ans,
+            rescoredAnswers,
+            exam.questions
+          );
+          const hasImage =
+            Boolean(resolvedImg.imageDataUrl) ||
+            Boolean(resolvedImg.imageUrls && resolvedImg.imageUrls.length > 0);
+          const hasContent = (ans.textAnswer || '').trim().length > 0 || hasImage;
+
+          if (!hasContent) {
+            blankQuestionIds.add(ans.questionId);
+            continue;
+          }
+
+          nonBlankQuestionIds.add(ans.questionId);
+          const pairInfo = getEssayPairInfo(exam.questions, ans.questionId);
+          items.push({
+            questionId: ans.questionId,
+            questionIndex: q?.index,
+            isSharedMultiQuestionImage: Boolean(hasImage && pairInfo.isPair),
+            prompt: q?.prompt || '',
+            correctAnswer: q?.correctAnswer || '',
+            explanation: q?.explanation || '',
+            studentAnswer: ans.textAnswer || '',
+            imageDataUrl: resolvedImg.imageDataUrl,
+            imageUrls: resolvedImg.imageUrls,
+            maxScore: ans.maxScore,
+          });
+        }
+
+        let resultMap = new Map<
+          string,
+          Awaited<ReturnType<typeof gradeEssayWithAi>>['results'][number]
+        >();
+
+        if (items.length > 0) {
+          const essayResult = await gradeEssayWithAi({
+            studentName: sub.studentName,
+            examTitle: exam.title,
+            customBarem: customBarem?.trim() || undefined,
+            items,
+          });
+
+          hasPartialEssayFailure = Boolean(
+            essayResult.failedQuestionIds && essayResult.failedQuestionIds.length > 0
+          );
+          essayOverallNote = essayResult.overallNote;
+          resultMap = new Map(
+            (essayResult.results || []).map((r) => [r.questionId, r])
+          );
+        }
+
+        finalAnswers = rescoredAnswers.map((ans) => {
+          if (blankQuestionIds.has(ans.questionId)) {
+            return {
+              ...ans,
+              score: 0,
+              isCorrect: false,
+              aiFeedback: ans.aiFeedback || 'Học sinh chưa làm câu tự luận này.',
+            };
+          }
+          if (!nonBlankQuestionIds.has(ans.questionId)) return ans;
+          const hit = resultMap.get(ans.questionId);
+          if (!hit) return ans;
+          const clamped = Math.min(
+            Math.max(Number(hit.proposedScore || 0), 0),
+            ans.maxScore
+          );
+          return {
+            ...ans,
+            score: Number(clamped.toFixed(2)),
+            isCorrect: ans.maxScore > 0 && clamped >= ans.maxScore,
+            recognizedText: hit.recognizedText || ans.recognizedText,
+            aiFeedback: hit.feedback,
+            aiBreakdown: hit.breakdown,
+          };
+        });
+
+        const { answers: strippedAnswers } = stripGradedEssayImages(
+          finalAnswers,
+          exam.questions
+        );
+        finalAnswers = strippedAnswers;
+      }
+
+      const totalScore = Number(
+        Math.min(
+          100,
+          Math.max(
+            0,
+            finalAnswers.reduce((acc, a) => acc + Number(a.score || 0), 0)
+          )
+        ).toFixed(2)
+      );
+
+      let nextAnalysis = sub.aiAnalysis || '';
+      let nextComment = sub.teacherComment || '';
+
+      if (alsoAnalyzeAfterRegrade) {
+        const updatedSub: Submission = {
+          ...sub,
+          totalScore,
+          maxScore: examMaxScore,
+          answers: finalAnswers,
+          status: hasPartialEssayFailure ? 'pending_essay' : 'graded',
+        };
+        const effort = analyzeSubmissionEffort(updatedSub, exam);
+        const aiData = await analyzeStudentWithAi({
+          studentName: sub.studentName,
+          examTitle: exam.title,
+          totalScore,
+          maxScore: examMaxScore,
+          durationSeconds: sub.durationSeconds,
+          violationCount: sub.violationCount,
+          effortSummary: {
+            level: effort.label,
+            riskScore: effort.riskScore,
+            reasons: effort.reasons,
+          },
+          questionSummaries: buildQuestionSummariesForAi(
+            finalAnswers,
+            exam,
+            classStatsByQId
+          ),
+        });
+        nextAnalysis = aiData.analysis;
+        if (overwriteComment || !nextComment.trim()) {
+          nextComment = sanitizeConciseRemark(aiData.suggestedComment, 195);
+        }
+      } else if (essayOverallNote && (overwriteComment || !nextComment.trim())) {
+        nextComment = sanitizeConciseRemark(essayOverallNote, 195);
+      }
+
+      // Immediately persist score + concise remark to Firestore for this student
+      await updateSubmissionGrading(sub.id, {
+        totalScore,
+        maxScore: examMaxScore,
+        teacherComment: nextComment,
+        aiAnalysis: nextAnalysis,
+        status: hasPartialEssayFailure ? 'pending_essay' : 'graded',
+        answers: finalAnswers,
+        parentPhone: sub.parentPhone,
+      });
+
+      if (syncParentMessages) {
+        const msgContent = buildDefaultParentMessage(
+          sub.studentName,
+          exam.title,
+          totalScore,
+          examMaxScore,
+          nextComment,
+          {
+            effortWarning: formatEffortWarning(
+              { ...sub, totalScore, maxScore: examMaxScore, answers: finalAnswers },
+              exam
+            ),
+          }
+        );
+        const existingMsg = msgBySubId.get(sub.id);
+        if (existingMsg) {
+          await updateParentMessageStatus(existingMsg.id, {
+            content: msgContent,
+          });
+        } else {
+          await saveParentMessage({
+            teacherId,
+            submissionId: sub.id,
+            studentName: sub.studentName,
+            className: sub.className,
+            examTitle: exam.title,
+            parentPhone: sub.parentPhone,
+            content: msgContent,
+            status: 'draft',
+          });
+        }
+      }
+
+      succeededCount++;
+    } catch (err) {
+      failedItems.push({
+        submissionId: sub.id,
+        studentName: sub.studentName,
+        error: err instanceof Error ? err.message : 'Lỗi khi chấm bài bằng AI.',
+      });
+    } finally {
+      completed++;
       onProgress?.({
         completed,
         total: targetSubmissions.length,
         currentStudentName: sub.studentName,
         phase: 'regrading',
-        concurrency,
-        activeWorkers,
-        providerCounts: { ...providerCounts },
       });
-
-      try {
-        // 1. Re-score deterministic objective questions against latest exam keys & point scale
-        const ansByQId = new Map<string, StudentAnswer>(
-          sub.answers.map((a) => [a.questionId, a])
-        );
-        const rescoredAnswers: StudentAnswer[] = exam.questions.map((q) => {
-          const ans = ansByQId.get(q.id);
-          if (!ans) {
-            return {
-              questionId: q.id,
-              type: q.type,
-              timeSpentSeconds: 0,
-              score: 0,
-              maxScore: q.maxScore,
-              isCorrect: false,
-            };
-          }
-          if (isAiGradeableAnswer(ans, q)) {
-            return { ...ans, type: q.type, maxScore: q.maxScore };
-          }
-          return rescoreObjectiveAnswer(ans, q);
-        });
-
-        // 2. Collect essay / photo / open-text short_answer targets for AI grading
-        const aiTargets = rescoredAnswers.filter((ans) =>
-          isAiGradeableAnswer(ans, qMap.get(ans.questionId))
-        );
-
-        let essayOverallNote = '';
-        let finalAnswers = rescoredAnswers;
-
-        if (aiTargets.length > 0) {
-          const nonBlankQuestionIds = new Set<string>();
-          const blankQuestionIds = new Set<string>();
-          const items: GradeEssayItemInput[] = [];
-
-          for (const ans of aiTargets) {
-            const q = qMap.get(ans.questionId);
-            const resolvedImg = resolveEssayImageForAnswer(
-              ans,
-              rescoredAnswers,
-              exam.questions
-            );
-            const hasContent =
-              (ans.textAnswer || '').trim().length > 0 ||
-              Boolean(resolvedImg.imageDataUrl);
-            if (!hasContent) {
-              blankQuestionIds.add(ans.questionId);
-              continue;
-            }
-            nonBlankQuestionIds.add(ans.questionId);
-            const pairInfo = getEssayPairInfo(exam.questions, ans.questionId);
-            items.push({
-              questionId: ans.questionId,
-              questionIndex: q?.index,
-              isSharedMultiQuestionImage: Boolean(
-                resolvedImg.imageDataUrl && pairInfo.isPair
-              ),
-              prompt: q?.prompt || '',
-              correctAnswer: q?.correctAnswer || '',
-              explanation: q?.explanation || '',
-              studentAnswer: ans.textAnswer || '',
-              imageDataUrl: resolvedImg.imageDataUrl,
-              maxScore: ans.maxScore,
-            });
-          }
-
-          let resultMap = new Map<
-            string,
-            Awaited<ReturnType<typeof gradeEssayWithAi>>['results'][number]
-          >();
-
-          if (items.length > 0) {
-            let essayResult: Awaited<ReturnType<typeof gradeEssayWithAi>>;
-            try {
-              essayResult = await gradeEssayWithAi({
-                studentName: sub.studentName,
-                examTitle: exam.title,
-                customBarem: customBarem?.trim() || undefined,
-                preferredSlot: idx,
-                items,
-              });
-            } catch (firstErr) {
-              const msg =
-                firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
-              const isTransient =
-                msg.includes('429') ||
-                msg.includes('503') ||
-                msg.includes('timeout') ||
-                msg.includes('quá tải') ||
-                msg.includes('fetch');
-              if (!isTransient || shouldAbort()) throw firstErr;
-              await new Promise((r) => setTimeout(r, 850));
-              essayResult = await gradeEssayWithAi({
-                studentName: sub.studentName,
-                examTitle: exam.title,
-                customBarem: customBarem?.trim() || undefined,
-                preferredSlot: idx + 1,
-                items,
-              });
-            }
-
-            if (essayResult.gradedBy?.laneLabel) {
-              const key = essayResult.gradedBy.laneLabel;
-              providerCounts[key] = (providerCounts[key] || 0) + 1;
-            }
-
-            essayOverallNote = essayResult.overallNote;
-            resultMap = new Map(
-              (essayResult.results || []).map((r) => [r.questionId, r])
-            );
-          }
-
-          finalAnswers = rescoredAnswers.map((ans) => {
-            if (blankQuestionIds.has(ans.questionId)) {
-              return {
-                ...ans,
-                score: 0,
-                isCorrect: false,
-                aiFeedback: ans.aiFeedback || 'Học sinh chưa làm câu tự luận này.',
-              };
-            }
-            if (!nonBlankQuestionIds.has(ans.questionId)) return ans;
-            const hit = resultMap.get(ans.questionId);
-            if (!hit) return ans;
-            const clamped = Math.min(
-              Math.max(Number(hit.proposedScore || 0), 0),
-              ans.maxScore
-            );
-            return {
-              ...ans,
-              score: Number(clamped.toFixed(2)),
-              isCorrect: ans.maxScore > 0 && clamped >= ans.maxScore,
-              recognizedText: hit.recognizedText || ans.recognizedText,
-              aiFeedback: hit.feedback,
-              aiBreakdown: hit.breakdown,
-            };
-          });
-
-          const { answers: strippedAnswers } = stripGradedEssayImages(
-            finalAnswers,
-            exam.questions
-          );
-          finalAnswers = strippedAnswers;
-        }
-
-        const totalScore = Number(
-          Math.min(
-            100,
-            Math.max(
-              0,
-              finalAnswers.reduce((acc, a) => acc + Number(a.score || 0), 0)
-            )
-          ).toFixed(2)
-        );
-
-        let nextAnalysis = sub.aiAnalysis || '';
-        let nextComment = sub.teacherComment || '';
-
-        if (alsoAnalyzeAfterRegrade) {
-          const updatedSub: Submission = {
-            ...sub,
-            totalScore,
-            maxScore: examMaxScore,
-            answers: finalAnswers,
-            status: 'graded',
-          };
-          const effort = analyzeSubmissionEffort(updatedSub, exam);
-          const aiData = await analyzeStudentWithAi({
-            studentName: sub.studentName,
-            examTitle: exam.title,
-            totalScore,
-            maxScore: examMaxScore,
-            durationSeconds: sub.durationSeconds,
-            violationCount: sub.violationCount,
-            preferredSlot: idx,
-            effortSummary: {
-              level: effort.label,
-              riskScore: effort.riskScore,
-              reasons: effort.reasons,
-            },
-            questionSummaries: buildQuestionSummariesForAi(
-              finalAnswers,
-              exam,
-              classStatsByQId
-            ),
-          });
-          nextAnalysis = aiData.analysis;
-          if (overwriteComment || !nextComment.trim()) {
-            nextComment = sanitizeConciseRemark(aiData.suggestedComment, 195);
-          }
-        } else if (essayOverallNote && (overwriteComment || !nextComment.trim())) {
-          nextComment = sanitizeConciseRemark(essayOverallNote, 195);
-        }
-
-        await updateSubmissionGrading(sub.id, {
-          totalScore,
-          maxScore: examMaxScore,
-          teacherComment: nextComment,
-          aiAnalysis: nextAnalysis,
-          status: 'graded',
-          answers: finalAnswers,
-          parentPhone: sub.parentPhone,
-        });
-
-        if (syncParentMessages) {
-          const msgContent = buildDefaultParentMessage(
-            sub.studentName,
-            exam.title,
-            totalScore,
-            examMaxScore,
-            nextComment,
-            {
-              effortWarning: formatEffortWarning(
-                { ...sub, totalScore, maxScore: examMaxScore, answers: finalAnswers },
-                exam
-              ),
-            }
-          );
-          const existingMsg = msgBySubId.get(sub.id);
-          if (existingMsg) {
-            await updateParentMessageStatus(existingMsg.id, {
-              content: msgContent,
-            });
-          } else {
-            await saveParentMessage({
-              teacherId,
-              submissionId: sub.id,
-              studentName: sub.studentName,
-              className: sub.className,
-              examTitle: exam.title,
-              parentPhone: sub.parentPhone,
-              content: msgContent,
-              status: 'draft',
-            });
-          }
-        }
-
-        succeededCount++;
-      } catch (err) {
-        failedItems.push({
-          submissionId: sub.id,
-          studentName: sub.studentName,
-          error: err instanceof Error ? err.message : 'Lỗi khi chấm lại bằng AI.',
-        });
-      } finally {
-        activeWorkers = Math.max(0, activeWorkers - 1);
-        completed++;
-        onProgress?.({
-          completed,
-          total: targetSubmissions.length,
-          currentStudentName: sub.studentName,
-          phase: 'regrading',
-          concurrency,
-          activeWorkers,
-          providerCounts: { ...providerCounts },
-        });
-      }
     }
-  );
+
+    if (i < targetSubmissions.length - 1) {
+      if (shouldAbort()) {
+        aborted = true;
+        break;
+      }
+      await sleep(SEQUENTIAL_DELAY_MS);
+    }
+  }
 
   return {
     succeededCount,
     failedItems,
     aborted,
-    concurrencyUsed: concurrency,
-    providerCounts,
   };
 }
 
@@ -676,107 +603,92 @@ export async function batchAnalyzeSubmissionsWithAi(options: {
     existingMessages.map((m) => [m.submissionId, m])
   );
 
-  const pool = await fetchAiPoolStatus();
-  const concurrency = Math.min(
-    Math.max(1, targetSubmissions.length),
-    Math.min(2, Math.max(1, pool.recommendedConcurrency || 1))
-  );
-  const staggerMs = 1500;
-
   let completed = 0;
-  let activeWorkers = 0;
   let succeededCount = 0;
-  const providerCounts: Record<string, number> = {};
+  let aborted = false;
   const failedItems: BatchAiResult['failedItems'] = [];
 
-  const aborted = await runWithConcurrency(
-    targetSubmissions,
-    concurrency,
-    staggerMs,
-    shouldAbort,
-    async (sub, idx) => {
-      activeWorkers++;
+  for (let i = 0; i < targetSubmissions.length; i++) {
+    if (shouldAbort()) {
+      aborted = true;
+      break;
+    }
+
+    const sub = targetSubmissions[i];
+    onProgress?.({
+      completed,
+      total: targetSubmissions.length,
+      currentStudentName: sub.studentName,
+      phase: 'analyzing',
+    });
+
+    try {
+      const res = await analyzeSingleSubmissionWithAi({
+        submission: sub,
+        exam,
+        allExamSubmissions,
+        classStatsByQId,
+        overwriteComment,
+        persistToFirestore: true,
+      });
+
+      if (syncParentMessages) {
+        const msgContent = buildDefaultParentMessage(
+          sub.studentName,
+          exam?.title || sub.examTitle,
+          sub.totalScore,
+          sub.maxScore,
+          res.teacherComment,
+          { effortWarning: formatEffortWarning(sub, exam) }
+        );
+        const existingMsg = msgBySubId.get(sub.id);
+        if (existingMsg) {
+          await updateParentMessageStatus(existingMsg.id, {
+            content: msgContent,
+          });
+        } else {
+          await saveParentMessage({
+            teacherId,
+            submissionId: sub.id,
+            studentName: sub.studentName,
+            className: sub.className,
+            examTitle: exam?.title || sub.examTitle,
+            parentPhone: sub.parentPhone,
+            content: msgContent,
+            status: 'draft',
+          });
+        }
+      }
+
+      succeededCount++;
+    } catch (err) {
+      failedItems.push({
+        submissionId: sub.id,
+        studentName: sub.studentName,
+        error: err instanceof Error ? err.message : 'Lỗi khi phân tích bằng AI.',
+      });
+    } finally {
+      completed++;
       onProgress?.({
         completed,
         total: targetSubmissions.length,
         currentStudentName: sub.studentName,
         phase: 'analyzing',
-        concurrency,
-        activeWorkers,
-        providerCounts: { ...providerCounts },
       });
-
-      try {
-        const res = await analyzeSingleSubmissionWithAi({
-          submission: sub,
-          exam,
-          allExamSubmissions,
-          classStatsByQId,
-          overwriteComment,
-          persistToFirestore: true,
-          preferredSlot: idx,
-        });
-
-        if (res.laneLabel) {
-          providerCounts[res.laneLabel] = (providerCounts[res.laneLabel] || 0) + 1;
-        }
-
-        if (syncParentMessages) {
-          const msgContent = buildDefaultParentMessage(
-            sub.studentName,
-            exam?.title || sub.examTitle,
-            sub.totalScore,
-            sub.maxScore,
-            res.teacherComment,
-            { effortWarning: formatEffortWarning(sub, exam) }
-          );
-          const existingMsg = msgBySubId.get(sub.id);
-          if (existingMsg) {
-            await updateParentMessageStatus(existingMsg.id, {
-              content: msgContent,
-            });
-          } else {
-            await saveParentMessage({
-              teacherId,
-              submissionId: sub.id,
-              studentName: sub.studentName,
-              className: sub.className,
-              examTitle: exam?.title || sub.examTitle,
-              parentPhone: sub.parentPhone,
-              content: msgContent,
-              status: 'draft',
-            });
-          }
-        }
-
-        succeededCount++;
-      } catch (err) {
-        failedItems.push({
-          submissionId: sub.id,
-          studentName: sub.studentName,
-          error: err instanceof Error ? err.message : 'Lỗi khi phân tích bằng AI.',
-        });
-      } finally {
-        activeWorkers = Math.max(0, activeWorkers - 1);
-        completed++;
-        onProgress?.({
-          completed,
-          total: targetSubmissions.length,
-          currentStudentName: sub.studentName,
-          phase: 'analyzing',
-          concurrency,
-          activeWorkers,
-          providerCounts: { ...providerCounts },
-        });
-      }
     }
-  );
+
+    if (i < targetSubmissions.length - 1) {
+      if (shouldAbort()) {
+        aborted = true;
+        break;
+      }
+      await sleep(SEQUENTIAL_DELAY_MS);
+    }
+  }
 
   return {
     succeededCount,
     failedItems,
     aborted,
-    concurrencyUsed: concurrency,
-    providerCounts,
   };
 }
