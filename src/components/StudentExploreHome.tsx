@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Flame,
   FlaskConical,
+  Gift,
   Lightbulb,
   Loader2,
   Play,
@@ -39,6 +40,11 @@ import {
   isExamAssignedToClass,
   type GradeKey,
 } from '../utils/examAssignment';
+import {
+  getNameFrameMeta,
+  type PendingMysteryBox,
+  type StudentRewardState,
+} from '../utils/mysteryRewards';
 import type { StudentProgressionSummary } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
 
@@ -52,6 +58,9 @@ interface StudentExploreHomeProps {
   selectableClassRosters?: ClassRoster[];
   teacherClasses?: Classroom[];
   privacyMaskIdentity?: boolean;
+  rewardState?: StudentRewardState;
+  onOpenPendingBox?: (box: PendingMysteryBox) => void;
+  onOpenRewardBag?: () => void;
   onSelectClassJoinCode?: (joinCode: string) => void;
   onSelectExamToStart: (exam: Exam, practiceMode?: boolean) => void;
   onGoToExamRoom: () => void;
@@ -74,6 +83,9 @@ export function StudentExploreHome({
   selectableClassRosters = [],
   teacherClasses = [],
   privacyMaskIdentity = false,
+  rewardState,
+  onOpenPendingBox,
+  onOpenRewardBag,
   onSelectClassJoinCode,
   onSelectExamToStart,
   onGoToExamRoom,
@@ -324,16 +336,38 @@ export function StudentExploreHome({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onGoToProgress}
-          className="inline-flex items-center gap-2 self-start sm:self-auto px-4 py-2 rounded-full bg-white border border-indigo-100 hover:border-[#6D28D9] text-xs font-bold text-[#1E1B4B] shadow-2xs cursor-pointer transition-colors tabular-nums whitespace-nowrap shrink-0"
-        >
-          <Award className="w-4 h-4 text-[#FF7A00] shrink-0" />
-          <span>
-            Chào {greetingName} · Cấp {progression.currentRank.level} · {progression.totalXp} XP
-          </span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+          {rewardState && rewardState.pendingBoxes.length > 0 && onOpenPendingBox && (
+            <button
+              type="button"
+              onClick={() => onOpenPendingBox(rewardState.pendingBoxes[0])}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer whitespace-nowrap"
+            >
+              <Gift className="w-3.5 h-3.5 shrink-0" />
+              <span>Mở quà bí ẩn ({rewardState.pendingBoxes.length})</span>
+            </button>
+          )}
+          {(() => {
+            const activeFrame = getNameFrameMeta(rewardState?.equippedFrameId);
+            return (
+              <button
+                type="button"
+                onClick={onOpenRewardBag ?? onGoToProgress}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold text-[#1E1B4B] cursor-pointer transition-colors tabular-nums whitespace-nowrap ${
+                  activeFrame
+                    ? activeFrame.containerClass
+                    : 'bg-white border border-indigo-100 hover:border-[#6D28D9] shadow-2xs'
+                }`}
+              >
+                <Award className="w-4 h-4 text-[#FF7A00] shrink-0" />
+                <span>
+                  Chào {greetingName} · Cấp {progression.currentRank.level} ·{' '}
+                  {progression.totalXp.toLocaleString('vi-VN')} XP
+                </span>
+              </button>
+            );
+          })()}
+        </div>
       </div>
 
       {/* Radiant Outer-Cover-Matched Hero Banner */}
@@ -456,10 +490,10 @@ export function StudentExploreHome({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-base font-extrabold text-[#1E1B4B] tabular-nums">
-                {progression.totalXp} XP
+                {progression.totalXp.toLocaleString('vi-VN')} XP
               </span>
-              <span className="text-[11px] font-semibold text-slate-500 tabular-nums truncate">
-                Cấp {progression.currentRank.level}
+              <span className="text-[11px] font-semibold text-[#6D28D9] tabular-nums truncate">
+                Cấp {progression.currentRank.level}/8
               </span>
             </div>
             <div className="w-full h-2 rounded-full bg-indigo-50 overflow-hidden">
@@ -468,8 +502,10 @@ export function StudentExploreHome({
                 style={{ width: `${Math.max(6, progression.levelProgressPct)}%` }}
               />
             </div>
-            <div className="text-[11px] text-slate-500 truncate">
-              {progression.currentRank.title}
+            <div className="text-[11px] text-slate-600 truncate tabular-nums">
+              {progression.nextRank
+                ? `Còn ${progression.xpNeededForNext.toLocaleString('vi-VN')} XP lên Cấp ${progression.nextRank.level}`
+                : `${progression.currentRank.title} · Đỉnh cao Cấp 8`}
             </div>
           </div>
         </button>

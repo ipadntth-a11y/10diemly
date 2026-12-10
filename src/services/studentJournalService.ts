@@ -100,7 +100,8 @@ export function buildJournalDocId(teacherId: string, studentKey: string): string
 export function buildStudentJournalEntry(
   submission: Submission,
   exam?: Exam,
-  aiReview?: StudentReviewSummary
+  aiReview?: StudentReviewSummary,
+  xpMultiplier?: number
 ): StudentJournalEntry {
   const effort = analyzeSubmissionEffort(submission, exam);
   const submittedMs =
@@ -176,6 +177,7 @@ export function buildStudentJournalEntry(
     teacherComment: (submission.teacherComment || '').slice(0, 600),
     submittedAtIso: new Date(submittedMs).toISOString(),
     ...(aiReview ? { aiReview } : {}),
+    ...(xpMultiplier && xpMultiplier > 1 ? { xpMultiplier } : {}),
   };
 }
 
@@ -220,6 +222,7 @@ export function upsertLocalJournalEntry(entry: StudentJournalEntry): void {
         ? {
             ...entry,
             aiReview: entry.aiReview || e.aiReview,
+            xpMultiplier: entry.xpMultiplier || e.xpMultiplier,
           }
         : e
     );
@@ -548,11 +551,18 @@ export async function loadStudentLearningHistory(params: {
     const remoteSubs =
       params.prefetchedRemoteSubmissions ??
       (await listSubmissionsForSignedInStudent(params.user.uid));
+    const localMultiplierMap = new Map<string, number>();
+    localEntries.forEach((e) => {
+      if (e.xpMultiplier && e.xpMultiplier > 1) {
+        localMultiplierMap.set(e.submissionId, e.xpMultiplier);
+      }
+    });
     remoteSubs.forEach((sub) => {
       const entry = buildStudentJournalEntry(
         sub,
         params.examsById.get(sub.examId),
-        localReviewMap.get(sub.id)
+        localReviewMap.get(sub.id),
+        localMultiplierMap.get(sub.id)
       );
       mergedMap.set(sub.id, entry);
     });
@@ -603,9 +613,15 @@ export async function loadStudentLearningHistory(params: {
     (journal.entries || []).forEach((cloudEntry) => {
       idSet.add(cloudEntry.submissionId);
       const localAi = localReviewMap.get(cloudEntry.submissionId);
+      const existingLocal = mergedMap.get(cloudEntry.submissionId);
+      const preservedMultiplier =
+        cloudEntry.xpMultiplier || existingLocal?.xpMultiplier;
       mergedMap.set(cloudEntry.submissionId, {
         ...cloudEntry,
         ...(localAi ? { aiReview: localAi } : {}),
+        ...(preservedMultiplier && preservedMultiplier > 1
+          ? { xpMultiplier: preservedMultiplier }
+          : {}),
       });
     });
     cloudIdsByTeacher.set(journal.teacherId, idSet);
@@ -659,6 +675,8 @@ function stripUndefinedEntries(entry: StudentJournalEntry): StudentJournalEntry 
     effortRiskScore: Math.max(0, Math.min(100, Math.round(entry.effortRiskScore || 0))),
     effortReasons: (entry.effortReasons || []).slice(0, 4).map((r) => r.slice(0, 200)),
     typeStats: (entry.typeStats || []).slice(0, 4),
+    ...(entry.statsSummary ? { statsSummary: entry.statsSummary } : {}),
+    ...(entry.xpMultiplier && entry.xpMultiplier > 1 ? { xpMultiplier: entry.xpMultiplier } : {}),
     teacherComment: (entry.teacherComment || '').slice(0, 600),
     submittedAtIso: entry.submittedAtIso,
   };

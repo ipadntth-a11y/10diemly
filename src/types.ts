@@ -184,6 +184,7 @@ export interface UserProfile {
   boundStudentName?: string;
   boundStudentCode?: string;
   boundRosterEntryId?: string;
+  gamificationJson?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -315,6 +316,7 @@ export interface StudentJournalEntry {
     completionRate: number;
   };
   aiReview?: StudentReviewSummary;
+  xpMultiplier?: number;
   submittedAtIso: string;
 }
 

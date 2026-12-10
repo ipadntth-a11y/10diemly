@@ -236,6 +236,23 @@ export async function ensureStudentProfile(user: User): Promise<UserProfile> {
   }
 }
 
+export async function saveStudentGamificationToProfile(
+  uid: string,
+  gamificationJson: string
+): Promise<void> {
+  if (!uid) return;
+  const userPath = `users/${uid}`;
+  try {
+    const safeJson = gamificationJson.slice(0, 15800);
+    await updateDoc(doc(db, 'users', uid), {
+      gamificationJson: safeJson,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Could not sync student gamification profile:', userPath, err);
+  }
+}
+
 export async function ensureTeacherProfileAndSeed(user: User): Promise<UserProfile> {
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);

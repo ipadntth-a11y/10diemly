@@ -12,6 +12,7 @@ import {
   EyeOff,
   Flag,
   FlaskConical,
+  Gift,
   HelpCircle,
   Home,
   KeyRound,
@@ -29,6 +30,7 @@ import {
   TrendingUp,
   Users,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
@@ -36,6 +38,7 @@ import { PHYSICS_12_QUESTIONS } from '../data/seedData';
 import {
   bindGoogleStudentToClass,
   extractFriendlyFirestoreError,
+  getUserProfile,
   listOpenClassRosters,
   listPublishedExams,
   lookupClassRosterByJoinCode,
@@ -45,6 +48,7 @@ import {
   normalizeStudentCode,
   resolveGoogleStudentClassMatch,
   saveFirstTimeStudentPinInRoster,
+  saveStudentGamificationToProfile,
   submitStudentExam,
   updateSubmissionGrading,
 } from '../services/firestoreService';
@@ -143,10 +147,12 @@ import {
   prepareExamSessionForStudent,
   remapAnswersToCanonicalIndices,
 } from '../utils/examDelivery';
+import { MysteryBoxModal } from './MysteryBoxModal';
 import {
   calculateEntryXp,
   computeStudentProgression,
   CONQUERED_QUESTIONS_UPDATED_EVENT,
+  getPriorBestScoreForExam,
   LAB_UPDATED_EVENT,
   loadConqueredQuestionKeys,
   loadMasteredFormIds,
@@ -154,6 +160,19 @@ import {
   recordConqueredQuestions,
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
+import {
+  consumeDoubleXpCardForSubmission,
+  equipStudentNameFrame,
+  evaluateRewardMilestones,
+  getNameFrameMeta,
+  loadStudentRewardState,
+  mergeCloudRewardState,
+  MYSTERY_REWARDS_UPDATED_EVENT,
+  openPendingMysteryBox,
+  toggleDoubleXpArmed,
+  type PendingMysteryBox,
+  type StudentRewardState,
+} from '../utils/mysteryRewards';
 import {
   loadStudentPrivacySettings,
   maskStudentCode,
@@ -459,6 +478,11 @@ export function StudentExamView({
   const [privacySettings, setPrivacySettings] = useState<StudentPrivacySettings>(() =>
     loadStudentPrivacySettings()
   );
+  const [rewardState, setRewardState] = useState<StudentRewardState>(() =>
+    loadStudentRewardState('guest')
+  );
+  const [activeMysteryBox, setActiveMysteryBox] = useState<PendingMysteryBox | null>(null);
+  const [journalHasHydratedOnce, setJournalHasHydratedOnce] = useState(false);
 
   useEffect(() => {
     const syncAll = () => {
@@ -548,6 +572,11 @@ export function StudentExamView({
     [journalEntries, streakRefreshTick]
   );
 
+  const doubleXpSubmissionIdSet = useMemo(
+    () => new Set(rewardState.doubleXpSubmissionIds),
+    [rewardState.doubleXpSubmissionIds]
+  );
+
   const studentProgression = useMemo(
     () =>
       computeStudentProgression(
@@ -556,7 +585,8 @@ export function StudentExamView({
         solvedLabIds,
         conqueredQuestionKeys,
         dailyStreak.streakCount,
-        studentSubmissions
+        studentSubmissions,
+        doubleXpSubmissionIdSet
       ),
     [
       journalEntries,
@@ -565,6 +595,7 @@ export function StudentExamView({
       conqueredQuestionKeys,
       dailyStreak.streakCount,
       studentSubmissions,
+      doubleXpSubmissionIdSet,
     ]
   );
 
@@ -741,6 +772,7 @@ export function StudentExamView({
     if (!hasIdentity) {
       setJournalEntries([]);
       setStudentSubmissions([]);
+      setJournalHasHydratedOnce(true);
       return;
     }
     setJournalLoading(true);
@@ -780,6 +812,7 @@ export function StudentExamView({
       setStudentSubmissions(subsList);
     } finally {
       setJournalLoading(false);
+      setJournalHasHydratedOnce(true);
     }
   }, [
     user,
@@ -806,6 +839,106 @@ export function StudentExamView({
     resolvedGuestStudentUid,
     refreshStudentJournal,
   ]);
+
+  const persistAndSyncRewards = useCallback(
+    (nextState: StudentRewardState) => {
+      setRewardState(nextState);
+      if (user?.uid && !isTeacherPreview) {
+        void saveStudentGamificationToProfile(user.uid, JSON.stringify(nextState));
+      }
+    },
+    [user?.uid, isTeacherPreview]
+  );
+
+  useEffect(() => {
+    setRewardState(loadStudentRewardState(studentJournalKey));
+    const syncRewards = () => {
+      setRewardState(loadStudentRewardState(studentJournalKey));
+    };
+    window.addEventListener(MYSTERY_REWARDS_UPDATED_EVENT, syncRewards);
+    window.addEventListener('storage', syncRewards);
+    return () => {
+      window.removeEventListener(MYSTERY_REWARDS_UPDATED_EVENT, syncRewards);
+      window.removeEventListener('storage', syncRewards);
+    };
+  }, [studentJournalKey]);
+
+  useEffect(() => {
+    if (!user?.uid || isTeacherPreview) return;
+    let active = true;
+    getUserProfile(user.uid)
+      .then((profile) => {
+        if (!active || !profile?.gamificationJson) return;
+        const merged = mergeCloudRewardState(studentJournalKey, profile.gamificationJson);
+        setRewardState(merged);
+      })
+      .catch(() => {
+        // Ignore cloud reward read failure cleanly
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.uid, isTeacherPreview, studentJournalKey]);
+
+  useEffect(() => {
+    if (phase === 'taking' || journalLoading || !journalHasHydratedOnce) return;
+    const { state: nextState, newBoxesAdded } = evaluateRewardMilestones({
+      studentKey: studentJournalKey,
+      currentLevel: studentProgression.currentRank.level,
+      streakCount: dailyStreak.streakCount,
+    });
+    setRewardState(nextState);
+    if (newBoxesAdded > 0) {
+      if (user?.uid && !isTeacherPreview) {
+        void saveStudentGamificationToProfile(user.uid, JSON.stringify(nextState));
+      }
+      if (!activeMysteryBox && nextState.pendingBoxes.length > 0) {
+        setActiveMysteryBox(nextState.pendingBoxes[0]);
+      }
+    }
+  }, [
+    phase,
+    journalLoading,
+    journalHasHydratedOnce,
+    studentJournalKey,
+    studentProgression.currentRank.level,
+    dailyStreak.streakCount,
+    user?.uid,
+    isTeacherPreview,
+    activeMysteryBox,
+  ]);
+
+  const handleOpenMysteryBox = useCallback(
+    (boxId: string) => {
+      const outcome = openPendingMysteryBox(studentJournalKey, boxId);
+      if (outcome) {
+        persistAndSyncRewards(outcome.state);
+      }
+      return outcome;
+    },
+    [studentJournalKey, persistAndSyncRewards]
+  );
+
+  const handleToggleDoubleXpArmed = useCallback(
+    (armed: boolean) => {
+      const next = toggleDoubleXpArmed(studentJournalKey, armed);
+      persistAndSyncRewards(next);
+    },
+    [studentJournalKey, persistAndSyncRewards]
+  );
+
+  const handleEquipFrame = useCallback(
+    (frameId: string | null) => {
+      const next = equipStudentNameFrame(studentJournalKey, frameId);
+      persistAndSyncRewards(next);
+    },
+    [studentJournalKey, persistAndSyncRewards]
+  );
+
+  const equippedNameFrame = useMemo(
+    () => getNameFrameMeta(rewardState.equippedFrameId),
+    [rewardState.equippedFrameId]
+  );
 
   const verifyStudentCode = async (rawCode?: string) => {
     const code = normalizeStudentCode(rawCode ?? studentCodeInput);
@@ -2166,7 +2299,35 @@ export function StudentExamView({
     clearPendingSubmissionFromLocalStorage();
 
     if (!privacySettings.sharedDeviceMode) {
-      upsertLocalJournalEntry(buildStudentJournalEntry(finalResult, examSnapshot));
+      let appliedMultiplier: number | undefined;
+      const baseEntry = buildStudentJournalEntry(finalResult, examSnapshot);
+      if (rewardState.doubleXpArmed && rewardState.doubleXpCards > 0) {
+        const priorBest = getPriorBestScoreForExam(
+          journalEntries,
+          examSnapshot.id,
+          finalResult.id
+        );
+        const candidateXp = calculateEntryXp(baseEntry, {
+          submission: finalResult,
+          priorBestScore10: priorBest,
+        });
+        if (candidateXp.xp > 0) {
+          appliedMultiplier = 2;
+          const updatedRewards = consumeDoubleXpCardForSubmission(
+            studentJournalKey,
+            finalResult.id
+          );
+          persistAndSyncRewards(updatedRewards);
+        }
+      }
+      upsertLocalJournalEntry(
+        buildStudentJournalEntry(
+          finalResult,
+          examSnapshot,
+          undefined,
+          appliedMultiplier
+        )
+      );
       upsertLocalStudentSubmission(finalResult);
       const conqueredKeys = displayAnswers
         .filter((a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001))
@@ -2823,14 +2984,33 @@ export function StudentExamView({
           </div>
 
           {/* Bottom Study Companion Card & Return Button */}
-          <div className="space-y-3 pt-4 border-t border-indigo-100">
+          <div className="space-y-2.5 pt-4 border-t border-indigo-100">
+            {rewardState.pendingBoxes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveMysteryBox(rewardState.pendingBoxes[0])}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer"
+              >
+                <Gift className="w-4 h-4 shrink-0" />
+                <span>Mở Hộp quà bí ẩn ({rewardState.pendingBoxes.length})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setStudentPage('progress')}
-              className="w-full text-left rounded-2xl bg-gradient-to-br from-[#D8F3FF]/85 via-[#E8EAFF]/90 to-[#FEF3C7]/75 border border-indigo-200/70 p-3 hover:border-indigo-300 transition-colors cursor-pointer"
+              className={`w-full text-left rounded-2xl p-3 transition-colors cursor-pointer ${
+                equippedNameFrame
+                  ? equippedNameFrame.containerClass
+                  : 'bg-gradient-to-br from-[#D8F3FF]/85 via-[#E8EAFF]/90 to-[#FEF3C7]/75 border border-indigo-200/70 hover:border-indigo-300'
+              }`}
             >
               <div className="flex items-center gap-2.5">
-                <span className="w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0">
+                <span
+                  className={`w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 ${
+                    equippedNameFrame ? equippedNameFrame.avatarRingClass : ''
+                  }`}
+                >
                   {studentInitials}
                 </span>
                 <div className="min-w-0">
@@ -2838,14 +3018,21 @@ export function StudentExamView({
                     {maskedStudentName}
                   </div>
                   <div className="text-[11px] font-semibold text-[#5B21B6] truncate tabular-nums">
-                    Cấp {studentProgression.currentRank.level} · {studentProgression.totalXp} XP
+                    Cấp {studentProgression.currentRank.level}/8 ·{' '}
+                    {studentProgression.totalXp.toLocaleString('vi-VN')} XP
                   </div>
                 </div>
               </div>
-              <div className="mt-2 pt-2 border-t border-indigo-200/60 flex items-center justify-between text-[11px] font-bold text-[#4338CA]">
-                <span>{studentProgression.currentRank.title}</span>
-                <span>Chuỗi {dailyStreak.streakCount} ngày</span>
+              <div className="mt-2 pt-2 border-t border-indigo-200/60 flex items-center justify-between text-[11px] font-bold text-[#4338CA] tabular-nums">
+                <span className="truncate">{studentProgression.currentRank.title}</span>
+                <span className="shrink-0">Chuỗi {dailyStreak.streakCount} ngày</span>
               </div>
+              {studentProgression.nextRank && (
+                <div className="mt-1 text-[10px] font-semibold text-slate-600 tabular-nums">
+                  Còn {studentProgression.xpNeededForNext.toLocaleString('vi-VN')} XP lên Cấp{' '}
+                  {studentProgression.nextRank.level}
+                </div>
+              )}
             </button>
 
             <button
@@ -2985,6 +3172,16 @@ export function StudentExamView({
               </div>
 
               <div className="flex items-center gap-2.5">
+                {rewardState.pendingBoxes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveMysteryBox(rewardState.pendingBoxes[0])}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold hover:brightness-105 cursor-pointer whitespace-nowrap shadow-xs"
+                  >
+                    <Gift className="w-3.5 h-3.5" />
+                    <span>Mở quà ({rewardState.pendingBoxes.length})</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setStudentPage('progress')}
@@ -2992,7 +3189,11 @@ export function StudentExamView({
                 >
                   <Crown className="w-3.5 h-3.5 text-[#F59E0B]" />
                   <span>
-                    {studentProgression.totalXp} XP · Cấp {studentProgression.currentRank.level}
+                    {studentProgression.totalXp.toLocaleString('vi-VN')} XP · Cấp{' '}
+                    {studentProgression.currentRank.level}/8
+                    {studentProgression.nextRank
+                      ? ` · còn ${studentProgression.xpNeededForNext.toLocaleString('vi-VN')} XP`
+                      : ''}
                   </span>
                 </button>
                 {isTeacherPreview && (
@@ -3333,6 +3534,9 @@ export function StudentExamView({
             selectableClassRosters={selectableClassRosters}
             teacherClasses={teacherClasses}
             privacyMaskIdentity={privacySettings.maskIdentityOnScreen}
+            rewardState={rewardState}
+            onOpenPendingBox={(box) => setActiveMysteryBox(box)}
+            onOpenRewardBag={() => setStudentPage('progress')}
             onSelectClassJoinCode={(code) => {
               setEntryMode('class');
               void lookupClassByCode(code);
@@ -3423,6 +3627,10 @@ export function StudentExamView({
             wrongQuestionsCount={wrongNotebookItems.length}
             loading={journalLoading}
             privacyMasked={privacySettings.maskIdentityOnScreen}
+            rewardState={rewardState}
+            onOpenPendingBox={(box) => setActiveMysteryBox(box)}
+            onToggleDoubleXpArmed={handleToggleDoubleXpArmed}
+            onEquipFrame={handleEquipFrame}
             onRefresh={() => void refreshStudentJournal()}
             onGoToExamRoom={() => {
               setStudentPage('exam');
@@ -4433,6 +4641,33 @@ export function StudentExamView({
                       </>
                     )}
                   </div>
+                </div>
+              )}
+
+              {rewardState.doubleXpCards > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-[#FFFBEB] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <Zap className="w-4 h-4 text-[#FF5500] fill-[#FF8A00] shrink-0" />
+                    <div>
+                      <div className="font-extrabold text-[#1E1B4B]">
+                        Thẻ nhân đôi XP bài kế tiếp (còn {rewardState.doubleXpCards} thẻ)
+                      </div>
+                      <div className="text-[11px] text-[#475569]">
+                        Tự động nhân đôi XP nếu bài nộp đạt từ 5,0 điểm trở lên (không trừ thẻ nếu dưới 5,0).
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleDoubleXpArmed(!rewardState.doubleXpArmed)}
+                    className={`px-3 py-1.5 rounded-lg font-extrabold cursor-pointer transition-colors ${
+                      rewardState.doubleXpArmed
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white border border-amber-300 text-[#B45309]'
+                    }`}
+                  >
+                    {rewardState.doubleXpArmed ? 'Đang bật ×2 XP' : 'Bật thẻ ×2 XP'}
+                  </button>
                 </div>
               )}
 
@@ -6012,13 +6247,21 @@ export function StudentExamView({
           const hasPendingEssays =
             submittedResult.status === 'pending_essay' ||
             resultStats.pendingEssayCount > 0;
-          const submittedEntryXp = calculateEntryXp(
-            buildStudentJournalEntry(
-              submittedResult,
-              selectedExam,
-              studentReview ?? undefined
-            )
+          const submittedEntryForXp = buildStudentJournalEntry(
+            submittedResult,
+            selectedExam,
+            studentReview ?? undefined,
+            rewardState.doubleXpSubmissionIds.includes(submittedResult.id) ? 2 : undefined
           );
+          const submittedEntryXp = calculateEntryXp(submittedEntryForXp, {
+            submission: submittedResult,
+            priorBestScore10: getPriorBestScoreForExam(
+              journalEntries,
+              selectedExam.id,
+              submittedResult.id
+            ),
+            doubleXpApplied: rewardState.doubleXpSubmissionIds.includes(submittedResult.id),
+          });
 
           return (
             <div className="space-y-6">
@@ -6166,12 +6409,28 @@ export function StudentExamView({
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                     <span>Đã hoàn thành &amp; lưu kết quả trên thiết bị</span>
                   </div>
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
-                    {maskStudentDisplayName(
-                      submittedResult.studentName || 'Học sinh tự luyện',
-                      privacySettings.maskIdentityOnScreen
-                    )}
-                  </h1>
+                  {equippedNameFrame ? (
+                    <div
+                      className={`inline-flex items-center gap-2.5 px-4 py-1.5 rounded-2xl ${equippedNameFrame.containerClass}`}
+                    >
+                      <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
+                        {maskStudentDisplayName(
+                          submittedResult.studentName || 'Học sinh tự luyện',
+                          privacySettings.maskIdentityOnScreen
+                        )}
+                      </h1>
+                      <span className={`text-xs font-extrabold ${equippedNameFrame.pillTextClass}`}>
+                        · {equippedNameFrame.shortTag}
+                      </span>
+                    </div>
+                  ) : (
+                    <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
+                      {maskStudentDisplayName(
+                        submittedResult.studentName || 'Học sinh tự luyện',
+                        privacySettings.maskIdentityOnScreen
+                      )}
+                    </h1>
+                  )}
                   <p className="text-sm text-[#4338CA] tabular-nums">
                     {submittedResult.studentCode
                       ? `Mã HS: ${maskStudentCode(
@@ -6243,8 +6502,12 @@ export function StudentExamView({
                       <Award className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {submittedEntryXp.xp > 0
-                          ? `+${submittedEntryXp.xp} XP tích luỹ`
-                          : 'Đã lưu lượt làm thử'}
+                          ? `+${submittedEntryXp.xp} XP${
+                              submittedEntryXp.isDoubleXp ? ' (×2 XP)' : ''
+                            }${submittedEntryXp.isRedoReduced ? ' · Làm lại 20%' : ''}`
+                          : resultStats.score10 < 5.0
+                            ? 'Cần ≥ 5,0đ để nhận XP'
+                            : 'Đã lưu lượt làm thử'}
                       </span>
                     </span>
                     <button
@@ -6953,6 +7216,20 @@ export function StudentExamView({
         )}
       </main>
       </div>
+
+      <MysteryBoxModal
+        pendingBox={activeMysteryBox}
+        pendingCount={rewardState.pendingBoxes.length}
+        onOpenBox={handleOpenMysteryBox}
+        onEquipFrame={(frameId) => handleEquipFrame(frameId)}
+        onOpenRewardBag={() => {
+          setActiveMysteryBox(null);
+          setStudentPage('progress');
+        }}
+        onClose={() => {
+          setActiveMysteryBox(null);
+        }}
+      />
 
       {zoomImgUrl && (
         <div

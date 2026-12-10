@@ -9,6 +9,11 @@ export const LAB_UPDATED_EVENT = 'diem10-lab-updated';
 export const CONQUERED_QUESTIONS_STORAGE_KEY = 'diem10_conquered_questions_v1';
 export const CONQUERED_QUESTIONS_UPDATED_EVENT = 'diem10-conquered-questions-updated';
 
+// Mốc thời gian áp dụng công thức XP mới (chống cày XP ảo).
+// Mọi bài nộp trước thời điểm này trên Firestore giữ nguyên mức XP cũ và quy đổi lại cấp độ theo thang 8 cấp mới.
+export const XP_V2_CUTOFF_ISO = '2026-12-10T12:17:00.000Z';
+const XP_V2_CUTOFF_MS = Date.parse(XP_V2_CUTOFF_ISO);
+
 export interface RankTier {
   level: number;
   title: string;
@@ -26,7 +31,7 @@ export const STUDENT_RANK_TIERS: RankTier[] = [
     level: 1,
     title: 'Tân Binh Vật Lí',
     minXp: 0,
-    tagline: 'Khởi đầu hành trình khám phá quy luật tự nhiên',
+    tagline: 'Khởi đầu hành trình khám phá quy luật tự nhiên suốt năm học',
     badgeBgClass: 'bg-slate-100',
     badgeBorderClass: 'border-slate-300',
     badgeTextClass: 'text-slate-800',
@@ -36,7 +41,7 @@ export const STUDENT_RANK_TIERS: RankTier[] = [
   {
     level: 2,
     title: 'Học Giả Nhiệt Học',
-    minXp: 100,
+    minXp: 300,
     tagline: 'Nắm vững nền tảng lí thuyết & quy đổi chuẩn SI',
     badgeBgClass: 'bg-orange-50',
     badgeBorderClass: 'border-orange-300',
@@ -47,8 +52,8 @@ export const STUDENT_RANK_TIERS: RankTier[] = [
   {
     level: 3,
     title: 'Kĩ Sư Khí Động',
-    minXp: 250,
-    tagline: 'Thành thạo định luật chất khí & rèn luyện nghiêm túc',
+    minXp: 800,
+    tagline: 'Thành thạo định luật chất khí & rèn luyện đều đặn mỗi tuần',
     badgeBgClass: 'bg-sky-50',
     badgeBorderClass: 'border-sky-300',
     badgeTextClass: 'text-sky-900',
@@ -58,8 +63,8 @@ export const STUDENT_RANK_TIERS: RankTier[] = [
   {
     level: 4,
     title: 'Bậc Thầy Điện Từ',
-    minXp: 450,
-    tagline: 'Tư duy sắc bén qua nhiều bài kiểm tra đạt điểm cao',
+    minXp: 1500,
+    tagline: 'Tư duy sắc bén qua nhiều bài kiểm tra đạt điểm từ khá trở lên',
     badgeBgClass: 'bg-indigo-50',
     badgeBorderClass: 'border-indigo-300',
     badgeTextClass: 'text-indigo-900',
@@ -69,8 +74,8 @@ export const STUDENT_RANK_TIERS: RankTier[] = [
   {
     level: 5,
     title: 'Nhà Vật Lí Hạt Nhân',
-    minXp: 750,
-    tagline: 'Bản lĩnh toàn diện từ lí thuyết đến vận dụng giải đề',
+    minXp: 2500,
+    tagline: 'Bản lĩnh toàn diện từ lí thuyết đến vận dụng giải đề thực chiến',
     badgeBgClass: 'bg-violet-50',
     badgeBorderClass: 'border-violet-300',
     badgeTextClass: 'text-violet-900',
@@ -79,9 +84,20 @@ export const STUDENT_RANK_TIERS: RankTier[] = [
   },
   {
     level: 6,
+    title: 'Chuyên Gia Quang Sóng',
+    minXp: 4000,
+    tagline: 'Kiên trì bền bỉ xuyên suốt học kì với phong độ ổn định',
+    badgeBgClass: 'bg-teal-50',
+    badgeBorderClass: 'border-teal-300',
+    badgeTextClass: 'text-teal-950',
+    barColorClass: 'bg-teal-600',
+    accentHex: '#0D9488',
+  },
+  {
+    level: 7,
     title: 'Học Bá Điểm 10',
-    minXp: 1150,
-    tagline: 'Phong độ xuất sắc ổn định, dẫn đầu tinh thần tự học',
+    minXp: 6000,
+    tagline: 'Tinh hoa Vật lí THPT, dẫn đầu tinh thần tự học toàn diện',
     badgeBgClass: 'bg-amber-50',
     badgeBorderClass: 'border-amber-400',
     badgeTextClass: 'text-amber-950',
@@ -89,10 +105,10 @@ export const STUDENT_RANK_TIERS: RankTier[] = [
     accentHex: '#D97706',
   },
   {
-    level: 7,
+    level: 8,
     title: 'Kì Tài Vật Lí',
-    minXp: 1700,
-    tagline: 'Đỉnh cao tri thức Vật lí 12 — Huyền thoại phòng thi',
+    minXp: 8500,
+    tagline: 'Đỉnh cao tri thức trọn năm học — Huyền thoại phòng thi',
     badgeBgClass: 'bg-emerald-50',
     badgeBorderClass: 'border-emerald-500',
     badgeTextClass: 'text-emerald-950',
@@ -113,6 +129,15 @@ export interface StudentHonorBadge {
 export interface EntryXpBreakdown {
   xp: number;
   reasons: string[];
+  isLegacy?: boolean;
+  isRedoReduced?: boolean;
+  isDoubleXp?: boolean;
+}
+
+export interface CalculateEntryXpOptions {
+  submission?: Submission;
+  priorBestScore10?: number;
+  doubleXpApplied?: boolean;
 }
 
 export interface StudentProgressionSummary {
@@ -258,16 +283,17 @@ export function calculateTheoryXp(masteredIds: Set<string>): {
   };
 }
 
-export function calculateEntryXp(entry: StudentJournalEntry): EntryXpBreakdown {
+export function calculateLegacyEntryXp(entry: StudentJournalEntry): EntryXpBreakdown {
   if (entry.effortLevel === 'perfunctory') {
     return {
       xp: 0,
       reasons: ['Lượt làm nhanh giúp bạn làm quen đề — dành thêm thời gian suy nghĩ để tích luỹ XP nhé'],
+      isLegacy: true,
     };
   }
 
   let xp = 20;
-  const reasons: string[] = ['+20 XP hoàn thành bài'];
+  const reasons: string[] = ['+20 XP hoàn thành bài (tích luỹ trước cập nhật)'];
 
   if (entry.score10 >= 9.0) {
     xp += 80;
@@ -302,7 +328,112 @@ export function calculateEntryXp(entry: StudentJournalEntry): EntryXpBreakdown {
     reasons.push('+15 XP trung thực & không thoát màn hình');
   }
 
-  return { xp, reasons };
+  return { xp, reasons, isLegacy: true };
+}
+
+function resolveCorrectQuestionCount(
+  entry: StudentJournalEntry,
+  submission?: Submission
+): number {
+  if (submission && Array.isArray(submission.answers) && submission.answers.length > 0) {
+    return submission.answers.reduce((count, ans) => {
+      const ok =
+        Boolean(ans.isCorrect) ||
+        (Number(ans.maxScore || 0) > 0 && Number(ans.score || 0) >= Number(ans.maxScore) - 0.001);
+      return count + (ok ? 1 : 0);
+    }, 0);
+  }
+  if (entry.statsSummary && typeof entry.statsSummary.correctCount === 'number') {
+    return Math.max(0, Math.round(entry.statsSummary.correctCount));
+  }
+  if (Array.isArray(entry.typeStats) && entry.typeStats.length > 0) {
+    const estimated = entry.typeStats.reduce((sum, ts) => {
+      if (!ts.max || ts.max <= 0 || !ts.count) return sum;
+      const ratio = Math.max(0, Math.min(1, ts.earned / ts.max));
+      return sum + Math.round(ratio * ts.count);
+    }, 0);
+    return Math.max(0, estimated);
+  }
+  return 0;
+}
+
+export function calculateEntryXp(
+  entry: StudentJournalEntry,
+  options?: CalculateEntryXpOptions
+): EntryXpBreakdown {
+  const submittedMs = Date.parse(entry.submittedAtIso || '');
+  if (Number.isFinite(submittedMs) && submittedMs > 0 && submittedMs < XP_V2_CUTOFF_MS) {
+    return calculateLegacyEntryXp(entry);
+  }
+
+  if (entry.effortLevel === 'perfunctory') {
+    return {
+      xp: 0,
+      reasons: [
+        'Lượt làm quá nhanh chưa đủ điều kiện tích luỹ XP — hãy đọc kĩ đề và đạt từ 5,0 điểm trở lên nhé',
+      ],
+    };
+  }
+
+  if (Number(entry.score10 || 0) < 5.0) {
+    return {
+      xp: 0,
+      reasons: [
+        `Chưa cộng XP: cần đạt tối thiểu 5,0 điểm (bài này đạt ${Number(entry.score10 || 0).toFixed(2)}/10)`,
+      ],
+    };
+  }
+
+  const correctCount = resolveCorrectQuestionCount(entry, options?.submission);
+  let xp = correctCount * 5;
+  const reasons: string[] = [
+    correctCount > 0
+      ? `+${xp} XP (${correctCount} câu đúng × 5 XP)`
+      : '0 XP (chưa có câu đạt điểm tối đa)',
+  ];
+
+  let isRedoReduced = false;
+  if (typeof options?.priorBestScore10 === 'number' && options.priorBestScore10 >= 8.0) {
+    isRedoReduced = true;
+    if (xp > 0) {
+      xp = Math.max(1, Math.round(xp * 0.2));
+      reasons.push('Làm lại đề đã đạt ≥ 8,0 điểm: chỉ nhận 20% XP');
+    } else {
+      reasons.push('Đề đã từng đạt ≥ 8,0 điểm (giới hạn 20% XP khi làm lại)');
+    }
+  }
+
+  const doubleApplied = Boolean(options?.doubleXpApplied || entry.xpMultiplier === 2);
+  let isDoubleXp = false;
+  if (doubleApplied && xp > 0) {
+    isDoubleXp = true;
+    xp = xp * 2;
+    reasons.push('Áp dụng Thẻ nhân đôi XP bài kế tiếp (×2 XP)');
+  }
+
+  return {
+    xp,
+    reasons,
+    isRedoReduced,
+    isDoubleXp,
+  };
+}
+
+export function getPriorBestScoreForExam(
+  entries: StudentJournalEntry[],
+  examId: string,
+  excludeSubmissionId?: string
+): number | undefined {
+  let best: number | undefined;
+  for (const e of entries) {
+    if (e.examId !== examId) continue;
+    if (excludeSubmissionId && e.submissionId === excludeSubmissionId) continue;
+    const s = Number(e.score10 || 0);
+    if (best === undefined || s > best) {
+      best = s;
+    }
+  }
+  return best;
 }
 
 export function getRankForXp(totalXp: number): {
@@ -346,13 +477,35 @@ export function getRankForXp(totalXp: number): {
   };
 }
 
+function readAppliedDoubleXpIdsFromStorage(): Set<string> {
+  try {
+    const collected = new Set<string>();
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith('diem10_mystery_rewards_v1_')) continue;
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { doubleXpSubmissionIds?: unknown };
+      if (Array.isArray(parsed?.doubleXpSubmissionIds)) {
+        parsed.doubleXpSubmissionIds.forEach((id) => {
+          if (typeof id === 'string' && id) collected.add(id);
+        });
+      }
+    }
+    return collected;
+  } catch {
+    return new Set();
+  }
+}
+
 export function computeStudentProgression(
   entries: StudentJournalEntry[],
   masteredIds: Set<string>,
   solvedLabIds?: Set<string>,
   conqueredQuestionKeys?: Set<string>,
   streakCount = 0,
-  submissions?: Submission[]
+  submissions?: Submission[],
+  doubleXpSubmissionIds?: Set<string>
 ): StudentProgressionSummary {
   const theoryStats = calculateTheoryXp(masteredIds);
   const resolvedLabIds = solvedLabIds ?? loadSolvedLabIds();
@@ -363,8 +516,10 @@ export function computeStudentProgression(
     conqueredQuestionKeys ?? loadConqueredQuestionKeys()
   );
   resolvedLabIds.forEach((labId) => uniqueConqueredSet.add(`lab_${labId}`));
+  const submissionById = new Map<string, Submission>();
   if (Array.isArray(submissions)) {
     submissions.forEach((sub) => {
+      submissionById.set(sub.id, sub);
       (sub.answers || []).forEach((ans) => {
         if (ans.isCorrect || (ans.maxScore > 0 && ans.score >= ans.maxScore - 0.001)) {
           uniqueConqueredSet.add(`q_${sub.examId}_${ans.questionId}`);
@@ -374,16 +529,32 @@ export function computeStudentProgression(
   }
   const conqueredQuestionsCount = uniqueConqueredSet.size;
 
+  const doubleXpSet = doubleXpSubmissionIds ?? readAppliedDoubleXpIdsFromStorage();
+  const chronological = [...entries].sort(
+    (a, b) => (Date.parse(a.submittedAtIso) || 0) - (Date.parse(b.submittedAtIso) || 0)
+  );
+  const priorBestByExamId = new Map<string, number>();
+
   const perEntryXp: Record<string, EntryXpBreakdown> = {};
   let examXp = 0;
   let highScore9Count = 0;
   let seriousZeroViolCount = 0;
   let praisedCount = 0;
 
-  for (const entry of entries) {
-    const res = calculateEntryXp(entry);
+  for (const entry of chronological) {
+    const priorBest = priorBestByExamId.get(entry.examId);
+    const res = calculateEntryXp(entry, {
+      submission: submissionById.get(entry.submissionId),
+      priorBestScore10: priorBest,
+      doubleXpApplied: entry.xpMultiplier === 2 || doubleXpSet.has(entry.submissionId),
+    });
     perEntryXp[entry.submissionId] = res;
     examXp += res.xp;
+
+    const s10 = Number(entry.score10 || 0);
+    if (priorBest === undefined || s10 > priorBest) {
+      priorBestByExamId.set(entry.examId, s10);
+    }
 
     if (entry.score10 >= 9.0 && entry.effortLevel !== 'perfunctory') {
       highScore9Count += 1;
@@ -406,7 +577,7 @@ export function computeStudentProgression(
     {
       id: 'streak_3_days',
       title: 'Chuỗi Ôn Tập Bền Bỉ',
-      description: 'Duy trì ôn luyện hoặc làm bài tối thiểu 3 ngày liên tiếp.',
+      description: 'Duy trì ôn luyện hoặc làm bài tối thiểu 3 ngày liên tiếp (mỗi 5 ngày nhận Hộp quà bí ẩn).',
       unlocked: streakCount >= 3,
       progressLabel: `${Math.min(streakCount, 3)}/3 ngày`,
       toneClass: 'bg-orange-50 border-orange-300 text-orange-950',

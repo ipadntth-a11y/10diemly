@@ -34,6 +34,15 @@ import { downloadCsvRows } from '../utils/exportReports';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 import { computeTopicStatsFromSubmissions } from '../utils/physicsTopics';
 import {
+  computeDailyStreakSummary,
+  DAILY_STREAK_UPDATED_EVENT,
+} from '../utils/dailyStreak';
+import {
+  getNameFrameMeta,
+  type PendingMysteryBox,
+  type StudentRewardState,
+} from '../utils/mysteryRewards';
+import {
   computeStudentProgression,
   LAB_UPDATED_EVENT,
   loadMasteredFormIds,
@@ -42,6 +51,7 @@ import {
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
 import { MathText } from './MathText';
+import { StudentRewardBagPanel } from './StudentRewardBagPanel';
 
 interface StudentProgressViewProps {
   studentName: string;
@@ -53,6 +63,10 @@ interface StudentProgressViewProps {
   wrongQuestionsCount?: number;
   loading: boolean;
   privacyMasked?: boolean;
+  rewardState?: StudentRewardState;
+  onOpenPendingBox?: (box: PendingMysteryBox) => void;
+  onToggleDoubleXpArmed?: (armed: boolean) => void;
+  onEquipFrame?: (frameId: string | null) => void;
   onRefresh: () => void;
   onGoToExamRoom: () => void;
   onGoToTheory?: () => void;
@@ -116,6 +130,10 @@ export function StudentProgressView({
   wrongQuestionsCount = 0,
   loading,
   privacyMasked = false,
+  rewardState,
+  onOpenPendingBox,
+  onToggleDoubleXpArmed,
+  onEquipFrame,
   onRefresh,
   onGoToExamRoom,
   onGoToTheory,
@@ -135,27 +153,55 @@ export function StudentProgressView({
   const [lastAiDigest, setLastAiDigest] = useState<string>('');
   const [masteredIds, setMasteredIds] = useState<Set<string>>(() => loadMasteredFormIds());
   const [solvedLabIds, setSolvedLabIds] = useState<Set<string>>(() => loadSolvedLabIds());
+  const [streakTick, setStreakTick] = useState(0);
   const [showRankRoadmap, setShowRankRoadmap] = useState(false);
 
   useEffect(() => {
     const syncAll = () => {
       setMasteredIds(loadMasteredFormIds());
       setSolvedLabIds(loadSolvedLabIds());
+      setStreakTick((t) => t + 1);
     };
     window.addEventListener(THEORY_UPDATED_EVENT, syncAll);
     window.addEventListener(LAB_UPDATED_EVENT, syncAll);
+    window.addEventListener(DAILY_STREAK_UPDATED_EVENT, syncAll);
     window.addEventListener('storage', syncAll);
     return () => {
       window.removeEventListener(THEORY_UPDATED_EVENT, syncAll);
       window.removeEventListener(LAB_UPDATED_EVENT, syncAll);
+      window.removeEventListener(DAILY_STREAK_UPDATED_EVENT, syncAll);
       window.removeEventListener('storage', syncAll);
     };
   }, []);
 
-  const progression = useMemo(
-    () => computeStudentProgression(entries, masteredIds, solvedLabIds),
-    [entries, masteredIds, solvedLabIds]
+  const streakSummary = useMemo(() => {
+    void streakTick;
+    const msList = entries
+      .map((e) => Date.parse(e.submittedAtIso))
+      .filter((ms) => Number.isFinite(ms));
+    return computeDailyStreakSummary(msList);
+  }, [entries, streakTick]);
+
+  const doubleXpSubSet = useMemo(
+    () => new Set(rewardState?.doubleXpSubmissionIds || []),
+    [rewardState?.doubleXpSubmissionIds]
   );
+
+  const progression = useMemo(
+    () =>
+      computeStudentProgression(
+        entries,
+        masteredIds,
+        solvedLabIds,
+        undefined,
+        streakSummary.streakCount,
+        submissions,
+        doubleXpSubSet
+      ),
+    [entries, masteredIds, solvedLabIds, streakSummary.streakCount, submissions, doubleXpSubSet]
+  );
+
+  const equippedFrame = getNameFrameMeta(rewardState?.equippedFrameId);
 
   useEffect(() => {
     if (entries.length > 0 && !entries.some((e) => e.submissionId === expandedId)) {
@@ -438,10 +484,23 @@ export function StudentProgressView({
               {metrics.statusLabel}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
-              {studentName || 'Học sinh'}
-            </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {equippedFrame ? (
+              <div
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl ${equippedFrame.containerClass}`}
+              >
+                <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
+                  {studentName || 'Học sinh'}
+                </h1>
+                <span className={`text-[11px] font-extrabold ${equippedFrame.pillTextClass}`}>
+                  · {equippedFrame.shortTag}
+                </span>
+              </div>
+            ) : (
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
+                {studentName || 'Học sinh'}
+              </h1>
+            )}
             {privacyMasked && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 border border-indigo-200 text-[11px] font-bold text-[#4338CA]">
                 <ShieldCheck className="w-3 h-3 text-emerald-600" />
@@ -555,7 +614,7 @@ export function StudentProgressView({
             <div className="px-4 py-2.5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 text-xs space-y-0.5 tabular-nums">
               <div className="text-[#4338CA] font-bold">Tổng kinh nghiệm tích lũy</div>
               <div className="text-2xl font-extrabold text-[#FF5500]">
-                {progression.totalXp} XP
+                {progression.totalXp.toLocaleString('vi-VN')} XP
               </div>
               <div className="text-[11px] text-slate-600">
                 {progression.theoryXp} XP lí thuyết · {progression.labXp} XP thí nghiệm ·{' '}
@@ -568,7 +627,7 @@ export function StudentProgressView({
               onClick={() => setShowRankRoadmap((prev) => !prev)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-indigo-200 bg-white text-xs font-bold text-[#5B21B6] hover:bg-indigo-50 cursor-pointer"
             >
-              <span>{showRankRoadmap ? 'Ẩn lộ trình cấp bậc' : 'Lộ trình 7 danh hiệu'}</span>
+              <span>{showRankRoadmap ? 'Ẩn lộ trình cấp bậc' : 'Lộ trình 8 danh hiệu'}</span>
               {showRankRoadmap ? (
                 <ChevronUp className="w-3.5 h-3.5" />
               ) : (
@@ -583,13 +642,13 @@ export function StudentProgressView({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[#1E1B4B]">
               {progression.nextRank
-                ? `Tiến tới danh hiệu tiếp theo: Cấp ${progression.nextRank.level} — ${progression.nextRank.title}`
-                : 'Chúc mừng! Bạn đã chinh phục danh hiệu cao quý nhất.'}
+                ? `Tiến tới Cấp ${progression.nextRank.level} — ${progression.nextRank.title}`
+                : 'Chúc mừng! Bạn đã chinh phục danh hiệu cao quý nhất (Cấp 8).'}
             </span>
             <span className="font-mono font-bold text-[#6D28D9] tabular-nums">
               {progression.nextRank
-                ? `${progression.totalXp} / ${progression.nextRank.minXp} XP (còn ${progression.xpNeededForNext} XP)`
-                : `${progression.totalXp} XP · Đỉnh cao tối thượng`}
+                ? `${progression.totalXp.toLocaleString('vi-VN')} / ${progression.nextRank.minXp.toLocaleString('vi-VN')} XP (còn ${progression.xpNeededForNext.toLocaleString('vi-VN')} XP để lên Cấp ${progression.nextRank.level})`
+                : `${progression.totalXp.toLocaleString('vi-VN')} XP · Đỉnh cao tối thượng`}
             </span>
           </div>
           <div className="h-3 rounded-full bg-indigo-50 overflow-hidden">
@@ -599,9 +658,10 @@ export function StudentProgressView({
             />
           </div>
           <div className="text-[11px] text-slate-600 leading-relaxed">
-            Cách cộng kinh nghiệm: <strong>+25 XP</strong> mỗi dạng lí thuyết đã nắm (
-            <strong>+50 XP</strong> khi hoàn thành trọn chương) · <strong>+15 XP</strong> mỗi câu thực hành · Tối đa{' '}
-            <strong>+160 XP/bài thi</strong> khi đạt điểm cao &amp; làm bài nghiêm túc.
+            Cách tính XP: Làm bài đạt từ <strong>5,0 điểm</strong> trở lên nhận{' '}
+            <strong>+5 XP/câu đúng</strong> (làm lại đề đã đạt ≥ 8,0 nhận <strong>20% XP</strong>) ·{' '}
+            <strong>+25 XP</strong> mỗi dạng lí thuyết (<strong>+50 XP</strong>/chương) ·{' '}
+            <strong>+15 XP</strong> mỗi câu thực hành.
           </div>
         </div>
 
@@ -682,6 +742,16 @@ export function StudentProgressView({
           </div>
         </div>
       </section>
+
+      {rewardState && onOpenPendingBox && onToggleDoubleXpArmed && onEquipFrame && (
+        <StudentRewardBagPanel
+          studentName={studentName}
+          rewardState={rewardState}
+          onOpenPendingBox={onOpenPendingBox}
+          onToggleDoubleXpArmed={onToggleDoubleXpArmed}
+          onEquipFrame={onEquipFrame}
+        />
+      )}
 
       {loading && entries.length === 0 ? (
         <div className="bg-white border border-indigo-100 rounded-3xl p-12 text-center space-y-3">

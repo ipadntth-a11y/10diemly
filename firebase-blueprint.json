@@ -63,6 +63,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "gamificationJson": {
+          "type": "string",
+          "maxLength": 16000
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
