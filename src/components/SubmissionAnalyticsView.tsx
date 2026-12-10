@@ -46,7 +46,7 @@ interface SubmissionAnalyticsViewProps {
   onOpenExam: (examId: string) => void;
 }
 
-type AnalyticsSubTab = 'submissions_stats' | 'gradebook_matrix' | 'insights';
+type AnalyticsSubTab = 'submissions_stats' | 'gradebook_matrix' | 'insights' | 'live_submissions';
 type MatrixDisplayMode = 'score_and_status' | 'score_only' | 'status_only';
 
 function toTimestampMs(ts: unknown): number {
@@ -77,6 +77,15 @@ function formatShortViDate(ts: unknown): string {
   if (!ms) return 'Gần đây';
   const d = new Date(ms);
   return `${d.getDate()} thg ${d.getMonth() + 1}`;
+}
+
+function formatFullDateTime(ts: unknown): string {
+  const ms = toTimestampMs(ts);
+  if (!ms) return 'Vừa mới nộp';
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const date = d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return `${time} — ${date}`;
 }
 
 function normalizeStr(val: string | undefined | null): string {
@@ -146,6 +155,41 @@ export function SubmissionAnalyticsView({
   const [statsClassFilter, setStatsClassFilter] = useState<string>('all');
   const [sortDateDesc, setSortDateDesc] = useState(true);
   const [showAllRows, setShowAllRows] = useState(false);
+
+  // Live submissions stream state
+  const [liveClassFilter, setLiveClassFilter] = useState<string>('all');
+  const [liveSearchQuery, setLiveSearchQuery] = useState<string>('');
+
+  const sortedLiveSubmissions = useMemo(() => {
+    let arr = [...submissions];
+    if (liveClassFilter !== 'all') {
+      const cls = classes.find((c) => c.id === liveClassFilter);
+      if (cls) {
+        arr = arr.filter((s) => {
+          const resolved = resolveClassForSubmission(s, [cls]);
+          return (
+            Boolean(resolved && resolved.id === cls.id) ||
+            normalizeStr(s.className) === normalizeStr(cls.name)
+          );
+        });
+      }
+    }
+    const q = liveSearchQuery.trim().toLowerCase();
+    if (q) {
+      arr = arr.filter((s) => {
+        const ex = exams.find((e) => e.id === s.examId);
+        const exTitle = (ex?.title || '').toLowerCase();
+        return (
+          s.studentName.toLowerCase().includes(q) ||
+          (s.studentCode || '').toLowerCase().includes(q) ||
+          s.className.toLowerCase().includes(q) ||
+          exTitle.includes(q)
+        );
+      });
+    }
+    arr.sort((a, b) => toTimestampMs(b.submittedAt) - toTimestampMs(a.submittedAt));
+    return arr;
+  }, [submissions, liveClassFilter, liveSearchQuery, classes, exams]);
 
   // Matrix gradebook state
   const [studentSearch, setStudentSearch] = useState('');
@@ -939,6 +983,19 @@ export function SubmissionAnalyticsView({
 
             <button
               type="button"
+              onClick={() => setSubTab('live_submissions')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                subTab === 'live_submissions'
+                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
+                  : 'text-[#3A524A] hover:text-[#0D221D]'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-[#C89B2B]" />
+              <span>Nhật ký nộp bài trực tiếp ({submissions.length})</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSubTab('gradebook_matrix')}
               className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 subTab === 'gradebook_matrix'
@@ -975,6 +1032,147 @@ export function SubmissionAnalyticsView({
       {/* ===================================================================== */}
       {/* TAB 1: THỐNG KÊ ĐÃ NỘP (Inspired by Screenshot 1)                      */}
       {/* ===================================================================== */}
+      {subTab === 'live_submissions' && (
+        <section className="bg-white border border-[#DAE5E0] rounded-2xl overflow-hidden shadow-2xs">
+          <div className="px-5 py-4 border-b border-[#EBF1EE] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                <h2 className="font-serif text-xl font-semibold text-[#0D221D]">
+                  Nhật ký nộp bài trực tiếp (Real-time Stream)
+                </h2>
+              </div>
+              <p className="text-xs text-[#597169] mt-0.5">
+                Hiển thị thời gian thực điểm số, đề thi và thời điểm nộp bài của học sinh.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#597169] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={liveSearchQuery}
+                  onChange={(e) => setLiveSearchQuery(e.target.value)}
+                  placeholder="Tìm học sinh, mã HS, tên đề..."
+                  className="pl-9 pr-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F] w-60"
+                />
+              </div>
+
+              <select
+                value={liveClassFilter}
+                onChange={(e) => setLiveClassFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+              >
+                <option value="all">Tất cả lớp ({classes.length})</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {sortedLiveSubmissions.length === 0 ? (
+            <div className="p-12 text-center text-sm text-[#597169]">
+              Chưa có học sinh nào nộp bài. Dữ liệu sẽ tự động cập nhật ngay khi học sinh nộp bài.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#EBF1EE] bg-[#F8FAF9] text-xs font-semibold text-[#4A615A]">
+                    <th className="py-3 px-4 whitespace-nowrap">Thời điểm nộp</th>
+                    <th className="py-3 px-4 min-w-[200px]">Học sinh</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Lớp</th>
+                    <th className="py-3 px-4 min-w-[240px]">Đề kiểm tra</th>
+                    <th className="py-3 px-4 whitespace-nowrap text-center">Điểm số (/10)</th>
+                    <th className="py-3 px-4 whitespace-nowrap text-center">Trạng thái</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EEF3F0] text-sm">
+                  {sortedLiveSubmissions.map((sub) => {
+                    const ex = exams.find((e) => e.id === sub.examId);
+                    const s10 = getSubmissionScore10(sub);
+                    const avatarStyle = avatarClassForName(sub.studentName);
+                    const initials = getInitials(sub.studentName);
+
+                    return (
+                      <tr
+                        key={sub.id}
+                        className="hover:bg-[#EFF7F3]/70 transition-colors"
+                      >
+                        <td className="py-3.5 px-4 text-xs font-mono font-medium text-[#0F4C3F] whitespace-nowrap">
+                          {formatFullDateTime(sub.submittedAt)}
+                        </td>
+                        <td className="py-3.5 px-4 font-medium text-[#0D221D]">
+                          <div className="flex items-center gap-2.5">
+                            <div className={`w-8 h-8 rounded-full border text-[11px] font-bold flex items-center justify-center shrink-0 ${avatarStyle}`}>
+                              {initials}
+                            </div>
+                            <div>
+                              <div className="font-semibold">{sub.studentName}</div>
+                              <div className="text-xs text-[#597169] font-mono">
+                                {sub.studentCode || 'Chưa có mã'}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-xs font-medium text-[#3A524A] whitespace-nowrap">
+                          {sub.className || 'Chưa rõ'}
+                        </td>
+                        <td className="py-3.5 px-4 font-medium text-[#0D221D]">
+                          <div className="truncate max-w-[280px]" title={ex?.title || sub.examId}>
+                            {ex?.title || `Đề thi (${sub.examId.slice(0, 8)})`}
+                          </div>
+                          <div className="text-[11px] text-[#597169] font-mono">
+                            Mã đề: {(ex as any)?.code || sub.examId.slice(0, 6)} {sub.durationSeconds ? `• ${Math.round(sub.durationSeconds / 60)} phút` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                          <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold ${
+                            s10 >= 8
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : s10 >= 5
+                              ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                              : 'bg-rose-100 text-rose-800 border border-rose-200'
+                          }`}>
+                            {formatScore(s10)} / 10
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                          {sub.status === 'pending_essay' ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-xs font-semibold">
+                              Chờ AI chấm
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
+                              Đã hoàn tất
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onOpenSubmission(sub.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#0F4C3F] bg-[#EFF7F3] hover:bg-[#DCECE4] text-xs font-semibold text-[#0F4C3F] cursor-pointer transition-colors"
+                          >
+                            <span>Chi tiết</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
       {subTab === 'submissions_stats' && (
         <section className="bg-white border border-[#DAE5E0] rounded-2xl overflow-hidden shadow-2xs">
           <div className="px-5 py-4 border-b border-[#EBF1EE] flex flex-wrap items-center justify-between gap-3">

@@ -23,7 +23,7 @@ export interface AnswerDraftSnapshot {
   tfSelections: Record<string, (boolean | null)[]>;
   shortBoxes: Record<string, [string, string, string, string]>;
   shortAnswers: Record<string, string>;
-  shortAnswerImages: Record<string, string>;
+  shortAnswerImages: Record<string, string | string[]>;
   questionSeconds: Record<string, number>;
 }
 
@@ -306,11 +306,14 @@ export function gradeQuestionFromDraft(
 
   if (q.type === 'essay') {
     const textAns = draft.shortAnswers[q.id] || '';
-    const imgUrl = draft.shortAnswerImages[q.id];
+    const imgData = draft.shortAnswerImages[q.id];
+    const imageUrls = Array.isArray(imgData) ? imgData : imgData ? [imgData] : [];
+    const imgUrl = imageUrls[0] || (typeof imgData === 'string' ? imgData : undefined);
     return {
       questionId: q.id,
       type: 'essay',
       textAnswer: textAns,
+      ...(imageUrls.length > 0 ? { imageUrls } : {}),
       ...(imgUrl ? { imageDataUrl: imgUrl } : {}),
       timeSpentSeconds: timeSpent,
       score: 0,

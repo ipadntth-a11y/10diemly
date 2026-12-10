@@ -72,14 +72,20 @@ export function resolveEssayImageForAnswer(
   examQuestions?: ExamQuestion[]
 ): {
   imageDataUrl?: string;
+  imageUrls?: string[];
   isSharedFromPartner: boolean;
   partnerQuestionIndex?: number;
 } {
-  if (ans.imageDataUrl) {
-    return { imageDataUrl: ans.imageDataUrl, isSharedFromPartner: false };
+  const primaryImg = (ans.imageUrls && ans.imageUrls.length > 0) ? ans.imageUrls[0] : ans.imageDataUrl;
+  if (primaryImg || (ans.imageUrls && ans.imageUrls.length > 0)) {
+    return {
+      imageDataUrl: primaryImg,
+      imageUrls: ans.imageUrls || (primaryImg ? [primaryImg] : []),
+      isSharedFromPartner: false,
+    };
   }
   if (ans.type !== 'essay') {
-    return { imageDataUrl: undefined, isSharedFromPartner: false };
+    return { imageDataUrl: undefined, imageUrls: [], isSharedFromPartner: false };
   }
 
   const essayOrder =
@@ -89,31 +95,33 @@ export function resolveEssayImageForAnswer(
 
   const pos = essayOrder.indexOf(ans.questionId);
   if (pos === -1) {
-    return { imageDataUrl: undefined, isSharedFromPartner: false };
+    return { imageDataUrl: undefined, imageUrls: [], isSharedFromPartner: false };
   }
 
   const pairStart = Math.floor(pos / 2) * 2;
   const pairIds = essayOrder.slice(pairStart, pairStart + 2);
   const partnerId = pairIds.find((id) => id !== ans.questionId);
   if (!partnerId) {
-    return { imageDataUrl: undefined, isSharedFromPartner: false };
+    return { imageDataUrl: undefined, imageUrls: [], isSharedFromPartner: false };
   }
 
   const partnerAns = allAnswers.find((a) => a.questionId === partnerId);
-  if (!partnerAns?.imageDataUrl) {
-    return { imageDataUrl: undefined, isSharedFromPartner: false };
+  const partnerImg = (partnerAns?.imageUrls && partnerAns.imageUrls.length > 0) ? partnerAns.imageUrls[0] : partnerAns?.imageDataUrl;
+  if (!partnerImg && (!partnerAns?.imageUrls || partnerAns.imageUrls.length === 0)) {
+    return { imageDataUrl: undefined, imageUrls: [], isSharedFromPartner: false };
   }
 
   const partnerQuestion = examQuestions?.find((q) => q.id === partnerId);
   return {
-    imageDataUrl: partnerAns.imageDataUrl,
+    imageDataUrl: partnerImg,
+    imageUrls: partnerAns?.imageUrls || (partnerImg ? [partnerImg] : []),
     isSharedFromPartner: true,
     partnerQuestionIndex: partnerQuestion?.index,
   };
 }
 
 /**
- * Strips original `imageDataUrl` from any answer whose AI grading (`aiFeedback`)
+ * Strips original `imageDataUrl` and `imageUrls` from any answer whose AI grading (`aiFeedback`)
  * is already saved, keeping score, recognizedText, aiFeedback, aiBreakdown, and textAnswer intact.
  * For 2-question essay pairs sharing 1 photo, only removes the shared photo once all
  * questions in the pair have been graded (or explicitly marked unattempted).
@@ -128,7 +136,7 @@ export function stripGradedEssayImages(
   const strippedQuestionIds: string[] = [];
 
   const cleaned = answers.map((ans) => {
-    if (!ans.imageDataUrl) return ans;
+    if (!ans.imageDataUrl && (!ans.imageUrls || ans.imageUrls.length === 0)) return ans;
 
     let canStrip = Boolean((ans.aiFeedback || '').trim());
 
@@ -145,7 +153,7 @@ export function stripGradedEssayImages(
 
     if (!canStrip) return ans;
     strippedQuestionIds.push(ans.questionId);
-    const { imageDataUrl: _removed, ...rest } = ans;
+    const { imageDataUrl: _removed, imageUrls: _removedUrls, ...rest } = ans;
     return rest;
   });
 

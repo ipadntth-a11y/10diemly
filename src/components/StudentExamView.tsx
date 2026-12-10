@@ -204,7 +204,7 @@ interface PendingSubmissionBackup {
   canonicalAnswers: StudentAnswer[];
   displayAnswers: StudentAnswer[];
   aiImageSnapshot: Record<string, { base64: string; mimeType: string }>;
-  storageImageSnapshot: Record<string, string>;
+  storageImageSnapshot: Record<string, string | string[]>;
   textAnswerSnapshot: Record<string, string>;
   reason?: string;
   needsPostSubmitPinBanner?: boolean;
@@ -365,7 +365,7 @@ export function StudentExamView({
     Record<string, [string, string, string, string]>
   >({});
   const [shortAnswers, setShortAnswers] = useState<Record<string, string>>({});
-  const [shortAnswerImages, setShortAnswerImages] = useState<Record<string, string>>({});
+  const [shortAnswerImages, setShortAnswerImages] = useState<Record<string, string[]>>({});
   const [essayAiImages, setEssayAiImages] = useState<
     Record<string, { base64: string; mimeType: string }>
   >({});
@@ -1776,7 +1776,7 @@ export function StudentExamView({
     baseResult: Submission;
     initialAnswers: StudentAnswer[];
     aiImageSnapshot: Record<string, { base64: string; mimeType: string }>;
-    storageImageSnapshot: Record<string, string>;
+    storageImageSnapshot: Record<string, string | string[]>;
     textAnswerSnapshot: Record<string, string>;
   }) => {
     const {
@@ -1842,7 +1842,7 @@ export function StudentExamView({
           studentAnswer: textAnswerSnapshot[q.id] || '',
           imageBase64: aiImg?.base64,
           imageMimeType: aiImg?.mimeType,
-          imageDataUrl: !aiImg ? storageImg : undefined,
+          imageDataUrl: !aiImg ? (Array.isArray(storageImg) ? storageImg[0] : storageImg) : undefined,
           maxScore: q.maxScore,
         };
       });
@@ -1974,7 +1974,7 @@ export function StudentExamView({
     finalResult: Submission;
     displayAnswers: StudentAnswer[];
     aiImageSnapshot: Record<string, { base64: string; mimeType: string }>;
-    storageImageSnapshot: Record<string, string>;
+    storageImageSnapshot: Record<string, string | string[]>;
     textAnswerSnapshot: Record<string, string>;
     reason?: string;
     needsPostSubmitPinBanner: boolean;
@@ -2421,8 +2421,9 @@ export function StudentExamView({
               selectedExam.questions
             )
           : { imageDataUrl: undefined };
+        const pairImg = shortAnswerImages[pairInfo.primaryQuestionId];
         const fallbackStorageUrl =
-          resolvedImg.imageDataUrl || shortAnswerImages[pairInfo.primaryQuestionId];
+          resolvedImg.imageDataUrl || (Array.isArray(pairImg) ? pairImg[0] : pairImg);
         return {
           questionId: q.id,
           questionIndex: q.index,
@@ -4204,9 +4205,12 @@ export function StudentExamView({
 
                   if (q.type === 'essay') {
                     const pairPrimaryId = firstEntry.q.id;
-                    const sharedPhotoUrl =
-                      visibleGroup.map((v) => shortAnswerImages[v.q.id]).find(Boolean) ||
-                      shortAnswerImages[pairPrimaryId];
+                    const sharedPhotoList =
+                      visibleGroup
+                        .map((v) => shortAnswerImages[v.q.id])
+                        .find((list) => list && list.length > 0) ||
+                      shortAnswerImages[pairPrimaryId] ||
+                      [];
                     const isMultiEssayScreen = visibleGroup.length > 1;
 
                     return (
@@ -4430,138 +4434,111 @@ export function StudentExamView({
                           })}
                         </div>
 
-                        {/* Single shared optional handwritten photo upload for the essay group */}
+                        {/* Optional handwritten photo upload (1-2 images per question/group) */}
                         <div className="p-4 rounded-2xl border-2 border-dashed border-indigo-200 bg-[#F5F7FF] space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="space-y-0.5">
                               <span className="text-xs font-bold text-[#1E1B4B] block">
                                 {isMultiEssayScreen
-                                  ? `Chụp / tải 1 ảnh bài làm chung (tùy chọn) cho Câu ${visibleGroup
+                                  ? `Chụp / tải ảnh bài làm (1-2 ảnh) cho Câu ${visibleGroup
                                       .map((v) => v.q.index)
                                       .join(' & Câu ')}`
-                                  : 'Chụp / tải ảnh bài giải viết tay (tùy chọn — không bắt buộc nếu đã gõ đáp số ở trên)'}
+                                  : 'Chụp / tải ảnh bài giải viết tay (tùy chọn — có thể gửi 1-2 ảnh)'}
                               </span>
                               <span className="text-[11px] text-[#4F46E5] font-semibold block">
-                                {isMultiEssayScreen
-                                  ? 'Ảnh được chuyển sang trắng đen nét rõ (≤ 800px, < 100 KB) và tự động xóa ảnh gốc sau khi AI chấm xong.'
-                                  : 'Ảnh tự động chuyển sang trắng đen nét rõ (≤ 800px, dưới 100 KB), miễn vi phạm khi mở camera và tự xóa ảnh gốc sau khi AI chấm xong.'}
+                                {`Đã tải lên ${sharedPhotoList.length}/2 ảnh. Ảnh được chuyển sang trắng đen nét rõ (≤ 800px, < 100 KB) và tự động xóa sau khi AI chấm xong.`}
                               </span>
                             </div>
-                            <label
-                              onClick={beginPhotoCaptureExemption}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-[#4F46E5] hover:bg-[#EDE9FE] cursor-pointer shrink-0 shadow-2xs"
-                            >
-                              <Camera className="w-3.5 h-3.5 text-[#F59E0B]" />
-                              <span>
-                                {compressingPhoto
-                                  ? 'Đang nén trắng đen (<100 KB)...'
-                                  : sharedPhotoUrl
-                                    ? isMultiEssayScreen
-                                      ? 'Đổi ảnh bài làm chung'
-                                      : 'Đổi ảnh bài làm'
-                                    : isMultiEssayScreen
-                                      ? 'Chụp / chọn 1 ảnh nộp chung'
-                                      : 'Chụp / chọn ảnh (nếu cần)'}
-                              </span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                capture="environment"
-                                onChange={async (e) => {
-                                  const file = e.target.files?.[0];
-                                  e.target.value = '';
-                                  if (!file) {
-                                    endPhotoCaptureExemption();
-                                    return;
-                                  }
-                                  setCompressingPhoto(true);
-                                  try {
-                                    const compressed = await compressExamPhoto(file);
-                                    setShortAnswerImages((prev) => {
-                                      const next = { ...prev };
-                                      visibleGroup.forEach((v) => {
-                                        if (v.q.id !== pairPrimaryId) {
-                                          delete next[v.q.id];
-                                        }
+                            {sharedPhotoList.length < 2 && (
+                              <label
+                                onClick={beginPhotoCaptureExemption}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-[#4F46E5] hover:bg-[#EDE9FE] cursor-pointer shrink-0 shadow-2xs"
+                              >
+                                <Camera className="w-3.5 h-3.5 text-[#F59E0B]" />
+                                <span>
+                                  {compressingPhoto ? 'Đang nén trắng đen...' : 'Thêm ảnh bài làm'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  capture="environment"
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (!file) {
+                                      endPhotoCaptureExemption();
+                                      return;
+                                    }
+                                    if (sharedPhotoList.length >= 2) {
+                                      alert('Bạn chỉ có thể gửi tối đa 2 ảnh cho mỗi câu tự luận.');
+                                      endPhotoCaptureExemption();
+                                      return;
+                                    }
+                                    setCompressingPhoto(true);
+                                    try {
+                                      const compressed = await compressExamPhoto(file);
+                                      setShortAnswerImages((prev) => {
+                                        const next = { ...prev };
+                                        visibleGroup.forEach((v) => {
+                                          if (v.q.id !== pairPrimaryId) {
+                                            delete next[v.q.id];
+                                          }
+                                        });
+                                        const existing = next[pairPrimaryId] || [];
+                                        next[pairPrimaryId] = [...existing, compressed.storageDataUrl].slice(0, 2);
+                                        return next;
                                       });
-                                      next[pairPrimaryId] = compressed.storageDataUrl;
-                                      return next;
-                                    });
-                                    setEssayAiImages((prev) => {
-                                      const next = { ...prev };
-                                      visibleGroup.forEach((v) => {
-                                        if (v.q.id !== pairPrimaryId) {
-                                          delete next[v.q.id];
-                                        }
+                                      setEssayAiImages((prev) => {
+                                        const next = { ...prev };
+                                        next[pairPrimaryId] = {
+                                          base64: compressed.aiBase64,
+                                          mimeType: compressed.aiMimeType,
+                                        };
+                                        return next;
                                       });
-                                      next[pairPrimaryId] = {
-                                        base64: compressed.aiBase64,
-                                        mimeType: compressed.aiMimeType,
-                                      };
-                                      return next;
-                                    });
-                                    setEssayPhotoStats((prev) => ({
-                                      ...prev,
-                                      [pairPrimaryId]: {
-                                        kb: Math.max(
-                                          1,
-                                          Math.round((compressed.aiByteSize || 0) / 1024)
-                                        ),
-                                        width: compressed.width || 800,
-                                        height: compressed.height || 600,
-                                      },
-                                    }));
-                                  } finally {
-                                    setCompressingPhoto(false);
-                                    endPhotoCaptureExemption();
-                                  }
-                                }}
-                                className="hidden"
-                              />
-                            </label>
+                                    } finally {
+                                      setCompressingPhoto(false);
+                                      endPhotoCaptureExemption();
+                                    }
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                            )}
                           </div>
 
-                          {sharedPhotoUrl && (
+                          {sharedPhotoList.length > 0 && (
                             <div className="flex flex-wrap items-start gap-3 pt-1">
-                              <img
-                                src={sharedPhotoUrl}
-                                alt="Ảnh bài làm đã chọn"
-                                onClick={() => setZoomImgUrl(sharedPhotoUrl)}
-                                className="max-h-44 rounded-lg border border-indigo-200 bg-white object-contain cursor-zoom-in"
-                              />
-                              <div className="space-y-1.5">
-                                {essayPhotoStats[pairPrimaryId] && (
-                                  <div className="text-[11px] font-medium text-[#0F6D4F] tabular-nums">
-                                    Đã nén trắng đen JPEG · {essayPhotoStats[pairPrimaryId].width}×
-                                    {essayPhotoStats[pairPrimaryId].height}px ·{' '}
-                                    {essayPhotoStats[pairPrimaryId].kb} KB
-                                  </div>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setShortAnswerImages((prev) => {
-                                      const next = { ...prev };
-                                      visibleGroup.forEach((v) => delete next[v.q.id]);
-                                      return next;
-                                    });
-                                    setEssayAiImages((prev) => {
-                                      const next = { ...prev };
-                                      visibleGroup.forEach((v) => delete next[v.q.id]);
-                                      return next;
-                                    });
-                                    setEssayPhotoStats((prev) => {
-                                      const next = { ...prev };
-                                      visibleGroup.forEach((v) => delete next[v.q.id]);
-                                      return next;
-                                    });
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Xoá ảnh</span>
-                                </button>
-                              </div>
+                              {sharedPhotoList.map((imgUrl, imgIdx) => (
+                                <div key={imgIdx} className="relative group">
+                                  <img
+                                    src={imgUrl}
+                                    alt={`Ảnh bài làm ${imgIdx + 1}`}
+                                    onClick={() => setZoomImgUrl(imgUrl)}
+                                    className="max-h-40 rounded-lg border border-indigo-200 bg-white object-contain cursor-zoom-in shadow-2xs"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setShortAnswerImages((prev) => {
+                                        const next = { ...prev };
+                                        const list = [...(next[pairPrimaryId] || [])];
+                                        list.splice(imgIdx, 1);
+                                        if (list.length === 0) {
+                                          delete next[pairPrimaryId];
+                                        } else {
+                                          next[pairPrimaryId] = list;
+                                        }
+                                        return next;
+                                      });
+                                    }}
+                                    className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center text-xs font-bold shadow-md hover:bg-rose-750 cursor-pointer"
+                                    title="Xóa ảnh này"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ))}
                             </div>
                           )}
                         </div>

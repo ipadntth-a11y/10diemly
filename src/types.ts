@@ -123,6 +123,7 @@ export interface StudentAnswer {
   statementAnswers?: (boolean | null)[];
   textAnswer?: string;
   imageDataUrl?: string;
+  imageUrls?: string[];
   recognizedText?: string;
   timeSpentSeconds: number;
   score: number;

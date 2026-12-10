@@ -7,12 +7,17 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
+  ExternalLink,
+  FileText,
   MessageSquare,
+  Printer,
   RefreshCw,
   Save,
   ShieldAlert,
   Sparkles,
   Table2,
+  Tablet,
   Trash2,
   X,
   XCircle,
@@ -100,6 +105,50 @@ export function SubmissionDetailView({
   const [deletingSub, setDeletingSub] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [syncingFromExam, setSyncingFromExam] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
+
+  // Collect all essay photos from this submission for batch downloading / offline reading
+  const allEssayPhotos = useMemo(() => {
+    const list: Array<{ url: string; questionIndex?: number; label: string }> = [];
+    const seen = new Set<string>();
+    answers.forEach((a, idx) => {
+      const q = exam?.questions.find((qq) => qq.id === a.questionId);
+      const resolved = resolveEssayImageForAnswer(a, answers, exam?.questions);
+      const urls =
+        resolved.imageUrls && resolved.imageUrls.length > 0
+          ? resolved.imageUrls
+          : resolved.imageDataUrl
+            ? [resolved.imageDataUrl]
+            : [];
+      urls.forEach((url, uIdx) => {
+        if (url && !seen.has(url)) {
+          seen.add(url);
+          list.push({
+            url,
+            questionIndex: q?.index ?? idx + 1,
+            label: `Câu ${q?.index ?? idx + 1}${urls.length > 1 ? ` (ảnh ${uIdx + 1})` : ''}`,
+          });
+        }
+      });
+    });
+    return list;
+  }, [answers, exam]);
+
+  const handleDownloadAllPhotos = () => {
+    if (allEssayPhotos.length === 0) return;
+    allEssayPhotos.forEach((item, i) => {
+      setTimeout(() => {
+        const link = document.createElement('a');
+        link.href = item.url;
+        const cleanName = `${submission.className || 'Lop'}_${submission.studentName || 'HocSinh'}_${item.label.replace(/\s+/g, '_')}.jpg`
+          .replace(/[/\\?%*:|"<>]/g, '_');
+        link.download = cleanName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }, i * 350);
+    });
+  };
 
   const questionRefs = useRef<Record<string, HTMLElement | null>>({});
 
@@ -614,19 +663,43 @@ export function SubmissionDetailView({
           <span>Kết quả đề</span>
         </button>
 
-        {!confirmDelete && (
+        <div className="flex flex-wrap items-center gap-2">
+          {allEssayPhotos.length > 0 && (
+            <button
+              type="button"
+              onClick={handleDownloadAllPhotos}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+              title="Tải toàn bộ ảnh bài làm viết tay của học sinh về máy để chuyển sang app khác"
+            >
+              <Download className="w-3.5 h-3.5 text-[#0F4C3F]" />
+              <span>Tải ảnh bài làm ({allEssayPhotos.length})</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => {
-              setDeleteError(null);
-              setConfirmDelete(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#FECACA] bg-white text-[#B91C1C] text-xs font-semibold hover:bg-[#FEF2F2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => setShowPrintModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#0F4C3F] bg-[#EFF7F3] hover:bg-[#DCECE4] text-[#0F4C3F] text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+            title="Mở giao diện in hoặc lưu file PDF để chuyển sang iPad/ứng dụng khác chấm bài"
           >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Xoá bài làm này</span>
+            <Printer className="w-3.5 h-3.5 text-[#0F4C3F]" />
+            <span>Xuất PDF / In bài làm</span>
           </button>
-        )}
+
+          {!confirmDelete && (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setConfirmDelete(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#FECACA] bg-white text-[#B91C1C] text-xs font-semibold hover:bg-[#FEF2F2] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Xoá bài</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {confirmDelete && (
@@ -1273,25 +1346,75 @@ export function SubmissionDetailView({
                         )
                       ) : null}
 
-                      {displayImgUrl && (
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setZoomImageUrl(displayImgUrl || null)}
-                            className="block group cursor-zoom-in"
-                          >
-                            <img
-                              src={displayImgUrl}
-                              alt={`Ảnh bài làm câu ${question?.index ?? idx + 1}`}
-                              className="max-h-52 rounded-xl border border-[#CEDCD6] object-contain bg-white"
-                            />
-                            <span className="text-[11px] text-[#0F4C3F] mt-1 inline-block group-hover:underline">
-                              Nhấn để phóng to ảnh bài làm
-                              {resolvedImg.isSharedFromPartner ? ' (ảnh chụp chung 2 câu)' : ''}
-                            </span>
-                          </button>
-                        </div>
-                      )}
+                      {(() => {
+                        const photoList =
+                          resolvedImg.imageUrls && resolvedImg.imageUrls.length > 0
+                            ? resolvedImg.imageUrls
+                            : displayImgUrl
+                              ? [displayImgUrl]
+                              : [];
+                        if (photoList.length === 0) return null;
+                        return (
+                          <div className="pt-2 space-y-2">
+                            <div className="text-[11px] font-semibold text-[#0F4C3F] flex items-center justify-between">
+                              <span>
+                                Ảnh bài làm viết tay ({photoList.length} ảnh)
+                                {resolvedImg.isSharedFromPartner ? ' · Dùng chung ảnh chụp 2 câu' : ''}
+                              </span>
+                              <span className="text-[#597169] font-normal text-[10px]">
+                                Nhấp để phóng to hoặc tải về máy
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              {photoList.map((pUrl, pIdx) => {
+                                const qNum = question?.index ?? idx + 1;
+                                const fileName = `${submission.className || 'Lop'}_${submission.studentName || 'HocSinh'}_Cau${qNum}_Anh${pIdx + 1}.jpg`
+                                  .replace(/[/\\?%*:|"<>]/g, '_');
+                                return (
+                                  <div
+                                    key={pIdx}
+                                    className="p-2.5 rounded-xl border border-[#CEDCD6] bg-white space-y-2"
+                                  >
+                                    <div
+                                      onClick={() => setZoomImageUrl(pUrl)}
+                                      className="cursor-zoom-in group flex justify-center bg-[#F8FAF9] rounded-lg p-1"
+                                    >
+                                      <img
+                                        src={pUrl}
+                                        alt={`Ảnh ${pIdx + 1} bài làm câu ${qNum}`}
+                                        className="max-h-52 rounded-lg object-contain"
+                                      />
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[#EEF3F0]">
+                                      <span className="text-[11px] font-medium text-[#597169]">
+                                        Ảnh {pIdx + 1}/{photoList.length}
+                                      </span>
+                                      <div className="flex items-center gap-1">
+                                        <a
+                                          href={pUrl}
+                                          download={fileName}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] text-[11px] font-semibold text-[#0F4C3F] cursor-pointer"
+                                          title="Tải ảnh này về máy để mở trên ứng dụng khác chấm bài"
+                                        >
+                                          <Download className="w-3 h-3" />
+                                          <span>Tải về</span>
+                                        </a>
+                                        <button
+                                          type="button"
+                                          onClick={() => setZoomImageUrl(pUrl)}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] text-[11px] font-medium text-[#3A524A] cursor-pointer"
+                                        >
+                                          <span>Phóng to</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {ans.recognizedText && (
@@ -1477,10 +1600,73 @@ export function SubmissionDetailView({
             </div>
 
             {aiError && (
-              <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
-                {aiError}
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-1.5 font-semibold">
+                    <AlertTriangle className="w-4 h-4 text-[#B91C1C] shrink-0 mt-0.5" />
+                    <span>Thông báo AI</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAiError(null)}
+                    className="text-[#991B1B] hover:text-[#7F1D1D] p-0.5 cursor-pointer"
+                    aria-label="Đóng"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="leading-relaxed text-[11px]">
+                  {aiError.includes('2.5') || aiError.includes('gemini-2.5-flash') ? (
+                    <div>
+                      Hệ thống đã nâng cấp sang mô hình <strong>gemini-3.5-flash-lite</strong>. Vui lòng bấm <strong>Tải lại trang (F5)</strong> trên trình duyệt để nạp phiên bản mới nhất, hoặc thử bấm <strong>Thử chấm lại</strong> bên dưới.
+                    </div>
+                  ) : (
+                    aiError
+                  )}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleGradeAllEssaysAI}
+                    className="px-2.5 py-1 rounded-lg bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] cursor-pointer"
+                  >
+                    Thử chấm lại
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiError(null)}
+                    className="px-2.5 py-1 rounded-lg border border-[#FECACA] bg-white text-[11px] font-medium text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                </div>
               </div>
             )}
+
+            {/* Guide: Grade on external app (iPad / Tablet) */}
+            <div className="p-4 rounded-2xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-2.5 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-[#0D221D]">
+                <Tablet className="w-4 h-4 text-[#0F4C3F]" />
+                <span>Chấm bài trên ứng dụng khác</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-[#597169]">
+                Thầy/Cô có thể lưu bài làm của học sinh sang iPad hoặc phần mềm chuyên dụng (GoodNotes, Notability, Samsung Notes, Zalo...) để đọc và chấm điểm dễ dàng:
+              </p>
+              <div className="space-y-1.5 text-[11px] text-[#3A524A]">
+                <div className="flex items-start gap-1.5">
+                  <span className="font-bold text-[#0F4C3F]">1.</span>
+                  <span>Bấm nút <strong>"Tải ảnh bài làm"</strong> hoặc <strong>"Xuất PDF / In bài"</strong> ở góc trên.</span>
+                </div>
+                <div className="flex items-start gap-1.5">
+                  <span className="font-bold text-[#0F4C3F]">2.</span>
+                  <span>Mở file trên iPad / tablet để dùng bút cảm ứng chấm điểm và ghi nhận xét trực tiếp lên bài thi.</span>
+                </div>
+                <div className="flex items-start gap-1.5">
+                  <span className="font-bold text-[#0F4C3F]">3.</span>
+                  <span>Nhập điểm vào ô điểm từng câu và bấm <strong>"Lưu điểm"</strong> để cập nhật vào sổ điểm lớp.</span>
+                </div>
+              </div>
+            </div>
 
             {aiAnalysis && (
               <div className="p-3.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] space-y-1.5">
@@ -1577,22 +1763,266 @@ export function SubmissionDetailView({
       {zoomImageUrl && (
         <div
           onClick={() => setZoomImageUrl(null)}
-          className="fixed inset-0 z-50 bg-[#082B23]/80 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#082B23]/80 flex flex-col items-center justify-center p-4"
         >
-          <button
-            type="button"
-            onClick={() => setZoomImageUrl(null)}
-            className="absolute top-4 right-4 p-2 rounded-full bg-white text-[#0D221D] cursor-pointer"
-            aria-label="Đóng ảnh"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="w-full max-w-4xl flex items-center justify-end gap-2 pb-2">
+            <a
+              href={zoomImageUrl}
+              download={`${submission.studentName || 'HocSinh'}_BaiLam.jpg`}
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] shadow-md cursor-pointer"
+              title="Tải ảnh này về máy để mở trên iPad / ứng dụng khác"
+            >
+              <Download className="w-4 h-4" />
+              <span>Tải ảnh về máy</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setZoomImageUrl(null)}
+              className="p-2 rounded-full bg-white text-[#0D221D] hover:bg-slate-100 shadow-md cursor-pointer"
+              aria-label="Đóng ảnh"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
           <img
             src={zoomImageUrl}
             alt="Ảnh bài làm phóng to"
-            className="max-w-full max-h-[88vh] rounded-xl object-contain bg-white"
+            className="max-w-full max-h-[82vh] rounded-xl object-contain bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           />
+        </div>
+      )}
+
+      {/* Printable / PDF Export Modal */}
+      {showPrintModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex flex-col items-center justify-start p-3 sm:p-6 overflow-y-auto">
+          {/* Print Toolbar (Hidden during actual print) */}
+          <div className="sticky top-0 z-10 w-full max-w-4xl bg-white border border-[#CEDCD6] rounded-2xl p-4 mb-4 flex flex-wrap items-center justify-between gap-3 shadow-lg no-print">
+            <div className="flex items-center gap-2">
+              <Printer className="w-5 h-5 text-[#0F4C3F]" />
+              <div>
+                <h3 className="text-sm font-bold text-[#0D221D]">
+                  Phiếu bài làm tự luận &amp; Chấm thi (Bản in / Xuất PDF)
+                </h3>
+                <p className="text-xs text-[#597169]">
+                  Lưu file PDF để chuyển sang iPad / GoodNotes dùng bút chấm bài hoặc in ra giấy.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {allEssayPhotos.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleDownloadAllPhotos}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Tải ảnh ({allEssayPhotos.length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white hover:bg-[#0A362C] text-xs font-semibold shadow-sm cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>In bài / Lưu PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(false)}
+                className="p-2 rounded-xl border border-[#CEDCD6] text-[#3A524A] hover:bg-[#F2F6F4] cursor-pointer"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Printable Document Sheet */}
+          <div
+            id="printable-submission-sheet"
+            className="w-full max-w-4xl bg-white text-[#0D221D] p-6 sm:p-10 rounded-2xl shadow-xl space-y-6"
+          >
+            {/* Print Header */}
+            <div className="border-b-2 border-slate-900 pb-5 space-y-3">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="text-xs uppercase font-extrabold tracking-wider text-[#0F4C3F]">
+                    Hệ thống Ôn luyện &amp; Chấm thi Vật lí THPT
+                  </div>
+                  <h1 className="text-xl sm:text-2xl font-serif font-bold text-[#0D221D] mt-1">
+                    PHIẾU BÀI LÀM TỰ LUẬN
+                  </h1>
+                  <div className="text-sm font-semibold text-[#3A524A] mt-0.5">
+                    {submission.examTitle}
+                  </div>
+                </div>
+
+                <div className="text-right border-2 border-slate-900 rounded-xl p-3 min-w-[140px] bg-slate-50">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    Điểm số
+                  </div>
+                  <div className="text-2xl font-mono font-extrabold text-[#0D221D] mt-0.5">
+                    {formatScore(computedTotal)} / {formatScore(effectiveMaxScore)}
+                  </div>
+                  <div className="text-[11px] font-semibold text-[#0F4C3F]">
+                    Quy đổi: {formatScore((computedTotal / (effectiveMaxScore || 1)) * 10)}/10
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-xs border-t border-slate-200">
+                <div>
+                  <span className="text-slate-500 block">Học sinh:</span>
+                  <strong className="text-slate-900 text-sm">{submission.studentName}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Lớp:</span>
+                  <strong className="text-slate-900 text-sm">{submission.className || 'Chưa rõ'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Mã học sinh:</span>
+                  <strong className="text-slate-900 font-mono">{submission.studentCode || '—'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Thời gian làm bài:</span>
+                  <strong className="text-slate-900 font-mono">{formatDurationMMSS(submission.durationSeconds)}</strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Questions & Student Answers */}
+            <div className="space-y-6">
+              {exam?.questions
+                .filter((q) => q.type === 'essay')
+                .map((q) => {
+                  const ans = answers.find((a) => a.questionId === q.id);
+                  const resolvedImg = ans
+                    ? resolveEssayImageForAnswer(ans, answers, exam?.questions)
+                    : { imageDataUrl: undefined, imageUrls: [] };
+                  const photoList =
+                    resolvedImg.imageUrls && resolvedImg.imageUrls.length > 0
+                      ? resolvedImg.imageUrls
+                      : resolvedImg.imageDataUrl
+                        ? [resolvedImg.imageDataUrl]
+                        : [];
+
+                  return (
+                    <div
+                      key={q.id}
+                      className="border border-slate-300 rounded-xl p-5 space-y-4 break-inside-avoid bg-white"
+                    >
+                      <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                        <div>
+                          <span className="font-bold text-base text-slate-900">
+                            Câu {q.index}
+                          </span>
+                          <span className="ml-2 text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                            Thang điểm: {q.maxScore}đ
+                          </span>
+                        </div>
+                        <div className="text-xs font-bold text-slate-800 border border-slate-300 px-3 py-1 rounded-lg bg-slate-50">
+                          Điểm GV chấm: {ans ? formatScore(ans.score) : '0'} / {q.maxScore}
+                        </div>
+                      </div>
+
+                      {/* Question prompt */}
+                      <div className="text-sm font-medium text-slate-900">
+                        <span className="font-bold">Đề bài: </span>
+                        <MathText text={q.prompt} inline />
+                      </div>
+
+                      {/* Teacher Barem/Answer */}
+                      {(q.correctAnswer || q.explanation) && (
+                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+                          <span className="font-bold text-slate-900">Đáp án chuẩn &amp; Barem điểm: </span>
+                          <MathText text={q.correctAnswer || q.explanation || ''} />
+                        </div>
+                      )}
+
+                      {/* Student Written Response */}
+                      <div className="p-3.5 rounded-lg border border-slate-200 bg-white space-y-2">
+                        <div className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                          Bài làm của học sinh:
+                        </div>
+                        {ans?.textAnswer?.trim() ? (
+                          <div className="text-sm text-slate-900 whitespace-pre-line leading-relaxed font-sans">
+                            {ans.textAnswer}
+                          </div>
+                        ) : photoList.length === 0 ? (
+                          <div className="text-xs italic text-slate-400">
+                            (Học sinh không nhập nội dung)
+                          </div>
+                        ) : null}
+
+                        {/* Student Photos */}
+                        {photoList.length > 0 && (
+                          <div className="space-y-3 pt-2">
+                            <div className="text-xs font-semibold text-[#0F4C3F]">
+                              Ảnh bài làm viết tay ({photoList.length} ảnh):
+                            </div>
+                            <div className="grid grid-cols-1 gap-3">
+                              {photoList.map((pUrl, pIdx) => (
+                                <div key={pIdx} className="border border-slate-300 rounded-lg p-2 bg-slate-50">
+                                  <div className="text-[11px] font-semibold text-slate-600 mb-1">
+                                    Ảnh {pIdx + 1}/{photoList.length}
+                                  </div>
+                                  <img
+                                    src={pUrl}
+                                    alt={`Bài làm câu ${q.index} ảnh ${pIdx + 1}`}
+                                    className="max-w-full max-h-[600px] object-contain rounded border border-slate-200 mx-auto bg-white"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Teacher evaluation field */}
+                      <div className="pt-2 border-t border-dashed border-slate-300 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                        <div className="sm:col-span-2">
+                          <span className="font-bold text-slate-800">Nhận xét chi tiết của GV: </span>
+                          <span className="text-slate-700">
+                            {ans?.aiFeedback || '....................................................................................'}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="font-bold text-slate-800">Điểm ghi nhận: </span>
+                          <span className="font-mono font-bold text-base text-slate-900">
+                            {ans ? formatScore(ans.score) : '___'} / {q.maxScore}đ
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            {/* Overall Teacher Note */}
+            <div className="border-t-2 border-slate-900 pt-4 flex flex-wrap items-start justify-between gap-6 text-xs">
+              <div className="max-w-md space-y-1">
+                <div className="font-bold uppercase tracking-wider text-slate-800">
+                  Lời phê chung của giáo viên:
+                </div>
+                <div className="text-sm text-slate-800 italic">
+                  {teacherComment || 'Chưa ghi lời phê chung.'}
+                </div>
+              </div>
+
+              <div className="text-center min-w-[200px] space-y-10">
+                <div className="font-semibold text-slate-700">
+                  Giáo viên chấm thi
+                </div>
+                <div className="text-slate-400 italic">
+                  (Ký và ghi rõ họ tên)
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
