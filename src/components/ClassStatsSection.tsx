@@ -35,6 +35,9 @@ interface ClassStatsSectionProps {
   activeClassFilter?: string;
   onSelectClassFilter?: (className: string) => void;
   exportPrefix?: string;
+  assignedClassIds?: string[];
+  assignedClassNames?: string[];
+  filterAssignedByDefault?: boolean;
 }
 
 export function ClassStatsSection({
@@ -49,8 +52,12 @@ export function ClassStatsSection({
   activeClassFilter,
   onSelectClassFilter,
   exportPrefix = 'diem10',
+  assignedClassIds,
+  assignedClassNames,
+  filterAssignedByDefault = false,
 }: ClassStatsSectionProps) {
   const [teacherRosters, setTeacherRosters] = useState<ClassRoster[]>([]);
+  const [showUnassignedClasses, setShowUnassignedClasses] = useState(false);
   const [confirmCleanAll, setConfirmCleanAll] = useState(false);
   const [cleaningAll, setCleaningAll] = useState(false);
   const [confirmCleanRowKey, setConfirmCleanRowKey] = useState<string | null>(null);
@@ -73,10 +80,30 @@ export function ClassStatsSection({
       ? submissions.filter((s) => s.examId === selectedExamId)
       : submissions;
 
-  const stats: ClassScoreStat[] = computeClassScoreStats(scopedSubmissions, classes, {
+  const allStats: ClassScoreStat[] = computeClassScoreStats(scopedSubmissions, classes, {
     includeEmptyClasses: true,
     rosters: teacherRosters,
   });
+
+  const assignedIdSet = new Set((assignedClassIds || []).filter(Boolean));
+  const assignedNameSet = new Set(
+    (assignedClassNames || []).map((n) => n.trim().toLowerCase()).filter(Boolean)
+  );
+  const isRowAssignedOrSubmitted = (row: ClassScoreStat) => {
+    if (row.submissionCount > 0) return true;
+    if (row.classroomId && assignedIdSet.has(row.classroomId)) return true;
+    if (assignedNameSet.has(row.className.trim().toLowerCase())) return true;
+    return false;
+  };
+
+  const unassignedZeroRowsCount = filterAssignedByDefault
+    ? allStats.filter((r) => !isRowAssignedOrSubmitted(r)).length
+    : 0;
+
+  const stats: ClassScoreStat[] =
+    filterAssignedByDefault && !showUnassignedClasses
+      ? allStats.filter(isRowAssignedOrSubmitted)
+      : allStats;
 
   const activeStats = stats.filter((s) => s.submissionCount > 0);
   const orphanedNamedStats = activeStats.filter(
@@ -181,6 +208,22 @@ export function ClassStatsSection({
                 </option>
               ))}
             </select>
+          )}
+
+          {filterAssignedByDefault && unassignedZeroRowsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowUnassignedClasses((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                showUnassignedClasses
+                  ? 'border-[#0F4C3F] bg-[#EFF7F3] text-[#0F4C3F]'
+                  : 'border-[#CEDCD6] bg-white text-[#3A524A] hover:bg-[#F8FAF9]'
+              }`}
+            >
+              {showUnassignedClasses
+                ? `Ẩn ${unassignedZeroRowsCount} lớp chưa giao`
+                : `Hiện thêm ${unassignedZeroRowsCount} lớp chưa giao`}
+            </button>
           )}
 
           {stats.length > 0 && (
@@ -320,8 +363,21 @@ export function ClassStatsSection({
       )}
 
       {stats.length === 0 ? (
-        <div className="py-10 text-center text-sm text-[#597169]">
-          Chưa có lớp học hoặc bài nộp nào để thống kê điểm.
+        <div className="py-10 text-center space-y-2.5 text-sm text-[#597169]">
+          <p>
+            {filterAssignedByDefault && unassignedZeroRowsCount > 0
+              ? 'Đề này chưa giao cho lớp nào và chưa có bài nộp nào.'
+              : 'Chưa có lớp học hoặc bài nộp nào để thống kê điểm.'}
+          </p>
+          {filterAssignedByDefault && unassignedZeroRowsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowUnassignedClasses(true)}
+              className="px-3.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+            >
+              Hiện cả {unassignedZeroRowsCount} lớp khác
+            </button>
+          )}
         </div>
       ) : (
         <>

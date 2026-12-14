@@ -2,19 +2,28 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
+  BarChart3,
   BookOpen,
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Copy,
   Database,
   Download,
   Edit3,
+  Eye,
   FileJson,
   FileSpreadsheet,
   FileText,
+  Folder,
   Image as ImageIcon,
+  LayoutGrid,
+  Link2,
+  List,
   Lock,
   Plus,
   RefreshCw,
@@ -23,12 +32,16 @@ import {
   Shuffle,
   Sparkles,
   Square,
+  Star,
+  Target,
   Trash2,
+  TrendingUp,
   Unlock,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PHYSICS_12_QUESTIONS } from '../data/seedData';
 import {
   createExam,
@@ -39,6 +52,7 @@ import {
   isSubmissionOutOfSyncWithExam,
   normalizeExamCode,
   regradeExamSubmissions,
+  toggleExamPin,
   toggleExamPublish,
   updateExam,
 } from '../services/firestoreService';
@@ -100,6 +114,11 @@ import {
   resolveAssignedClassLabels,
   type GradeKey,
 } from '../utils/examAssignment';
+import {
+  extractExamCategory,
+  getExamTimestampMs,
+  stripVietnameseTones,
+} from '../utils/examListHelpers';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 import { compressExamPhoto } from '../utils/imageUtils';
 import { ClassStatsSection } from './ClassStatsSection';
@@ -141,13 +160,32 @@ export function ExamsView({
   const [effortFilter, setEffortFilter] = useState<'all' | EffortLevel>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending_essay' | 'graded'>('all');
   const [inspectedQuestionId, setInspectedQuestionId] = useState<string | null>(null);
+  const [examDetailTab, setExamDetailTab] = useState<
+    'submissions' | 'classes' | 'knowledge' | 'integrity'
+  >('submissions');
   const [showPhotoGrader, setShowPhotoGrader] = useState(false);
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
 
-  // Exam list grade & class filter
+  // Exam list filters, view mode, pin & accordion state
   const [examGradeFilter, setExamGradeFilter] = useState<'all' | GradeKey | 'unclassified'>('all');
   const [examListClassFilter, setExamListClassFilter] = useState<string>('all');
+  const [examSearchQuery, setExamSearchQuery] = useState('');
+  const [examStatusFilter, setExamStatusFilter] = useState<'all' | 'open' | 'locked'>('all');
+  const [examCategoryFilter, setExamCategoryFilter] = useState<string>('all');
+  const [examSortBy, setExamSortBy] = useState<'newest' | 'submissions' | 'avg_desc' | 'title_asc'>('newest');
+  const [examViewMode, setExamViewMode] = useState<'table' | 'card'>('table');
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [pinnedOverrideMap, setPinnedOverrideMap] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(`exams_pinned_${teacherId}`);
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [confirmDeleteExamId, setConfirmDeleteExamId] = useState<string | null>(null);
+  const [deletingExamId, setDeletingExamId] = useState<string | null>(null);
 
   // Quick Edit Exam Code & Class Assignment Modal
   const [assigningExam, setAssigningExam] = useState<Exam | null>(null);
@@ -243,9 +281,12 @@ export function ExamsView({
   }, [openCreateModalSignal]);
 
   useEffect(() => {
+    setExamDetailTab('submissions');
     setInspectedQuestionId(null);
     setClassFilter('all');
     setStatusFilter('all');
+    setEffortFilter('all');
+    setSearchSub('');
     setSelectedSubIds(new Set());
     setConfirmBulkDelete(false);
     setConfirmDeleteSubId(null);
@@ -263,6 +304,139 @@ export function ExamsView({
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 1800);
   };
+
+  const handleCopyDirectLink = (exam: Exam) => {
+    const link = `${window.location.origin}${window.location.pathname}?exam=${encodeURIComponent(exam.examCode)}`;
+    navigator.clipboard.writeText(link);
+    setCopiedCode(`link_${exam.id}`);
+    setTimeout(() => setCopiedCode(null), 1800);
+  };
+
+  const isExamPinned = (exam: Exam): boolean => {
+    if (Object.prototype.hasOwnProperty.call(pinnedOverrideMap, exam.id)) {
+      return Boolean(pinnedOverrideMap[exam.id]);
+    }
+    return Boolean(exam.isPinned);
+  };
+
+  const handleToggleExamPin = async (exam: Exam) => {
+    const nextPinned = !isExamPinned(exam);
+    setPinnedOverrideMap((prev) => {
+      const next = { ...prev, [exam.id]: nextPinned };
+      try {
+        localStorage.setItem(`exams_pinned_${teacherId}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    try {
+      await toggleExamPin(exam.id, nextPinned);
+    } catch {
+      // Keep local override if offline or rules pending
+    }
+  };
+
+  const handleConfirmDeleteExam = async (examId: string) => {
+    setDeletingExamId(examId);
+    try {
+      await deleteExam(examId);
+      setConfirmDeleteExamId(null);
+    } finally {
+      setDeletingExamId(null);
+    }
+  };
+
+  const toggleAccordionGroup = (groupKey: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const examStatsMap = useMemo(() => {
+    const grouped = new Map<
+      string,
+      { allSubs: Submission[]; pendingCount: number; scoreSum10: number }
+    >();
+    for (const sub of submissions) {
+      let bucket = grouped.get(sub.examId);
+      if (!bucket) {
+        bucket = { allSubs: [], pendingCount: 0, scoreSum10: 0 };
+        grouped.set(sub.examId, bucket);
+      }
+      bucket.allSubs.push(sub);
+      if (sub.status === 'pending_essay') bucket.pendingCount += 1;
+      bucket.scoreSum10 += getSubmissionScore10(sub);
+    }
+    const result = new Map<
+      string,
+      {
+        allSubs: Submission[];
+        subCount: number;
+        pendingCount: number;
+        avg10: number | null;
+      }
+    >();
+    for (const [examId, bucket] of grouped.entries()) {
+      const subCount = bucket.allSubs.length;
+      result.set(examId, {
+        allSubs: bucket.allSubs,
+        subCount,
+        pendingCount: bucket.pendingCount,
+        avg10: subCount > 0 ? bucket.scoreSum10 / subCount : null,
+      });
+    }
+    return result;
+  }, [submissions]);
+
+  const examMetaById = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        category: string;
+        inferredGrade: GradeKey | null;
+        assignedLabels: string[];
+        searchBlob: string;
+        createdMs: number;
+        outOfSyncSubs: Submission[];
+      }
+    >();
+    for (const exam of exams) {
+      const category = extractExamCategory(exam);
+      const inferredGrade = inferExamGrade(exam, classes);
+      const assignedLabels = resolveAssignedClassLabels(exam, classes);
+      const stats = examStatsMap.get(exam.id);
+      const outOfSyncSubs = stats
+        ? stats.allSubs.filter((s) => isSubmissionOutOfSyncWithExam(s, exam))
+        : [];
+      const searchBlob = stripVietnameseTones(
+        `${exam.title} ${exam.examCode} ${category} ${exam.topic || ''} ${assignedLabels.join(' ')}`
+      );
+      map.set(exam.id, {
+        category,
+        inferredGrade,
+        assignedLabels,
+        searchBlob,
+        createdMs: getExamTimestampMs(exam),
+        outOfSyncSubs,
+      });
+    }
+    return map;
+  }, [exams, classes, examStatsMap]);
+
+  const categoryFilterOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const exam of exams) {
+      const cat = examMetaById.get(exam.id)?.category || 'Khác / Tổng hợp';
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
+  }, [exams, examMetaById]);
 
   const openQuickAssignModal = (exam: Exam) => {
     setAssignmentError(null);
@@ -888,7 +1062,90 @@ export function ExamsView({
     }
   };
 
-  // ---------------- EXAM ANALYTICS VIEW (Screenshot 2 + Deep Question/Timing Drilldown) ----------------
+  const renderQuickAssignModal = () =>
+    assigningExam ? (
+      <div className="fixed inset-0 z-50 bg-[#082B23]/45 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl border border-[#DAE5E0] max-w-lg w-full p-6 space-y-4 shadow-xl">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-semibold tracking-[0.08em] text-[#8A630D] uppercase">
+                Cấu hình đề thi
+              </div>
+              <h3 className="font-serif text-xl font-semibold text-[#0D221D] mt-0.5">
+                Chỉnh mã đề &amp; phân đề cho lớp
+              </h3>
+              <p className="text-xs text-[#597169] mt-0.5 truncate max-w-sm">
+                {assigningExam.title}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAssigningExam(null)}
+              className="p-1.5 rounded-lg text-[#597169] hover:bg-[#EFF7F3] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveQuickAssignment} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                Mã đề (3–30 ký tự không dấu) *
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={30}
+                value={assignExamCode}
+                onChange={(e) => setAssignExamCode(e.target.value.toUpperCase())}
+                placeholder="VD: DE_CK1_VL12"
+                className="w-full px-3.5 py-2 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-sm font-semibold uppercase text-[#8A630D] focus:outline-none focus:border-[#0F4C3F]"
+              />
+              <p className="text-[11px] text-[#597169] mt-1">
+                Mã chuẩn hoá:{' '}
+                <strong className="font-mono text-[#0F4C3F]">
+                  {normalizeExamCode(assignExamCode) || '—'}
+                </strong>
+              </p>
+            </div>
+
+            <GradeClassAssignmentField
+              gradeKey={assignGradeKey}
+              onChangeGrade={setAssignGradeKey}
+              classes={classes}
+              selectedClassIds={assignClassIds}
+              onChangeClassIds={setAssignClassIds}
+              titlePrefix="Phân loại khối & giao đề"
+            />
+
+            {assignmentError && (
+              <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                {assignmentError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAssigningExam(null)}
+                className="px-4 py-2 rounded-xl border border-[#CEDCD6] text-sm font-medium text-[#3A524A] hover:bg-[#F8FAF9] cursor-pointer"
+              >
+                Huỷ
+              </button>
+              <button
+                type="submit"
+                disabled={savingAssignment}
+                className="px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] disabled:opacity-60 cursor-pointer"
+              >
+                {savingAssignment ? 'Đang lưu...' : 'Lưu mã đề & phân lớp'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    ) : null;
+
+  // ---------------- EXAM ANALYTICS VIEW (4-Tab Focused Workspace) ----------------
   if (activeExam) {
     const allExamSubs = submissions.filter((s) => s.examId === activeExam.id);
     const outOfSyncSubs = allExamSubs.filter((s) =>
@@ -1084,18 +1341,43 @@ export function ExamsView({
     const classOptions = Array.from(
       new Set(allExamSubs.map((s) => getSubClassLabel(s)).filter(Boolean))
     );
+    const assignedLabels = resolveAssignedClassLabels(activeExam, classes);
+    const assignedOrSubmittedClassCount = new Set<string>([
+      ...assignedLabels.map((l) => l.trim().toLowerCase()),
+      ...allExamSubs.map((s) => getSubClassLabel(s).trim().toLowerCase()),
+    ]).size;
+
     const cohortEffort = summarizeCohortEffort(examSubs, [activeExam]);
+    const normalizedSubSearch = stripVietnameseTones(searchSub);
+    const matchesSubSearch = (s: Submission) => {
+      if (!normalizedSubSearch) return true;
+      const haystack = stripVietnameseTones(`${s.studentName} ${s.studentCode || ''} ${s.className || ''}`);
+      return haystack.includes(normalizedSubSearch);
+    };
+
     const filteredSubs = examSubs.filter((s) => {
-      const q = searchSub.trim().toLowerCase();
-      if (q && !s.studentName.toLowerCase().includes(q)) return false;
+      if (!matchesSubSearch(s)) return false;
       if (statusFilter === 'pending_essay' && s.status !== 'pending_essay') return false;
       if (statusFilter === 'graded' && s.status === 'pending_essay') return false;
-      if (effortFilter !== 'all') {
-        const eff = cohortEffort.bySubmissionId.get(s.id);
-        if (!eff || eff.level !== effortFilter) return false;
-      }
       return true;
     });
+
+    const integritySubs = examSubs
+      .filter((s) => {
+        if (!matchesSubSearch(s)) return false;
+        if (effortFilter !== 'all') {
+          const eff = cohortEffort.bySubmissionId.get(s.id);
+          if (!eff || eff.level !== effortFilter) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const ra = cohortEffort.bySubmissionId.get(a.id)?.riskScore ?? 0;
+        const rb = cohortEffort.bySubmissionId.get(b.id)?.riskScore ?? 0;
+        return rb - ra;
+      });
+
+    const flaggedBehaviorCount = cohortEffort.perfunctoryCount + cohortEffort.watchCount;
 
     const weakKnowledge = analyzeCohortWeakKnowledge(activeExam, examSubs);
 
@@ -1448,334 +1730,1430 @@ export function ExamsView({
       }
     };
 
+    const allIntegritySelected =
+      integritySubs.length > 0 && integritySubs.every((s) => selectedSubIds.has(s.id));
+
     return (
-      <div className="space-y-6">
-        {/* Top back link & actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => onSelectExam(null)}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-[#3A524A] hover:text-[#0A362C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Danh sách đề</span>
-          </button>
+      <div className="space-y-4">
+        {/* FIXED TOP HEADER CARD */}
+        <header className="bg-white border border-[#DAE5E0] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+          {/* Top Breadcrumb + Action Buttons */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => onSelectExam(null)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4A615A] hover:text-[#0F4C3F] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Danh sách đề</span>
+              </button>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setEditingQuestionId(null);
-                setEditingExam(activeExam);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#0F4C3F] bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>Sửa đề &amp; đáp án</span>
-            </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="font-serif text-2xl font-semibold text-[#0D221D] tracking-tight">
+                  {activeExam.title}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => handleCopyCode(activeExam.examCode)}
+                  title="Sao chép mã đề"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-xs font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer shrink-0"
+                >
+                  <span>{activeExam.examCode}</span>
+                  {copiedCode === activeExam.examCode ? (
+                    <Check className="w-3 h-3 text-[#0F6D4F]" />
+                  ) : (
+                    <Copy className="w-3 h-3 text-[#B0831A]" />
+                  )}
+                </button>
+              </div>
 
-            <button
-              type="button"
-              onClick={() => setShowPhotoGrader(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#FDF8EB] border border-[#EAD8A6] text-[#8A630D] text-xs font-semibold hover:bg-[#FAF1D6] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Camera className="w-3.5 h-3.5 text-[#B0831A]" />
-              <span>Chấm ảnh chụp bằng AI</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openQuickAssignModal(activeExam)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#8A630D] hover:bg-[#FAF1D6] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Edit3 className="w-3.5 h-3.5 text-[#B0831A]" />
-              <span>Mã đề &amp; Giao lớp</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleCopyCode(activeExam.examCode)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-mono text-[#0D221D] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {copiedCode === activeExam.examCode ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-[#0F6D4F]" />
-                  <span>Đã chép mã {activeExam.examCode}</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-[#597169]" />
-                  <span>Mã đề: {activeExam.examCode}</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-[#0F4C3F]" />
-              <span>Xuất CSV</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#0F4C3F] bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] hover:bg-[#DCECE4] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F4C3F]" />
-              <span>Xuất Excel (.xls)</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Title & metadata */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <div className="text-[11px] font-semibold tracking-[0.12em] text-[#8A630D] uppercase">
-              Phân tích kết quả bài thi
-            </div>
-            <h1 className="font-serif text-3xl font-semibold text-[#0D221D] mt-1">
-              {activeExam.title}
-            </h1>
-            <div className="text-sm text-[#4A615A] mt-1.5 flex flex-wrap items-center gap-2 tabular-nums">
-              <span className="font-semibold text-[#0F4C3F]">
-                {formatGradeLabel(inferExamGrade(activeExam, classes))}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{activeExam.subject}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {activeExam.activeQuestionCount &&
-                activeExam.activeQuestionCount < activeExam.questions.length
-                  ? `${activeExam.activeQuestionCount}/${activeExam.questions.length} câu phát ngẫu nhiên`
-                  : `${activeExam.questionCount} câu`}
-              </span>
-              {(activeExam.shuffleQuestions || activeExam.shuffleOptions) && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[#8A630D] font-medium">
-                    {[
-                      activeExam.shuffleQuestions ? 'Đảo câu' : '',
-                      activeExam.shuffleOptions ? 'Đảo đáp án' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                </>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>
-                {classFilter === 'all'
-                  ? `${allExamSubs.length} bài đã nộp`
-                  : `${totalSubs}/${allExamSubs.length} bài (Lớp ${classFilter})`}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{activeExam.durationMinutes} phút</span>
-              <span aria-hidden="true">·</span>
-              {(() => {
-                const labels = resolveAssignedClassLabels(activeExam, classes);
-                return labels.length > 0 ? (
+              <div className="text-xs text-[#4A615A] flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+                <span className="font-semibold text-[#0F4C3F]">
+                  {formatGradeLabel(inferExamGrade(activeExam, classes))}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>{activeExam.subject}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {activeExam.activeQuestionCount &&
+                  activeExam.activeQuestionCount < activeExam.questions.length
+                    ? `${activeExam.activeQuestionCount}/${activeExam.questions.length} câu ngẫu nhiên`
+                    : `${activeExam.questionCount} câu`}
+                </span>
+                {(activeExam.shuffleQuestions || activeExam.shuffleOptions) && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#8A630D] font-medium">
+                      {[
+                        activeExam.shuffleQuestions ? 'Đảo câu' : '',
+                        activeExam.shuffleOptions ? 'Đảo đáp án' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span>{activeExam.durationMinutes} phút</span>
+                <span aria-hidden="true">·</span>
+                {assignedLabels.length > 0 ? (
                   <span className="font-medium text-[#0F4C3F]">
-                    Giao cho: Lớp {labels.join(', ')}
+                    Giao cho: Lớp {assignedLabels.join(', ')}
                   </span>
                 ) : (
-                  <span className="font-medium text-[#B45309]">
-                    Chưa giao lớp nào (HS chưa thấy)
-                  </span>
-                );
-              })()}
+                  <button
+                    type="button"
+                    onClick={() => openQuickAssignModal(activeExam)}
+                    className="font-semibold text-[#B45309] hover:underline cursor-pointer"
+                  >
+                    Chưa giao lớp nào (Bấm để giao)
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingQuestionId(null);
+                  setEditingExam(activeExam);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-[#0D221D] text-xs font-semibold hover:border-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                <span>Sửa đề &amp; đáp án</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPhotoGrader(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-[#8A630D] text-xs font-semibold hover:bg-[#FAF1D6] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5 text-[#B0831A]" />
+                <span>Chấm ảnh chụp bằng AI</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openQuickAssignModal(activeExam)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] hover:border-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5 text-[#8A630D]" />
+                <span>Mã đề &amp; Giao lớp</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#0F4C3F] bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] hover:bg-[#DCECE4] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                <span>Xuất Excel</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportCSV}
+                title="Xuất bảng điểm CSV"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-medium text-[#3A524A] hover:bg-[#F8FAF9] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#597169]" />
+                <span>CSV</span>
+              </button>
             </div>
           </div>
 
-          {classOptions.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <label className="text-xs font-medium text-[#597169]">Xem theo lớp:</label>
-              <select
-                value={classFilter}
-                onChange={(e) => setClassFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-              >
-                <option value="all">Tất cả các lớp ({allExamSubs.length} bài)</option>
-                {classOptions.map((c) => (
-                  <option key={c} value={c}>
-                    Lớp {c}
-                  </option>
-                ))}
-              </select>
+          {/* Quick Stats Strip + Pending AI / Sync Banner */}
+          <div className="pt-3 border-t border-[#EDF3F0] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs tabular-nums">
+              <div className="inline-flex items-center gap-1.5 text-[#0D221D]">
+                <BarChart3 className="w-3.5 h-3.5 text-[#597169]" />
+                <span className="font-semibold text-sm">{totalSubs}</span>
+                <span className="text-[#4A615A]">
+                  {classFilter === 'all' ? 'Bài đã nộp' : `Bài (Lớp ${classFilter})`}
+                </span>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 text-[#0D221D]">
+                <Star className="w-3.5 h-3.5 text-[#C89B2B]" />
+                <span className="text-[#4A615A]">ĐTB:</span>
+                <span className="font-semibold text-sm text-[#0A362C]">
+                  {totalSubs > 0 ? avgScore10.toFixed(2) : '0'}/10
+                </span>
+                {totalSubs > 0 && Math.abs(avgRawMax - 10) > 0.01 && (
+                  <span className="text-[11px] text-[#7A580B]">
+                    (gốc {formatScore(avgRawScore)}/{formatScore(avgRawMax)})
+                  </span>
+                )}
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 text-[#0D221D]">
+                <TrendingUp className="w-3.5 h-3.5 text-[#0F6D4F]" />
+                <span className="text-[#4A615A]">Tỉ lệ đạt:</span>
+                <span className="font-semibold text-sm text-[#0F6D4F]">{passRate}%</span>
+                <span className="text-[#597169]">
+                  ({passCount}/{totalSubs} em)
+                </span>
+              </div>
+
+              {pendingEssay > 0 && (
+                <div className="inline-flex items-center gap-1.5 text-[#8A630D]">
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#C89B2B]" />
+                  <span className="font-semibold">{pendingEssay} bài chờ AI chấm</span>
+                </div>
+              )}
+
               {classFilter !== 'all' && (
                 <button
                   type="button"
                   onClick={() => setClassFilter('all')}
-                  className="px-2.5 py-2 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#8A630D] hover:bg-[#F9EED2] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer"
                 >
-                  Bỏ lọc lớp
+                  <span>Đang lọc Lớp {classFilter}</span>
+                  <X className="w-3 h-3" />
                 </button>
               )}
             </div>
-          )}
-        </div>
 
-        {/* Sync alert if exam points/answers changed after students submitted */}
-        {outOfSyncSubs.length > 0 && (
-          <div className="p-4 rounded-2xl border border-[#EAD8A6] bg-[#FDF8EB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs text-[#7A580B] space-y-0.5">
-              <div className="font-bold flex items-center gap-1.5 text-sm">
-                <AlertTriangle className="w-4 h-4 text-[#C89B2B] shrink-0" />
-                <span>
-                  Phát hiện {outOfSyncSubs.length} bài đã nộp chưa cập nhật theo đáp án hoặc thang điểm mới của đề
-                </span>
-              </div>
-              <p className="leading-relaxed">
-                Hệ thống sẽ tính lại điểm Trắc nghiệm, Đúng/Sai, Trả lời ngắn, tổng thang điểm bài thi và tự động quy đổi điểm Tự luận theo thang điểm hiện tại của đề.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={syncingExamId === activeExam.id}
-              onClick={() => void handleSyncSubsWithExam(outOfSyncSubs)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 text-[#E5C665] ${
-                  syncingExamId === activeExam.id ? 'animate-spin' : ''
-                }`}
-              />
-              <span>
-                {syncingExamId === activeExam.id
-                  ? 'Đang cập nhật...'
-                  : `Cập nhật điểm ${outOfSyncSubs.length} bài ngay`}
-              </span>
-            </button>
-          </div>
-        )}
-
-        {syncNotice && (
-          <div className="p-3.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
-            <span className="font-semibold">{syncNotice}</span>
-            <button
-              type="button"
-              onClick={() => setSyncNotice(null)}
-              className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
-              aria-label="Đóng thông báo"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {pendingEssaySubs.length > 0 && (
-          <div className="p-4 rounded-2xl border border-[#EAD8A6] bg-gradient-to-r from-[#FDF8EB] to-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-            <div className="text-xs text-[#7A580B] space-y-0.5">
-              <div className="font-bold flex items-center gap-1.5 text-sm text-[#0D221D]">
-                <Clock className="w-4 h-4 text-[#B0831A] shrink-0" />
-                <span>
-                  Có {pendingEssaySubs.length} bài nộp đang ở trạng thái «Chờ AI chấm»
-                </span>
-              </div>
-              <p className="leading-relaxed">
-                Hệ thống đã lưu nhanh điểm trắc nghiệm và ảnh tự luận dưới 100 KB (tự động xóa ảnh gốc ngay sau khi AI chấm xong). Bấm nút bên phải để{' '}
-                <strong>chấm tuần tự từng bài (cách nhau 1,5 giây)</strong>{' '}
-                cho các bài tự luận hàng loạt ngay.
-              </p>
-            </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {outOfSyncSubs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={syncingExamId === activeExam.id}
+                  onClick={() => void handleSyncSubsWithExam(outOfSyncSubs)}
+                  title="Tính lại điểm theo đáp án/thang điểm mới của đề"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#8A630D] hover:bg-[#FAF1D6] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      syncingExamId === activeExam.id ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>
+                    {syncingExamId === activeExam.id
+                      ? 'Đang cập nhật...'
+                      : `Cập nhật điểm (${outOfSyncSubs.length})`}
+                  </span>
+                </button>
+              )}
+
+              {pendingEssaySubs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={batchRunning}
+                  onClick={() => {
+                    setExamDetailTab('submissions');
+                    void handleRunBatchGradePendingEssays();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] disabled:opacity-60 whitespace-nowrap cursor-pointer shadow-2xs"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
+                  <span>
+                    {batchRunning
+                      ? 'Đang chạy AI chấm...'
+                      : `Chấm AI ngay (${pendingEssaySubs.length})`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {syncNotice && (
+            <div className="p-3 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
+              <span className="font-semibold">{syncNotice}</span>
               <button
                 type="button"
-                onClick={() => setStatusFilter('pending_essay')}
-                className="px-3 py-2 rounded-xl border border-[#EAD8A6] bg-white text-xs font-semibold text-[#8A630D] hover:bg-[#FAF1D6] whitespace-nowrap cursor-pointer"
+                onClick={() => setSyncNotice(null)}
+                className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+                aria-label="Đóng thông báo"
               >
-                Xem {pendingEssaySubs.length} bài chờ
-              </button>
-              <button
-                type="button"
-                disabled={batchRunning}
-                onClick={() => void handleRunBatchGradePendingEssays()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] disabled:opacity-60 whitespace-nowrap cursor-pointer shadow-xs"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
-                <span>
-                  {batchRunning
-                    ? 'Đang chạy AI chấm...'
-                    : `AI chấm hàng loạt (${pendingEssaySubs.length} bài)`}
-                </span>
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
+          )}
+        </header>
+
+        {/* 4 HORIZONTAL TABS (Instant Switch) */}
+        <nav
+          aria-label="Phân khu chi tiết đề thi"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-2"
+        >
+          {(
+            [
+              {
+                id: 'submissions' as const,
+                label: `Bài nộp & Chấm điểm (${totalSubs})`,
+                icon: Edit3,
+              },
+              {
+                id: 'classes' as const,
+                label: `Thống kê theo lớp (${assignedOrSubmittedClassCount})`,
+                icon: BarChart3,
+              },
+              {
+                id: 'knowledge' as const,
+                label: 'Phân tích kiến thức & Câu hỏi',
+                icon: Target,
+              },
+              {
+                id: 'integrity' as const,
+                label: `Giám sát đối phó (${flaggedBehaviorCount})`,
+                icon: ShieldAlert,
+              },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = examDetailTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setExamDetailTab(tab.id)}
+                className={`inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs sm:text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-[#E5B53B] border-[#C89B2B] text-[#0D221D] shadow-2xs'
+                    : 'bg-white border-[#DAE5E0] text-[#3A524A] hover:border-[#0F4C3F] hover:text-[#0D221D]'
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    active
+                      ? 'text-[#0D221D]'
+                      : tab.id === 'integrity' && cohortEffort.perfunctoryCount > 0
+                        ? 'text-[#B91C1C]'
+                        : 'text-[#597169]'
+                  }`}
+                />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* TAB 1 (DEFAULT): BÀI NỘP & CHẤM ĐIỂM */}
+        {examDetailTab === 'submissions' && (
+          <section className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+            {/* Toolbar: Title + Class filter + Search */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+                  Bài nộp &amp; Chấm điểm
+                </h2>
+                <p className="text-xs text-[#597169] mt-0.5">
+                  Tick chọn từng bài hoặc chạy tuần tự AI chấm tự luận &amp; nhận xét ngắn gọn.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {classOptions.length > 0 && (
+                  <select
+                    aria-label="Lọc bài nộp theo lớp"
+                    value={classFilter}
+                    onChange={(e) => setClassFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  >
+                    <option value="all">Tất cả các lớp ({allExamSubs.length})</option>
+                    {classOptions.map((c) => (
+                      <option key={c} value={c}>
+                        Lớp {c}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#698078] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchSub}
+                    onChange={(e) => setSearchSub(e.target.value)}
+                    placeholder="Tìm tên học sinh, mã HS..."
+                    aria-label="Tìm tên học sinh hoặc mã học sinh"
+                    className="pl-8 pr-7 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] focus:bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F] w-52"
+                  />
+                  {searchSub && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchSub('')}
+                      aria-label="Xóa từ khóa tìm học sinh"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#597169] hover:text-[#0D221D] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Status Filter Chips + Batch Action Buttons */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-1 border-t border-[#EDF3F0]">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    { id: 'all', label: `Tất cả (${examSubs.length})` },
+                    { id: 'pending_essay', label: `Chờ AI chấm (${pendingEssay})` },
+                    { id: 'graded', label: `Đã chấm (${gradedEssayCount})` },
+                  ] as const
+                ).map((chip) => {
+                  const active = statusFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setStatusFilter(chip.id)}
+                      className={`px-3 py-1.5 rounded-lg border font-semibold transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+                        active
+                          ? chip.id === 'pending_essay'
+                            ? 'bg-[#D9A326] border-[#C89B2B] text-[#0D221D]'
+                            : 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
+                          : 'bg-[#F8FAF9] border-[#DAE5E0] text-[#3A524A] hover:bg-[#EFF7F3]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {filteredSubs.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={batchRunning}
+                      onClick={() => {
+                        setBatchResult(null);
+                        setBatchPanelMode((m) => (m === 'regrade' ? 'none' : 'regrade'));
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                        batchPanelMode === 'regrade'
+                          ? 'bg-[#B0831A] border-[#9A7113] text-white'
+                          : 'bg-[#FDF8EB] border-[#EAD8A6] text-[#8A630D] hover:bg-[#FAF1D6]'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        AI chấm hàng loạt (
+                        {selectedSubIds.size > 0
+                          ? `${selectedSubIds.size} bài chọn`
+                          : `${filteredSubs.length} bài`}
+                        )
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={batchRunning}
+                      onClick={() => {
+                        setBatchResult(null);
+                        setBatchPanelMode((m) => (m === 'analyze' ? 'none' : 'analyze'));
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                        batchPanelMode === 'analyze'
+                          ? 'bg-[#0F4C3F] border-[#0A362C] text-white'
+                          : 'bg-[#EFF7F3] border-[#C5DDD3] text-[#0F4C3F] hover:bg-[#DCECE4]'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        Phân tích AI (
+                        {selectedSubIds.size > 0
+                          ? `${selectedSubIds.size} bài chọn`
+                          : `${filteredSubs.length} bài`}
+                        )
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={syncingExamId === activeExam.id || batchRunning}
+                      onClick={() => void handleSyncSubsWithExam(targetBatchSubs)}
+                      title="Tính lại điểm các bài đã nộp theo đáp án và thang điểm hiện tại của đề"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          syncingExamId === activeExam.id ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>Cập nhật điểm</span>
+                    </button>
+                  </>
+                )}
+
+                {selectedSubIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDelete(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold hover:bg-[#FEE2E2] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Xoá đã chọn ({selectedSubIds.size})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Batch AI Options Strip */}
+            {batchPanelMode !== 'none' && !batchRunning && targetBatchSubs.length > 0 && (
+              <div className="p-4 rounded-xl border border-[#C5DDD3] bg-[#F8FAF9] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#0D221D] flex items-center gap-1.5">
+                      {batchPanelMode === 'regrade' ? (
+                        <>
+                          <Sparkles className="w-4 h-4 text-[#B0831A]" />
+                          <span>
+                            AI chấm hàng loạt cho {targetBatchSubs.length} bài nộp
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-4 h-4 text-[#0F4C3F]" />
+                          <span>
+                            Phân tích &amp; tạo nhận xét ngắn gọn bằng AI cho {targetBatchSubs.length} bài nộp
+                          </span>
+                        </>
+                      )}
+                    </h3>
+                    <p className="text-xs text-[#597169] mt-0.5">
+                      {batchPanelMode === 'regrade'
+                        ? 'Tính lại điểm trắc nghiệm/Đúng-Sai/điền số theo đáp án mới nhất, đồng thời chạy tuần tự từng bài một (nghỉ 1,5 giây) để AI chấm tự luận/ảnh theo barem và lưu ngay điểm + nhận xét.'
+                        : 'AI đối chiếu thời gian từng câu, tỉ lệ đúng của lớp và dấu hiệu đối phó để lưu phân tích chi tiết và lời phê ngắn gọn (1–2 câu).'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBatchPanelMode('none')}
+                    className="p-1 rounded-lg text-[#597169] hover:text-[#0D221D] cursor-pointer"
+                    aria-label="Đóng bảng tùy chọn AI"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {batchPanelMode === 'regrade' && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                      Ghi chú barem chấm tự luận bổ sung (tuỳ chọn)
+                    </label>
+                    <input
+                      type="text"
+                      value={batchCustomBarem}
+                      onChange={(e) => setBatchCustomBarem(e.target.value)}
+                      placeholder="VD: Thiếu đơn vị trừ 0.25đ; chấp nhận làm tròn 2 chữ số thập phân..."
+                      className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#3A524A]">
+                  {batchPanelMode === 'regrade' && (
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={batchAlsoAnalyze}
+                        onChange={(e) => setBatchAlsoAnalyze(e.target.checked)}
+                        className="rounded border-[#CEDCD6] accent-[#0F4C3F]"
+                      />
+                      <span>Kèm phân tích học lực toàn bài bằng AI</span>
+                    </label>
+                  )}
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={batchOverwriteComment}
+                      onChange={(e) => setBatchOverwriteComment(e.target.checked)}
+                      className="rounded border-[#CEDCD6] accent-[#0F4C3F]"
+                    />
+                    <span>Cập nhật lời phê ngắn gọn mới (dưới 195 ký tự)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={batchSyncMessages}
+                      onChange={(e) => setBatchSyncMessages(e.target.checked)}
+                      className="rounded border-[#CEDCD6] accent-[#0F4C3F]"
+                    />
+                    <span>Đồng bộ sẵn vào Tin nhắn phụ huynh</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBatchPanelMode('none')}
+                    className="px-3.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-medium text-[#4A615A] hover:bg-[#EFF7F3] cursor-pointer"
+                  >
+                    Huỷ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={
+                      batchPanelMode === 'regrade'
+                        ? handleRunBatchRegrade
+                        : handleRunBatchAnalyze
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
+                    <span>
+                      {batchPanelMode === 'regrade'
+                        ? `Bắt đầu chấm lại (${targetBatchSubs.length} bài)`
+                        : `Bắt đầu phân tích (${targetBatchSubs.length} bài)`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Live Batch AI Progress */}
+            {batchRunning && batchProgress && (
+              <div className="p-4 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="font-semibold text-[#7A580B]">
+                    {batchProgress.phase === 'regrading'
+                      ? 'Đang AI chấm hàng loạt'
+                      : 'Đang AI phân tích hàng loạt'}{' '}
+                    (tuần tự từng bài, nghỉ 1,5s): {batchProgress.completed}/
+                    {batchProgress.total} bài
+                    {batchProgress.currentStudentName
+                      ? ` — ${batchProgress.currentStudentName}`
+                      : ''}
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono font-semibold text-[#7A580B] tabular-nums">
+                      {batchProgress.total > 0
+                        ? Math.round((batchProgress.completed / batchProgress.total) * 100)
+                        : 100}
+                      %
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        batchAbortRef.current = true;
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#EAD8A6] bg-white text-[#8A630D] font-semibold hover:bg-[#FAF1D6] cursor-pointer"
+                    >
+                      <Square className="w-3 h-3" />
+                      <span>Dừng lại</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="h-2 w-full rounded-full bg-[#F3E6C3] overflow-hidden">
+                  <div
+                    className="h-full bg-[#0F4C3F] transition-all duration-300"
+                    style={{
+                      width: `${
+                        batchProgress.total > 0
+                          ? Math.max(
+                              4,
+                              Math.round((batchProgress.completed / batchProgress.total) * 100)
+                            )
+                          : 100
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Batch Result Banner */}
+            {batchResult && !batchRunning && (
+              <div
+                className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  batchResult.failedItems.length > 0
+                    ? 'bg-[#FDF8EB] border-[#EAD8A6] text-[#7A580B]'
+                    : 'bg-[#EFF7F3] border-[#C5DDD3] text-[#0A362C]'
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <div className="font-semibold">
+                    {batchResult.aborted
+                      ? `Đã dừng sớm — hoàn tất ${batchResult.succeededCount} bài.`
+                      : `Hoàn tất xử lý AI cho ${batchResult.succeededCount} bài nộp (tuần tự từng bài).`}
+                  </div>
+                  {batchResult.failedItems.length > 0 && (
+                    <div className="text-[#991B1B]">
+                      Chưa xử lý được {batchResult.failedItems.length} bài:{' '}
+                      {batchResult.failedItems
+                        .map((f) => `${f.studentName} (${f.error})`)
+                        .join('; ')}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBatchResult(null)}
+                  className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+                  aria-label="Đóng thông báo"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {confirmBulkDelete && selectedSubIds.size > 0 && (
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex flex-wrap items-center justify-between gap-3 text-xs text-[#991B1B]">
+                <span>
+                  Xác nhận xoá <strong>{selectedSubIds.size}</strong> bài nộp đã chọn để thu số liệu chuẩn? Điểm TB, biểu đồ phân bố và thống kê từng câu sẽ tự động tính lại.
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={bulkDeleting}
+                    onClick={handleBulkDeleteSubs}
+                    className="px-3 py-1.5 rounded-lg bg-[#B91C1C] text-white font-semibold hover:bg-[#991B1B] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                  >
+                    {bulkDeleting ? 'Đang xoá...' : 'Xác nhận xoá'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkDeleting}
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="px-3 py-1.5 rounded-lg border border-[#FECACA] bg-white text-[#991B1B] font-medium hover:bg-[#FEF2F2] whitespace-nowrap cursor-pointer"
+                  >
+                    Huỷ
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {subActionError && (
+              <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                {subActionError}
+              </div>
+            )}
+
+            {filteredSubs.length === 0 ? (
+              <div className="py-10 text-center text-sm text-[#597169]">
+                Chưa có bài nộp nào khớp bộ lọc.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#DAE5E0] text-[11px] font-semibold text-[#597169] uppercase tracking-wider">
+                      <th className="py-3 pr-3 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Chọn tất cả bài nộp đang hiển thị"
+                          checked={allFilteredSelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedSubIds(new Set(filteredSubs.map((s) => s.id)));
+                            } else {
+                              setSelectedSubIds(new Set());
+                              setConfirmBulkDelete(false);
+                            }
+                          }}
+                          className="rounded border-[#CEDCD6] accent-[#0F4C3F] cursor-pointer"
+                        />
+                      </th>
+                      <th className="py-3 pr-4">Họ tên</th>
+                      <th className="py-3 pr-4">Lớp</th>
+                      <th className="py-3 pr-4">Thời gian</th>
+                      <th className="py-3 pr-4">Cảnh báo / Vi phạm</th>
+                      <th className="py-3 pr-4">Điểm / Trạng thái</th>
+                      <th className="py-3 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDF3F0] text-sm">
+                    {filteredSubs.map((sub) => {
+                      const fastCount = sub.answers.filter(
+                        (a) => a.timeSpentSeconds > 0 && a.timeSpentSeconds < 5
+                      ).length;
+                      const eff = cohortEffort.bySubmissionId.get(sub.id);
+                      const isChecked = selectedSubIds.has(sub.id);
+                      const isConfirming = confirmDeleteSubId === sub.id;
+                      const isDeleting = deletingSubId === sub.id;
+                      return (
+                        <tr
+                          key={sub.id}
+                          onClick={() => onSelectSubmission(sub.id)}
+                          className={`transition-colors cursor-pointer ${
+                            isChecked ? 'bg-[#EFF7F3]' : 'hover:bg-[#F8FAF9]'
+                          }`}
+                        >
+                          <td
+                            className="py-3 pr-3"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`Chọn bài của ${sub.studentName}`}
+                              checked={isChecked}
+                              onChange={(e) => {
+                                setSelectedSubIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (e.target.checked) next.add(sub.id);
+                                  else next.delete(sub.id);
+                                  if (next.size === 0) setConfirmBulkDelete(false);
+                                  return next;
+                                });
+                              }}
+                              className="rounded border-[#CEDCD6] accent-[#0F4C3F] cursor-pointer"
+                            />
+                          </td>
+                          <td className="py-3 pr-4 font-medium text-[#0D221D]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span>{sub.studentName}</span>
+                              {eff && eff.level === 'perfunctory' && (
+                                <span
+                                  title={eff.reasons.join(' • ')}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B91C1C]"
+                                >
+                                  <ShieldAlert className="w-3 h-3" /> Đối phó ({eff.riskScore}%)
+                                </span>
+                              )}
+                              {eff && eff.level === 'watch' && (
+                                <span
+                                  title={eff.reasons.join(' • ')}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#8A630D]"
+                                >
+                                  <AlertTriangle className="w-3 h-3" /> Lưu ý
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#597169] mt-0.5">
+                              {sub.studentCode && (
+                                <span className="font-mono">Mã HS: {sub.studentCode}</span>
+                              )}
+                              {sub.aiAnalysis?.trim() && (
+                                <span className="text-[#0F6D4F] font-medium">
+                                  Đã phân tích AI
+                                </span>
+                              )}
+                            </div>
+                            {sub.teacherComment?.trim() && (
+                              <div
+                                title={sub.teacherComment}
+                                className="text-[11px] text-[#4A615A] truncate max-w-xs mt-0.5"
+                              >
+                                {sub.teacherComment}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 text-xs text-[#4A615A] whitespace-nowrap">
+                            {sub.className || '—'}
+                          </td>
+                          <td className="py-3 pr-4 font-mono text-xs text-[#3A524A] tabular-nums whitespace-nowrap">
+                            {formatDurationMMSS(sub.durationSeconds)}
+                          </td>
+                          <td className="py-3 pr-4 text-xs">
+                            {eff && eff.reasons.length > 0 ? (
+                              <span
+                                className={
+                                  eff.level === 'perfunctory'
+                                    ? 'text-[#B91C1C] font-medium'
+                                    : 'text-[#8A630D]'
+                                }
+                              >
+                                {eff.reasons[0]}
+                              </span>
+                            ) : sub.violationCount > 3 ? (
+                              <span className="text-[#B91C1C] font-semibold">
+                                {sub.violationCount} vi phạm · Ép buộc nộp
+                              </span>
+                            ) : sub.violationCount > 0 ? (
+                              <span className="text-[#8A630D] font-medium">
+                                {sub.violationCount} vi phạm
+                              </span>
+                            ) : fastCount > 0 ? (
+                              <span className="text-[#8A630D]">
+                                {fastCount} câu &lt;5s
+                              </span>
+                            ) : (
+                              <span className="text-[#0F6D4F]">Nghiêm túc</span>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 text-xs font-semibold tabular-nums text-[#0D221D] whitespace-nowrap">
+                            {sub.status === 'pending_essay' ? (
+                              <div className="space-y-0.5">
+                                <div className="inline-flex items-center gap-1 text-[#8A630D]">
+                                  <Clock className="w-3 h-3" />
+                                  <span>Chờ AI chấm</span>
+                                </div>
+                                <div className="text-[11px] font-normal text-[#597169]">
+                                  Tạm tính: {formatScore(sub.totalScore)}/{formatScore(sub.maxScore)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span>
+                                {formatScore(sub.totalScore)}/{formatScore(sub.maxScore)}
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            className="py-3 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {isConfirming ? (
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => handleDeleteSingleSub(sub.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                                >
+                                  {isDeleting ? 'Đang xoá...' : 'Xoá'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => setConfirmDeleteSubId(null)}
+                                  className="px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#4A615A] hover:bg-[#F8FAF9] whitespace-nowrap cursor-pointer"
+                                >
+                                  Huỷ
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectSubmission(sub.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>Xem bài</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSubActionError(null);
+                                    setConfirmDeleteSubId(sub.id);
+                                  }}
+                                  title="Xoá bài làm này"
+                                  aria-label="Xoá bài làm này"
+                                  className="p-1.5 rounded-lg text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 2: THỐNG KÊ THEO LỚP */}
+        {examDetailTab === 'classes' && (
+          <ClassStatsSection
+            teacherId={teacherId}
+            title={`Thống kê điểm theo từng lớp — ${activeExam.title}`}
+            subtitle="Mặc định hiển thị các lớp đã được giao đề hoặc đã có bài nộp. Bấm «Lọc lớp» để lọc số liệu ở các tab khác."
+            classes={classes}
+            submissions={allExamSubs}
+            activeClassFilter={classFilter}
+            onSelectClassFilter={setClassFilter}
+            exportPrefix={activeExam.examCode}
+            assignedClassIds={activeExam.assignedClassIds}
+            assignedClassNames={activeExam.assignedClassNames}
+            filterAssignedByDefault
+          />
+        )}
+
+        {/* TAB 3: PHÂN TÍCH KIẾN THỨC & CÂU HỎI */}
+        {examDetailTab === 'knowledge' && (
+          <div className="space-y-5">
+            {/* Charts Row: Phân bố điểm + Điểm trung bình theo phần */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Chart 1: Phân bố điểm */}
+              <div className="lg:col-span-7 bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+                    Phân bố điểm
+                  </h2>
+                  <p className="text-xs text-[#597169] mt-0.5">
+                    Số học sinh theo mức phần trăm điểm đạt được
+                  </p>
+                </div>
+
+                <div className="h-52 flex items-stretch gap-3 pt-2">
+                  <div className="flex flex-col justify-between text-[11px] text-[#597169] tabular-nums pb-7 text-right w-7 shrink-0">
+                    <span>{yAxisMax}</span>
+                    <span>{yAxisStep * 3}</span>
+                    <span>{yAxisStep * 2}</span>
+                    <span>{yAxisStep}</span>
+                    <span>0</span>
+                  </div>
+
+                  <div className="flex-1 flex flex-col">
+                    <div className="relative flex-1 flex items-end justify-around gap-3 border-b border-[#DAE5E0] px-2">
+                      {[0, 25, 50, 75, 100].map((topPct) => (
+                        <div
+                          key={topPct}
+                          style={{ top: `${topPct}%` }}
+                          className="absolute left-0 right-0 border-t border-dashed border-[#E6EEEA] pointer-events-none"
+                        />
+                      ))}
+
+                      {buckets.map((b) => {
+                        const heightPct =
+                          yAxisMax > 0 ? Math.round((b.count / yAxisMax) * 100) : 0;
+                        return (
+                          <div
+                            key={b.label}
+                            className="relative z-10 flex-1 max-w-14 h-full flex flex-col justify-end items-center group"
+                          >
+                            <div className="text-[11px] font-semibold text-[#0F4C3F] mb-1 opacity-0 group-hover:opacity-100 transition-opacity tabular-nums">
+                              {b.count} em
+                            </div>
+                            <div
+                              style={{
+                                height: b.count > 0 ? `${Math.max(heightPct, 6)}%` : '0%',
+                              }}
+                              className="w-full bg-[#0F4C3F] rounded-t-lg transition-all duration-200 group-hover:bg-[#0A362C]"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="flex justify-around gap-3 pt-2.5 text-xs text-[#4A615A]">
+                      {buckets.map((b) => (
+                        <span key={b.label} className="flex-1 text-center truncate">
+                          {b.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Chart 2: Điểm trung bình theo phần */}
+              <div className="lg:col-span-5 bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+                    Điểm trung bình theo phần
+                  </h2>
+                  <p className="text-xs text-[#597169] mt-0.5">
+                    Phần nào cả lớp còn yếu nhất
+                  </p>
+                </div>
+
+                <div className="h-52 flex items-stretch gap-3 pt-2">
+                  <div className="flex flex-col justify-between text-[11px] text-[#597169] tabular-nums pb-7 text-right w-9 shrink-0">
+                    <span>100%</span>
+                    <span>75%</span>
+                    <span>50%</span>
+                    <span>25%</span>
+                    <span>0%</span>
+                  </div>
+
+                  <div className="flex-1 flex flex-col">
+                    <div className="relative flex-1 flex items-end justify-around gap-4 border-b border-[#DAE5E0] px-2">
+                      {[0, 25, 50, 75, 100].map((topPct) => (
+                        <div
+                          key={topPct}
+                          style={{ top: `${topPct}%` }}
+                          className="absolute left-0 right-0 border-t border-dashed border-[#E6EEEA] pointer-events-none"
+                        />
+                      ))}
+
+                      {partStats.map((part) => (
+                        <div
+                          key={part.label}
+                          className="relative z-10 flex-1 max-w-14 h-full flex flex-col justify-end items-center group"
+                        >
+                          <div className="text-[11px] font-semibold text-[#8A630D] mb-1 tabular-nums">
+                            {part.hasQuestions ? `${part.pct}%` : '—'}
+                          </div>
+                          <div
+                            style={{
+                              height: part.hasQuestions
+                                ? `${Math.max(part.pct, 4)}%`
+                                : '0%',
+                            }}
+                            className="w-full bg-gradient-to-t from-[#B0831A] to-[#D6AE45] rounded-t-lg transition-all duration-200 group-hover:from-[#8A630D] group-hover:to-[#C89B2B]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex justify-around gap-4 pt-2.5 text-xs text-[#4A615A]">
+                      {partStats.map((part) => (
+                        <span key={part.label} className="flex-1 text-center truncate">
+                          {part.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Weak Knowledge & Cognitive Level Analytics */}
+            {examSubs.length > 0 && weakKnowledge.totalSamples > 0 && (
+              <section className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+                      Chuyên đề kiến thức yếu &amp; Mức độ nhận thức
+                    </h2>
+                    <p className="text-xs text-[#597169] mt-0.5">
+                      Tổng hợp từ {examSubs.length} bài đã nộp để tập trung ôn tập đúng trọng tâm bị hổng.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportExcel}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Tải báo cáo Excel</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7 space-y-2.5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-[#597169]">
+                      Chuyên đề cần củng cố (xếp từ yếu nhất)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {weakKnowledge.weakTopics.slice(0, 6).map((wt) => {
+                        const barColor =
+                          wt.avgEarnedPct >= 75
+                            ? 'bg-[#0F6D4F]'
+                            : wt.avgEarnedPct >= 50
+                              ? 'bg-[#C89B2B]'
+                              : 'bg-[#DC2626]';
+                        return (
+                          <div
+                            key={wt.topic}
+                            className="p-3 rounded-xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-[#0D221D] truncate">
+                                {wt.topic}
+                              </span>
+                              <span className="font-mono font-semibold text-[#0D221D] tabular-nums shrink-0">
+                                {wt.avgEarnedPct}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-[#E6EEEA] overflow-hidden">
+                              <div
+                                style={{ width: `${wt.avgEarnedPct}%` }}
+                                className={`h-full rounded-full ${barColor}`}
+                              />
+                            </div>
+                            <div className="text-[11px] text-[#597169] tabular-nums truncate">
+                              {wt.wrongOrPartialCount}/{wt.attemptSamples} lượt chưa đạt ·{' '}
+                              {wt.questionIndices
+                                .slice(0, 5)
+                                .map((i) => `C${i}`)
+                                .join(', ')}
+                              {wt.questionIndices.length > 5 ? '...' : ''}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-5 space-y-2.5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-[#597169]">
+                      Kết quả theo mức độ nhận thức
+                    </div>
+                    <div className="space-y-2">
+                      {weakKnowledge.cognitiveBreakdown.map((cog) => {
+                        const barColor =
+                          cog.accuracyPct >= 75
+                            ? 'bg-[#0F6D4F]'
+                            : cog.accuracyPct >= 50
+                              ? 'bg-[#C89B2B]'
+                              : 'bg-[#DC2626]';
+                        return (
+                          <div
+                            key={cog.level}
+                            className="p-2.5 rounded-xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-1"
+                          >
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-[#0D221D]">
+                                {cog.label}
+                              </span>
+                              <span className="font-mono font-semibold tabular-nums">
+                                {cog.accuracyPct}%{' '}
+                                <span className="text-[11px] font-normal text-[#597169]">
+                                  ({cog.attemptSamples} lượt)
+                                </span>
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-[#E6EEEA] overflow-hidden">
+                              <div
+                                style={{ width: `${cog.accuracyPct}%` }}
+                                className={`h-full rounded-full ${barColor}`}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* Compact 4-5 Column Grid for Per-Question Accuracy */}
+            <section className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
+                    Tỉ lệ đúng từng câu ({questionStats.length} câu)
+                  </h2>
+                  <p className="text-xs text-[#597169] mt-0.5">
+                    Bấm vào từng ô câu hỏi để xem phân bố đáp án A/B/C/D và tốc độ trả lời chi tiết.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
+                {questionStats.map((item) => {
+                  const barColor =
+                    item.pct >= 70
+                      ? 'bg-[#0F6D4F]'
+                      : item.pct >= 45
+                        ? 'bg-[#C89B2B]'
+                        : 'bg-[#DC2626]';
+                  const shortType =
+                    item.question.type === 'mcq'
+                      ? 'TN'
+                      : item.question.type === 'true_false'
+                        ? 'Đ/S'
+                        : item.question.type === 'short_answer'
+                          ? 'TLN'
+                          : 'TL';
+                  const isSelected = inspectedQuestionId === item.question.id;
+                  return (
+                    <button
+                      key={item.question.id}
+                      type="button"
+                      onClick={() =>
+                        setInspectedQuestionId(isSelected ? null : item.question.id)
+                      }
+                      className={`text-left p-3 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
+                        isSelected
+                          ? 'bg-[#EFF7F3] border-[#0F4C3F] ring-1 ring-[#0F4C3F]/25'
+                          : 'bg-[#F8FAF9] border-[#E6EEEA] hover:border-[#0F4C3F]/50 hover:bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-semibold text-[#0D221D] truncate">
+                          Câu {item.question.index}{' '}
+                          <span className="text-[10px] font-medium text-[#597169]">
+                            · {shortType}
+                          </span>
+                        </span>
+                        <span
+                          className={`font-mono text-xs font-bold tabular-nums shrink-0 ${
+                            item.pct >= 70
+                              ? 'text-[#0F6D4F]'
+                              : item.pct >= 45
+                                ? 'text-[#8A630D]'
+                                : 'text-[#DC2626]'
+                          }`}
+                        >
+                          {item.pct}%
+                        </span>
+                      </div>
+
+                      <div className="h-1.5 w-full rounded-full bg-[#E6EEEA] overflow-hidden">
+                        <div
+                          style={{ width: `${item.pct}%` }}
+                          className={`h-full rounded-full ${barColor} transition-all duration-300`}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-[#597169] tabular-nums">
+                        <span>
+                          {item.question.type === 'mcq'
+                            ? `${item.correctCount}/${item.totalSubs}`
+                            : `${item.totalSubs} bài`}
+                        </span>
+                        <span className="font-mono">
+                          {item.avgSec}s
+                          {item.fastGuessCount > 0 && (
+                            <span className="text-[#8A630D] font-semibold">
+                              {' '}
+                              · {item.fastGuessCount}&lt;5s
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Expanded Single Question Inspector */}
+              {inspectedStat && (
+                <div className="mt-4 p-5 rounded-2xl bg-[#F8FAF9] border border-[#CEDCD6] space-y-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <div className="text-xs font-semibold text-[#0F4C3F] uppercase tracking-wider">
+                        Chi tiết Câu {inspectedStat.question.index} · {inspectedStat.typeLabel}
+                      </div>
+                      <MathText
+                        text={inspectedStat.question.prompt}
+                        className="text-sm text-[#0D221D] mt-1 leading-relaxed whitespace-pre-line"
+                      />
+                      {inspectedStat.question.imageUrls &&
+                        inspectedStat.question.imageUrls.length > 0 && (
+                          <div className="flex flex-wrap gap-2 mt-2">
+                            {inspectedStat.question.imageUrls.map((url, uIdx) => (
+                              <img
+                                key={uIdx}
+                                src={url}
+                                alt={`Hình câu ${inspectedStat.question.index}`}
+                                className="max-h-36 rounded-lg border border-[#CEDCD6] bg-white object-contain"
+                              />
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingQuestionId(inspectedStat.question.id);
+                          setEditingExam(activeExam);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#0F4C3F] bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Sửa câu này</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInspectedQuestionId(null)}
+                        className="p-1.5 rounded-lg text-[#597169] hover:bg-[#E6EEEA] cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                    <div className="bg-white border border-[#DAE5E0] rounded-xl p-3">
+                      <div className="text-[#597169]">Thời gian TB nhóm làm đúng</div>
+                      <div className="font-mono text-lg font-semibold text-[#0F6D4F] mt-0.5 tabular-nums">
+                        {formatDurationMMSS(inspectedStat.avgRightSec)}
+                      </div>
+                    </div>
+                    <div className="bg-white border border-[#DAE5E0] rounded-xl p-3">
+                      <div className="text-[#597169]">Thời gian TB nhóm làm sai</div>
+                      <div className="font-mono text-lg font-semibold text-[#DC2626] mt-0.5 tabular-nums">
+                        {formatDurationMMSS(inspectedStat.avgWrongSec)}
+                      </div>
+                    </div>
+                    <div className="bg-white border border-[#DAE5E0] rounded-xl p-3">
+                      <div className="text-[#597169]">Số lượt trả lời nhanh (&lt;5s)</div>
+                      <div className="font-mono text-lg font-semibold text-[#8A630D] mt-0.5 tabular-nums">
+                        {inspectedStat.fastGuessCount} em
+                      </div>
+                    </div>
+                  </div>
+
+                  {inspectedStat.question.type === 'mcq' &&
+                    inspectedStat.question.options && (
+                      <div className="bg-white border border-[#DAE5E0] rounded-xl p-4 space-y-2.5">
+                        <div className="text-xs font-semibold text-[#0D221D]">
+                          Phân bố lựa chọn A / B / C / D của cả lớp
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {inspectedStat.question.options.map((optText, oIdx) => {
+                            const count = inspectedStat.optionCounts[oIdx] || 0;
+                            const pct =
+                              inspectedStat.totalSubs > 0
+                                ? Math.round((count / inspectedStat.totalSubs) * 100)
+                                : 0;
+                            const isKey = inspectedStat.question.correctOption === oIdx;
+                            return (
+                              <div
+                                key={oIdx}
+                                className={`p-2.5 rounded-lg border text-xs space-y-1 ${
+                                  isKey
+                                    ? 'border-[#0F6D4F] bg-[#F0FBF6]'
+                                    : 'border-[#EBF1EE] bg-[#F8FAF9]'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-medium text-[#0D221D] min-w-0">
+                                    {OPTION_LETTERS[oIdx]}. <MathText text={optText} inline />
+                                  </span>
+                                  <span className="font-mono font-semibold tabular-nums shrink-0">
+                                    {count} em ({pct}%)
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full bg-[#DAE5E0] rounded-full overflow-hidden">
+                                  <div
+                                    style={{ width: `${pct}%` }}
+                                    className={`h-full ${
+                                      isKey ? 'bg-[#0F6D4F]' : 'bg-[#698078]'
+                                    }`}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                  <div className="bg-white border border-[#DAE5E0] rounded-xl p-4 space-y-2">
+                    <div className="text-xs font-semibold text-[#0D221D]">
+                      Chi tiết thời gian &amp; kết quả từng học sinh ở Câu{' '}
+                      {inspectedStat.question.index}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-52 overflow-y-auto">
+                      {inspectedStat.studentBreakdown.map((sb) => (
+                        <button
+                          key={sb.submissionId}
+                          type="button"
+                          onClick={() => onSelectSubmission(sb.submissionId)}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#EBF1EE] hover:border-[#0F4C3F] text-xs text-left cursor-pointer"
+                        >
+                          <span className="font-medium text-[#0D221D] truncate">
+                            {sb.studentName}
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
+                            <span
+                              className={
+                                sb.isFast ? 'text-[#8A630D] font-semibold' : 'text-[#4A615A]'
+                              }
+                            >
+                              {sb.timeSpentSeconds}s{sb.isFast ? '!' : ''}
+                            </span>
+                            <span
+                              className={
+                                sb.isCorrect
+                                  ? 'text-[#0F6D4F] font-semibold'
+                                  : 'text-[#DC2626] font-semibold'
+                              }
+                            >
+                              {sb.score}/{sb.maxScore}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
           </div>
         )}
 
-        {/* 4 KPI cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-2 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
-            <div className="text-xs font-semibold tracking-[0.06em] text-[#597169] uppercase">
-              Bài đã nộp
-            </div>
-            <div className="font-serif text-3xl font-semibold text-[#0D221D] tabular-nums">
-              {totalSubs}
-            </div>
-            <div className="text-xs text-[#597169]">
-              {classFilter === 'all'
-                ? 'Dữ liệu thực tế đang ghi nhận'
-                : `Đang lọc riêng Lớp ${classFilter}`}
-            </div>
-          </div>
-
-          <div className="bg-gradient-to-br from-[#FFFFFF] via-[#FFFFFF] to-[#FDF8EB] border border-[#EAD8A6] rounded-2xl p-5 space-y-2 shadow-[0_1px_2px_rgba(200,155,43,0.08)]">
-            <div className="text-xs font-semibold tracking-[0.06em] text-[#8A630D] uppercase">
-              Điểm trung bình
-            </div>
-            <div className="font-serif text-3xl font-semibold text-[#0A362C] tabular-nums">
-              {totalSubs > 0 ? avgScore10.toFixed(2) : '0'}/10
-            </div>
-            <div className="text-xs text-[#7A580B] tabular-nums">
-              {totalSubs > 0 && Math.abs(avgRawMax - 10) > 0.01
-                ? `Điểm gốc TB: ${formatScore(avgRawScore)}/${formatScore(avgRawMax)}`
-                : 'Quy đổi thang 10 điểm'}
-            </div>
-          </div>
-
-          <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-2 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
-            <div className="text-xs font-semibold tracking-[0.06em] text-[#597169] uppercase">
-              Tỉ lệ đạt (≥50%)
-            </div>
-            <div className="font-serif text-3xl font-semibold text-[#0D221D] tabular-nums">
-              {passRate}%
-            </div>
-            <div className="text-xs text-[#597169] tabular-nums">
-              {passCount}/{totalSubs} em
-            </div>
-          </div>
-
-          <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-2 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
-            <div className="text-xs font-semibold tracking-[0.06em] text-[#597169] uppercase">
-              Chờ AI chấm
-            </div>
-            <div className="font-serif text-3xl font-semibold text-[#0D221D] tabular-nums">
-              {pendingEssay}
-            </div>
-            <div className="text-xs text-[#597169]">
-              {pendingEssay === 0 ? 'Đã chấm xong' : 'Sẵn sàng AI chấm hàng loạt'}
-            </div>
-          </div>
-        </div>
-
-        {/* Class-by-class Score Breakdown for this Exam */}
-        <ClassStatsSection
-          teacherId={teacherId}
-          title={`Thống kê điểm theo từng lớp — ${activeExam.title}`}
-          subtitle="Bấm «Lọc lớp» ở bất kỳ lớp nào để cập nhật toàn bộ biểu đồ, tỉ lệ từng câu và danh sách bài nộp bên dưới."
-          classes={classes}
-          submissions={allExamSubs}
-          activeClassFilter={classFilter}
-          onSelectClassFilter={setClassFilter}
-          exportPrefix={activeExam.examCode}
-        />
-
-        {/* Perfunctory Behavior Detection Banner for this Exam */}
-        {examSubs.length > 0 && (
-          <section className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* TAB 4: GIÁM SÁT ĐỐI PHÓ */}
+        {examDetailTab === 'integrity' && (
+          <section className="bg-white border border-[#DAE5E0] rounded-2xl p-5 space-y-4 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h2 className="font-serif text-lg font-semibold text-[#0D221D] flex items-center gap-2">
                   {cohortEffort.perfunctoryCount > 0 ? (
@@ -1783,13 +3161,125 @@ export function ExamsView({
                   ) : (
                     <CheckCircle2 className="w-4 h-4 text-[#0F6D4F]" />
                   )}
-                  <span>Phân tích học sinh làm bài đối phó trong đề này</span>
+                  <span>Giám sát hành vi làm bài &amp; phát hiện đối phó</span>
                 </h2>
                 <p className="text-xs text-[#597169] mt-0.5">
-                  Đánh giá tự động dựa trên thời gian trả lời từng câu (&lt;5s), lặp đáp án A/B/C/D, bỏ trống tự luận và số lần vi phạm.
+                  Đánh giá dựa trên tốc độ trả lời (&lt;5s/câu), chọn lặp một đáp án, bỏ trống tự luận và số lần thoát màn hình.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {classOptions.length > 0 && (
+                  <select
+                    aria-label="Lọc giám sát theo lớp"
+                    value={classFilter}
+                    onChange={(e) => setClassFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  >
+                    <option value="all">Tất cả các lớp</option>
+                    {classOptions.map((c) => (
+                      <option key={c} value={c}>
+                        Lớp {c}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#698078] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchSub}
+                    onChange={(e) => setSearchSub(e.target.value)}
+                    placeholder="Tìm tên học sinh, mã HS..."
+                    className="pl-8 pr-7 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] focus:bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F] w-48"
+                  />
+                  {searchSub && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchSub('')}
+                      aria-label="Xóa từ khóa tìm kiếm"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#597169] hover:text-[#0D221D] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 3 Effort Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  setEffortFilter((prev) => (prev === 'perfunctory' ? 'all' : 'perfunctory'))
+                }
+                className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                  effortFilter === 'perfunctory'
+                    ? 'bg-[#FEF2F2] border-[#DC2626]'
+                    : 'bg-[#FEF2F2]/50 border-[#FECACA] hover:bg-[#FEF2F2]'
+                }`}
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#B91C1C]">
+                  Làm bài đối phó
+                </div>
+                <div className="font-serif text-2xl font-semibold text-[#991B1B] mt-1 tabular-nums">
+                  {cohortEffort.perfunctoryCount} bài
+                </div>
+                <div className="text-[11px] text-[#B91C1C] mt-0.5">
+                  Rủi ro cao · Bấm để lọc riêng
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setEffortFilter((prev) => (prev === 'watch' ? 'all' : 'watch'))
+                }
+                className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                  effortFilter === 'watch'
+                    ? 'bg-[#FDF8EB] border-[#C89B2B]'
+                    : 'bg-[#FDF8EB]/50 border-[#EAD8A6] hover:bg-[#FDF8EB]'
+                }`}
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8A630D]">
+                  Cần lưu ý
+                </div>
+                <div className="font-serif text-2xl font-semibold text-[#7A580B] mt-1 tabular-nums">
+                  {cohortEffort.watchCount} bài
+                </div>
+                <div className="text-[11px] text-[#8A630D] mt-0.5">
+                  Có câu &lt;5s hoặc vi phạm nhẹ
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setEffortFilter((prev) => (prev === 'serious' ? 'all' : 'serious'))
+                }
+                className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                  effortFilter === 'serious'
+                    ? 'bg-[#EFF7F3] border-[#0F4C3F]'
+                    : 'bg-[#F8FAF9] border-[#DAE5E0] hover:bg-[#EFF7F3]'
+                }`}
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#0F6D4F]">
+                  Nghiêm túc
+                </div>
+                <div className="font-serif text-2xl font-semibold text-[#0A362C] mt-1 tabular-nums">
+                  {cohortEffort.seriousCount} bài
+                </div>
+                <div className="text-[11px] text-[#4A615A] mt-0.5">
+                  Thời gian &amp; thao tác ổn định
+                </div>
+              </button>
+            </div>
+
+            {/* Effort Filter Chips + Bulk Actions for Perfunctory Cleanup */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EDF3F0] text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(['all', 'perfunctory', 'watch', 'serious'] as const).map((lvl) => {
                   const count =
                     lvl === 'all'
@@ -1813,12 +3303,12 @@ export function ExamsView({
                       key={lvl}
                       type="button"
                       onClick={() => setEffortFilter(lvl)}
-                      className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer tabular-nums ${
+                      className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer tabular-nums ${
                         active
                           ? lvl === 'perfunctory'
                             ? 'bg-[#B91C1C] border-[#B91C1C] text-white'
                             : lvl === 'watch'
-                              ? 'bg-[#8A630D] border-[#8A630D] text-white'
+                              ? 'bg-[#D9A326] border-[#C89B2B] text-[#0D221D]'
                               : 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
                           : 'bg-[#F8FAF9] border-[#DAE5E0] text-[#3A524A] hover:bg-[#EFF7F3]'
                       }`}
@@ -1827,6 +3317,9 @@ export function ExamsView({
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
                 {cohortEffort.perfunctoryCount > 0 && (
                   <button
                     type="button"
@@ -1836,1076 +3329,235 @@ export function ExamsView({
                       );
                       setEffortFilter('perfunctory');
                     }}
-                    className="px-2.5 py-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] font-semibold hover:bg-[#FEE2E2] cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] font-semibold hover:bg-[#FEE2E2] cursor-pointer"
                   >
                     Chọn {cohortEffort.perfunctoryCount} bài đối phó
                   </button>
                 )}
+
+                {selectedSubIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDelete(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#FECACA] bg-[#B91C1C] text-white font-semibold hover:bg-[#991B1B] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Xoá {selectedSubIds.size} bài đã chọn</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            {cohortEffort.flaggedItems.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {cohortEffort.flaggedItems.slice(0, 6).map(({ submission: sub, analysis }) => (
+            {confirmBulkDelete && selectedSubIds.size > 0 && (
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex flex-wrap items-center justify-between gap-3 text-xs text-[#991B1B]">
+                <span>
+                  Xác nhận xoá <strong>{selectedSubIds.size}</strong> bài nộp đã chọn để thu số liệu chuẩn?
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
                   <button
-                    key={sub.id}
                     type="button"
-                    onClick={() => onSelectSubmission(sub.id)}
-                    className="p-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2]/60 text-left hover:bg-[#FEE2E2]/60 transition-colors cursor-pointer space-y-1"
+                    disabled={bulkDeleting}
+                    onClick={handleBulkDeleteSubs}
+                    className="px-3 py-1.5 rounded-lg bg-[#B91C1C] text-white font-semibold hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-[#0D221D] truncate">
-                        {sub.studentName} {sub.className ? `(${sub.className})` : ''}
-                      </span>
-                      <span className="font-mono font-semibold text-[#B91C1C] shrink-0">
-                        {analysis.riskScore}%
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#991B1B] line-clamp-2">
-                      {analysis.reasons.join(' · ')}
-                    </p>
+                    {bulkDeleting ? 'Đang xoá...' : 'Xác nhận xoá'}
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    disabled={bulkDeleting}
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="px-3 py-1.5 rounded-lg border border-[#FECACA] bg-white text-[#991B1B] font-medium hover:bg-[#FEF2F2] cursor-pointer"
+                  >
+                    Huỷ
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {integritySubs.length === 0 ? (
+              <div className="py-10 text-center text-sm text-[#597169]">
+                Không có bài nộp nào thuộc nhóm hành vi đang lọc.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#DAE5E0] text-[11px] font-semibold text-[#597169] uppercase tracking-wider">
+                      <th className="py-3 pr-3 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Chọn tất cả bài đang hiển thị"
+                          checked={allIntegritySelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedSubIds(new Set(integritySubs.map((s) => s.id)));
+                            } else {
+                              setSelectedSubIds(new Set());
+                              setConfirmBulkDelete(false);
+                            }
+                          }}
+                          className="rounded border-[#CEDCD6] accent-[#0F4C3F] cursor-pointer"
+                        />
+                      </th>
+                      <th className="py-3 pr-4">Học sinh</th>
+                      <th className="py-3 pr-4">Lớp</th>
+                      <th className="py-3 pr-4">Mức độ</th>
+                      <th className="py-3 pr-4">Thời gian / Vi phạm</th>
+                      <th className="py-3 pr-4">Dấu hiệu chi tiết</th>
+                      <th className="py-3 pr-4">Điểm</th>
+                      <th className="py-3 text-right">Xử lý</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDF3F0] text-xs">
+                    {integritySubs.map((sub) => {
+                      const eff = cohortEffort.bySubmissionId.get(sub.id);
+                      const fastCount = sub.answers.filter(
+                        (a) => a.timeSpentSeconds > 0 && a.timeSpentSeconds < 5
+                      ).length;
+                      const isChecked = selectedSubIds.has(sub.id);
+                      const isConfirming = confirmDeleteSubId === sub.id;
+                      const isDeleting = deletingSubId === sub.id;
+
+                      return (
+                        <tr
+                          key={sub.id}
+                          onClick={() => onSelectSubmission(sub.id)}
+                          className={`transition-colors cursor-pointer ${
+                            isChecked ? 'bg-[#EFF7F3]' : 'hover:bg-[#F8FAF9]'
+                          }`}
+                        >
+                          <td
+                            className="py-3 pr-3"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              aria-label={`Chọn bài của ${sub.studentName}`}
+                              checked={isChecked}
+                              onChange={(e) => {
+                                setSelectedSubIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (e.target.checked) next.add(sub.id);
+                                  else next.delete(sub.id);
+                                  if (next.size === 0) setConfirmBulkDelete(false);
+                                  return next;
+                                });
+                              }}
+                              className="rounded border-[#CEDCD6] accent-[#0F4C3F] cursor-pointer"
+                            />
+                          </td>
+                          <td className="py-3 pr-4">
+                            <div className="font-semibold text-[#0D221D]">
+                              {sub.studentName}
+                            </div>
+                            {sub.studentCode && (
+                              <div className="font-mono text-[11px] text-[#597169]">
+                                Mã HS: {sub.studentCode}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 text-[#4A615A] whitespace-nowrap">
+                            {sub.className || '—'}
+                          </td>
+                          <td className="py-3 pr-4 whitespace-nowrap font-semibold tabular-nums">
+                            {eff?.level === 'perfunctory' ? (
+                              <span className="text-[#B91C1C]">
+                                Đối phó ({eff.riskScore}%)
+                              </span>
+                            ) : eff?.level === 'watch' ? (
+                              <span className="text-[#8A630D]">
+                                Lưu ý ({eff.riskScore}%)
+                              </span>
+                            ) : (
+                              <span className="text-[#0F6D4F]">Nghiêm túc</span>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 font-mono tabular-nums text-[#3A524A] whitespace-nowrap">
+                            <span>{formatDurationMMSS(sub.durationSeconds)}</span>
+                            <span className="text-[#9DB0A8]"> · </span>
+                            <span>{sub.violationCount} vi phạm</span>
+                            {fastCount > 0 && (
+                              <>
+                                <span className="text-[#9DB0A8]"> · </span>
+                                <span className="text-[#8A630D]">{fastCount} câu &lt;5s</span>
+                              </>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 text-[#4A615A] max-w-xs">
+                            {eff && eff.reasons.length > 0 ? (
+                              <span
+                                className={
+                                  eff.level === 'perfunctory'
+                                    ? 'text-[#B91C1C] font-medium'
+                                    : 'text-[#8A630D]'
+                                }
+                              >
+                                {eff.reasons.join(' · ')}
+                              </span>
+                            ) : (
+                              <span className="text-[#597169]">Không có bất thường</span>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 font-semibold tabular-nums text-[#0D221D] whitespace-nowrap">
+                            {formatScore(sub.totalScore)}/{formatScore(sub.maxScore)}
+                          </td>
+                          <td
+                            className="py-3 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {isConfirming ? (
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => handleDeleteSingleSub(sub.id)}
+                                  className="px-2 py-1 rounded bg-[#B91C1C] text-white font-semibold hover:bg-[#991B1B] cursor-pointer"
+                                >
+                                  {isDeleting ? 'Đang xoá...' : 'Xoá'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => setConfirmDeleteSubId(null)}
+                                  className="px-2 py-1 rounded border border-[#CEDCD6] bg-white text-[#4A615A] cursor-pointer"
+                                >
+                                  Huỷ
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectSubmission(sub.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>Xem bài</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSubActionError(null);
+                                    setConfirmDeleteSubId(sub.id);
+                                  }}
+                                  title="Xoá bài làm đối phó"
+                                  aria-label="Xoá bài làm đối phó"
+                                  className="p-1.5 rounded-lg text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </section>
         )}
-
-        {/* Charts Row */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Chart 1: Phân bố điểm */}
-          <div className="lg:col-span-7 bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
-            <div>
-              <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
-                Phân bố điểm
-              </h2>
-              <p className="text-xs text-[#597169] mt-0.5">
-                Số học sinh theo mức phần trăm điểm đạt được
-              </p>
-            </div>
-
-            <div className="h-56 flex items-stretch gap-3 pt-2">
-              <div className="flex flex-col justify-between text-[11px] text-[#597169] tabular-nums pb-7 text-right w-7 shrink-0">
-                <span>{yAxisMax}</span>
-                <span>{yAxisStep * 3}</span>
-                <span>{yAxisStep * 2}</span>
-                <span>{yAxisStep}</span>
-                <span>0</span>
-              </div>
-
-              <div className="flex-1 flex flex-col">
-                <div className="relative flex-1 flex items-end justify-around gap-3 border-b border-[#DAE5E0] px-2">
-                  {[0, 25, 50, 75, 100].map((topPct) => (
-                    <div
-                      key={topPct}
-                      style={{ top: `${topPct}%` }}
-                      className="absolute left-0 right-0 border-t border-dashed border-[#E6EEEA] pointer-events-none"
-                    />
-                  ))}
-
-                  {buckets.map((b) => {
-                    const heightPct =
-                      yAxisMax > 0 ? Math.round((b.count / yAxisMax) * 100) : 0;
-                    return (
-                      <div
-                        key={b.label}
-                        className="relative z-10 flex-1 max-w-14 h-full flex flex-col justify-end items-center group"
-                      >
-                        <div className="text-[11px] font-semibold text-[#0F4C3F] mb-1 opacity-0 group-hover:opacity-100 transition-opacity tabular-nums">
-                          {b.count} em
-                        </div>
-                        <div
-                          style={{
-                            height: b.count > 0 ? `${Math.max(heightPct, 6)}%` : '0%',
-                          }}
-                          className="w-full bg-[#0F4C3F] rounded-t-lg transition-all duration-200 group-hover:bg-[#0A362C]"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="flex justify-around gap-3 pt-2.5 text-xs text-[#4A615A]">
-                  {buckets.map((b) => (
-                    <span key={b.label} className="flex-1 text-center truncate">
-                      {b.label}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Chart 2: Điểm trung bình theo phần */}
-          <div className="lg:col-span-5 bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
-            <div>
-              <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
-                Điểm trung bình theo phần
-              </h2>
-              <p className="text-xs text-[#597169] mt-0.5">
-                Phần nào cả lớp còn yếu nhất
-              </p>
-            </div>
-
-            <div className="h-56 flex items-stretch gap-3 pt-2">
-              <div className="flex flex-col justify-between text-[11px] text-[#597169] tabular-nums pb-7 text-right w-9 shrink-0">
-                <span>100%</span>
-                <span>75%</span>
-                <span>50%</span>
-                <span>25%</span>
-                <span>0%</span>
-              </div>
-
-              <div className="flex-1 flex flex-col">
-                <div className="relative flex-1 flex items-end justify-around gap-4 border-b border-[#DAE5E0] px-2">
-                  {[0, 25, 50, 75, 100].map((topPct) => (
-                    <div
-                      key={topPct}
-                      style={{ top: `${topPct}%` }}
-                      className="absolute left-0 right-0 border-t border-dashed border-[#E6EEEA] pointer-events-none"
-                    />
-                  ))}
-
-                  {partStats.map((part) => (
-                    <div
-                      key={part.label}
-                      className="relative z-10 flex-1 max-w-14 h-full flex flex-col justify-end items-center group"
-                    >
-                      <div className="text-[11px] font-semibold text-[#8A630D] mb-1 tabular-nums">
-                        {part.hasQuestions ? `${part.pct}%` : '—'}
-                      </div>
-                      <div
-                        style={{
-                          height: part.hasQuestions
-                            ? `${Math.max(part.pct, 4)}%`
-                            : '0%',
-                        }}
-                        className="w-full bg-gradient-to-t from-[#B0831A] to-[#D6AE45] rounded-t-lg transition-all duration-200 group-hover:from-[#8A630D] group-hover:to-[#C89B2B]"
-                      />
-                    </div>
-                  ))}
-                </div>
-                <div className="flex justify-around gap-4 pt-2.5 text-xs text-[#4A615A]">
-                  {partStats.map((part) => (
-                    <span key={part.label} className="flex-1 text-center truncate">
-                      {part.label}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Weak Knowledge & Cognitive Level Analytics */}
-        {examSubs.length > 0 && weakKnowledge.totalSamples > 0 && (
-          <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
-                  Những kiến thức &amp; mức độ học sinh còn yếu
-                </h2>
-                <p className="text-xs text-[#597169] mt-0.5">
-                  Tổng hợp từ {examSubs.length} bài đã nộp để giáo viên tập trung ôn tập đúng trọng tâm kiến thức bị hổng.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleExportExcel}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Tải báo cáo Excel</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              <div className="lg:col-span-7 space-y-3">
-                <div className="text-xs font-semibold uppercase tracking-wider text-[#597169]">
-                  Chuyên đề kiến thức cần củng cố (xếp từ yếu nhất)
-                </div>
-                <div className="space-y-2.5">
-                  {weakKnowledge.weakTopics.slice(0, 6).map((wt) => {
-                    const barColor =
-                      wt.avgEarnedPct >= 75
-                        ? 'bg-[#0F6D4F]'
-                        : wt.avgEarnedPct >= 50
-                          ? 'bg-[#C89B2B]'
-                          : 'bg-[#DC2626]';
-                    return (
-                      <div key={wt.topic} className="p-3 rounded-xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-semibold text-[#0D221D]">{wt.topic}</span>
-                          <span className="font-mono font-semibold text-[#0D221D] tabular-nums">
-                            Đạt {wt.avgEarnedPct}%
-                          </span>
-                        </div>
-                        <div className="h-2 w-full rounded-full bg-[#E6EEEA] overflow-hidden">
-                          <div style={{ width: `${wt.avgEarnedPct}%` }} className={`h-full rounded-full ${barColor}`} />
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#597169] tabular-nums">
-                          <span>
-                            {wt.wrongOrPartialCount}/{wt.attemptSamples} lượt chưa đạt tối đa
-                          </span>
-                          <span>
-                            Liên quan: {wt.questionIndices.slice(0, 8).map((i) => `Câu ${i}`).join(', ')}
-                            {wt.questionIndices.length > 8 ? '...' : ''}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="lg:col-span-5 space-y-3">
-                <div className="text-xs font-semibold uppercase tracking-wider text-[#597169]">
-                  Kết quả theo mức độ nhận thức
-                </div>
-                <div className="space-y-2.5">
-                  {weakKnowledge.cognitiveBreakdown.map((cog) => {
-                    const barColor =
-                      cog.accuracyPct >= 75
-                        ? 'bg-[#0F6D4F]'
-                        : cog.accuracyPct >= 50
-                          ? 'bg-[#C89B2B]'
-                          : 'bg-[#DC2626]';
-                    return (
-                      <div key={cog.level} className="p-3 rounded-xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-[#0D221D]">{cog.label}</span>
-                          <span className="font-mono font-semibold tabular-nums">{cog.accuracyPct}%</span>
-                        </div>
-                        <div className="h-2 w-full rounded-full bg-[#E6EEEA] overflow-hidden">
-                          <div style={{ width: `${cog.accuracyPct}%` }} className={`h-full rounded-full ${barColor}`} />
-                        </div>
-                        <div className="text-[11px] text-[#597169] tabular-nums">
-                          {cog.attemptSamples} lượt trả lời trên đề này
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* Per-question accuracy & response time drilldown */}
-        <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
-                Tỉ lệ đúng &amp; thời gian trả lời theo từng câu
-              </h2>
-              <p className="text-xs text-[#597169] mt-0.5">
-                Bấm vào bất kỳ câu nào để xem phân bố lựa chọn A/B/C/D và tốc độ từng học sinh.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-            {questionStats.map((item) => {
-              const barColor =
-                item.pct >= 70
-                  ? 'bg-[#0F6D4F]'
-                  : item.pct >= 45
-                    ? 'bg-[#C89B2B]'
-                    : 'bg-[#DC2626]';
-              const isSelected = inspectedQuestionId === item.question.id;
-              return (
-                <button
-                  key={item.question.id}
-                  type="button"
-                  onClick={() =>
-                    setInspectedQuestionId(isSelected ? null : item.question.id)
-                  }
-                  className={`text-left p-3 -mx-3 rounded-xl transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#EFF7F3] ring-1 ring-[#0F4C3F]/35'
-                      : 'hover:bg-[#F8FAF9]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-sm gap-2">
-                    <span className="text-[#0D221D] font-medium">
-                      Câu {item.question.index} · {item.typeLabel}
-                    </span>
-                    <span className="font-semibold text-[#0D221D] tabular-nums">
-                      {item.pct}%
-                    </span>
-                  </div>
-                  <div className="h-2 w-full rounded-full bg-[#E6EEEA] overflow-hidden my-1.5">
-                    <div
-                      style={{ width: `${item.pct}%` }}
-                      className={`h-full rounded-full ${barColor} transition-all duration-300`}
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#597169] tabular-nums">
-                    <span>
-                      {item.question.type === 'mcq'
-                        ? `${item.correctCount}/${item.totalSubs} em làm đúng`
-                        : `Đạt TB ${item.pct}% (${item.totalSubs} bài)`}
-                    </span>
-                    <span className="inline-flex items-center gap-2 font-mono">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        TB {item.avgSec}s
-                      </span>
-                      {item.fastGuessCount > 0 && (
-                        <span className="text-[#8A630D] font-sans font-semibold">
-                          · {item.fastGuessCount} em &lt;5s
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Expanded Single Question Inspector */}
-          {inspectedStat && (
-            <div className="mt-4 p-5 rounded-2xl bg-[#F8FAF9] border border-[#CEDCD6] space-y-4">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="text-xs font-semibold text-[#0F4C3F] uppercase tracking-wider">
-                    Chi tiết Câu {inspectedStat.question.index} · {inspectedStat.typeLabel}
-                  </div>
-                  <MathText
-                    text={inspectedStat.question.prompt}
-                    className="text-sm text-[#0D221D] mt-1 leading-relaxed whitespace-pre-line"
-                  />
-                  {inspectedStat.question.imageUrls &&
-                    inspectedStat.question.imageUrls.length > 0 && (
-                      <div className="flex flex-wrap gap-2 mt-2">
-                        {inspectedStat.question.imageUrls.map((url, uIdx) => (
-                          <img
-                            key={uIdx}
-                            src={url}
-                            alt={`Hình câu ${inspectedStat.question.index}`}
-                            className="max-h-36 rounded-lg border border-[#CEDCD6] bg-white object-contain"
-                          />
-                        ))}
-                      </div>
-                    )}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingQuestionId(inspectedStat.question.id);
-                      setEditingExam(activeExam);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#0F4C3F] bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Sửa câu này</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInspectedQuestionId(null)}
-                    className="p-1.5 rounded-lg text-[#597169] hover:bg-[#E6EEEA] cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                <div className="bg-white border border-[#DAE5E0] rounded-xl p-3">
-                  <div className="text-[#597169]">Thời gian TB nhóm làm đúng</div>
-                  <div className="font-mono text-lg font-semibold text-[#0F6D4F] mt-0.5 tabular-nums">
-                    {formatDurationMMSS(inspectedStat.avgRightSec)}
-                  </div>
-                </div>
-                <div className="bg-white border border-[#DAE5E0] rounded-xl p-3">
-                  <div className="text-[#597169]">Thời gian TB nhóm làm sai</div>
-                  <div className="font-mono text-lg font-semibold text-[#DC2626] mt-0.5 tabular-nums">
-                    {formatDurationMMSS(inspectedStat.avgWrongSec)}
-                  </div>
-                </div>
-                <div className="bg-white border border-[#DAE5E0] rounded-xl p-3">
-                  <div className="text-[#597169]">Số lượt trả lời nhanh (&lt;5s)</div>
-                  <div className="font-mono text-lg font-semibold text-[#8A630D] mt-0.5 tabular-nums">
-                    {inspectedStat.fastGuessCount} em
-                  </div>
-                </div>
-              </div>
-
-              {inspectedStat.question.type === 'mcq' &&
-                inspectedStat.question.options && (
-                  <div className="bg-white border border-[#DAE5E0] rounded-xl p-4 space-y-2.5">
-                    <div className="text-xs font-semibold text-[#0D221D]">
-                      Phân bố lựa chọn A / B / C / D của cả lớp
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {inspectedStat.question.options.map((optText, oIdx) => {
-                        const count = inspectedStat.optionCounts[oIdx] || 0;
-                        const pct =
-                          inspectedStat.totalSubs > 0
-                            ? Math.round((count / inspectedStat.totalSubs) * 100)
-                            : 0;
-                        const isKey = inspectedStat.question.correctOption === oIdx;
-                        return (
-                          <div
-                            key={oIdx}
-                            className={`p-2.5 rounded-lg border text-xs space-y-1 ${
-                              isKey
-                                ? 'border-[#0F6D4F] bg-[#F0FBF6]'
-                                : 'border-[#EBF1EE] bg-[#F8FAF9]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-medium text-[#0D221D] min-w-0">
-                                {OPTION_LETTERS[oIdx]}. <MathText text={optText} inline />
-                              </span>
-                              <span className="font-mono font-semibold tabular-nums shrink-0">
-                                {count} em ({pct}%)
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full bg-[#DAE5E0] rounded-full overflow-hidden">
-                              <div
-                                style={{ width: `${pct}%` }}
-                                className={`h-full ${
-                                  isKey ? 'bg-[#0F6D4F]' : 'bg-[#698078]'
-                                }`}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-              {/* Student-level timing list for this question */}
-              <div className="bg-white border border-[#DAE5E0] rounded-xl p-4 space-y-2">
-                <div className="text-xs font-semibold text-[#0D221D]">
-                  Chi tiết thời gian &amp; kết quả từng học sinh ở Câu{' '}
-                  {inspectedStat.question.index}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-52 overflow-y-auto">
-                  {inspectedStat.studentBreakdown.map((sb) => (
-                    <button
-                      key={sb.submissionId}
-                      type="button"
-                      onClick={() => onSelectSubmission(sb.submissionId)}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#EBF1EE] hover:border-[#0F4C3F] text-xs text-left cursor-pointer"
-                    >
-                      <span className="font-medium text-[#0D221D] truncate">
-                        {sb.studentName}
-                      </span>
-                      <span className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
-                        <span
-                          className={
-                            sb.isFast ? 'text-[#8A630D] font-semibold' : 'text-[#4A615A]'
-                          }
-                        >
-                          {sb.timeSpentSeconds}s{sb.isFast ? '!' : ''}
-                        </span>
-                        <span
-                          className={
-                            sb.isCorrect
-                              ? 'text-[#0F6D4F] font-semibold'
-                              : 'text-[#DC2626] font-semibold'
-                          }
-                        >
-                          {sb.score}/{sb.maxScore}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Submissions list for this exam */}
-        <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-4 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="font-serif text-lg font-semibold text-[#0D221D]">
-                Danh sách bài nộp ({filteredSubs.length})
-              </h2>
-              <p className="text-xs text-[#597169] mt-0.5">
-                Tick chọn từng bài hoặc chạy hàng loạt để AI chấm lại chuẩn barem, phân tích học lực và tạo lời phê ngắn gọn.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {filteredSubs.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    disabled={syncingExamId === activeExam.id || batchRunning}
-                    onClick={() => void handleSyncSubsWithExam(targetBatchSubs)}
-                    title="Tính lại điểm các bài đã nộp theo đáp án và thang điểm hiện tại của đề (không gọi AI)"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        syncingExamId === activeExam.id ? 'animate-spin' : ''
-                      }`}
-                    />
-                    <span>
-                      {syncingExamId === activeExam.id
-                        ? 'Đang cập nhật...'
-                        : `Cập nhật điểm từ đề (${
-                            selectedSubIds.size > 0
-                              ? `${selectedSubIds.size} bài chọn`
-                              : `${filteredSubs.length} bài`
-                          })`}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={batchRunning}
-                    onClick={() => {
-                      setBatchResult(null);
-                      setBatchPanelMode((m) => (m === 'regrade' ? 'none' : 'regrade'));
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
-                      batchPanelMode === 'regrade'
-                        ? 'bg-[#B0831A] border-[#9A7113] text-white'
-                        : 'bg-[#FDF8EB] border-[#EAD8A6] text-[#8A630D] hover:bg-[#FAF1D6]'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>
-                      AI chấm hàng loạt (
-                      {selectedSubIds.size > 0
-                        ? `${selectedSubIds.size} bài chọn`
-                        : `${filteredSubs.length} bài`}
-                      )
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={batchRunning}
-                    onClick={() => {
-                      setBatchResult(null);
-                      setBatchPanelMode((m) => (m === 'analyze' ? 'none' : 'analyze'));
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
-                      batchPanelMode === 'analyze'
-                        ? 'bg-[#0F4C3F] border-[#0A362C] text-white'
-                        : 'bg-[#EFF7F3] border-[#C5DDD3] text-[#0F4C3F] hover:bg-[#DCECE4]'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>
-                      Phân tích AI (
-                      {selectedSubIds.size > 0
-                        ? `${selectedSubIds.size} bài chọn`
-                        : `${filteredSubs.length} bài`}
-                      )
-                    </span>
-                  </button>
-                </>
-              )}
-
-              {selectedSubIds.size > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmBulkDelete(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold hover:bg-[#FEE2E2] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Xoá {selectedSubIds.size} bài đã chọn</span>
-                </button>
-              )}
-
-              <select
-                value={classFilter}
-                onChange={(e) => setClassFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-              >
-                <option value="all">Tất cả các lớp</option>
-                {classOptions.map((c) => (
-                  <option key={c} value={c}>
-                    Lớp {c}
-                  </option>
-                ))}
-              </select>
-
-              <div className="relative">
-                <Search className="w-4 h-4 text-[#698078] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchSub}
-                  onChange={(e) => setSearchSub(e.target.value)}
-                  placeholder="Tìm tên học sinh..."
-                  className="pl-9 pr-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-sm focus:outline-none focus:border-[#0F4C3F] w-48"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Status filter chips */}
-          {examSubs.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {(
-                [
-                  { id: 'all', label: `Tất cả (${examSubs.length})` },
-                  { id: 'pending_essay', label: `Chờ AI chấm (${pendingEssay})` },
-                  { id: 'graded', label: `Đã chấm (${gradedEssayCount})` },
-                ] as const
-              ).map((tab) => {
-                const active = statusFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setStatusFilter(tab.id)}
-                    className={`px-3 py-1 rounded-lg border font-semibold transition-colors cursor-pointer tabular-nums ${
-                      active
-                        ? tab.id === 'pending_essay'
-                          ? 'bg-[#B0831A] border-[#9A7113] text-white'
-                          : 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
-                        : 'bg-[#F8FAF9] border-[#DAE5E0] text-[#3A524A] hover:bg-[#EFF7F3]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Batch AI Options Strip */}
-          {batchPanelMode !== 'none' && !batchRunning && targetBatchSubs.length > 0 && (
-            <div className="p-4 rounded-xl border border-[#C5DDD3] bg-[#F8FAF9] space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#0D221D] flex items-center gap-1.5">
-                    {batchPanelMode === 'regrade' ? (
-                      <>
-                        <Sparkles className="w-4 h-4 text-[#B0831A]" />
-                        <span>
-                          AI chấm hàng loạt cho {targetBatchSubs.length} bài nộp
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4 text-[#0F4C3F]" />
-                        <span>
-                          Phân tích &amp; tạo nhận xét ngắn gọn bằng AI cho {targetBatchSubs.length} bài nộp
-                        </span>
-                      </>
-                    )}
-                  </h3>
-                  <p className="text-xs text-[#597169] mt-0.5">
-                    {batchPanelMode === 'regrade'
-                      ? 'Tính lại điểm trắc nghiệm/Đúng-Sai/điền số theo đáp án mới nhất, đồng thời chạy tuần tự từng bài một (nghỉ 1,5 giây) để AI chấm tự luận/ảnh theo barem và lưu ngay điểm + nhận xét.'
-                      : 'AI đối chiếu thời gian từng câu, tỉ lệ đúng của lớp và dấu hiệu đối phó để lưu phân tích chi tiết và lời phê ngắn gọn (1–2 câu).'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setBatchPanelMode('none')}
-                  className="p-1 rounded-lg text-[#597169] hover:text-[#0D221D] cursor-pointer"
-                  aria-label="Đóng bảng tùy chọn AI"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {batchPanelMode === 'regrade' && (
-                <div>
-                  <label className="block text-xs font-medium text-[#3A524A] mb-1">
-                    Ghi chú barem chấm tự luận bổ sung (tuỳ chọn)
-                  </label>
-                  <input
-                    type="text"
-                    value={batchCustomBarem}
-                    onChange={(e) => setBatchCustomBarem(e.target.value)}
-                    placeholder="VD: Thiếu đơn vị trừ 0.25đ; chấp nhận làm tròn 2 chữ số thập phân..."
-                    className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-                  />
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#3A524A]">
-                {batchPanelMode === 'regrade' && (
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={batchAlsoAnalyze}
-                      onChange={(e) => setBatchAlsoAnalyze(e.target.checked)}
-                      className="rounded border-[#CEDCD6] accent-[#0F4C3F]"
-                    />
-                    <span>Kèm phân tích học lực toàn bài bằng AI</span>
-                  </label>
-                )}
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={batchOverwriteComment}
-                    onChange={(e) => setBatchOverwriteComment(e.target.checked)}
-                    className="rounded border-[#CEDCD6] accent-[#0F4C3F]"
-                  />
-                  <span>Cập nhật lời phê ngắn gọn mới (dưới 195 ký tự)</span>
-                </label>
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={batchSyncMessages}
-                    onChange={(e) => setBatchSyncMessages(e.target.checked)}
-                    className="rounded border-[#CEDCD6] accent-[#0F4C3F]"
-                  />
-                  <span>Đồng bộ sẵn vào Tin nhắn phụ huynh</span>
-                </label>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setBatchPanelMode('none')}
-                  className="px-3.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-medium text-[#4A615A] hover:bg-[#EFF7F3] cursor-pointer"
-                >
-                  Huỷ
-                </button>
-                <button
-                  type="button"
-                  onClick={
-                    batchPanelMode === 'regrade'
-                      ? handleRunBatchRegrade
-                      : handleRunBatchAnalyze
-                  }
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
-                  <span>
-                    {batchPanelMode === 'regrade'
-                      ? `Bắt đầu chấm lại (${targetBatchSubs.length} bài)`
-                      : `Bắt đầu phân tích (${targetBatchSubs.length} bài)`}
-                  </span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Live Batch AI Progress */}
-          {batchRunning && batchProgress && (
-            <div className="p-4 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-[#7A580B]">
-                    {batchProgress.phase === 'regrading'
-                      ? 'Đang AI chấm hàng loạt'
-                      : 'Đang AI phân tích hàng loạt'}{' '}
-                    (tuần tự từng bài, nghỉ 1,5s): {batchProgress.completed}/
-                    {batchProgress.total} bài
-                    {batchProgress.currentStudentName
-                      ? ` — ${batchProgress.currentStudentName}`
-                      : ''}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    batchAbortRef.current = true;
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#EAD8A6] bg-white text-[#8A630D] font-semibold hover:bg-[#FAF1D6] cursor-pointer"
-                >
-                  <Square className="w-3 h-3" />
-                  <span>Dừng lại</span>
-                </button>
-              </div>
-              <div className="h-2 w-full rounded-full bg-[#F3E6C3] overflow-hidden">
-                <div
-                  className="h-full bg-[#0F4C3F] transition-all duration-300"
-                  style={{
-                    width: `${
-                      batchProgress.total > 0
-                        ? Math.max(
-                            6,
-                            Math.round((batchProgress.completed / batchProgress.total) * 100)
-                          )
-                        : 100
-                    }%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Batch Result Banner */}
-          {batchResult && !batchRunning && (
-            <div
-              className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
-                batchResult.failedItems.length > 0
-                  ? 'bg-[#FDF8EB] border-[#EAD8A6] text-[#7A580B]'
-                  : 'bg-[#EFF7F3] border-[#C5DDD3] text-[#0A362C]'
-              }`}
-            >
-              <div className="space-y-0.5">
-                <div className="font-semibold">
-                  {batchResult.aborted
-                    ? `Đã dừng sớm — hoàn tất ${batchResult.succeededCount} bài.`
-                    : `Hoàn tất xử lý AI cho ${batchResult.succeededCount} bài nộp (tuần tự từng bài).`}
-                </div>
-                {batchResult.failedItems.length > 0 && (
-                  <div className="text-[#991B1B]">
-                    Chưa xử lý được {batchResult.failedItems.length} bài:{' '}
-                    {batchResult.failedItems
-                      .map((f) => `${f.studentName} (${f.error})`)
-                      .join('; ')}
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setBatchResult(null)}
-                className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
-                aria-label="Đóng thông báo"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {confirmBulkDelete && selectedSubIds.size > 0 && (
-            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] flex flex-wrap items-center justify-between gap-3 text-xs text-[#991B1B]">
-              <span>
-                Xác nhận xoá <strong>{selectedSubIds.size}</strong> bài nộp đã chọn để thu số liệu chuẩn? Điểm TB, biểu đồ phân bố và thống kê từng câu sẽ tự động tính lại.
-              </span>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={bulkDeleting}
-                  onClick={handleBulkDeleteSubs}
-                  className="px-3 py-1.5 rounded-lg bg-[#B91C1C] text-white font-semibold hover:bg-[#991B1B] disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                >
-                  {bulkDeleting ? 'Đang xoá...' : 'Xác nhận xoá'}
-                </button>
-                <button
-                  type="button"
-                  disabled={bulkDeleting}
-                  onClick={() => setConfirmBulkDelete(false)}
-                  className="px-3 py-1.5 rounded-lg border border-[#FECACA] bg-white text-[#991B1B] font-medium hover:bg-[#FEF2F2] whitespace-nowrap cursor-pointer"
-                >
-                  Huỷ
-                </button>
-              </div>
-            </div>
-          )}
-
-          {subActionError && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
-              {subActionError}
-            </div>
-          )}
-
-          {filteredSubs.length === 0 ? (
-            <div className="py-10 text-center text-sm text-[#597169]">
-              Chưa có bài nộp nào khớp bộ lọc.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[#DAE5E0] text-xs font-semibold text-[#597169] uppercase tracking-wider">
-                    <th className="py-3 pr-3 w-8">
-                      <input
-                        type="checkbox"
-                        aria-label="Chọn tất cả bài nộp đang hiển thị"
-                        checked={allFilteredSelected}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedSubIds(new Set(filteredSubs.map((s) => s.id)));
-                          } else {
-                            setSelectedSubIds(new Set());
-                            setConfirmBulkDelete(false);
-                          }
-                        }}
-                        className="rounded border-[#CEDCD6] accent-[#0F4C3F] cursor-pointer"
-                      />
-                    </th>
-                    <th className="py-3 pr-4">Họ tên</th>
-                    <th className="py-3 pr-4">Lớp</th>
-                    <th className="py-3 pr-4">Thời gian</th>
-                    <th className="py-3 pr-4">Cảnh báo</th>
-                    <th className="py-3 pr-4">Điểm</th>
-                    <th className="py-3 text-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EDF3F0] text-sm">
-                  {filteredSubs.map((sub) => {
-                    const fastCount = sub.answers.filter(
-                      (a) => a.timeSpentSeconds > 0 && a.timeSpentSeconds < 5
-                    ).length;
-                    const eff = cohortEffort.bySubmissionId.get(sub.id);
-                    const isChecked = selectedSubIds.has(sub.id);
-                    const isConfirming = confirmDeleteSubId === sub.id;
-                    const isDeleting = deletingSubId === sub.id;
-                    return (
-                      <tr
-                        key={sub.id}
-                        onClick={() => onSelectSubmission(sub.id)}
-                        className={`transition-colors cursor-pointer ${
-                          isChecked ? 'bg-[#EFF7F3]' : 'hover:bg-[#F8FAF9]'
-                        }`}
-                      >
-                        <td
-                          className="py-3.5 pr-3"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="checkbox"
-                            aria-label={`Chọn bài của ${sub.studentName}`}
-                            checked={isChecked}
-                            onChange={(e) => {
-                              setSelectedSubIds((prev) => {
-                                const next = new Set(prev);
-                                if (e.target.checked) next.add(sub.id);
-                                else next.delete(sub.id);
-                                if (next.size === 0) setConfirmBulkDelete(false);
-                                return next;
-                              });
-                            }}
-                            className="rounded border-[#CEDCD6] accent-[#0F4C3F] cursor-pointer"
-                          />
-                        </td>
-                        <td className="py-3.5 pr-4 font-medium text-[#0D221D]">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span>{sub.studentName}</span>
-                            {eff && eff.level === 'perfunctory' && (
-                              <span
-                                title={eff.reasons.join(' • ')}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#FEF2F2] border border-[#FECACA] text-[10px] font-semibold text-[#B91C1C]"
-                              >
-                                <ShieldAlert className="w-3 h-3" /> Đối phó ({eff.riskScore}%)
-                              </span>
-                            )}
-                            {eff && eff.level === 'watch' && (
-                              <span
-                                title={eff.reasons.join(' • ')}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#FDF8EB] border border-[#EAD8A6] text-[10px] font-semibold text-[#8A630D]"
-                              >
-                                <AlertTriangle className="w-3 h-3" /> Lưu ý
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#597169] mt-0.5">
-                            {sub.studentCode && (
-                              <span className="font-mono">Mã HS: {sub.studentCode}</span>
-                            )}
-                            {sub.aiAnalysis?.trim() && (
-                              <span className="text-[#0F6D4F] font-medium">
-                                Đã phân tích AI
-                              </span>
-                            )}
-                          </div>
-                          {sub.teacherComment?.trim() && (
-                            <div
-                              title={sub.teacherComment}
-                              className="text-[11px] text-[#4A615A] truncate max-w-xs mt-0.5"
-                            >
-                              {sub.teacherComment}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 pr-4 text-[#4A615A]">
-                          {sub.className || '—'}
-                        </td>
-                        <td className="py-3.5 pr-4 font-mono text-xs text-[#3A524A] tabular-nums">
-                          {formatDurationMMSS(sub.durationSeconds)}
-                        </td>
-                        <td className="py-3.5 pr-4 text-xs">
-                          {eff && eff.reasons.length > 0 ? (
-                            <span
-                              className={
-                                eff.level === 'perfunctory'
-                                  ? 'text-[#B91C1C] font-medium'
-                                  : 'text-[#8A630D]'
-                              }
-                            >
-                              {eff.reasons[0]}
-                            </span>
-                          ) : sub.violationCount > 3 ? (
-                            <span className="text-[#B91C1C] font-semibold">
-                              {sub.violationCount} vi phạm · Ép buộc nộp
-                            </span>
-                          ) : sub.violationCount > 0 ? (
-                            <span className="text-[#8A630D] font-medium">
-                              {sub.violationCount} vi phạm
-                            </span>
-                          ) : fastCount > 0 ? (
-                            <span className="text-[#8A630D]">
-                              {fastCount} câu &lt;5s
-                            </span>
-                          ) : (
-                            <span className="text-[#0F6D4F]">Nghiêm túc</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 pr-4 font-semibold tabular-nums text-[#0D221D]">
-                          <div>
-                            {formatScore(sub.totalScore)}/{formatScore(sub.maxScore)}
-                          </div>
-                          {sub.status === 'pending_essay' && (
-                            <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-[#FDF8EB] border border-[#EAD8A6] text-[10px] font-semibold text-[#8A630D] whitespace-nowrap">
-                              <Clock className="w-2.5 h-2.5" /> Chờ AI chấm
-                            </span>
-                          )}
-                        </td>
-                        <td
-                          className="py-3.5 text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {isConfirming ? (
-                            <div className="inline-flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                disabled={isDeleting}
-                                onClick={() => handleDeleteSingleSub(sub.id)}
-                                className="px-2.5 py-1 rounded-lg bg-[#B91C1C] text-white text-xs font-semibold hover:bg-[#991B1B] disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                              >
-                                {isDeleting ? 'Đang xoá...' : 'Xoá'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isDeleting}
-                                onClick={() => setConfirmDeleteSubId(null)}
-                                className="px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#4A615A] hover:bg-[#F8FAF9] whitespace-nowrap cursor-pointer"
-                              >
-                                Huỷ
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="inline-flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onSelectSubmission(sub.id)}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F4C3F] hover:text-[#0A362C] whitespace-nowrap cursor-pointer"
-                              >
-                                <span>Chi tiết</span>
-                                <ArrowRight className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSubActionError(null);
-                                  setConfirmDeleteSubId(sub.id);
-                                }}
-                                title="Xoá bài làm này để thu số liệu chuẩn"
-                                className="p-1.5 rounded-lg text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
 
         {showPhotoGrader && (
           <PhotoEssayGraderModal
@@ -2927,6 +3579,8 @@ export function ExamsView({
             }}
           />
         )}
+
+        {renderQuickAssignModal()}
       </div>
     );
   }
@@ -3002,17 +3656,28 @@ export function ExamsView({
         </div>
       ) : (() => {
         const gradeCounts = {
-          '10': exams.filter((e) => inferExamGrade(e, classes) === '10').length,
-          '11': exams.filter((e) => inferExamGrade(e, classes) === '11').length,
-          '12': exams.filter((e) => inferExamGrade(e, classes) === '12').length,
-          unclassified: exams.filter((e) => inferExamGrade(e, classes) === null).length,
+          '10': exams.filter((e) => examMetaById.get(e.id)?.inferredGrade === '10').length,
+          '11': exams.filter((e) => examMetaById.get(e.id)?.inferredGrade === '11').length,
+          '12': exams.filter((e) => examMetaById.get(e.id)?.inferredGrade === '12').length,
+          unclassified: exams.filter((e) => examMetaById.get(e.id)?.inferredGrade === null).length,
         };
+
+        const normalizedQuery = stripVietnameseTones(examSearchQuery);
+
         const visibleExams = exams.filter((exam) => {
+          const meta = examMetaById.get(exam.id);
           if (!examMatchesGradeFilter(exam, examGradeFilter, classes)) return false;
-          if (examListClassFilter === 'unassigned') {
-            return resolveAssignedClassLabels(exam, classes).length === 0;
+
+          if (examStatusFilter === 'open' && !exam.isPublished) return false;
+          if (examStatusFilter === 'locked' && exam.isPublished) return false;
+
+          if (examCategoryFilter !== 'all' && meta?.category !== examCategoryFilter) {
+            return false;
           }
-          if (examListClassFilter !== 'all') {
+
+          if (examListClassFilter === 'unassigned') {
+            if ((meta?.assignedLabels.length || 0) > 0) return false;
+          } else if (examListClassFilter !== 'all') {
             const ids = Array.isArray(exam.assignedClassIds) ? exam.assignedClassIds : [];
             const names = Array.isArray(exam.assignedClassNames) ? exam.assignedClassNames : [];
             const targetCls = classes.find((c) => c.id === examListClassFilter);
@@ -3020,342 +3685,952 @@ export function ExamsView({
             const matchName = targetCls
               ? names.some((n) => n.trim().toLowerCase() === targetCls.name.trim().toLowerCase())
               : false;
-            return matchId || matchName;
+            if (!matchId && !matchName) return false;
           }
+
+          if (normalizedQuery) {
+            const blob = meta?.searchBlob || '';
+            if (!blob.includes(normalizedQuery)) return false;
+          }
+
           return true;
         });
 
+        const sortedVisibleExams = [...visibleExams].sort((a, b) => {
+          const statsA = examStatsMap.get(a.id);
+          const statsB = examStatsMap.get(b.id);
+          const metaA = examMetaById.get(a.id);
+          const metaB = examMetaById.get(b.id);
+
+          if (examSortBy === 'submissions') {
+            const diff = (statsB?.subCount || 0) - (statsA?.subCount || 0);
+            if (diff !== 0) return diff;
+          } else if (examSortBy === 'avg_desc') {
+            const diff = (statsB?.avg10 ?? -1) - (statsA?.avg10 ?? -1);
+            if (diff !== 0) return diff;
+          } else if (examSortBy === 'title_asc') {
+            return a.title.localeCompare(b.title, 'vi');
+          }
+          return (metaB?.createdMs || 0) - (metaA?.createdMs || 0);
+        });
+
+        const pinnedExams = sortedVisibleExams.filter((e) => isExamPinned(e));
+        const unpinnedExams = sortedVisibleExams.filter((e) => !isExamPinned(e));
+
+        const groupedByCategory = new Map<string, Exam[]>();
+        for (const exam of unpinnedExams) {
+          const cat = examMetaById.get(exam.id)?.category || 'Khác / Tổng hợp';
+          const bucket = groupedByCategory.get(cat);
+          if (bucket) bucket.push(exam);
+          else groupedByCategory.set(cat, [exam]);
+        }
+
+        const accordionSections: Array<{
+          key: string;
+          title: string;
+          isPinnedSection: boolean;
+          exams: Exam[];
+        }> = [];
+        if (pinnedExams.length > 0) {
+          accordionSections.push({
+            key: '__pinned__',
+            title: 'Đề đã ghim lên đầu',
+            isPinnedSection: true,
+            exams: pinnedExams,
+          });
+        }
+        for (const [catTitle, list] of groupedByCategory.entries()) {
+          accordionSections.push({
+            key: `cat::${catTitle}`,
+            title: catTitle,
+            isPinnedSection: false,
+            exams: list,
+          });
+        }
+
+        const hasActiveFilters =
+          examGradeFilter !== 'all' ||
+          examListClassFilter !== 'all' ||
+          examStatusFilter !== 'all' ||
+          examCategoryFilter !== 'all' ||
+          examSearchQuery.trim().length > 0;
+
+        const allCollapsed =
+          accordionSections.length > 0 &&
+          accordionSections.every((sec) => collapsedGroups.has(sec.key));
+
+        const toggleAllAccordions = () => {
+          if (allCollapsed) {
+            setCollapsedGroups(new Set());
+          } else {
+            setCollapsedGroups(new Set(accordionSections.map((s) => s.key)));
+          }
+        };
+
         return (
           <div className="space-y-4">
-            {/* Grade & Assigned Class Filter Bar */}
-            <div className="bg-white border border-[#DAE5E0] rounded-2xl p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setExamGradeFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                    examGradeFilter === 'all'
-                      ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
-                      : 'bg-[#F8FAF9] text-[#3A524A] border-[#DAE5E0] hover:border-[#0F4C3F]'
-                  }`}
-                >
-                  Tất cả khối ({exams.length})
-                </button>
-                {GRADE_LEVEL_OPTIONS.map((opt) => {
-                  const active = examGradeFilter === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => setExamGradeFilter(opt.key)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
-                          : 'bg-[#F8FAF9] text-[#3A524A] border-[#DAE5E0] hover:border-[#0F4C3F]'
-                      }`}
-                    >
-                      {opt.label} ({gradeCounts[opt.key]})
-                    </button>
-                  );
-                })}
-                {gradeCounts.unclassified > 0 && (
+            {/* Grade Tabs + Filter Toolbar + View Switcher */}
+            <div className="bg-white border border-[#DAE5E0] rounded-2xl p-3.5 space-y-3 shadow-[0_1px_2px_rgba(10,54,44,0.02)]">
+              {/* Row 1: Grade tabs + View Mode Toggle */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setExamGradeFilter('unclassified')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                      examGradeFilter === 'unclassified'
-                        ? 'bg-[#8A630D] text-white border-[#8A630D]'
-                        : 'bg-[#FDF8EB] text-[#8A630D] border-[#EAD8A6] hover:border-[#C89B2B]'
+                    onClick={() => setExamGradeFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      examGradeFilter === 'all'
+                        ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
+                        : 'bg-[#F8FAF9] text-[#3A524A] border-[#DAE5E0] hover:border-[#0F4C3F]'
                     }`}
                   >
-                    Chưa phân khối ({gradeCounts.unclassified})
+                    Tất cả khối ({exams.length})
                   </button>
-                )}
+                  {GRADE_LEVEL_OPTIONS.map((opt) => {
+                    const active = examGradeFilter === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setExamGradeFilter(opt.key)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
+                            : 'bg-[#F8FAF9] text-[#3A524A] border-[#DAE5E0] hover:border-[#0F4C3F]'
+                        }`}
+                      >
+                        {opt.label} ({gradeCounts[opt.key]})
+                      </button>
+                    );
+                  })}
+                  {gradeCounts.unclassified > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setExamGradeFilter('unclassified')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        examGradeFilter === 'unclassified'
+                          ? 'bg-[#8A630D] text-white border-[#8A630D]'
+                          : 'bg-[#FDF8EB] text-[#8A630D] border-[#EAD8A6] hover:border-[#C89B2B]'
+                      }`}
+                    >
+                      Chưa phân khối ({gradeCounts.unclassified})
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {accordionSections.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={toggleAllAccordions}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DAE5E0] bg-[#F8FAF9] text-xs font-medium text-[#3A524A] hover:border-[#0F4C3F] hover:text-[#0F4C3F] whitespace-nowrap cursor-pointer"
+                    >
+                      {allCollapsed ? (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                          <span>Mở tất cả ({accordionSections.length})</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                          <span>Thu gọn tất cả</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  <div
+                    role="group"
+                    aria-label="Chế độ hiển thị danh sách đề"
+                    className="inline-flex items-center p-0.5 rounded-xl border border-[#DAE5E0] bg-[#F8FAF9]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setExamViewMode('table')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        examViewMode === 'table'
+                          ? 'bg-white text-[#0F4C3F] shadow-2xs border border-[#DAE5E0]'
+                          : 'text-[#597169] hover:text-[#0D221D] border border-transparent'
+                      }`}
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      <span>Dạng bảng</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExamViewMode('card')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        examViewMode === 'card'
+                          ? 'bg-white text-[#0F4C3F] shadow-2xs border border-[#DAE5E0]'
+                          : 'text-[#597169] hover:text-[#0D221D] border border-transparent'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>Dạng thẻ</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              {classes.length > 0 && (
-                <div className="flex items-center gap-2 shrink-0">
-                  <label
-                    htmlFor="teacher-exam-class-filter"
-                    className="text-xs font-medium text-[#597169] whitespace-nowrap"
-                  >
-                    Lọc lớp giao:
-                  </label>
+              {/* Row 2: Search + Category + Status + Class + Sort Filter Toolbar */}
+              <div className="pt-2.5 border-t border-[#EDF3F0] flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[210px]">
+                  <Search className="w-3.5 h-3.5 text-[#597169] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={examSearchQuery}
+                    onChange={(e) => setExamSearchQuery(e.target.value)}
+                    placeholder="Tìm theo tên đề, mã đề hoặc chủ đề..."
+                    aria-label="Tìm theo tên đề hoặc mã đề"
+                    className="w-full pl-8 pr-7 py-1.5 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] focus:bg-white text-xs text-[#0D221D] placeholder:text-[#7B9189] focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                  {examSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setExamSearchQuery('')}
+                      aria-label="Xóa từ khóa tìm kiếm"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#597169] hover:text-[#0D221D] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Category / Topic Filter */}
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <Folder className="w-3.5 h-3.5 text-[#597169]" />
                   <select
-                    id="teacher-exam-class-filter"
-                    value={examListClassFilter}
-                    onChange={(e) => setExamListClassFilter(e.target.value)}
-                    className="px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                    aria-label="Lọc theo chủ đề hoặc kì thi"
+                    value={examCategoryFilter}
+                    onChange={(e) => setExamCategoryFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F] max-w-[210px]"
                   >
-                    <option value="all">Tất cả lớp</option>
-                    <option value="unassigned">Chưa giao lớp nào</option>
-                    {classes.map((cls) => (
-                      <option key={cls.id} value={cls.id}>
-                        Lớp {cls.name} ({cls.grade || 'THPT'})
+                    <option value="all">Chủ đề / Kì thi: Tất cả</option>
+                    {categoryFilterOptions.map((opt) => (
+                      <option key={opt.name} value={opt.name}>
+                        {opt.name} ({opt.count})
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
+
+                {/* Status Filter */}
+                <select
+                  aria-label="Lọc theo trạng thái đề"
+                  value={examStatusFilter}
+                  onChange={(e) =>
+                    setExamStatusFilter(e.target.value as 'all' | 'open' | 'locked')
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F] shrink-0"
+                >
+                  <option value="all">Trạng thái: Tất cả</option>
+                  <option value="open">Đang mở</option>
+                  <option value="locked">Đã khóa</option>
+                </select>
+
+                {/* Assigned Class Filter */}
+                {classes.length > 0 && (
+                  <select
+                    id="teacher-exam-class-filter"
+                    aria-label="Lọc theo lớp giao"
+                    value={examListClassFilter}
+                    onChange={(e) => setExamListClassFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F] shrink-0"
+                  >
+                    <option value="all">Lớp giao: Tất cả</option>
+                    <option value="unassigned">Chưa giao lớp</option>
+                    {classes.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        Lớp {cls.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {/* Sort Select */}
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-[#597169]" />
+                  <select
+                    aria-label="Sắp xếp đề thi"
+                    value={examSortBy}
+                    onChange={(e) =>
+                      setExamSortBy(
+                        e.target.value as 'newest' | 'submissions' | 'avg_desc' | 'title_asc'
+                      )
+                    }
+                    className="px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  >
+                    <option value="newest">Sắp xếp: Mới nhất</option>
+                    <option value="submissions">Nhiều bài nộp nhất</option>
+                    <option value="avg_desc">Điểm TB cao nhất</option>
+                    <option value="title_asc">Tên đề A → Z</option>
+                  </select>
+                </div>
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExamGradeFilter('all');
+                      setExamListClassFilter('all');
+                      setExamStatusFilter('all');
+                      setExamCategoryFilter('all');
+                      setExamSearchQuery('');
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#8A630D] hover:bg-[#FAF1D6] whitespace-nowrap cursor-pointer"
+                  >
+                    Đặt lại lọc ({sortedVisibleExams.length}/{exams.length})
+                  </button>
+                )}
+              </div>
             </div>
 
-            {visibleExams.length === 0 ? (
+            {sortedVisibleExams.length === 0 ? (
               <div className="bg-white border border-[#DAE5E0] rounded-2xl p-10 text-center space-y-2.5">
                 <p className="text-sm font-semibold text-[#0D221D]">
-                  Không có đề kiểm tra nào khớp bộ lọc khối / lớp đang chọn.
+                  Không tìm thấy đề thi nào khớp từ khóa hoặc bộ lọc đang chọn.
                 </p>
                 <button
                   type="button"
                   onClick={() => {
                     setExamGradeFilter('all');
                     setExamListClassFilter('all');
+                    setExamStatusFilter('all');
+                    setExamCategoryFilter('all');
+                    setExamSearchQuery('');
                   }}
                   className="px-3.5 py-1.5 rounded-lg border border-[#CEDCD6] text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
                 >
-                  Xem tất cả đề ({exams.length})
+                  Hiển thị tất cả {exams.length} đề
                 </button>
               </div>
             ) : (
-        <div className="grid grid-cols-1 gap-4">
-          {visibleExams.map((exam) => {
-            const examAllSubs = submissions.filter((s) => s.examId === exam.id);
-            const subCount = examAllSubs.length;
-            const pendingForCard = examAllSubs.filter(
-              (s) => s.status === 'pending_essay'
-            ).length;
-            const outOfSyncForCard = examAllSubs.filter((s) =>
-              isSubmissionOutOfSyncWithExam(s, exam)
-            );
-            const avg =
-              subCount > 0
-                ? (
-                    examAllSubs.reduce((sum, s) => sum + getSubmissionScore10(s), 0) /
-                    subCount
-                  ).toFixed(2)
-                : '—';
-            const inferredGrade = inferExamGrade(exam, classes);
-            const assignedLabels = resolveAssignedClassLabels(exam, classes);
-
-            return (
-              <div
-                key={exam.id}
-                className="bg-white border border-[#DAE5E0] rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:border-[#B5CEC3] transition-colors shadow-[0_1px_2px_rgba(10,54,44,0.03)]"
-              >
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h2
-                      onClick={() => onSelectExam(exam.id)}
-                      className="font-serif text-xl font-semibold text-[#0D221D] hover:text-[#0F4C3F] cursor-pointer"
-                    >
-                      {exam.title}
-                    </h2>
-                    <span
-                      className={`text-xs font-semibold ${
-                        exam.isPublished ? 'text-[#0F6D4F]' : 'text-[#8A630D]'
+              <div className="space-y-3">
+                {accordionSections.map((section) => {
+                  const isCollapsed = collapsedGroups.has(section.key);
+                  return (
+                    <section
+                      key={section.key}
+                      className={`bg-white border rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(10,54,44,0.02)] ${
+                        section.isPinnedSection ? 'border-[#EAD8A6]' : 'border-[#DAE5E0]'
                       }`}
                     >
-                      {exam.isPublished ? 'Đang mở' : 'Đã khoá'}
-                    </span>
-                    {pendingForCard > 0 && (
+                      {/* Accordion Header */}
                       <button
                         type="button"
-                        onClick={() => onSelectExam(exam.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer"
-                        title="Mở đề để bấm AI chấm hàng loạt"
+                        onClick={() => toggleAccordionGroup(section.key)}
+                        aria-expanded={!isCollapsed}
+                        className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                          section.isPinnedSection
+                            ? 'bg-[#FDF8EB] hover:bg-[#FAF1D6]/80'
+                            : 'bg-[#F8FAF9] hover:bg-[#EFF7F3]'
+                        } ${!isCollapsed ? 'border-b border-[#EDF3F0]' : ''}`}
                       >
-                        <Clock className="w-3 h-3" />
-                        <span>{pendingForCard} bài Chờ AI chấm</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          {section.isPinnedSection ? (
+                            <Star className="w-4 h-4 text-[#C89B2B] fill-[#C89B2B] shrink-0" />
+                          ) : (
+                            <Folder className="w-4 h-4 text-[#0F4C3F] shrink-0" />
+                          )}
+                          <span className="text-xs font-bold tracking-wide text-[#0D221D] uppercase truncate">
+                            {section.title}
+                          </span>
+                          <span className="text-xs font-medium text-[#597169] tabular-nums shrink-0">
+                            ({section.exams.length} đề)
+                          </span>
+                        </div>
+                        {isCollapsed ? (
+                          <ChevronRight className="w-4 h-4 text-[#597169] shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-[#597169] shrink-0" />
+                        )}
                       </button>
-                    )}
-                    {outOfSyncForCard.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={syncingExamId === exam.id}
-                        onClick={async () => {
-                          setSyncingExamId(exam.id);
-                          try {
-                            await regradeExamSubmissions(outOfSyncForCard, exam.questions);
-                          } finally {
-                            setSyncingExamId(null);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer disabled:opacity-60"
-                        title="Bấm để cập nhật lại điểm của các bài đã nộp theo thang điểm/đáp án mới của đề"
-                      >
-                        <RefreshCw
-                          className={`w-3 h-3 ${
-                            syncingExamId === exam.id ? 'animate-spin' : ''
-                          }`}
-                        />
-                        <span>
-                          {syncingExamId === exam.id
-                            ? 'Đang đồng bộ...'
-                            : `${outOfSyncForCard.length} bài chưa cập nhật điểm mới · Cập nhật ngay`}
-                        </span>
-                      </button>
-                    )}
-                  </div>
 
-                  <div className="text-xs text-[#597169] flex flex-wrap items-center gap-2 tabular-nums">
-                    <span
-                      className={`font-semibold ${
-                        inferredGrade ? 'text-[#0F4C3F]' : 'text-[#B45309]'
-                      }`}
-                    >
-                      {formatGradeLabel(inferredGrade)}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{exam.subject}</span>
-                    {exam.topic && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-semibold text-[#0F4C3F]">{exam.topic}</span>
-                      </>
-                    )}
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {exam.activeQuestionCount &&
-                      exam.activeQuestionCount < exam.questions.length
-                        ? `${exam.activeQuestionCount}/${exam.questions.length} câu`
-                        : `${exam.questionCount} câu`}
-                    </span>
-                    {(exam.shuffleQuestions || exam.shuffleOptions) && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-[#8A630D] font-medium">
-                          {[
-                            exam.shuffleQuestions ? 'Đảo câu' : '',
-                            exam.shuffleOptions ? 'Đảo đáp án' : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      </>
-                    )}
-                    <span aria-hidden="true">·</span>
-                    <span>{exam.durationMinutes} phút</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{subCount} bài đã nộp</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-[#8A630D]">ĐTB: {avg}/10</span>
-                    <span aria-hidden="true">·</span>
-                    {assignedLabels.length > 0 ? (
-                      <span className="font-medium text-[#0F4C3F]">
-                        Giao cho: Lớp {assignedLabels.join(', ')}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => openQuickAssignModal(exam)}
-                        className="font-semibold text-[#B45309] hover:underline cursor-pointer"
-                      >
-                        Chưa giao lớp nào (HS chưa thấy · Bấm để giao)
-                      </button>
-                    )}
-                  </div>
-                </div>
+                      {/* Accordion Body */}
+                      {!isCollapsed &&
+                        (examViewMode === 'table' ? (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse">
+                              <thead>
+                                <tr className="border-b border-[#EDF3F0] text-[11px] font-semibold text-[#597169] uppercase tracking-wider bg-white">
+                                  <th className="py-2 pl-3 pr-1 w-8" aria-label="Ghim đề" />
+                                  <th className="py-2 px-2.5 whitespace-nowrap">Mã đề</th>
+                                  <th className="py-2 px-2.5">Tên đề</th>
+                                  <th className="py-2 px-2.5 whitespace-nowrap">Khối &amp; Lớp giao</th>
+                                  <th className="py-2 px-2.5 text-right whitespace-nowrap">
+                                    Bài nộp &amp; ĐTB
+                                  </th>
+                                  <th className="py-2 px-2.5 whitespace-nowrap">Trạng thái</th>
+                                  <th className="py-2 pl-2 pr-3 text-right whitespace-nowrap">
+                                    Thao tác
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#EDF3F0] text-xs">
+                                {section.exams.map((exam) => {
+                                  const pinned = isExamPinned(exam);
+                                  const meta = examMetaById.get(exam.id);
+                                  const stats = examStatsMap.get(exam.id);
+                                  const subCount = stats?.subCount || 0;
+                                  const pendingCount = stats?.pendingCount || 0;
+                                  const avgStr =
+                                    stats?.avg10 !== null && stats?.avg10 !== undefined
+                                      ? stats.avg10.toFixed(2)
+                                      : '—';
+                                  const outOfSyncSubs = meta?.outOfSyncSubs || [];
+                                  const inferredGrade = meta?.inferredGrade ?? null;
+                                  const assignedLabels = meta?.assignedLabels || [];
+                                  const questionCountLabel =
+                                    exam.activeQuestionCount &&
+                                    exam.activeQuestionCount < exam.questions.length
+                                      ? `${exam.activeQuestionCount}/${exam.questions.length} câu`
+                                      : `${exam.questionCount} câu`;
+                                  const isConfirmingDel = confirmDeleteExamId === exam.id;
+                                  const isDeleting = deletingExamId === exam.id;
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const link = `${window.location.origin}${window.location.pathname}?exam=${encodeURIComponent(exam.examCode)}`;
-                      navigator.clipboard.writeText(link);
-                      setCopiedCode(`link_${exam.id}`);
-                      setTimeout(() => setCopiedCode(null), 1800);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/70 text-xs font-semibold text-[#6D28D9] hover:bg-indigo-100 cursor-pointer"
-                    title="Sao chép liên kết rút gọn cho học sinh làm trực tiếp"
-                  >
-                    {copiedCode === `link_${exam.id}` ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Đã chép link</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-[#7C3AED]" />
-                        <span>Chép link làm trực tiếp</span>
-                      </>
-                    )}
-                  </button>
+                                  return (
+                                    <tr
+                                      key={exam.id}
+                                      className="hover:bg-[#F8FAF9] transition-colors group"
+                                    >
+                                      {/* Pin star */}
+                                      <td className="py-2.5 pl-3 pr-1 align-middle">
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleToggleExamPin(exam)}
+                                          title={pinned ? 'Bỏ ghim đề' : 'Ghim đề lên đầu'}
+                                          aria-label={pinned ? 'Bỏ ghim đề' : 'Ghim đề lên đầu'}
+                                          className="p-1 rounded-md hover:bg-[#FDF8EB] transition-colors cursor-pointer"
+                                        >
+                                          <Star
+                                            className={`w-3.5 h-3.5 ${
+                                              pinned
+                                                ? 'text-[#C89B2B] fill-[#C89B2B]'
+                                                : 'text-[#9DB0A8] hover:text-[#C89B2B]'
+                                            }`}
+                                          />
+                                        </button>
+                                      </td>
 
-                  <button
-                    type="button"
-                    onClick={() => handleCopyCode(exam.examCode)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-mono font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer"
-                  >
-                    {copiedCode === exam.examCode ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[#0F6D4F]" />
-                        <span>Đã chép</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-[#B0831A]" />
-                        <span>{exam.examCode}</span>
-                      </>
-                    )}
-                  </button>
+                                      {/* Mã đề + copy */}
+                                      <td className="py-2.5 px-2.5 align-middle whitespace-nowrap">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCopyCode(exam.examCode)}
+                                          title={`Sao chép mã đề ${exam.examCode}`}
+                                          aria-label={`Sao chép mã đề ${exam.examCode}`}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer"
+                                        >
+                                          <span>{exam.examCode}</span>
+                                          {copiedCode === exam.examCode ? (
+                                            <Check className="w-3 h-3 text-[#0F6D4F]" />
+                                          ) : (
+                                            <Copy className="w-3 h-3 text-[#B0831A]" />
+                                          )}
+                                        </button>
+                                      </td>
 
-                  <button
-                    type="button"
-                    onClick={() => openQuickAssignModal(exam)}
-                    title="Chỉnh sửa mã đề và chọn lớp được giao làm bài"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-[#0D221D] text-xs font-semibold hover:border-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5 text-[#8A630D]" />
-                    <span>Mã đề &amp; Giao lớp</span>
-                  </button>
+                                      {/* Tên đề + compact meta */}
+                                      <td className="py-2.5 px-2.5 align-middle min-w-[220px] max-w-[420px]">
+                                        <button
+                                          type="button"
+                                          onClick={() => onSelectExam(exam.id)}
+                                          className="text-left font-semibold text-[13px] text-[#0D221D] hover:text-[#0F4C3F] transition-colors line-clamp-1 cursor-pointer"
+                                          title={exam.title}
+                                        >
+                                          {exam.title}
+                                        </button>
+                                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#597169] tabular-nums mt-0.5">
+                                          <span>{questionCountLabel}</span>
+                                          <span aria-hidden="true">·</span>
+                                          <span>{exam.durationMinutes} phút</span>
+                                          {section.isPinnedSection && meta?.category && (
+                                            <>
+                                              <span aria-hidden="true">·</span>
+                                              <span className="text-[#0F4C3F] font-medium truncate max-w-[160px]">
+                                                {meta.category}
+                                              </span>
+                                            </>
+                                          )}
+                                          {pendingCount > 0 && (
+                                            <>
+                                              <span aria-hidden="true">·</span>
+                                              <button
+                                                type="button"
+                                                onClick={() => onSelectExam(exam.id)}
+                                                className="font-semibold text-[#8A630D] hover:underline cursor-pointer"
+                                              >
+                                                {pendingCount} bài chờ AI
+                                              </button>
+                                            </>
+                                          )}
+                                          {outOfSyncSubs.length > 0 && (
+                                            <>
+                                              <span aria-hidden="true">·</span>
+                                              <button
+                                                type="button"
+                                                disabled={syncingExamId === exam.id}
+                                                onClick={async () => {
+                                                  setSyncingExamId(exam.id);
+                                                  try {
+                                                    await regradeExamSubmissions(
+                                                      outOfSyncSubs,
+                                                      exam.questions
+                                                    );
+                                                  } finally {
+                                                    setSyncingExamId(null);
+                                                  }
+                                                }}
+                                                className="inline-flex items-center gap-1 font-semibold text-[#8A630D] hover:underline disabled:opacity-60 cursor-pointer"
+                                              >
+                                                <RefreshCw
+                                                  className={`w-2.5 h-2.5 ${
+                                                    syncingExamId === exam.id ? 'animate-spin' : ''
+                                                  }`}
+                                                />
+                                                <span>
+                                                  {syncingExamId === exam.id
+                                                    ? 'Đang đồng bộ...'
+                                                    : `Cập nhật ${outOfSyncSubs.length} bài`}
+                                                </span>
+                                              </button>
+                                            </>
+                                          )}
+                                        </div>
+                                      </td>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingQuestionId(null);
-                      setEditingExam(exam);
-                    }}
-                    title="Chỉnh sửa nội dung câu hỏi, đáp án, điểm số và tự luận"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#0F4C3F] bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Sửa đề &amp; đáp án</span>
-                  </button>
+                                      {/* Khối & Lớp giao */}
+                                      <td className="py-2.5 px-2.5 align-middle whitespace-nowrap">
+                                        <div
+                                          className={`text-[11px] font-semibold ${
+                                            inferredGrade ? 'text-[#0F4C3F]' : 'text-[#B45309]'
+                                          }`}
+                                        >
+                                          {formatGradeLabel(inferredGrade)}
+                                        </div>
+                                        {assignedLabels.length > 0 ? (
+                                          <div
+                                            title={`Giao cho lớp: ${assignedLabels.join(', ')}`}
+                                            className="text-[11px] text-[#4A615A] max-w-[160px] truncate"
+                                          >
+                                            Lớp: {assignedLabels.join(', ')}
+                                          </div>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => openQuickAssignModal(exam)}
+                                            className="text-[11px] font-medium text-[#B45309] hover:underline cursor-pointer"
+                                          >
+                                            Chưa giao lớp
+                                          </button>
+                                        )}
+                                      </td>
 
-                  <button
-                    type="button"
-                    onClick={() => toggleExamPublish(exam.id, !exam.isPublished)}
-                    title={exam.isPublished ? 'Khoá đề' : 'Mở đề cho học sinh'}
-                    className="p-2 rounded-xl border border-[#CEDCD6] bg-white text-[#3A524A] hover:bg-[#EFF7F3] cursor-pointer"
-                  >
-                    {exam.isPublished ? (
-                      <Unlock className="w-4 h-4 text-[#0F4C3F]" />
-                    ) : (
-                      <Lock className="w-4 h-4 text-[#597169]" />
-                    )}
-                  </button>
+                                      {/* Số bài nộp & ĐTB */}
+                                      <td className="py-2.5 px-2.5 align-middle text-right tabular-nums whitespace-nowrap">
+                                        <div className="font-semibold text-[#0D221D]">
+                                          {subCount} bài
+                                        </div>
+                                        <div className="text-[11px] font-medium text-[#8A630D]">
+                                          {subCount > 0 ? `ĐTB: ${avgStr}/10` : 'Chưa có bài'}
+                                        </div>
+                                      </td>
 
-                  <button
-                    type="button"
-                    onClick={() => deleteExam(exam.id)}
-                    title="Xoá đề"
-                    className="p-2 rounded-xl border border-[#CEDCD6] bg-white text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                                      {/* Trạng thái */}
+                                      <td className="py-2.5 px-2.5 align-middle whitespace-nowrap">
+                                        <span
+                                          className={`text-xs font-semibold ${
+                                            exam.isPublished ? 'text-[#0F6D4F]' : 'text-[#8A630D]'
+                                          }`}
+                                        >
+                                          {exam.isPublished ? 'Đang mở' : 'Đã khóa'}
+                                        </span>
+                                      </td>
 
-                  <button
-                    type="button"
-                    onClick={() => onSelectExam(exam.id)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <span>Phân tích &amp; bài nộp</span>
-                    <ArrowRight className="w-3.5 h-3.5 text-[#E5C665]" />
-                  </button>
-                </div>
+                                      {/* Thao tác icon buttons */}
+                                      <td className="py-2.5 pl-2 pr-3 align-middle text-right whitespace-nowrap">
+                                        {isConfirmingDel ? (
+                                          <div className="inline-flex items-center justify-end gap-1">
+                                            <button
+                                              type="button"
+                                              disabled={isDeleting}
+                                              onClick={() => void handleConfirmDeleteExam(exam.id)}
+                                              className="px-2 py-1 rounded bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
+                                            >
+                                              {isDeleting ? 'Đang xóa...' : 'Xác nhận xóa'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={isDeleting}
+                                              onClick={() => setConfirmDeleteExamId(null)}
+                                              className="px-2 py-1 rounded border border-[#CEDCD6] bg-white text-[11px] font-medium text-[#4A615A] hover:bg-[#F8FAF9] cursor-pointer"
+                                            >
+                                              Huỷ
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <div className="inline-flex items-center justify-end gap-0.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => handleCopyDirectLink(exam)}
+                                              title={
+                                                copiedCode === `link_${exam.id}`
+                                                  ? 'Đã chép link làm bài!'
+                                                  : 'Chép link làm bài cho học sinh'
+                                              }
+                                              aria-label="Chép link làm bài cho học sinh"
+                                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                                copiedCode === `link_${exam.id}`
+                                                  ? 'bg-[#EFF7F3] text-[#0F6D4F]'
+                                                  : 'text-[#597169] hover:text-[#6D28D9] hover:bg-indigo-50'
+                                              }`}
+                                            >
+                                              {copiedCode === `link_${exam.id}` ? (
+                                                <Check className="w-3.5 h-3.5" />
+                                              ) : (
+                                                <Link2 className="w-3.5 h-3.5" />
+                                              )}
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => openQuickAssignModal(exam)}
+                                              title="Mã đề & Giao lớp"
+                                              aria-label="Mã đề & Giao lớp"
+                                              className="p-1.5 rounded-lg text-[#597169] hover:text-[#8A630D] hover:bg-[#FDF8EB] transition-colors cursor-pointer"
+                                            >
+                                              <Users className="w-3.5 h-3.5" />
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setEditingQuestionId(null);
+                                                setEditingExam(exam);
+                                              }}
+                                              title="Sửa đề & đáp án"
+                                              aria-label="Sửa đề & đáp án"
+                                              className="p-1.5 rounded-lg text-[#597169] hover:text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
+                                            >
+                                              <Edit3 className="w-3.5 h-3.5" />
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => toggleExamPublish(exam.id, !exam.isPublished)}
+                                              title={exam.isPublished ? 'Khóa đề' : 'Mở đề cho học sinh'}
+                                              aria-label={
+                                                exam.isPublished ? 'Khóa đề' : 'Mở đề cho học sinh'
+                                              }
+                                              className="p-1.5 rounded-lg text-[#597169] hover:text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
+                                            >
+                                              {exam.isPublished ? (
+                                                <Unlock className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                                              ) : (
+                                                <Lock className="w-3.5 h-3.5 text-[#8A630D]" />
+                                              )}
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => setConfirmDeleteExamId(exam.id)}
+                                              title="Xóa đề"
+                                              aria-label="Xóa đề"
+                                              className="p-1.5 rounded-lg text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => onSelectExam(exam.id)}
+                                              title="Xem phân tích & bài nộp"
+                                              aria-label="Xem phân tích & bài nộp"
+                                              className="p-1.5 rounded-lg text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
+                                            >
+                                              <ArrowRight className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : (
+                          /* Compact Card View */
+                          <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                            {section.exams.map((exam) => {
+                              const pinned = isExamPinned(exam);
+                              const meta = examMetaById.get(exam.id);
+                              const stats = examStatsMap.get(exam.id);
+                              const subCount = stats?.subCount || 0;
+                              const pendingCount = stats?.pendingCount || 0;
+                              const avgStr =
+                                stats?.avg10 !== null && stats?.avg10 !== undefined
+                                  ? stats.avg10.toFixed(2)
+                                  : '—';
+                              const outOfSyncSubs = meta?.outOfSyncSubs || [];
+                              const inferredGrade = meta?.inferredGrade ?? null;
+                              const assignedLabels = meta?.assignedLabels || [];
+                              const questionCountLabel =
+                                exam.activeQuestionCount &&
+                                exam.activeQuestionCount < exam.questions.length
+                                  ? `${exam.activeQuestionCount}/${exam.questions.length} câu`
+                                  : `${exam.questionCount} câu`;
+                              const isConfirmingDel = confirmDeleteExamId === exam.id;
+                              const isDeleting = deletingExamId === exam.id;
+
+                              return (
+                                <div
+                                  key={exam.id}
+                                  className="border border-[#DAE5E0] rounded-xl p-3.5 bg-white hover:border-[#B5CEC3] transition-colors flex flex-col justify-between gap-3"
+                                >
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleToggleExamPin(exam)}
+                                          title={pinned ? 'Bỏ ghim đề' : 'Ghim đề lên đầu'}
+                                          aria-label={pinned ? 'Bỏ ghim đề' : 'Ghim đề lên đầu'}
+                                          className="p-1 rounded hover:bg-[#FDF8EB] cursor-pointer shrink-0"
+                                        >
+                                          <Star
+                                            className={`w-3.5 h-3.5 ${
+                                              pinned
+                                                ? 'text-[#C89B2B] fill-[#C89B2B]'
+                                                : 'text-[#9DB0A8] hover:text-[#C89B2B]'
+                                            }`}
+                                          />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCopyCode(exam.examCode)}
+                                          title={`Sao chép mã đề ${exam.examCode}`}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer truncate"
+                                        >
+                                          <span className="truncate">{exam.examCode}</span>
+                                          {copiedCode === exam.examCode ? (
+                                            <Check className="w-3 h-3 text-[#0F6D4F] shrink-0" />
+                                          ) : (
+                                            <Copy className="w-3 h-3 text-[#B0831A] shrink-0" />
+                                          )}
+                                        </button>
+                                      </div>
+
+                                      <span
+                                        className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                          exam.isPublished ? 'text-[#0F6D4F]' : 'text-[#8A630D]'
+                                        }`}
+                                      >
+                                        {exam.isPublished ? 'Đang mở' : 'Đã khóa'}
+                                      </span>
+                                    </div>
+
+                                    <div>
+                                      <button
+                                        type="button"
+                                        onClick={() => onSelectExam(exam.id)}
+                                        className="text-left font-serif text-base font-semibold text-[#0D221D] hover:text-[#0F4C3F] line-clamp-2 cursor-pointer"
+                                      >
+                                        {exam.title}
+                                      </button>
+                                      <div className="text-[11px] text-[#597169] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums mt-1">
+                                        <span>{questionCountLabel}</span>
+                                        <span aria-hidden="true">·</span>
+                                        <span>{exam.durationMinutes} phút</span>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-medium text-[#0F4C3F]">
+                                          {formatGradeLabel(inferredGrade)}
+                                        </span>
+                                        {assignedLabels.length > 0 ? (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <span className="truncate max-w-[140px]">
+                                              Lớp {assignedLabels.join(', ')}
+                                            </span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <button
+                                              type="button"
+                                              onClick={() => openQuickAssignModal(exam)}
+                                              className="text-[#B45309] font-medium hover:underline cursor-pointer"
+                                            >
+                                              Chưa giao lớp
+                                            </button>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] tabular-nums">
+                                      <span className="text-[#4A615A]">
+                                        <strong className="text-[#0D221D]">{subCount}</strong> bài nộp
+                                      </span>
+                                      <span className="text-[#8A630D] font-semibold">
+                                        ĐTB: {subCount > 0 ? `${avgStr}/10` : '—'}
+                                      </span>
+                                      {pendingCount > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onSelectExam(exam.id)}
+                                          className="text-[#8A630D] font-semibold hover:underline cursor-pointer"
+                                        >
+                                          {pendingCount} chờ AI
+                                        </button>
+                                      )}
+                                      {outOfSyncSubs.length > 0 && (
+                                        <button
+                                          type="button"
+                                          disabled={syncingExamId === exam.id}
+                                          onClick={async () => {
+                                            setSyncingExamId(exam.id);
+                                            try {
+                                              await regradeExamSubmissions(
+                                                outOfSyncSubs,
+                                                exam.questions
+                                              );
+                                            } finally {
+                                              setSyncingExamId(null);
+                                            }
+                                          }}
+                                          className="text-[#8A630D] font-semibold hover:underline cursor-pointer disabled:opacity-60"
+                                        >
+                                          {syncingExamId === exam.id
+                                            ? 'Đang đồng bộ...'
+                                            : `Đồng bộ (${outOfSyncSubs.length})`}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Card Action Footer */}
+                                  <div className="pt-2.5 border-t border-[#EDF3F0] flex items-center justify-between gap-1.5">
+                                    {isConfirmingDel ? (
+                                      <div className="flex items-center justify-end gap-1.5 w-full">
+                                        <span className="text-[11px] text-[#991B1B] font-medium mr-auto">
+                                          Xóa đề này?
+                                        </span>
+                                        <button
+                                          type="button"
+                                          disabled={isDeleting}
+                                          onClick={() => void handleConfirmDeleteExam(exam.id)}
+                                          className="px-2.5 py-1 rounded bg-[#B91C1C] text-white text-[11px] font-semibold hover:bg-[#991B1B] cursor-pointer"
+                                        >
+                                          {isDeleting ? 'Đang xóa...' : 'Xóa'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isDeleting}
+                                          onClick={() => setConfirmDeleteExamId(null)}
+                                          className="px-2 py-1 rounded border border-[#CEDCD6] bg-white text-[11px] text-[#4A615A] cursor-pointer"
+                                        >
+                                          Huỷ
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        <div className="flex items-center gap-1 flex-wrap">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleCopyDirectLink(exam)}
+                                            title="Chép link làm bài cho học sinh"
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-indigo-200 bg-indigo-50/70 text-[11px] font-semibold text-[#6D28D9] hover:bg-indigo-100 cursor-pointer"
+                                          >
+                                            {copiedCode === `link_${exam.id}` ? (
+                                              <>
+                                                <Check className="w-3 h-3 text-emerald-600" />
+                                                <span>Đã chép</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Link2 className="w-3 h-3" />
+                                                <span>Chép link</span>
+                                              </>
+                                            )}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => openQuickAssignModal(exam)}
+                                            title="Mã đề & Giao lớp"
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] font-semibold text-[#0D221D] hover:bg-[#EFF7F3] cursor-pointer"
+                                          >
+                                            <Users className="w-3 h-3 text-[#8A630D]" />
+                                            <span>Giao</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingQuestionId(null);
+                                              setEditingExam(exam);
+                                            }}
+                                            title="Sửa đề & đáp án"
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+                                          >
+                                            <Edit3 className="w-3 h-3" />
+                                            <span>Sửa</span>
+                                          </button>
+                                        </div>
+
+                                        <div className="flex items-center gap-0.5 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              toggleExamPublish(exam.id, !exam.isPublished)
+                                            }
+                                            title={
+                                              exam.isPublished
+                                                ? 'Khóa đề'
+                                                : 'Mở đề cho học sinh'
+                                            }
+                                            aria-label={
+                                              exam.isPublished
+                                                ? 'Khóa đề'
+                                                : 'Mở đề cho học sinh'
+                                            }
+                                            className="p-1.5 rounded-lg text-[#597169] hover:text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+                                          >
+                                            {exam.isPublished ? (
+                                              <Unlock className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                                            ) : (
+                                              <Lock className="w-3.5 h-3.5 text-[#8A630D]" />
+                                            )}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteExamId(exam.id)}
+                                            title="Xóa đề"
+                                            aria-label="Xóa đề"
+                                            className="p-1.5 rounded-lg text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => onSelectExam(exam.id)}
+                                            title="Xem phân tích & bài nộp"
+                                            aria-label="Xem phân tích & bài nộp"
+                                            className="p-1.5 rounded-lg text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+                                          >
+                                            <ArrowRight className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ))}
+                    </section>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
             )}
           </div>
         );
@@ -4758,88 +6033,7 @@ export function ExamsView({
         />
       )}
 
-      {/* Quick Modal: Edit Exam Code & Assign Classes */}
-      {assigningExam && (
-        <div className="fixed inset-0 z-50 bg-[#082B23]/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#DAE5E0] max-w-lg w-full p-6 space-y-4 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-[11px] font-semibold tracking-[0.08em] text-[#8A630D] uppercase">
-                  Cấu hình đề thi
-                </div>
-                <h3 className="font-serif text-xl font-semibold text-[#0D221D] mt-0.5">
-                  Chỉnh mã đề &amp; phân đề cho lớp
-                </h3>
-                <p className="text-xs text-[#597169] mt-0.5 truncate max-w-sm">
-                  {assigningExam.title}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAssigningExam(null)}
-                className="p-1.5 rounded-lg text-[#597169] hover:bg-[#EFF7F3] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveQuickAssignment} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-[#3A524A] mb-1">
-                  Mã đề (3–30 ký tự không dấu) *
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={30}
-                  value={assignExamCode}
-                  onChange={(e) => setAssignExamCode(e.target.value.toUpperCase())}
-                  placeholder="VD: DE_CK1_VL12"
-                  className="w-full px-3.5 py-2 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-sm font-semibold uppercase text-[#8A630D] focus:outline-none focus:border-[#0F4C3F]"
-                />
-                <p className="text-[11px] text-[#597169] mt-1">
-                  Mã chuẩn hoá:{' '}
-                  <strong className="font-mono text-[#0F4C3F]">
-                    {normalizeExamCode(assignExamCode) || '—'}
-                  </strong>
-                </p>
-              </div>
-
-              <GradeClassAssignmentField
-                gradeKey={assignGradeKey}
-                onChangeGrade={setAssignGradeKey}
-                classes={classes}
-                selectedClassIds={assignClassIds}
-                onChangeClassIds={setAssignClassIds}
-                titlePrefix="Phân loại khối & giao đề"
-              />
-
-              {assignmentError && (
-                <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
-                  {assignmentError}
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAssigningExam(null)}
-                  className="px-4 py-2 rounded-xl border border-[#CEDCD6] text-sm font-medium text-[#3A524A] hover:bg-[#F8FAF9] cursor-pointer"
-                >
-                  Huỷ
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingAssignment}
-                  className="px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] disabled:opacity-60 cursor-pointer"
-                >
-                  {savingAssignment ? 'Đang lưu...' : 'Lưu mã đề & phân lớp'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {renderQuickAssignModal()}
     </div>
   );
 }

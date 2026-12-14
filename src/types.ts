@@ -96,9 +96,11 @@ export interface Exam {
   subject: string;
   grade?: string;
   topic?: string;
+  category?: string;
   examCode: string;
   durationMinutes: number;
   isPublished: boolean;
+  isPinned?: boolean;
   questionCount: number;
   questions: ExamQuestion[];
   assignedClassIds?: string[];

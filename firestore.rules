@@ -89,7 +89,7 @@ service cloud.firestore {
 
     function isValidExam(data) {
       return data.keys().hasAll(['id', 'teacherId', 'title', 'subject', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'teacherId', 'title', 'subject', 'grade', 'topic', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'teacherId', 'title', 'subject', 'grade', 'topic', 'category', 'examCode', 'durationMinutes', 'isPublished', 'isPinned', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.teacherId)
         && data.teacherId == request.auth.uid
@@ -97,9 +97,11 @@ service cloud.firestore {
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
         && (!('grade' in data) || (data.grade is string && data.grade.size() <= 30))
         && (!('topic' in data) || (data.topic is string && data.topic.size() <= 160))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 160))
         && data.examCode is string && data.examCode.size() >= 3 && data.examCode.size() <= 30 && data.examCode.matches('^[a-zA-Z0-9_\\-]+$')
         && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 300
         && data.isPublished is bool
+        && (!('isPinned' in data) || data.isPinned is bool)
         && data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 100
         && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 100
         && data.questions[0] is map
@@ -427,7 +429,7 @@ service cloud.firestore {
         && incoming().teacherId == existing().teacherId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'grade', 'topic', 'examCode', 'durationMinutes', 'isPublished', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'grade', 'topic', 'category', 'examCode', 'durationMinutes', 'isPublished', 'isPinned', 'questionCount', 'questions', 'assignedClassIds', 'assignedClassNames', 'updatedAt']);
       allow delete: if isVerified() && isValidId(examId) && existing().teacherId == request.auth.uid;
     }
 

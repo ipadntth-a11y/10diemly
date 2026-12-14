@@ -217,6 +217,10 @@
           "type": "string",
           "maxLength": 160
         },
+        "category": {
+          "type": "string",
+          "maxLength": 160
+        },
         "examCode": {
           "type": "string",
           "minLength": 3,
@@ -227,6 +231,9 @@
           "type": "integer"
         },
         "isPublished": {
+          "type": "boolean"
+        },
+        "isPinned": {
           "type": "boolean"
         },
         "questionCount": {

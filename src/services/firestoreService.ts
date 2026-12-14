@@ -1757,10 +1757,13 @@ export function hydrateExam(raw: Exam): Exam {
 
   const cleanGrade = clampStr(raw.grade, 30);
   const cleanTopic = clampStr(raw.topic, 160);
+  const cleanCategory = clampStr(raw.category, 160);
   return {
     ...raw,
     ...(cleanGrade ? { grade: cleanGrade } : {}),
     ...(cleanTopic ? { topic: cleanTopic } : {}),
+    ...(cleanCategory ? { category: cleanCategory } : {}),
+    ...(typeof raw.isPinned === 'boolean' ? { isPinned: raw.isPinned } : {}),
     shuffleQuestions,
     shuffleOptions,
     ...(activeQuestionCount ? { activeQuestionCount } : {}),
@@ -1884,9 +1887,11 @@ export async function createExam(
     subject: string;
     grade?: string;
     topic?: string;
+    category?: string;
     examCode?: string;
     durationMinutes: number;
     isPublished: boolean;
+    isPinned?: boolean;
     questions: ExamQuestion[];
     assignedClassIds?: string[];
     assignedClassNames?: string[];
@@ -1919,6 +1924,7 @@ export async function createExam(
 
   const cleanExamGrade = clampStr(input.grade, 30);
   const cleanExamTopic = clampStr(input.topic, 160);
+  const cleanExamCategory = clampStr(input.category, 160);
   const questions = sanitizeExamQuestions(input.questions, {
     shuffleQuestions: input.shuffleQuestions,
     shuffleOptions: input.shuffleOptions,
@@ -1940,6 +1946,8 @@ export async function createExam(
       subject: clampStr(input.subject, 80) || 'Vật lí',
       ...(cleanExamGrade ? { grade: cleanExamGrade } : {}),
       ...(cleanExamTopic ? { topic: cleanExamTopic } : {}),
+      ...(cleanExamCategory ? { category: cleanExamCategory } : {}),
+      ...(typeof input.isPinned === 'boolean' ? { isPinned: input.isPinned } : {}),
       examCode,
       durationMinutes: Math.min(Math.max(Math.round(input.durationMinutes || 45), 1), 300),
       isPublished: Boolean(input.isPublished),
@@ -1963,8 +1971,10 @@ export async function updateExam(
     subject?: string;
     grade?: string;
     topic?: string;
+    category?: string;
     examCode?: string;
     durationMinutes?: number;
+    isPinned?: boolean;
     questions?: ExamQuestion[];
     assignedClassIds?: string[];
     assignedClassNames?: string[];
@@ -2043,6 +2053,12 @@ export async function updateExam(
   }
   if (patch.topic !== undefined) {
     updatePayload.topic = clampStr(patch.topic, 160);
+  }
+  if (patch.category !== undefined) {
+    updatePayload.category = clampStr(patch.category, 160);
+  }
+  if (patch.isPinned !== undefined) {
+    updatePayload.isPinned = Boolean(patch.isPinned);
   }
   if (patch.examCode !== undefined) {
     const normalizedCode = normalizeExamCode(patch.examCode);
@@ -2359,6 +2375,17 @@ export async function toggleExamPublish(examId: string, isPublished: boolean): P
   try {
     await updateDoc(doc(db, 'exams', examId), {
       isPublished,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `exams/${examId}`);
+  }
+}
+
+export async function toggleExamPin(examId: string, isPinned: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'exams', examId), {
+      isPinned,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
