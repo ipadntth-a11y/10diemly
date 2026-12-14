@@ -3,6 +3,8 @@ import {
   Check,
   Copy,
   Edit3,
+  FileSpreadsheet,
+  GitMerge,
   KeyRound,
   Link2,
   Loader2,
@@ -21,6 +23,8 @@ import {
   deleteOrphanedClassData,
   deleteStudentRecord,
   extractFriendlyFirestoreError,
+  inspectClassDuplicates,
+  mergeDuplicateStudentsInClass,
   normalizeJoinCode,
   seedDemoDataForTeacher,
   subscribeClassStudents,
@@ -38,10 +42,12 @@ import type {
   Submission,
 } from '../types';
 import {
+  buildCanonicalClassReportRows,
   computeClassScoreStats,
   computeStudentPerformanceInClass,
 } from '../utils/classStats';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
+import { downloadExcelWorkbook } from '../utils/exportReports';
 import { compareStudentsByCode, formatScore } from '../utils/formatters';
 import { findMatchingEntryInRoster } from '../utils/googleStudentMatch';
 import { isValidFourDigitPin, normalizeFourDigitPin } from '../utils/studentPin';
@@ -80,6 +86,8 @@ export function ClassesView({
   const [deletingClassId, setDeletingClassId] = useState<string | null>(null);
   const [confirmCleanOrphans, setConfirmCleanOrphans] = useState(false);
   const [cleaningOrphans, setCleaningOrphans] = useState(false);
+  const [confirmMergeDuplicates, setConfirmMergeDuplicates] = useState(false);
+  const [mergingDuplicates, setMergingDuplicates] = useState(false);
 
   // Create class modal
   const [showCreateClass, setShowCreateClass] = useState(false);
@@ -204,6 +212,23 @@ export function ClassesView({
         : null,
     [activeClass, teacherRosters]
   );
+
+  const duplicatePreview = useMemo(
+    () =>
+      activeClass
+        ? inspectClassDuplicates({
+            classroom: activeClass,
+            roster: activeRoster,
+            students,
+            submissions,
+          })
+        : null,
+    [activeClass, activeRoster, students, submissions]
+  );
+
+  useEffect(() => {
+    setConfirmMergeDuplicates(false);
+  }, [selectedClassId]);
 
   const handleQuickClearPin = async (
     joinCode: string,
@@ -512,6 +537,42 @@ export function ClassesView({
     }
   };
 
+  const handleMergeDuplicatesInActiveClass = async () => {
+    if (!activeClass) return;
+    setPageError(null);
+    setPageNotice(null);
+    setMergingDuplicates(true);
+    try {
+      const res = await mergeDuplicateStudentsInClass({
+        teacherId,
+        classroom: activeClass,
+        roster: activeRoster,
+      });
+      setConfirmMergeDuplicates(false);
+      const removedTotal = Math.max(
+        res.removedDuplicateStudents,
+        res.removedDuplicateRosterEntries
+      );
+      if (
+        removedTotal === 0 &&
+        res.migratedSubmissions === 0 &&
+        res.createdMissingStudents === 0
+      ) {
+        setPageNotice(
+          `Danh sách Lớp ${activeClass.name} đã sạch trùng tên và đồng bộ bài nộp theo mã chính.`
+        );
+      } else {
+        setPageNotice(
+          `Đã gộp ${removedTotal} hồ sơ trùng tên, đồng bộ ${res.createdMissingStudents} hồ sơ từ sổ lớp và chuyển ${res.migratedSubmissions} bài nộp về bản ghi chính.`
+        );
+      }
+    } catch (err) {
+      setPageError(extractFriendlyFirestoreError(err));
+    } finally {
+      setMergingDuplicates(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -570,6 +631,7 @@ export function ClassesView({
       {(() => {
         const orphanedStats = computeClassScoreStats(submissions, classes, {
           includeEmptyClasses: false,
+          rosters: teacherRosters,
         }).filter((r) => !r.classroomId && r.submissionCount > 0 && r.key !== 'unassigned');
         if (orphanedStats.length === 0) return null;
         const totalOrphanSubs = orphanedStats.reduce((sum, r) => sum + r.submissionCount, 0);
@@ -951,6 +1013,27 @@ export function ClassesView({
               </div>
               <button
                 type="button"
+                disabled={mergingDuplicates}
+                onClick={() => setConfirmMergeDuplicates((prev) => !prev)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  duplicatePreview?.hasIssues
+                    ? 'bg-[#FDF8EB] border-[#D9A73A] text-[#7A580B] hover:bg-[#F9EED2]'
+                    : 'bg-white border-[#CEDCD6] text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                }`}
+                title="Gom bài nộp và xoá các dòng trùng tên trắng mã về bản ghi chính (ưu tiên mã G...)"
+              >
+                <GitMerge className="w-4 h-4 shrink-0" />
+                <span>Gộp dữ liệu trùng tên</span>
+                {duplicatePreview &&
+                  (duplicatePreview.redundantRecordCount > 0 ||
+                    duplicatePreview.mismatchedSubmissionCount > 0) && (
+                    <span className="font-mono text-xs font-bold tabular-nums">
+                      ({duplicatePreview.redundantRecordCount + duplicatePreview.mismatchedSubmissionCount})
+                    </span>
+                  )}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setImportError(null);
                   setShowImportModal(true);
@@ -963,6 +1046,81 @@ export function ClassesView({
             </div>
           </div>
 
+          {(confirmMergeDuplicates || duplicatePreview?.hasIssues) && (
+            <div
+              className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                confirmMergeDuplicates
+                  ? 'bg-[#FDF8EB] border-[#D9A73A] text-[#664809]'
+                  : 'bg-[#FFFBEB] border-[#EAD8A6] text-[#7A580B]'
+              }`}
+            >
+              <div className="space-y-0.5">
+                <div className="font-semibold">
+                  {duplicatePreview?.hasIssues ? (
+                    <>
+                      Phát hiện dữ liệu có thể gộp về hồ sơ chính:{' '}
+                      <span className="tabular-nums">
+                        {duplicatePreview.duplicateNameGroups} nhóm trùng tên (
+                        {duplicatePreview.redundantRecordCount} dòng dư) ·{' '}
+                        {duplicatePreview.mismatchedSubmissionCount} bài nộp chưa đồng bộ mã chính
+                        {duplicatePreview.missingStudentRecordCount > 0
+                          ? ` · ${duplicatePreview.missingStudentRecordCount} hồ sơ từ sổ lớp`
+                          : ''}
+                      </span>
+                      .
+                    </>
+                  ) : (
+                    <span>
+                      Xác nhận chạy rà soát &amp; gộp dữ liệu trùng tên cho Lớp {activeClass.name}?
+                    </span>
+                  )}
+                </div>
+                {duplicatePreview?.sampleDuplicateNames &&
+                  duplicatePreview.sampleDuplicateNames.length > 0 && (
+                    <div className="text-[11px] text-[#8A630D]">
+                      Ví dụ: {duplicatePreview.sampleDuplicateNames.join(', ')}. Thao tác sẽ chuyển toàn bộ bài nộp sang mã chính (ưu tiên mã G...) và xoá dòng trắng mã lặp.
+                    </div>
+                  )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {confirmMergeDuplicates ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={mergingDuplicates}
+                      onClick={() => void handleMergeDuplicatesInActiveClass()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0F4C3F] hover:bg-[#0A362C] text-white font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    >
+                      {mergingDuplicates && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>
+                        {mergingDuplicates ? 'Đang gộp...' : 'Xác nhận gộp ngay'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={mergingDuplicates}
+                      onClick={() => setConfirmMergeDuplicates(false)}
+                      className="px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-[#4A615A] hover:text-[#0D221D] font-medium whitespace-nowrap cursor-pointer"
+                    >
+                      Huỷ
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={mergingDuplicates}
+                    onClick={() => setConfirmMergeDuplicates(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#B45309] hover:bg-[#92400E] text-white font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    <GitMerge className="w-3.5 h-3.5" />
+                    <span>Gộp ngay về mã chính</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Class Score Summary Strip */}
           {(() => {
             const examFilteredSubs =
@@ -971,7 +1129,57 @@ export function ClassesView({
                 : submissions.filter((s) => s.examId === classStatsExamId);
             const clsStat = computeClassScoreStats(examFilteredSubs, [activeClass], {
               includeEmptyClasses: true,
+              rosters: teacherRosters,
             })[0];
+
+            const handleExportActiveClassExcel = () => {
+              const reportRows = buildCanonicalClassReportRows(
+                activeClass,
+                activeRoster,
+                students,
+                examFilteredSubs
+              );
+              const selectedExamLabel =
+                classStatsExamId === 'all'
+                  ? 'Tất cả các đề'
+                  : exams.find((ex) => ex.id === classStatsExamId)?.title || 'Đề đã chọn';
+              downloadExcelWorkbook(
+                `bang_diem_lop_${activeClass.name}`,
+                `Bảng điểm tổng hợp Lớp ${activeClass.name} (${selectedExamLabel})`,
+                [
+                  {
+                    title: `Tổng hợp theo danh sách chuẩn (${reportRows.length} học sinh)`,
+                    headers: [
+                      'STT',
+                      'Mã HS',
+                      'Họ và tên',
+                      'Lớp',
+                      'Số lần làm bài',
+                      'Điểm TB (/10)',
+                      'Cao nhất (/10)',
+                      'Gần nhất (/10)',
+                      'SĐT phụ huynh',
+                      'Chi tiết các bài làm',
+                    ],
+                    rows: reportRows.map((row, rIdx) => [
+                      rIdx + 1,
+                      row.student.studentCode || '',
+                      row.student.fullName,
+                      row.className,
+                      row.submissionCount,
+                      row.avgScore10 !== null ? Number(row.avgScore10.toFixed(2)) : '',
+                      row.highestScore10 !== null ? Number(row.highestScore10.toFixed(2)) : '',
+                      row.latestScore10 !== null ? Number(row.latestScore10.toFixed(2)) : '',
+                      row.student.parentPhone || '',
+                      row.attempts
+                        .map((a) => `${a.examTitle}: ${a.score10.toFixed(2)}/10`)
+                        .join(' | '),
+                    ]),
+                  },
+                ]
+              );
+            };
+
             return (
               <div className="p-4 rounded-2xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1020,6 +1228,15 @@ export function ClassesView({
                         ))}
                       </select>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={handleExportActiveClassExcel}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                      <span>Xuất bảng điểm (.xls)</span>
+                    </button>
                   </div>
                 </div>
 

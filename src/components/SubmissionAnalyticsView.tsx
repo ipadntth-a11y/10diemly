@@ -20,9 +20,15 @@ import {
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 import { db } from '../firebase';
-import type { Classroom, Exam, StudentRecord, Submission } from '../types';
+import { subscribeTeacherClassRosters } from '../services/firestoreService';
+import type { ClassRoster, Classroom, Exam, StudentRecord, Submission } from '../types';
 import {
+  canonicalRosterBaseline,
+  canonicalStudentIdentityKey,
+  doesSubmissionMatchStudentInClass,
+  findRosterForClassroom,
   getSubmissionScore10,
+  normalizeStudentNameKey,
   resolveClassForSubmission,
 } from '../utils/classStats';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
@@ -36,6 +42,7 @@ import {
   formatDurationMMSS,
   formatScore,
 } from '../utils/formatters';
+import { rankStudentCodePriority } from '../utils/googleStudentMatch';
 
 interface SubmissionAnalyticsViewProps {
   teacherId: string;
@@ -126,18 +133,7 @@ function matchSubmissionToStudent(
   student: StudentRecord,
   classroom: Classroom
 ): boolean {
-  const resolved = resolveClassForSubmission(sub, [classroom]);
-  const sameClass =
-    Boolean(resolved && resolved.id === classroom.id) ||
-    normalizeStr(sub.className) === normalizeStr(classroom.name);
-  if (!sameClass) return false;
-
-  const stuCode = normalizeCode(student.studentCode);
-  const subCode = normalizeCode(sub.studentCode);
-  if (stuCode && subCode) {
-    return stuCode === subCode;
-  }
-  return normalizeStr(sub.studentName) === normalizeStr(student.fullName);
+  return doesSubmissionMatchStudentInClass(sub, student, classroom);
 }
 
 export function SubmissionAnalyticsView({
@@ -201,7 +197,8 @@ export function SubmissionAnalyticsView({
   const [insightMode, setInsightMode] = useState<'student' | 'exam'>('student');
   const [insightExamId, setInsightExamId] = useState<string>(exams[0]?.id || '');
 
-  // All class rosters loaded from Firestore subcollections
+  // All class rosters loaded from classRosters (canonical baseline) + students subcollection
+  const [teacherRosters, setTeacherRosters] = useState<ClassRoster[]>([]);
   const [studentsByClass, setStudentsByClass] = useState<
     Record<string, StudentRecord[]>
   >({});
@@ -221,6 +218,14 @@ export function SubmissionAnalyticsView({
       setInsightExamId(exams[0].id);
     }
   }, [exams, insightExamId]);
+
+  useEffect(() => {
+    if (!teacherId) {
+      setTeacherRosters([]);
+      return;
+    }
+    return subscribeTeacherClassRosters(teacherId, setTeacherRosters);
+  }, [teacherId]);
 
   useEffect(() => {
     let active = true;
@@ -264,6 +269,15 @@ export function SubmissionAnalyticsView({
     };
   }, [teacherId, classes]);
 
+  const canonicalStudentsByClass = useMemo(() => {
+    const map: Record<string, StudentRecord[]> = {};
+    for (const cls of classes) {
+      const roster = findRosterForClassroom(cls, teacherRosters);
+      map[cls.id] = canonicalRosterBaseline(cls, roster, studentsByClass[cls.id] || []);
+    }
+    return map;
+  }, [classes, teacherRosters, studentsByClass]);
+
   const sortedExams = useMemo(() => {
     const arr = [...exams];
     arr.sort((a, b) => {
@@ -297,7 +311,7 @@ export function SubmissionAnalyticsView({
             : classes;
 
         const assignedRosterTotal = targetClasses.reduce((sum, cls) => {
-          const loadedCount = studentsByClass[cls.id]?.length;
+          const loadedCount = canonicalStudentsByClass[cls.id]?.length;
           return sum + (loadedCount !== undefined ? loadedCount : cls.studentCount || 0);
         }, 0);
 
@@ -317,10 +331,14 @@ export function SubmissionAnalyticsView({
         let sum10 = 0;
 
         for (const s of exSubs) {
-          const key =
-            normalizeCode(s.studentCode) ||
-            `${normalizeStr(s.className)}_${normalizeStr(s.studentName)}` ||
-            s.id;
+          const resolvedCls = resolveClassForSubmission(s, targetClasses);
+          const key = canonicalStudentIdentityKey({
+            className: resolvedCls?.name || s.className,
+            studentName: s.studentName,
+            studentCode: s.studentCode,
+            includeClass: true,
+            fallbackId: s.id,
+          });
           uniqueStudentKeys.add(key);
           sum10 += getSubmissionScore10(s);
           if (s.status === 'pending_essay') {
@@ -349,7 +367,7 @@ export function SubmissionAnalyticsView({
           avg10,
         };
       });
-  }, [sortedExams, statsClassFilter, classes, studentsByClass, submissions]);
+  }, [sortedExams, statsClassFilter, classes, canonicalStudentsByClass, submissions]);
 
   const visibleExamStatsRows = showAllRows
     ? examStatsRows
@@ -383,35 +401,47 @@ export function SubmissionAnalyticsView({
 
   const classRoster = useMemo(() => {
     if (!activeClass) return [];
-    const roster = studentsByClass[activeClass.id] || [];
-    // Include any guest/non-roster submitters from this class so no submission is hidden
-    const knownKeys = new Set(
-      roster.map(
-        (st) => normalizeCode(st.studentCode) || normalizeStr(st.fullName)
-      )
+    const roster = canonicalStudentsByClass[activeClass.id] || [];
+    const knownNames = new Set(
+      roster.map((st) => normalizeStudentNameKey(st.fullName)).filter(Boolean)
     );
-    const extras: StudentRecord[] = [];
+    const knownCodes = new Set(
+      roster.map((st) => normalizeCode(st.studentCode)).filter(Boolean)
+    );
+
+    const extrasByName = new Map<string, StudentRecord>();
     for (const s of submissions) {
       const sameClass =
         resolveClassForSubmission(s, [activeClass])?.id === activeClass.id ||
         normalizeStr(s.className) === normalizeStr(activeClass.name);
       if (!sameClass) continue;
-      const key = normalizeCode(s.studentCode) || normalizeStr(s.studentName);
-      if (key && !knownKeys.has(key)) {
-        knownKeys.add(key);
-        extras.push({
+
+      const nameKey = normalizeStudentNameKey(s.studentName);
+      const codeKey = normalizeCode(s.studentCode);
+      if ((nameKey && knownNames.has(nameKey)) || (codeKey && knownCodes.has(codeKey))) {
+        continue;
+      }
+
+      const bucketKey = nameKey || (codeKey ? `code:${codeKey}` : `sub:${s.id}`);
+      const existing = extrasByName.get(bucketKey);
+      if (!existing) {
+        extrasByName.set(bucketKey, {
           id: `extra_${s.id}`,
           classId: activeClass.id,
           teacherId,
-          fullName: s.studentName,
-          studentCode: s.studentCode || '',
+          fullName: s.studentName.trim() || 'Học sinh',
+          studentCode: codeKey,
           parentPhone: s.parentPhone || '',
           parentName: '',
         });
+      } else if (
+        rankStudentCodePriority(codeKey) > rankStudentCodePriority(existing.studentCode)
+      ) {
+        existing.studentCode = codeKey;
       }
     }
-    return [...roster, ...extras].sort(compareStudentsByCode);
-  }, [activeClass, studentsByClass, submissions, teacherId]);
+    return [...roster, ...Array.from(extrasByName.values())].sort(compareStudentsByCode);
+  }, [activeClass, canonicalStudentsByClass, submissions, teacherId]);
 
   interface MatrixCell {
     exam: Exam;
@@ -669,7 +699,7 @@ export function SubmissionAnalyticsView({
     const missingStudents: Array<{ student: StudentRecord; className: string }> =
       [];
     for (const cls of targetClasses) {
-      const roster = studentsByClass[cls.id] || [];
+      const roster = canonicalStudentsByClass[cls.id] || [];
       for (const stu of roster) {
         const hasSub = exSubs.some((s) =>
           matchSubmissionToStudent(s, stu, cls)
@@ -747,7 +777,7 @@ export function SubmissionAnalyticsView({
       hardestQuestions,
       weakKnowledge,
     };
-  }, [exams, insightExamId, submissions, classes, studentsByClass]);
+  }, [exams, insightExamId, submissions, classes, canonicalStudentsByClass]);
 
   const cohortWeakSummary = useMemo(
     () => analyzeMultiExamWeakKnowledge(exams, submissions),
@@ -830,13 +860,17 @@ export function SubmissionAnalyticsView({
       [
         'Mã HS',
         'Họ và tên',
-        'Điểm TB',
+        'Lớp',
+        'Số lần làm bài',
+        'Điểm TB (/10)',
         ...classExams.map((ex) => ex.title),
       ],
       [
         [
           '',
           'Lớp trung bình',
+          activeClass.name,
+          '',
           matrixData.classOverallAvg10 !== null
             ? Number(matrixData.classOverallAvg10.toFixed(2))
             : '',
@@ -848,6 +882,8 @@ export function SubmissionAnalyticsView({
         ...filteredMatrixRows.map((row) => [
           row.student.studentCode,
           row.student.fullName,
+          activeClass.name,
+          row.allSubmissions.length,
           row.overallAvg10 !== null ? Number(row.overallAvg10.toFixed(2)) : '',
           ...classExams.map((ex) => {
             const cell = row.cellsByExamId[ex.id];
@@ -868,11 +904,20 @@ export function SubmissionAnalyticsView({
       [
         {
           title: `Bảng điểm ma trận Lớp ${activeClass.name}`,
-          headers: ['Mã HS', 'Họ và tên', 'Điểm TB (/10)', ...classExams.map((ex) => ex.title)],
+          headers: [
+            'Mã HS',
+            'Họ và tên',
+            'Lớp',
+            'Số lần làm bài',
+            'Điểm TB (/10)',
+            ...classExams.map((ex) => ex.title),
+          ],
           rows: [
             [
               '—',
               'Lớp trung bình',
+              activeClass.name,
+              '—',
               matrixData.classOverallAvg10 !== null
                 ? Number(matrixData.classOverallAvg10.toFixed(2))
                 : '',
@@ -884,6 +929,8 @@ export function SubmissionAnalyticsView({
             ...filteredMatrixRows.map((row) => [
               row.student.studentCode,
               row.student.fullName,
+              activeClass.name,
+              row.allSubmissions.length,
               row.overallAvg10 !== null ? Number(row.overallAvg10.toFixed(2)) : '',
               ...classExams.map((ex) => {
                 const cell = row.cellsByExamId[ex.id];
@@ -1195,7 +1242,7 @@ export function SubmissionAnalyticsView({
                 <option value="all">Tất cả lớp ({classes.length})</option>
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name} ({studentsByClass[c.id]?.length ?? c.studentCount} HS)
+                    {c.name} ({canonicalStudentsByClass[c.id]?.length ?? c.studentCount} HS)
                   </option>
                 ))}
               </select>

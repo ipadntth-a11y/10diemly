@@ -86,6 +86,10 @@ import type {
 } from '../types';
 import { getSubmissionScore10 } from '../utils/classStats';
 import {
+  findMatchingEntryInRoster,
+  normalizeFullNameKey,
+} from '../utils/googleStudentMatch';
+import {
   getEssayPairInfo,
   getVisibleQuestionGroup,
   resolveEssayImageForAnswer,
@@ -1062,18 +1066,14 @@ export function StudentExamView({
       setRosterSearch('');
       setClassLookupError(null);
 
-      // Auto-select matching student if initialStudentCode or signed-in displayName matches
-      const normStuHint = normalizeStudentCode(studentCodeInput);
+      // Auto-select canonical matching student (preferring G... code when names/emails match)
       const matchedEntry =
-        (normStuHint
-          ? hit.studentEntries.find((s) => normalizeStudentCode(s.studentCode) === normStuHint)
-          : undefined) ||
-        (user?.displayName
-          ? hit.studentEntries.find(
-              (s) => s.fullName.trim().toLowerCase() === user.displayName!.trim().toLowerCase()
-            )
-          : undefined) ||
-        null;
+        findMatchingEntryInRoster(hit, {
+          uid: user?.uid,
+          email: user?.email,
+          studentCode: studentCodeInput,
+          studentName: user?.displayName,
+        }) || null;
 
       if (matchedEntry) {
         handleSelectRosterStudent(matchedEntry, hit);
@@ -1163,10 +1163,11 @@ export function StudentExamView({
       setBindError(null);
 
       const entries = roster.studentEntries || [];
-      const cleanHint = (hintName || user?.displayName || '').trim().toLowerCase();
-      const nameHit = cleanHint
-        ? entries.find((s) => s.fullName.trim().toLowerCase() === cleanHint) || null
-        : null;
+      const nameHit = findMatchingEntryInRoster(roster, {
+        uid: user?.uid,
+        email: user?.email,
+        studentName: hintName || user?.displayName,
+      });
 
       if (entries.length === 0) {
         setBindSelectedEntry(null);
@@ -1181,7 +1182,7 @@ export function StudentExamView({
         setBindNameMode('pick');
       }
     },
-    [user?.displayName]
+    [user?.displayName, user?.email, user?.uid]
   );
 
   const handleFindBindRosterByCode = useCallback(
@@ -1238,13 +1239,22 @@ export function StudentExamView({
       return;
     }
 
+    const matchedManualBindEntry = usePick
+      ? null
+      : findMatchingEntryInRoster(targetRoster, {
+          uid: user.uid,
+          email: user.email,
+          studentName: typedName,
+        });
+    const effectiveBindEntry = chosenEntry || matchedManualBindEntry;
+
     setSavingBinding(true);
     setBindError(null);
     try {
       const saved = await bindGoogleStudentToClass({
         user,
         roster: targetRoster,
-        selectedEntry: chosenEntry,
+        selectedEntry: effectiveBindEntry,
         customFullName: typedName,
       });
       setOpenRosters((prev) => {
@@ -1867,6 +1877,50 @@ export function StudentExamView({
         if (!className.trim() && selectableClassRosters.length > 0 && !isTeacherPreview) {
           setClassLookupError('Vui lòng chọn lớp học của bạn từ danh sách thả xuống.');
           return;
+        }
+
+        const manualRoster =
+          (loadedRoster &&
+          (!className.trim() ||
+            normalizeFullNameKey(loadedRoster.className) === normalizeFullNameKey(className))
+            ? loadedRoster
+            : null) ||
+          selectableClassRosters.find(
+            (r) => normalizeFullNameKey(r.className) === normalizeFullNameKey(className)
+          ) ||
+          null;
+        if (manualRoster) {
+          const manualEntryMatch = findMatchingEntryInRoster(manualRoster, {
+            uid: user?.uid,
+            email: user?.email,
+            studentCode: studentCodeInput,
+            studentName,
+          });
+          setLoadedRoster(manualRoster);
+          setClassCodeInput(manualRoster.joinCode);
+          setClassName(manualRoster.className);
+          if (manualEntryMatch) {
+            setSelectedRosterEntry(manualEntryMatch);
+            setStudentName(manualEntryMatch.fullName);
+            if (manualEntryMatch.studentCode) {
+              setStudentCodeInput(manualEntryMatch.studentCode);
+              setVerifiedStudent({
+                studentCode: manualEntryMatch.studentCode,
+                studentName: manualEntryMatch.fullName,
+                classId: manualRoster.classId,
+                className: manualRoster.className,
+                teacherId: manualRoster.teacherId,
+              });
+            }
+            if (user && !isTeacherPreview) {
+              void bindGoogleStudentToClass({
+                user,
+                roster: manualRoster,
+                selectedEntry: manualEntryMatch,
+                customFullName: manualEntryMatch.fullName,
+              }).catch(() => {});
+            }
+          }
         }
       }
 
@@ -3498,6 +3552,25 @@ export function StudentExamView({
                         placeholder="Ví dụ: Nguyễn Văn An"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
                       />
+                      {(() => {
+                        const matched =
+                          bindCustomName.trim().length > 0
+                            ? findMatchingEntryInRoster(bindRoster, {
+                                studentName: bindCustomName,
+                              })
+                            : null;
+                        if (!matched) return null;
+                        return (
+                          <div className="mt-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>
+                              Tìm thấy hồ sơ có sẵn trong lớp:{' '}
+                              <strong>{matched.fullName}</strong>
+                              {matched.studentCode ? ` · Mã HS: ${matched.studentCode}` : ''}. Tài khoản sẽ tự động liên kết vào mã này (không tạo trùng).
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -4360,11 +4433,24 @@ export function StudentExamView({
                           setClassName(chosen);
                           if (classLookupError) setClassLookupError(null);
                           const hit = selectableClassRosters.find(
-                            (r) => r.className.trim().toLowerCase() === chosen.trim().toLowerCase()
+                            (r) =>
+                              normalizeFullNameKey(r.className) === normalizeFullNameKey(chosen)
                           );
                           if (hit) {
                             setLoadedRoster(hit);
                             setClassCodeInput(hit.joinCode);
+                            const matched = findMatchingEntryInRoster(hit, {
+                              uid: user?.uid,
+                              email: user?.email,
+                              studentCode: studentCodeInput,
+                              studentName,
+                            });
+                            if (matched) {
+                              setSelectedRosterEntry(matched);
+                              if (matched.studentCode) {
+                                setStudentCodeInput(matched.studentCode);
+                              }
+                            }
                           }
                         }}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
@@ -4381,6 +4467,35 @@ export function StudentExamView({
                       </select>
                     </div>
                   </div>
+                  {(() => {
+                    const manualRoster =
+                      (loadedRoster &&
+                      (!className.trim() ||
+                        normalizeFullNameKey(loadedRoster.className) ===
+                          normalizeFullNameKey(className))
+                        ? loadedRoster
+                        : null) ||
+                      selectableClassRosters.find(
+                        (r) =>
+                          normalizeFullNameKey(r.className) === normalizeFullNameKey(className)
+                      ) ||
+                      null;
+                    const matched =
+                      manualRoster && studentName.trim().length > 0
+                        ? findMatchingEntryInRoster(manualRoster, { studentName })
+                        : null;
+                    if (!matched || !manualRoster) return null;
+                    return (
+                      <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          Đã khớp hồ sơ trong danh sách Lớp {manualRoster.className}:{' '}
+                          <strong>{matched.fullName}</strong>
+                          {matched.studentCode ? ` · Mã HS: ${matched.studentCode}` : ''}. Điểm sẽ được gộp vào hồ sơ có sẵn này.
+                        </span>
+                      </div>
+                    );
+                  })()}
                   {classLookupError && (
                     <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
                       {classLookupError}

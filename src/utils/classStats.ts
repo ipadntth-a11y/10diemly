@@ -1,4 +1,11 @@
-import type { Classroom, StudentRecord, Submission } from '../types';
+import type { ClassRoster, Classroom, StudentRecord, Submission } from '../types';
+import { compareStudentsByCode } from './formatters';
+import {
+  deduplicateRosterEntriesByName,
+  normalizeFullNameKey,
+  normalizeStudentEmail,
+  rankStudentCodePriority,
+} from './googleStudentMatch';
 
 export interface ClassScoreStat {
   key: string;
@@ -29,12 +36,134 @@ export interface ClassScoreStat {
   };
 }
 
-function normalizeLabel(val: string | undefined | null): string {
+export function normalizeLabel(val: string | undefined | null): string {
   return (val ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function normalizeStudentNameKey(val: string | undefined | null): string {
+  return normalizeFullNameKey(val);
 }
 
 function normalizeCode(val: string | undefined | null): string {
   return (val ?? '').trim().toUpperCase();
+}
+
+function toTimestampMs(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+  if (typeof ts === 'string') {
+    const parsed = Date.parse(ts);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  if (typeof ts === 'object') {
+    const rec = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof rec.toMillis === 'function') {
+      try {
+        return rec.toMillis();
+      } catch {
+        return 0;
+      }
+    }
+    if (typeof rec.seconds === 'number') {
+      return rec.seconds * 1000;
+    }
+  }
+  return 0;
+}
+
+export function findRosterForClassroom(
+  classroom: Classroom,
+  rosters?: ClassRoster[]
+): ClassRoster | undefined {
+  if (!rosters || rosters.length === 0) return undefined;
+  const joinNorm = normalizeCode(classroom.joinCode);
+  const nameNorm = normalizeLabel(classroom.name);
+  return (
+    rosters.find((r) => r.classId === classroom.id) ||
+    (joinNorm ? rosters.find((r) => normalizeCode(r.joinCode) === joinNorm) : undefined) ||
+    (nameNorm ? rosters.find((r) => normalizeLabel(r.className) === nameNorm) : undefined)
+  );
+}
+
+/**
+ * Builds the single canonical deduplicated student list for a class,
+ * anchored to `classRosters` entries first (preferring G... student codes),
+ * enriched with parentPhone/parentName/email from StudentRecord docs.
+ */
+export function canonicalRosterBaseline(
+  classroom: Classroom,
+  roster?: ClassRoster | null,
+  fallbackStudents: StudentRecord[] = []
+): StudentRecord[] {
+  const byNameFallback = new Map<string, StudentRecord>();
+  const byCodeFallback = new Map<string, StudentRecord>();
+
+  const sortedFallback = [...fallbackStudents].sort((a, b) => {
+    const rankDiff = rankStudentCodePriority(b.studentCode) - rankStudentCodePriority(a.studentCode);
+    if (rankDiff !== 0) return rankDiff;
+    return compareStudentsByCode(a, b);
+  });
+
+  for (const stu of sortedFallback) {
+    const nameKey = normalizeStudentNameKey(stu.fullName);
+    const codeKey = normalizeCode(stu.studentCode);
+    if (nameKey) {
+      const prev = byNameFallback.get(nameKey);
+      if (!prev) {
+        byNameFallback.set(nameKey, { ...stu });
+      } else {
+        if (!prev.parentPhone && stu.parentPhone) prev.parentPhone = stu.parentPhone;
+        if (!prev.parentName && stu.parentName) prev.parentName = stu.parentName;
+        if (!prev.email && stu.email) prev.email = stu.email;
+      }
+    }
+    if (codeKey && !byCodeFallback.has(codeKey)) {
+      byCodeFallback.set(codeKey, stu);
+    }
+  }
+
+  const rawEntries = Array.isArray(roster?.studentEntries) ? roster!.studentEntries : [];
+  if (rawEntries.length > 0) {
+    const dedupedEntries = deduplicateRosterEntriesByName(rawEntries);
+    return dedupedEntries.map((entry) => {
+      const nameKey = normalizeStudentNameKey(entry.fullName);
+      const codeKey = normalizeCode(entry.studentCode);
+      const fb =
+        (nameKey ? byNameFallback.get(nameKey) : undefined) ||
+        (codeKey ? byCodeFallback.get(codeKey) : undefined);
+
+      return {
+        id: entry.id || fb?.id || `roster_${codeKey || nameKey}`,
+        classId: classroom.id,
+        teacherId: classroom.teacherId,
+        fullName: entry.fullName.trim() || fb?.fullName || 'Học sinh',
+        studentCode: normalizeCode(entry.studentCode || fb?.studentCode),
+        parentPhone: fb?.parentPhone || '',
+        parentName: fb?.parentName || '',
+        email: normalizeStudentEmail(entry.email || entry.linkedEmail || fb?.email) || undefined,
+      };
+    });
+  }
+
+  return Array.from(byNameFallback.values()).sort(compareStudentsByCode);
+}
+
+export function canonicalStudentIdentityKey(params: {
+  studentName?: string | null;
+  studentCode?: string | null;
+  className?: string | null;
+  includeClass?: boolean;
+  fallbackId?: string;
+}): string {
+  const nameKey = normalizeStudentNameKey(params.studentName);
+  const codeKey = normalizeCode(params.studentCode);
+  const clsKey = params.includeClass ? normalizeLabel(params.className) : '';
+  const core = nameKey
+    ? `name:${nameKey}`
+    : codeKey
+      ? `code:${codeKey}`
+      : `id:${params.fallbackId || 'unknown'}`;
+  return clsKey ? `${clsKey}::${core}` : core;
 }
 
 export function resolveClassForSubmission(
@@ -62,7 +191,7 @@ export function getSubmissionScore10(sub: Submission): number {
 export function computeClassScoreStats(
   submissions: Submission[],
   classes: Classroom[],
-  options?: { includeEmptyClasses?: boolean }
+  options?: { includeEmptyClasses?: boolean; rosters?: ClassRoster[] }
 ): ClassScoreStat[] {
   const includeEmpty = options?.includeEmptyClasses ?? true;
   const groups = new Map<
@@ -114,7 +243,13 @@ export function computeClassScoreStats(
   for (const entry of groups.values()) {
     const { subs, classroom } = entry;
     const submissionCount = subs.length;
-    const rosterCount = classroom?.studentCount ?? 0;
+    const matchedRoster = classroom
+      ? findRosterForClassroom(classroom, options?.rosters)
+      : undefined;
+    const rosterCount =
+      matchedRoster && Array.isArray(matchedRoster.studentEntries)
+        ? deduplicateRosterEntriesByName(matchedRoster.studentEntries).length
+        : classroom?.studentCount ?? 0;
 
     if (submissionCount === 0) {
       results.push({
@@ -158,7 +293,11 @@ export function computeClassScoreStats(
     const tiers = { excellent: 0, good: 0, average: 0, weak: 0 };
 
     for (const s of subs) {
-      const stuKey = normalizeCode(s.studentCode) || normalizeLabel(s.studentName) || s.id;
+      const stuKey = canonicalStudentIdentityKey({
+        studentName: s.studentName,
+        studentCode: s.studentCode,
+        fallbackId: s.id,
+      });
       uniqueStudents.add(stuKey);
 
       const s10 = getSubmissionScore10(s);
@@ -234,6 +373,32 @@ export interface StudentSubmissionScoreItem {
   submittedAt: unknown;
 }
 
+export function doesSubmissionMatchStudentInClass(
+  sub: Submission,
+  student: Pick<StudentRecord, 'fullName' | 'studentCode'>,
+  classroom: Classroom
+): boolean {
+  const resolved = resolveClassForSubmission(sub, [classroom]);
+  const sameClass =
+    Boolean(resolved && resolved.id === classroom.id) ||
+    normalizeLabel(sub.className) === normalizeLabel(classroom.name);
+  if (!sameClass) return false;
+
+  const stuName = normalizeStudentNameKey(student.fullName);
+  const subName = normalizeStudentNameKey(sub.studentName);
+  if (stuName && subName && stuName === subName) {
+    return true;
+  }
+
+  const stuCode = normalizeCode(student.studentCode);
+  const subCode = normalizeCode(sub.studentCode);
+  if (stuCode && subCode && stuCode === subCode) {
+    return true;
+  }
+
+  return false;
+}
+
 export function computeStudentPerformanceInClass(
   student: StudentRecord,
   classroom: Classroom,
@@ -245,22 +410,9 @@ export function computeStudentPerformanceInClass(
   latestSubmissionId: string | null;
   attempts: StudentSubmissionScoreItem[];
 } {
-  const stuCode = normalizeCode(student.studentCode);
-  const stuName = normalizeLabel(student.fullName);
-
-  const matchedSubs = submissions.filter((sub) => {
-    const resolved = resolveClassForSubmission(sub, [classroom]);
-    const sameClass =
-      Boolean(resolved && resolved.id === classroom.id) ||
-      normalizeLabel(sub.className) === normalizeLabel(classroom.name);
-    if (!sameClass) return false;
-
-    const subCode = normalizeCode(sub.studentCode);
-    if (stuCode && subCode) {
-      return stuCode === subCode;
-    }
-    return normalizeLabel(sub.studentName) === stuName;
-  });
+  const matchedSubs = submissions
+    .filter((sub) => doesSubmissionMatchStudentInClass(sub, student, classroom))
+    .sort((a, b) => toTimestampMs(b.submittedAt) - toTimestampMs(a.submittedAt));
 
   if (matchedSubs.length === 0) {
     return {
@@ -292,6 +444,91 @@ export function computeStudentPerformanceInClass(
     latestSubmissionId: matchedSubs[0].id,
     attempts,
   };
+}
+
+export interface CanonicalClassStudentReportRow {
+  student: StudentRecord;
+  className: string;
+  submissionCount: number;
+  avgScore10: number | null;
+  highestScore10: number | null;
+  latestScore10: number | null;
+  attempts: StudentSubmissionScoreItem[];
+}
+
+/**
+ * Produces 1 consolidated report row per student in a class using `classRosters`
+ * as the canonical student list and grouping all matching (className + normalized studentName)
+ * submissions regardless of G.../HS.../blank/Google code.
+ */
+export function buildCanonicalClassReportRows(
+  classroom: Classroom,
+  roster: ClassRoster | null | undefined,
+  fallbackStudents: StudentRecord[],
+  submissions: Submission[]
+): CanonicalClassStudentReportRow[] {
+  const canonicalStudents = canonicalRosterBaseline(classroom, roster, fallbackStudents);
+  const coveredNameKeys = new Set(
+    canonicalStudents.map((s) => normalizeStudentNameKey(s.fullName)).filter(Boolean)
+  );
+  const coveredCodes = new Set(
+    canonicalStudents.map((s) => normalizeCode(s.studentCode)).filter(Boolean)
+  );
+
+  // Merge any extra non-roster submitters in this class by normalized name
+  const extraByName = new Map<string, StudentRecord>();
+  for (const sub of submissions) {
+    const resolved = resolveClassForSubmission(sub, [classroom]);
+    const sameClass =
+      Boolean(resolved && resolved.id === classroom.id) ||
+      normalizeLabel(sub.className) === normalizeLabel(classroom.name);
+    if (!sameClass) continue;
+
+    const nameKey = normalizeStudentNameKey(sub.studentName);
+    const codeKey = normalizeCode(sub.studentCode);
+    if ((nameKey && coveredNameKeys.has(nameKey)) || (codeKey && coveredCodes.has(codeKey))) {
+      continue;
+    }
+
+    const bucketKey = nameKey || (codeKey ? `code:${codeKey}` : `sub:${sub.id}`);
+    const existingExtra = extraByName.get(bucketKey);
+    if (!existingExtra) {
+      extraByName.set(bucketKey, {
+        id: `extra_${sub.id}`,
+        classId: classroom.id,
+        teacherId: classroom.teacherId,
+        fullName: sub.studentName.trim() || 'Học sinh',
+        studentCode: codeKey,
+        parentPhone: sub.parentPhone || '',
+        parentName: '',
+      });
+    } else if (
+      rankStudentCodePriority(codeKey) > rankStudentCodePriority(existingExtra.studentCode)
+    ) {
+      existingExtra.studentCode = codeKey;
+    }
+  }
+
+  const allStudents = [...canonicalStudents, ...Array.from(extraByName.values())].sort(
+    compareStudentsByCode
+  );
+
+  return allStudents.map((stu) => {
+    const perf = computeStudentPerformanceInClass(stu, classroom, submissions);
+    const highestScore10 =
+      perf.attempts.length > 0
+        ? Number(Math.max(...perf.attempts.map((a) => a.score10)).toFixed(2))
+        : null;
+    return {
+      student: stu,
+      className: classroom.name,
+      submissionCount: perf.submissionCount,
+      avgScore10: perf.avgScore10,
+      highestScore10,
+      latestScore10: perf.latestScore10,
+      attempts: perf.attempts,
+    };
+  });
 }
 
 export function exportClassStatsCsv(stats: ClassScoreStat[], filePrefix: string): void {

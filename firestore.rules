@@ -469,10 +469,9 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().examId == existing().examId
         && incoming().teacherId == existing().teacherId
-        && incoming().studentUid == existing().studentUid
         && incoming().submittedAt == existing().submittedAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['totalScore', 'maxScore', 'teacherComment', 'aiAnalysis', 'status', 'answers', 'parentPhone', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['totalScore', 'maxScore', 'teacherComment', 'aiAnalysis', 'status', 'answers', 'parentPhone', 'studentCode', 'studentName', 'className', 'classJoinCode', 'studentUid', 'updatedAt']);
       allow delete: if isVerified() && isValidId(submissionId) && existing().teacherId == request.auth.uid;
     }
 

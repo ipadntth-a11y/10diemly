@@ -67,9 +67,11 @@ import type {
   Submission,
 } from '../types';
 import {
+  canonicalStudentIdentityKey,
   getSubmissionScore10,
   resolveClassForSubmission,
 } from '../utils/classStats';
+import { rankStudentCodePriority } from '../utils/googleStudentMatch';
 import { summarizeCohortEffort } from '../utils/effortAnalysis';
 import {
   parseDocxExam,
@@ -1097,43 +1099,131 @@ export function ExamsView({
 
     const weakKnowledge = analyzeCohortWeakKnowledge(activeExam, examSubs);
 
+    const buildConsolidatedExamStudentRows = () => {
+      const grouped = new Map<
+        string,
+        {
+          studentName: string;
+          studentCode: string;
+          className: string;
+          subs: Submission[];
+        }
+      >();
+      examSubs.forEach((s) => {
+        const clsLabel = getSubClassLabel(s);
+        const key = canonicalStudentIdentityKey({
+          className: clsLabel,
+          studentName: s.studentName,
+          studentCode: s.studentCode,
+          includeClass: true,
+          fallbackId: s.id,
+        });
+        const codeNorm = (s.studentCode || '').trim().toUpperCase();
+        const existing = grouped.get(key);
+        if (!existing) {
+          grouped.set(key, {
+            studentName: s.studentName.trim() || 'Học sinh',
+            studentCode: codeNorm,
+            className: clsLabel,
+            subs: [s],
+          });
+        } else {
+          existing.subs.push(s);
+          if (rankStudentCodePriority(codeNorm) > rankStudentCodePriority(existing.studentCode)) {
+            existing.studentCode = codeNorm;
+          }
+        }
+      });
+      return Array.from(grouped.values()).map((g) => {
+        const scores10 = g.subs.map((s) => getSubmissionScore10(s));
+        const avg10 =
+          scores10.length > 0
+            ? Number((scores10.reduce((sum, v) => sum + v, 0) / scores10.length).toFixed(2))
+            : 0;
+        const best10 = scores10.length > 0 ? Number(Math.max(...scores10).toFixed(2)) : 0;
+        const latestSub = g.subs[0];
+        const latest10 = latestSub ? Number(getSubmissionScore10(latestSub).toFixed(2)) : 0;
+        const hasPending = g.subs.some((s) => s.status === 'pending_essay');
+        const comment = g.subs.map((s) => s.teacherComment).find(Boolean) || '';
+        return {
+          ...g,
+          attemptCount: g.subs.length,
+          avg10,
+          best10,
+          latest10,
+          statusText: hasPending ? 'Chờ AI chấm' : 'Đã chấm',
+          comment,
+        };
+      });
+    };
+
     const handleExportCSV = () => {
+      const consolidatedRows = buildConsolidatedExamStudentRows();
       downloadCsvRows(
         `${activeExam.examCode}_bang_diem.csv`,
         [
+          'Mã HS',
           'Họ tên',
           'Lớp',
-          'Thời gian (giây)',
-          'Vi phạm',
-          'Điểm',
-          'Thang điểm',
-          'Quy đổi /10',
+          'Số lần làm bài',
+          'Điểm TB (/10)',
+          'Cao nhất (/10)',
+          'Gần nhất (/10)',
           'Trạng thái',
           'Lời phê',
         ],
-        examSubs.map((s) => [
-          s.studentName,
-          getSubClassLabel(s),
-          s.durationSeconds,
-          s.violationCount,
-          s.totalScore,
-          s.maxScore,
-          Number(getSubmissionScore10(s).toFixed(2)),
-          s.status === 'pending_essay' ? 'Chờ AI chấm' : 'Đã chấm',
-          s.teacherComment || '',
+        consolidatedRows.map((r) => [
+          r.studentCode,
+          r.studentName,
+          r.className,
+          r.attemptCount,
+          r.avg10,
+          r.best10,
+          r.latest10,
+          r.statusText,
+          r.comment,
         ])
       );
     };
 
     const handleExportExcel = () => {
+      const consolidatedRows = buildConsolidatedExamStudentRows();
       downloadExcelWorkbook(
         `${activeExam.examCode}_bao_cao_chi_tiet.xls`,
         `Báo cáo kết quả: ${activeExam.title} (${activeExam.examCode})`,
         [
           {
-            title: `1. Bảng điểm học sinh (${examSubs.length} bài)`,
+            title: `1. Bảng điểm tổng hợp theo học sinh (${consolidatedRows.length} HS)`,
             headers: [
               'STT',
+              'Mã HS',
+              'Họ và tên',
+              'Lớp',
+              'Số lần làm bài',
+              'Điểm TB (/10)',
+              'Cao nhất (/10)',
+              'Mới nhất (/10)',
+              'Trạng thái',
+              'Lời phê',
+            ],
+            rows: consolidatedRows.map((r, idx) => [
+              idx + 1,
+              r.studentCode,
+              r.studentName,
+              r.className,
+              r.attemptCount,
+              r.avg10,
+              r.best10,
+              r.latest10,
+              r.statusText,
+              r.comment,
+            ]),
+          },
+          {
+            title: `2. Chi tiết từng lượt nộp (${examSubs.length} bài)`,
+            headers: [
+              'STT',
+              'Mã HS',
               'Họ và tên',
               'Lớp',
               'Thời gian (giây)',
@@ -1146,6 +1236,7 @@ export function ExamsView({
             ],
             rows: examSubs.map((s, idx) => [
               idx + 1,
+              s.studentCode || '',
               s.studentName,
               getSubClassLabel(s),
               s.durationSeconds,
@@ -1158,7 +1249,7 @@ export function ExamsView({
             ]),
           },
           {
-            title: '2. Tỉ lệ trả lời đúng theo từng câu hỏi',
+            title: '3. Tỉ lệ trả lời đúng theo từng câu hỏi',
             headers: ['Câu', 'Dạng câu hỏi', 'Chuyên đề', 'Tỉ lệ đúng (%)', 'Số lượt đạt / Tổng', 'Thời gian TB (giây)'],
             rows: questionStats.map((qs) => [
               `Câu ${qs.question.index}`,
@@ -1170,7 +1261,7 @@ export function ExamsView({
             ]),
           },
           {
-            title: '3. Kiến thức & chuyên đề học sinh còn yếu',
+            title: '4. Kiến thức & chuyên đề học sinh còn yếu',
             headers: ['Chuyên đề kiến thức', 'Tỉ lệ đạt điểm (%)', 'Số lượt trả lời đúng (%)', 'Lượt chưa đạt', 'Các câu liên quan'],
             rows: weakKnowledge.weakTopics.map((wt) => [
               wt.topic,

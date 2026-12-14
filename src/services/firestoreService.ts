@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -35,7 +36,10 @@ import type {
   Submission,
   UserProfile,
 } from '../types';
-import { resolveClassForSubmission } from '../utils/classStats';
+import {
+  normalizeStudentNameKey,
+  resolveClassForSubmission,
+} from '../utils/classStats';
 import {
   computeTrueFalseRatio,
   isShortOrFillBlankCorrect,
@@ -45,10 +49,13 @@ import { recompressDataUrlToBudget } from '../utils/imageUtils';
 import { compareStudentsByCode } from '../utils/formatters';
 import {
   applyStudentBindingToEntries,
+  deduplicateRosterEntriesByName,
   findMatchingEntryInRoster,
   mergeRosterEntriesPreservingLinks,
   normalizeFullNameKey,
   normalizeStudentEmail,
+  pickCanonicalRosterEntry,
+  rankStudentCodePriority,
 } from '../utils/googleStudentMatch';
 import { hashStudentPin, isValidFourDigitPin, normalizeFourDigitPin } from '../utils/studentPin';
 import {
@@ -1420,8 +1427,47 @@ export async function addStudentsToClass(
   }[],
   className = ''
 ): Promise<void> {
-  const valid = students.filter((s) => s.fullName.trim().length > 0);
-  if (valid.length === 0) return;
+  const rawValid = students.filter((s) => s.fullName.trim().length > 0);
+  if (rawValid.length === 0) return;
+
+  // Deduplicate incoming rows by normalized name, preferring G... code and merging non-empty metadata
+  const dedupedByName = new Map<
+    string,
+    {
+      fullName: string;
+      studentCode: string;
+      parentPhone: string;
+      parentName: string;
+      email: string;
+    }
+  >();
+  for (const stu of rawValid.slice(0, 200)) {
+    const cleanName = clampStr(stu.fullName, 120);
+    const nameKey = normalizeFullNameKey(cleanName);
+    const normCode = normalizeStudentCode(stu.studentCode);
+    const cleanPhone = clampStr(stu.parentPhone || '', 30);
+    const cleanParent = clampStr(stu.parentName || '', 120);
+    const normEmail = normalizeStudentEmail(stu.email);
+    const prev = dedupedByName.get(nameKey);
+    if (!prev) {
+      dedupedByName.set(nameKey, {
+        fullName: cleanName,
+        studentCode: normCode,
+        parentPhone: cleanPhone,
+        parentName: cleanParent,
+        email: normEmail,
+      });
+    } else {
+      if (rankStudentCodePriority(normCode) > rankStudentCodePriority(prev.studentCode)) {
+        prev.studentCode = normCode;
+        prev.fullName = cleanName;
+      }
+      if (!prev.parentPhone && cleanPhone) prev.parentPhone = cleanPhone;
+      if (!prev.parentName && cleanParent) prev.parentName = cleanParent;
+      if (!prev.email && normEmail) prev.email = normEmail;
+    }
+  }
+  const valid = Array.from(dedupedByName.values());
 
   let resolvedClassName = className;
   if (!resolvedClassName) {
@@ -1435,6 +1481,31 @@ export async function addStudentsToClass(
     }
   }
 
+  // Load existing students in this class to update instead of creating duplicate profiles
+  const existingStudents: StudentRecord[] = [];
+  try {
+    const stuSnap = await getDocs(
+      query(collection(db, 'classes', classId, 'students'), where('teacherId', '==', teacherId))
+    );
+    stuSnap.docs.forEach((d) => existingStudents.push(d.data() as StudentRecord));
+  } catch {
+    // Proceed cleanly
+  }
+
+  const existingByCode = new Map<string, StudentRecord>();
+  const existingByName = new Map<string, StudentRecord>();
+  const sortedExisting = [...existingStudents].sort((a, b) => {
+    const rankDiff = rankStudentCodePriority(b.studentCode) - rankStudentCodePriority(a.studentCode);
+    if (rankDiff !== 0) return rankDiff;
+    return compareStudentsByCode(a, b);
+  });
+  for (const s of sortedExisting) {
+    const c = normalizeStudentCode(s.studentCode);
+    const n = normalizeFullNameKey(s.fullName);
+    if (c && !existingByCode.has(c)) existingByCode.set(c, s);
+    if (n && !existingByName.has(n)) existingByName.set(n, s);
+  }
+
   // Check existing studentCodes so existing index docs are updated (preserving createdAt)
   const existingCodeIds = new Set<string>();
   try {
@@ -1446,63 +1517,120 @@ export async function addStudentsToClass(
     // Proceed even if list fails
   }
 
-  const batch = writeBatch(db);
-  const writtenInThisBatch = new Set<string>();
+  const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const writtenInBatchCodes = new Set<string>();
+  let createdNewCount = 0;
 
-  valid.slice(0, 200).forEach((stu) => {
-    const id = makeSafeId('stu');
+  valid.forEach((stu) => {
     const normCode = normalizeStudentCode(stu.studentCode);
+    const nameKey = normalizeFullNameKey(stu.fullName);
     const normEmail = normalizeStudentEmail(stu.email);
-    const ref = doc(db, 'classes', classId, 'students', id);
-    batch.set(ref, {
-      id,
-      classId,
-      teacherId,
-      fullName: clampStr(stu.fullName, 120),
-      studentCode: normCode || clampStr(stu.studentCode || '', 40),
-      parentPhone: clampStr(stu.parentPhone || '', 30),
-      parentName: clampStr(stu.parentName || '', 120),
-      ...(normEmail ? { email: normEmail } : {}),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
 
-    if (normCode) {
-      const codeDocId = buildStudentCodeDocId(teacherId, normCode);
-      if (!writtenInThisBatch.has(codeDocId)) {
-        writtenInThisBatch.add(codeDocId);
+    const existingMatch =
+      (normCode ? existingByCode.get(normCode) : undefined) ||
+      (nameKey ? existingByName.get(nameKey) : undefined);
+
+    let effectiveCode = normCode;
+    let effectiveName = stu.fullName;
+
+    if (existingMatch) {
+      const existingCode = normalizeStudentCode(existingMatch.studentCode);
+      effectiveCode =
+        rankStudentCodePriority(normCode) > rankStudentCodePriority(existingCode)
+          ? normCode
+          : existingCode || normCode;
+      effectiveName = clampStr(stu.fullName || existingMatch.fullName, 120);
+      const mergedPhone = clampStr(stu.parentPhone || existingMatch.parentPhone || '', 30);
+      const mergedParentName = clampStr(stu.parentName || existingMatch.parentName || '', 120);
+      const mergedEmail = normEmail || normalizeStudentEmail(existingMatch.email);
+
+      const stuRef = doc(db, 'classes', classId, 'students', existingMatch.id);
+      ops.push((b) =>
+        b.update(stuRef, {
+          fullName: effectiveName,
+          studentCode: effectiveCode,
+          parentPhone: mergedPhone,
+          parentName: mergedParentName,
+          ...(mergedEmail ? { email: mergedEmail } : {}),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      if (effectiveCode) existingByCode.set(effectiveCode, { ...existingMatch, studentCode: effectiveCode, fullName: effectiveName });
+      if (nameKey) existingByName.set(nameKey, { ...existingMatch, studentCode: effectiveCode, fullName: effectiveName });
+    } else {
+      const id = makeSafeId('stu');
+      const ref = doc(db, 'classes', classId, 'students', id);
+      const createdRec: StudentRecord = {
+        id,
+        classId,
+        teacherId,
+        fullName: effectiveName,
+        studentCode: effectiveCode,
+        parentPhone: stu.parentPhone,
+        parentName: stu.parentName,
+        ...(normEmail ? { email: normEmail } : {}),
+      };
+      ops.push((b) =>
+        b.set(ref, {
+          ...createdRec,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      createdNewCount++;
+      if (effectiveCode) existingByCode.set(effectiveCode, createdRec);
+      if (nameKey) existingByName.set(nameKey, createdRec);
+    }
+
+    if (effectiveCode) {
+      const codeDocId = buildStudentCodeDocId(teacherId, effectiveCode);
+      if (!writtenInBatchCodes.has(codeDocId)) {
+        writtenInBatchCodes.add(codeDocId);
         const codeRef = doc(db, 'studentCodes', codeDocId);
         if (existingCodeIds.has(codeDocId)) {
-          batch.update(codeRef, {
-            classId,
-            className: clampStr(resolvedClassName, 100) || 'Lớp',
-            studentName: clampStr(stu.fullName, 120),
-            updatedAt: serverTimestamp(),
-          });
+          ops.push((b) =>
+            b.update(codeRef, {
+              classId,
+              className: clampStr(resolvedClassName, 100) || 'Lớp',
+              studentName: effectiveName,
+              updatedAt: serverTimestamp(),
+            })
+          );
         } else {
           existingCodeIds.add(codeDocId);
-          batch.set(codeRef, {
-            id: codeDocId,
-            teacherId,
-            classId,
-            className: clampStr(resolvedClassName, 100) || 'Lớp',
-            studentCode: normCode,
-            studentName: clampStr(stu.fullName, 120),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          ops.push((b) =>
+            b.set(codeRef, {
+              id: codeDocId,
+              teacherId,
+              classId,
+              className: clampStr(resolvedClassName, 100) || 'Lớp',
+              studentCode: effectiveCode,
+              studentName: effectiveName,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+          );
         }
       }
     }
   });
 
-  batch.update(doc(db, 'classes', classId), {
-    studentCount: Math.min(1000, currentCount + valid.slice(0, 200).length),
-    updatedAt: serverTimestamp(),
-  });
+  const baseCount = existingStudents.length > 0 ? existingStudents.length : currentCount;
+  const nextCount = Math.min(1000, baseCount + createdNewCount);
+  ops.push((b) =>
+    b.update(doc(db, 'classes', classId), {
+      studentCount: nextCount,
+      updatedAt: serverTimestamp(),
+    })
+  );
 
   try {
-    await batch.commit();
+    for (let i = 0; i < ops.length; i += 350) {
+      const batch = writeBatch(db);
+      ops.slice(i, i + 350).forEach((applyOp) => applyOp(batch));
+      await batch.commit();
+    }
     await syncClassRosterByClassId(classId, teacherId);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `classes/${classId}/students`);
@@ -2423,52 +2551,106 @@ export async function resolveGoogleStudentClassMatch(
 
   const openRosters = await listOpenClassRosters();
 
-  // Priority 1: Scan all open classRosters for direct email or linkedUid match
+  const healRosterAndProfileBinding = async (
+    roster: ClassRoster,
+    entryHit: ClassRosterEntry
+  ): Promise<{ roster: ClassRoster; entry: ClassRosterEntry }> => {
+    let resolvedRoster = roster;
+    let resolvedEntry = entryHit;
+    const joinCode = normalizeJoinCode(roster.joinCode);
+    const entryEmail = normalizeStudentEmail(entryHit.email || entryHit.linkedEmail);
+    const needsRosterHeal =
+      roster.teacherId !== 'sample_teacher' &&
+      joinCode.length >= 3 &&
+      (entryHit.linkedUid !== user.uid || (emailNorm && entryEmail !== emailNorm));
+
+    if (needsRosterHeal) {
+      try {
+        const applied = applyStudentBindingToEntries(roster.studentEntries || [], {
+          uid: user.uid,
+          email: emailNorm || entryEmail || 'hocsinh@diem10.edu.vn',
+          selectedEntry: entryHit,
+          customFullName: entryHit.fullName,
+          newEntryId: entryHit.id,
+        });
+        await updateDoc(doc(db, 'classRosters', joinCode), {
+          studentEntries: applied.entries,
+          updatedAt: serverTimestamp(),
+        });
+        resolvedEntry = applied.boundEntry;
+        resolvedRoster = {
+          ...roster,
+          studentEntries: [...applied.entries].sort(compareStudentsByCode),
+        };
+      } catch (healErr) {
+        console.warn('Could not self-heal classRosters canonical binding:', healErr);
+      }
+    }
+
+    const resolvedName =
+      resolvedEntry.fullName || profile?.boundStudentName || user.displayName || 'Học sinh';
+    const resolvedCode = normalizeStudentCode(
+      resolvedEntry.studentCode || profile?.boundStudentCode
+    );
+
+    if (
+      profile &&
+      (profile.boundClassJoinCode !== resolvedRoster.joinCode ||
+        profile.boundStudentName !== resolvedName ||
+        normalizeStudentCode(profile.boundStudentCode) !== resolvedCode ||
+        profile.boundRosterEntryId !== resolvedEntry.id)
+    ) {
+      try {
+        await updateDoc(doc(db, 'users', user.uid), {
+          displayName: clampStr(resolvedName, 120),
+          boundClassJoinCode: resolvedRoster.joinCode,
+          boundClassId: resolvedRoster.classId,
+          boundClassName: clampStr(resolvedRoster.className, 100),
+          boundTeacherId: resolvedRoster.teacherId,
+          boundStudentName: clampStr(resolvedName, 120),
+          boundStudentCode: resolvedCode,
+          boundRosterEntryId: resolvedEntry.id,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (syncErr) {
+        console.warn('Could not backfill users profile binding:', syncErr);
+      }
+    }
+
+    return { roster: resolvedRoster, entry: resolvedEntry };
+  };
+
+  // Priority 1: Scan all open classRosters for direct email or linkedUid match (upgrading duplicates to G...)
   for (const roster of openRosters) {
     const entryHit = findMatchingEntryInRoster(roster, {
       email: emailNorm,
       uid: user.uid,
     });
     if (entryHit) {
-      const resolvedName = entryHit.fullName || profile?.boundStudentName || user.displayName || 'Học sinh';
-      const resolvedCode = normalizeStudentCode(entryHit.studentCode || profile?.boundStudentCode);
-      // Sync back to users/{uid} if missing or out-of-date
-      if (
-        profile &&
-        (profile.boundClassJoinCode !== roster.joinCode ||
-          profile.boundStudentName !== resolvedName ||
-          profile.boundRosterEntryId !== entryHit.id)
-      ) {
-        try {
-          await updateDoc(doc(db, 'users', user.uid), {
-            displayName: clampStr(resolvedName, 120),
-            boundClassJoinCode: roster.joinCode,
-            boundClassId: roster.classId,
-            boundClassName: clampStr(roster.className, 100),
-            boundTeacherId: roster.teacherId,
-            boundStudentName: clampStr(resolvedName, 120),
-            boundStudentCode: resolvedCode,
-            boundRosterEntryId: entryHit.id,
-            updatedAt: serverTimestamp(),
-          });
-        } catch (syncErr) {
-          console.warn('Could not backfill users profile binding:', syncErr);
-        }
-      }
+      const healed = await healRosterAndProfileBinding(roster, entryHit);
+      const resolvedName =
+        healed.entry.fullName || profile?.boundStudentName || user.displayName || 'Học sinh';
+      const resolvedCode = normalizeStudentCode(
+        healed.entry.studentCode || profile?.boundStudentCode
+      );
       return {
         matched: true,
         source: 'classRosters',
-        roster,
-        entry: entryHit,
+        roster: healed.roster,
+        entry: healed.entry,
         studentName: resolvedName,
         studentCode: resolvedCode,
-        openRosters,
+        openRosters: openRosters.map((r) =>
+          normalizeJoinCode(r.joinCode) === normalizeJoinCode(healed.roster.joinCode)
+            ? healed.roster
+            : r
+        ),
         profile,
       };
     }
   }
 
-  // Priority 2: Match saved binding in users/{uid} (same verified Google account email)
+  // Priority 2: Match saved binding in users/{uid} (auto-linking canonical name/code entry in roster)
   if (profile?.boundClassJoinCode) {
     const joinCode = normalizeJoinCode(profile.boundClassJoinCode);
     const targetRoster =
@@ -2483,22 +2665,41 @@ export async function resolveGoogleStudentClassMatch(
         studentCode: profile.boundStudentCode,
         studentName: profile.boundStudentName,
       });
-      const resolvedName =
-        entryHit?.fullName || profile.boundStudentName || user.displayName || 'Học sinh';
-      const resolvedCode = normalizeStudentCode(
-        entryHit?.studentCode || profile.boundStudentCode
-      );
-      const fallbackEntry: ClassRosterEntry | null =
-        entryHit ||
-        (profile.boundStudentName
-          ? {
-              id: profile.boundRosterEntryId || makeSafeId('gstu'),
-              fullName: resolvedName,
-              studentCode: resolvedCode,
-              ...(emailNorm ? { email: emailNorm } : {}),
-              linkedUid: user.uid,
-            }
-          : null);
+
+      if (entryHit) {
+        const healed = await healRosterAndProfileBinding(targetRoster, entryHit);
+        const resolvedName =
+          healed.entry.fullName || profile.boundStudentName || user.displayName || 'Học sinh';
+        const resolvedCode = normalizeStudentCode(
+          healed.entry.studentCode || profile.boundStudentCode
+        );
+        return {
+          matched: true,
+          source: 'users',
+          roster: healed.roster,
+          entry: healed.entry,
+          studentName: resolvedName,
+          studentCode: resolvedCode,
+          openRosters: openRosters.map((r) =>
+            normalizeJoinCode(r.joinCode) === normalizeJoinCode(healed.roster.joinCode)
+              ? healed.roster
+              : r
+          ),
+          profile,
+        };
+      }
+
+      const resolvedName = profile.boundStudentName || user.displayName || 'Học sinh';
+      const resolvedCode = normalizeStudentCode(profile.boundStudentCode);
+      const fallbackEntry: ClassRosterEntry | null = profile.boundStudentName
+        ? {
+            id: profile.boundRosterEntryId || makeSafeId('gstu'),
+            fullName: resolvedName,
+            studentCode: resolvedCode,
+            ...(emailNorm ? { email: emailNorm } : {}),
+            linkedUid: user.uid,
+          }
+        : null;
 
       return {
         matched: true,
@@ -2513,6 +2714,7 @@ export async function resolveGoogleStudentClassMatch(
     }
   }
 
+  // Priority 3: If single open roster or pre-existing exact displayName match in openRosters? Wait: don't auto-pick across classes if ambiguous, let bind modal pre-select canonical entry!
   return {
     matched: false,
     roster: null,
@@ -3247,21 +3449,51 @@ function rosterEntryMatchIndex(
   const normCode = normalizeStudentCode(params.studentCode);
   const normName = normalizeFullNameKey(params.studentName);
 
+  const pickBestIndex = (indices: number[]): number => {
+    if (indices.length === 0) return -1;
+    let bestIdx = indices[0];
+    let bestRank = rankStudentCodePriority(entries[bestIdx].studentCode);
+    for (let i = 1; i < indices.length; i++) {
+      const idx = indices[i];
+      const rank = rankStudentCodePriority(entries[idx].studentCode);
+      if (
+        rank > bestRank ||
+        (rank === bestRank &&
+          entries[bestIdx].id?.startsWith('gstu_') &&
+          !entries[idx].id?.startsWith('gstu_'))
+      ) {
+        bestIdx = idx;
+        bestRank = rank;
+      }
+    }
+    return bestIdx;
+  };
+
   if (cleanId) {
     const byId = entries.findIndex((e) => e.id === cleanId);
-    if (byId >= 0) return byId;
+    if (byId >= 0) {
+      if (rankStudentCodePriority(entries[byId].studentCode) > 1) return byId;
+      const hitName = normalizeFullNameKey(entries[byId].fullName) || normName;
+      if (hitName) {
+        const sameNameIndices = entries
+          .map((e, i) => (normalizeFullNameKey(e.fullName) === hitName ? i : -1))
+          .filter((i) => i >= 0);
+        if (sameNameIndices.length > 0) return pickBestIndex(sameNameIndices);
+      }
+      return byId;
+    }
   }
   if (normCode) {
-    const byCode = entries.findIndex(
-      (e) => normalizeStudentCode(e.studentCode) === normCode
-    );
-    if (byCode >= 0) return byCode;
+    const byCodeIndices = entries
+      .map((e, i) => (normalizeStudentCode(e.studentCode) === normCode ? i : -1))
+      .filter((i) => i >= 0);
+    if (byCodeIndices.length > 0) return pickBestIndex(byCodeIndices);
   }
   if (normName) {
-    const byName = entries.findIndex(
-      (e) => normalizeFullNameKey(e.fullName) === normName
-    );
-    if (byName >= 0) return byName;
+    const byNameIndices = entries
+      .map((e, i) => (normalizeFullNameKey(e.fullName) === normName ? i : -1))
+      .filter((i) => i >= 0);
+    if (byNameIndices.length > 0) return pickBestIndex(byNameIndices);
   }
   return -1;
 }
@@ -3843,11 +4075,12 @@ export async function fetchClassBreakthroughLeaderboard(
     const cleanName = (sub.studentName || '').trim();
     if (!cleanName || cleanName === 'Học sinh tự luyện') return;
     const normCode = normalizeStudentCode(sub.studentCode);
-    const key = normCode ? `code_${normCode}` : `name_${normalizeFullNameKey(cleanName)}`;
+    const nameKey = normalizeFullNameKey(cleanName);
+    const key = nameKey ? `name_${nameKey}` : normCode ? `code_${normCode}` : `sub_${sub.id}`;
     const existing = grouped.get(key);
     if (existing) {
       existing.subs.push(sub);
-      if (!existing.studentCode && normCode) {
+      if (rankStudentCodePriority(normCode) > rankStudentCodePriority(existing.studentCode)) {
         existing.studentCode = normCode;
       }
     } else {
@@ -3932,6 +4165,622 @@ export async function fetchClassBreakthroughLeaderboard(
   });
 
   return leaderboard;
+}
+
+export interface DuplicateMergePreview {
+  duplicateNameGroups: number;
+  redundantRecordCount: number;
+  mismatchedSubmissionCount: number;
+  missingStudentRecordCount: number;
+  hasIssues: boolean;
+  sampleDuplicateNames: string[];
+}
+
+export interface MergeDuplicatesResult {
+  mergedGroups: number;
+  removedDuplicateStudents: number;
+  removedDuplicateRosterEntries: number;
+  migratedSubmissions: number;
+  createdMissingStudents: number;
+}
+
+function submissionNeedsCanonicalSync(
+  sub: Submission,
+  primary: {
+    id: string;
+    fullName: string;
+    studentCode: string;
+    linkedUid?: string;
+  },
+  classroom: Classroom
+): boolean {
+  const normJoin = normalizeJoinCode(classroom.joinCode);
+  const targetCode = normalizeStudentCode(primary.studentCode);
+  const curCode = normalizeStudentCode(sub.studentCode);
+  const targetName = clampStr(primary.fullName, 120) || sub.studentName;
+  const targetClassName = clampStr(classroom.name, 80) || sub.className;
+  const cleanPrimaryId = primary.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'stu';
+  const fallbackUid = targetCode
+    ? `code_${targetCode}`
+    : normJoin.length >= 3
+      ? `cls_${normJoin}_${cleanPrimaryId}`
+      : cleanPrimaryId;
+  const targetStudentUid = (
+    primary.linkedUid?.trim() ||
+    (!sub.studentUid ||
+    sub.studentUid.startsWith('cls_') ||
+    sub.studentUid.startsWith('code_') ||
+    sub.studentUid === 'guest'
+      ? fallbackUid
+      : sub.studentUid)
+  )
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+
+  if (curCode !== targetCode) return true;
+  if (sub.studentName !== targetName) return true;
+  if (sub.className !== targetClassName) return true;
+  if (normJoin.length >= 3 && normalizeJoinCode(sub.classJoinCode) !== normJoin) return true;
+  if (sub.studentUid !== targetStudentUid) return true;
+  return false;
+}
+
+export function inspectClassDuplicates(params: {
+  classroom: Classroom;
+  roster?: ClassRoster | null;
+  students: StudentRecord[];
+  submissions: Submission[];
+}): DuplicateMergePreview {
+  const { classroom, roster, students, submissions } = params;
+
+  type GroupAccumulator = {
+    nameKey: string;
+    studentDocs: StudentRecord[];
+    rosterEntries: ClassRosterEntry[];
+  };
+
+  const groups = new Map<string, GroupAccumulator>();
+  const ensureGroup = (key: string): GroupAccumulator => {
+    let g = groups.get(key);
+    if (!g) {
+      g = { nameKey: key, studentDocs: [], rosterEntries: [] };
+      groups.set(key, g);
+    }
+    return g;
+  };
+
+  students.forEach((stu, idx) => {
+    const nameKey = normalizeStudentNameKey(stu.fullName);
+    const codeKey = normalizeStudentCode(stu.studentCode);
+    const key = nameKey ? `name:${nameKey}` : codeKey ? `code:${codeKey}` : `stu:${stu.id || idx}`;
+    ensureGroup(key).studentDocs.push(stu);
+  });
+
+  (roster?.studentEntries || []).forEach((entry, idx) => {
+    const nameKey = normalizeStudentNameKey(entry.fullName);
+    const codeKey = normalizeStudentCode(entry.studentCode);
+    const key = nameKey ? `name:${nameKey}` : codeKey ? `code:${codeKey}` : `ros:${entry.id || idx}`;
+    ensureGroup(key).rosterEntries.push(entry);
+  });
+
+  let duplicateNameGroups = 0;
+  let redundantRecordCount = 0;
+  let missingStudentRecordCount = 0;
+  const sampleDuplicateNames: string[] = [];
+
+  const canonicalByGroup: Array<{
+    primary: { id: string; fullName: string; studentCode: string; linkedUid?: string };
+    codes: Set<string>;
+    nameKeys: Set<string>;
+  }> = [];
+
+  groups.forEach((g) => {
+    const extraStu = Math.max(0, g.studentDocs.length - 1);
+    const extraRos = Math.max(0, g.rosterEntries.length - 1);
+    if (extraStu > 0 || extraRos > 0) {
+      duplicateNameGroups++;
+      redundantRecordCount += Math.max(extraStu, extraRos);
+      const displayLabel =
+        g.studentDocs[0]?.fullName || g.rosterEntries[0]?.fullName || '';
+      if (displayLabel && sampleDuplicateNames.length < 4) {
+        sampleDuplicateNames.push(displayLabel);
+      }
+    }
+    if (g.studentDocs.length === 0 && g.rosterEntries.length > 0) {
+      missingStudentRecordCount++;
+    }
+
+    const sortedStu = [...g.studentDocs].sort((a, b) => {
+      const rankDiff = rankStudentCodePriority(b.studentCode) - rankStudentCodePriority(a.studentCode);
+      if (rankDiff !== 0) return rankDiff;
+      return compareStudentsByCode(a, b);
+    });
+    const bestRos = pickCanonicalRosterEntry(g.rosterEntries);
+    const primaryStu = sortedStu[0];
+    const stuCode = normalizeStudentCode(primaryStu?.studentCode);
+    const rosCode = normalizeStudentCode(bestRos?.studentCode);
+    const primaryCode =
+      rankStudentCodePriority(rosCode) > rankStudentCodePriority(stuCode)
+        ? rosCode
+        : stuCode || rosCode;
+
+    const primaryName =
+      clampStr(primaryStu?.fullName || bestRos?.fullName, 120) || 'Học sinh';
+    const primaryId = primaryStu?.id || bestRos?.id || 'stu';
+    const linkedUid =
+      bestRos?.linkedUid?.trim() ||
+      g.rosterEntries.map((r) => r.linkedUid?.trim() || '').find(Boolean);
+
+    const codes = new Set<string>();
+    const nameKeys = new Set<string>();
+    g.studentDocs.forEach((s) => {
+      const c = normalizeStudentCode(s.studentCode);
+      const n = normalizeStudentNameKey(s.fullName);
+      if (c) codes.add(c);
+      if (n) nameKeys.add(n);
+    });
+    g.rosterEntries.forEach((r) => {
+      const c = normalizeStudentCode(r.studentCode);
+      const n = normalizeStudentNameKey(r.fullName);
+      if (c) codes.add(c);
+      if (n) nameKeys.add(n);
+    });
+
+    canonicalByGroup.push({
+      primary: {
+        id: primaryId,
+        fullName: primaryName,
+        studentCode: primaryCode,
+        ...(linkedUid ? { linkedUid } : {}),
+      },
+      codes,
+      nameKeys,
+    });
+  });
+
+  // Check submissions in this class for unlinked / stale-code / blank-code submissions
+  let mismatchedSubmissionCount = 0;
+  const classSubs = submissions.filter((sub) => {
+    const resolved = resolveClassForSubmission(sub, [classroom]);
+    return (
+      Boolean(resolved && resolved.id === classroom.id) ||
+      normalizeClassLabel(sub.className) === normalizeClassLabel(classroom.name)
+    );
+  });
+
+  for (const sub of classSubs) {
+    const subNameKey = normalizeStudentNameKey(sub.studentName);
+    const subCode = normalizeStudentCode(sub.studentCode);
+    const matchedGroup = canonicalByGroup.find(
+      (grp) =>
+        (subNameKey && grp.nameKeys.has(subNameKey)) ||
+        (subCode && grp.codes.has(subCode))
+    );
+    if (matchedGroup && submissionNeedsCanonicalSync(sub, matchedGroup.primary, classroom)) {
+      mismatchedSubmissionCount++;
+    }
+  }
+
+  return {
+    duplicateNameGroups,
+    redundantRecordCount,
+    mismatchedSubmissionCount,
+    missingStudentRecordCount,
+    hasIssues:
+      duplicateNameGroups > 0 ||
+      redundantRecordCount > 0 ||
+      mismatchedSubmissionCount > 0 ||
+      missingStudentRecordCount > 0,
+    sampleDuplicateNames,
+  };
+}
+
+export async function mergeDuplicateStudentsInClass(params: {
+  teacherId: string;
+  classroom: Classroom;
+  roster?: ClassRoster | null;
+}): Promise<MergeDuplicatesResult> {
+  const { teacherId, classroom, roster } = params;
+  const classId = classroom.id;
+  const normJoinCode = normalizeJoinCode(classroom.joinCode);
+
+  const [stuSnap, freshRosterSnap, codesSnap, subsSnap, examsSnap] = await Promise.all([
+    getDocs(query(collection(db, 'classes', classId, 'students'), where('teacherId', '==', teacherId))),
+    normJoinCode.length >= 3
+      ? getDoc(doc(db, 'classRosters', normJoinCode))
+      : Promise.resolve(null),
+    getDocs(query(collection(db, 'studentCodes'), where('teacherId', '==', teacherId))),
+    getDocs(query(collection(db, 'submissions'), where('teacherId', '==', teacherId))),
+    getDocs(query(collection(db, 'exams'), where('teacherId', '==', teacherId))),
+  ]);
+
+  const studentDocs = stuSnap.docs.map((d) => d.data() as StudentRecord);
+  const freshRoster =
+    freshRosterSnap && freshRosterSnap.exists()
+      ? (freshRosterSnap.data() as ClassRoster)
+      : roster || null;
+  const rosterEntries = Array.isArray(freshRoster?.studentEntries)
+    ? freshRoster!.studentEntries
+    : [];
+  const allTeacherSubs = subsSnap.docs.map((d) => d.data() as Submission);
+  const allExams = examsSnap.docs.map((d) => hydrateExam(d.data() as Exam));
+
+  const existingCodeDocs = new Set(codesSnap.docs.map((d) => d.id));
+  const codeRefsByCode = new Map<string, DocumentReference>();
+  codesSnap.docs.forEach((d) => {
+    const data = d.data() as { studentCode?: string; classId?: string };
+    if (data.classId === classId && data.studentCode) {
+      codeRefsByCode.set(normalizeStudentCode(data.studentCode), d.ref);
+    }
+  });
+
+  type MergeGroup = {
+    key: string;
+    studentDocs: StudentRecord[];
+    rosterEntries: ClassRosterEntry[];
+  };
+
+  const groups = new Map<string, MergeGroup>();
+  const ensureGroup = (key: string): MergeGroup => {
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, studentDocs: [], rosterEntries: [] };
+      groups.set(key, g);
+    }
+    return g;
+  };
+
+  studentDocs.forEach((s, idx) => {
+    const nameKey = normalizeStudentNameKey(s.fullName);
+    const codeKey = normalizeStudentCode(s.studentCode);
+    const key = nameKey ? `name:${nameKey}` : codeKey ? `code:${codeKey}` : `stu:${s.id || idx}`;
+    ensureGroup(key).studentDocs.push(s);
+  });
+
+  rosterEntries.forEach((r, idx) => {
+    const nameKey = normalizeStudentNameKey(r.fullName);
+    const codeKey = normalizeStudentCode(r.studentCode);
+    const key = nameKey ? `name:${nameKey}` : codeKey ? `code:${codeKey}` : `ros:${r.id || idx}`;
+    ensureGroup(key).rosterEntries.push(r);
+  });
+
+  const writeOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const deleteRefs: DocumentReference[] = [];
+  const canonicalRosterEntries: ClassRosterEntry[] = [];
+  const primaryRecordsForSubs: Array<{
+    primary: { id: string; fullName: string; studentCode: string; linkedUid?: string };
+    nameKeys: Set<string>;
+    codes: Set<string>;
+  }> = [];
+
+  let mergedGroups = 0;
+  let removedDuplicateStudents = 0;
+  let createdMissingStudents = 0;
+  const keptStudentCodes = new Set<string>();
+
+  groups.forEach((g) => {
+    const sortedStu = [...g.studentDocs].sort((a, b) => {
+      const rankDiff = rankStudentCodePriority(b.studentCode) - rankStudentCodePriority(a.studentCode);
+      if (rankDiff !== 0) return rankDiff;
+      return compareStudentsByCode(a, b);
+    });
+    const bestRos = pickCanonicalRosterEntry(g.rosterEntries);
+
+    const primaryStu = sortedStu[0];
+    const stuCode = normalizeStudentCode(primaryStu?.studentCode);
+    const rosCode = normalizeStudentCode(bestRos?.studentCode);
+    const primaryCode =
+      rankStudentCodePriority(rosCode) > rankStudentCodePriority(stuCode)
+        ? rosCode
+        : stuCode || rosCode;
+
+    const primaryName =
+      clampStr(primaryStu?.fullName || bestRos?.fullName, 120) || 'Học sinh';
+    const primaryId = (primaryStu?.id || bestRos?.id || makeSafeId('stu'))
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 128);
+
+    const mergedPhone =
+      clampStr(
+        sortedStu.map((s) => s.parentPhone).find((v) => Boolean(v && v.trim())) || '',
+        30
+      );
+    const mergedParentName =
+      clampStr(
+        sortedStu.map((s) => s.parentName).find((v) => Boolean(v && v.trim())) || '',
+        120
+      );
+    const mergedEmail =
+      sortedStu.map((s) => normalizeStudentEmail(s.email)).find(Boolean) ||
+      g.rosterEntries
+        .map((r) => normalizeStudentEmail(r.email || r.linkedEmail))
+        .find(Boolean) ||
+      '';
+    const mergedLinkedUid =
+      g.rosterEntries.map((r) => r.linkedUid?.trim() || '').find(Boolean) || '';
+    const pinHolder = g.rosterEntries.find((r) => Boolean(r.pinHash));
+    const pinResetHolder = g.rosterEntries.find((r) => Boolean(r.pinResetRequestedAt));
+
+    if (sortedStu.length > 1 || g.rosterEntries.length > 1) {
+      mergedGroups++;
+    }
+
+    if (primaryStu) {
+      const needsStuUpdate =
+        primaryStu.fullName !== primaryName ||
+        normalizeStudentCode(primaryStu.studentCode) !== primaryCode ||
+        (primaryStu.parentPhone || '') !== mergedPhone ||
+        (primaryStu.parentName || '') !== mergedParentName ||
+        normalizeStudentEmail(primaryStu.email) !== mergedEmail;
+      if (needsStuUpdate) {
+        const stuRef = doc(db, 'classes', classId, 'students', primaryStu.id);
+        writeOps.push((b) =>
+          b.update(stuRef, {
+            fullName: primaryName,
+            studentCode: primaryCode,
+            parentPhone: mergedPhone,
+            parentName: mergedParentName,
+            ...(mergedEmail ? { email: mergedEmail } : {}),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+
+      // Delete duplicate StudentRecord docs
+      for (let i = 1; i < sortedStu.length; i++) {
+        deleteRefs.push(doc(db, 'classes', classId, 'students', sortedStu[i].id));
+        removedDuplicateStudents++;
+      }
+    } else {
+      // Primary existed only in classRosters -> materialize canonical StudentRecord doc
+      const stuRef = doc(db, 'classes', classId, 'students', primaryId);
+      writeOps.push((b) =>
+        b.set(stuRef, {
+          id: primaryId,
+          classId,
+          teacherId,
+          fullName: primaryName,
+          studentCode: primaryCode,
+          parentPhone: mergedPhone,
+          parentName: mergedParentName,
+          ...(mergedEmail ? { email: mergedEmail } : {}),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      createdMissingStudents++;
+    }
+
+    // Track non-primary studentCodes in this group for cleanup
+    const allGroupCodes = new Set<string>();
+    const allGroupNames = new Set<string>();
+    g.studentDocs.forEach((s) => {
+      const c = normalizeStudentCode(s.studentCode);
+      const n = normalizeStudentNameKey(s.fullName);
+      if (c) allGroupCodes.add(c);
+      if (n) allGroupNames.add(n);
+    });
+    g.rosterEntries.forEach((r) => {
+      const c = normalizeStudentCode(r.studentCode);
+      const n = normalizeStudentNameKey(r.fullName);
+      if (c) allGroupCodes.add(c);
+      if (n) allGroupNames.add(n);
+    });
+
+    if (primaryCode) {
+      keptStudentCodes.add(primaryCode);
+      const codeDocId = buildStudentCodeDocId(teacherId, primaryCode);
+      const codeRef = doc(db, 'studentCodes', codeDocId);
+      if (existingCodeDocs.has(codeDocId)) {
+        writeOps.push((b) =>
+          b.update(codeRef, {
+            classId,
+            className: clampStr(classroom.name, 100) || 'Lớp',
+            studentName: primaryName,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else {
+        existingCodeDocs.add(codeDocId);
+        writeOps.push((b) =>
+          b.set(codeRef, {
+            id: codeDocId,
+            teacherId,
+            classId,
+            className: clampStr(classroom.name, 100) || 'Lớp',
+            studentCode: primaryCode,
+            studentName: primaryName,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    allGroupCodes.forEach((c) => {
+      if (c !== primaryCode && !keptStudentCodes.has(c)) {
+        const ref = codeRefsByCode.get(c);
+        if (ref) deleteRefs.push(ref);
+      }
+    });
+
+    canonicalRosterEntries.push({
+      id: primaryId,
+      fullName: primaryName,
+      studentCode: primaryCode,
+      ...(mergedEmail ? { email: mergedEmail } : {}),
+      ...(mergedLinkedUid ? { linkedUid: mergedLinkedUid } : {}),
+      ...(pinHolder?.pinHash ? { pinHash: pinHolder.pinHash } : {}),
+      ...(pinHolder?.pinUpdatedAt ? { pinUpdatedAt: pinHolder.pinUpdatedAt } : {}),
+      ...(pinResetHolder?.pinResetRequestedAt
+        ? { pinResetRequestedAt: pinResetHolder.pinResetRequestedAt }
+        : {}),
+    });
+
+    primaryRecordsForSubs.push({
+      primary: {
+        id: primaryId,
+        fullName: primaryName,
+        studentCode: primaryCode,
+        ...(mergedLinkedUid ? { linkedUid: mergedLinkedUid } : {}),
+      },
+      nameKeys: allGroupNames,
+      codes: allGroupCodes,
+    });
+  });
+
+  // Ensure kept studentCodes aren't accidentally scheduled for deletion if shared across groups
+  const safeDeleteRefs = deleteRefs.filter((ref) => {
+    if (!ref.path.startsWith('studentCodes/')) return true;
+    const codeSuffix = ref.id.startsWith(`${teacherId}_`)
+      ? ref.id.slice(teacherId.length + 1)
+      : '';
+    return !keptStudentCodes.has(codeSuffix);
+  });
+
+  // Migrate submissions belonging to this class onto primary canonical student records
+  let migratedSubmissions = 0;
+  const updatedSubsForJournal: Submission[] = allTeacherSubs.map((sub) => {
+    const resolved = resolveClassForSubmission(sub, [classroom]);
+    const inClass =
+      Boolean(resolved && resolved.id === classId) ||
+      normalizeClassLabel(sub.className) === normalizeClassLabel(classroom.name);
+    if (!inClass) return sub;
+
+    const subNameKey = normalizeStudentNameKey(sub.studentName);
+    const subCode = normalizeStudentCode(sub.studentCode);
+    const matchedGroup = primaryRecordsForSubs.find(
+      (grp) =>
+        (subNameKey && grp.nameKeys.has(subNameKey)) ||
+        (subCode && grp.codes.has(subCode))
+    );
+    if (!matchedGroup) return sub;
+
+    const { primary } = matchedGroup;
+    if (!submissionNeedsCanonicalSync(sub, primary, classroom)) {
+      return sub;
+    }
+
+    const targetCode = normalizeStudentCode(primary.studentCode);
+    const targetName = clampStr(primary.fullName, 120) || sub.studentName;
+    const targetClassName = clampStr(classroom.name, 80) || sub.className;
+    const cleanPrimaryId = primary.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60) || 'stu';
+    const fallbackUid = targetCode
+      ? `code_${targetCode}`
+      : normJoinCode.length >= 3
+        ? `cls_${normJoinCode}_${cleanPrimaryId}`
+        : cleanPrimaryId;
+    const targetStudentUid = (
+      primary.linkedUid?.trim() ||
+      (!sub.studentUid ||
+      sub.studentUid.startsWith('cls_') ||
+      sub.studentUid.startsWith('code_') ||
+      sub.studentUid === 'guest'
+        ? fallbackUid
+        : sub.studentUid)
+    )
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 128);
+
+    const subRef = doc(db, 'submissions', sub.id);
+    const updatePayload: Record<string, unknown> = {
+      studentName: targetName,
+      className: targetClassName,
+      studentUid: targetStudentUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (normJoinCode.length >= 3) {
+      updatePayload.classJoinCode = normJoinCode;
+    }
+    if (targetCode) {
+      updatePayload.studentCode = targetCode;
+    } else if (sub.studentCode) {
+      updatePayload.studentCode = deleteField();
+    }
+
+    writeOps.push((b) => b.update(subRef, updatePayload));
+    migratedSubmissions++;
+
+    return {
+      ...sub,
+      studentName: targetName,
+      className: targetClassName,
+      studentUid: targetStudentUid,
+      ...(normJoinCode.length >= 3 ? { classJoinCode: normJoinCode } : {}),
+      studentCode: targetCode || undefined,
+    };
+  });
+
+  // Update deduplicated classRosters and accurate studentCount
+  const dedupedRosterEntries = deduplicateRosterEntriesByName(canonicalRosterEntries);
+  const removedDuplicateRosterEntries = Math.max(
+    0,
+    rosterEntries.length - dedupedRosterEntries.length
+  );
+
+  writeOps.push((b) =>
+    b.update(doc(db, 'classes', classId), {
+      studentCount: dedupedRosterEntries.length,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  if (normJoinCode.length >= 3) {
+    const rosterRef = doc(db, 'classRosters', normJoinCode);
+    if (freshRosterSnap && freshRosterSnap.exists()) {
+      writeOps.push((b) =>
+        b.update(rosterRef, {
+          className: clampStr(classroom.name, 100) || 'Lớp',
+          subject: clampStr(classroom.subject, 80) || 'Vật lí',
+          studentEntries: dedupedRosterEntries,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      writeOps.push((b) =>
+        b.set(rosterRef, {
+          id: normJoinCode,
+          teacherId,
+          classId,
+          className: clampStr(classroom.name, 100) || 'Lớp',
+          subject: clampStr(classroom.subject, 80) || 'Vật lí',
+          joinCode: normJoinCode,
+          studentEntries: dedupedRosterEntries,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+
+  try {
+    for (let i = 0; i < writeOps.length; i += 350) {
+      const batch = writeBatch(db);
+      writeOps.slice(i, i + 350).forEach((applyOp) => applyOp(batch));
+      await batch.commit();
+    }
+
+    await commitDeletesInChunks(safeDeleteRefs);
+
+    if (migratedSubmissions > 0) {
+      await syncStudentJournalsForTeacher(teacherId, updatedSubsForJournal, allExams, {
+        force: true,
+      });
+    }
+
+    // Clear leaderboard cache for this class
+    classLeaderboardCache.clear();
+
+    return {
+      mergedGroups,
+      removedDuplicateStudents,
+      removedDuplicateRosterEntries,
+      migratedSubmissions,
+      createdMissingStudents,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `classes/${classId}/mergeDuplicates`);
+  }
 }
 
 

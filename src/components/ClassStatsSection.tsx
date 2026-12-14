@@ -2,22 +2,25 @@ import {
   AlertTriangle,
   BarChart3,
   Download,
+  FileSpreadsheet,
   Filter,
   Loader2,
   Trash2,
   Trophy,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   deleteOrphanedClassData,
   extractFriendlyFirestoreError,
+  subscribeTeacherClassRosters,
 } from '../services/firestoreService';
-import type { Classroom, Exam, Submission } from '../types';
+import type { ClassRoster, Classroom, Exam, Submission } from '../types';
 import {
   computeClassScoreStats,
   exportClassStatsCsv,
   type ClassScoreStat,
 } from '../utils/classStats';
+import { downloadExcelWorkbook } from '../utils/exportReports';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 
 interface ClassStatsSectionProps {
@@ -47,6 +50,7 @@ export function ClassStatsSection({
   onSelectClassFilter,
   exportPrefix = 'diem10',
 }: ClassStatsSectionProps) {
+  const [teacherRosters, setTeacherRosters] = useState<ClassRoster[]>([]);
   const [confirmCleanAll, setConfirmCleanAll] = useState(false);
   const [cleaningAll, setCleaningAll] = useState(false);
   const [confirmCleanRowKey, setConfirmCleanRowKey] = useState<string | null>(null);
@@ -56,6 +60,14 @@ export function ClassStatsSection({
     text: string;
   } | null>(null);
 
+  useEffect(() => {
+    if (!teacherId) {
+      setTeacherRosters([]);
+      return;
+    }
+    return subscribeTeacherClassRosters(teacherId, setTeacherRosters);
+  }, [teacherId]);
+
   const scopedSubmissions =
     selectedExamId && selectedExamId !== 'all'
       ? submissions.filter((s) => s.examId === selectedExamId)
@@ -63,6 +75,7 @@ export function ClassStatsSection({
 
   const stats: ClassScoreStat[] = computeClassScoreStats(scopedSubmissions, classes, {
     includeEmptyClasses: true,
+    rosters: teacherRosters,
   });
 
   const activeStats = stats.filter((s) => s.submissionCount > 0);
@@ -171,14 +184,64 @@ export function ClassStatsSection({
           )}
 
           {stats.length > 0 && (
-            <button
-              type="button"
-              onClick={() => exportClassStatsCsv(stats, exportPrefix)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] hover:bg-[#EFF7F3] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-[#0F4C3F]" />
-              <span>Xuất CSV theo lớp</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => exportClassStatsCsv(stats, exportPrefix)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] hover:bg-[#EFF7F3] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                <span>Xuất CSV theo lớp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadExcelWorkbook(
+                    `${exportPrefix}_thong_ke_theo_lop.xls`,
+                    'Thống kê điểm theo từng lớp',
+                    [
+                      {
+                        title: 'Tổng hợp kết quả theo lớp',
+                        headers: [
+                          'Lớp',
+                          'Sĩ số (classRosters)',
+                          'Số bài nộp',
+                          'HS đã làm',
+                          'Điểm TB (/10)',
+                          'Cao nhất (/10)',
+                          'Thấp nhất (/10)',
+                          'Tỉ lệ đạt >=5 (%)',
+                          'Giỏi (>=8)',
+                          'Khá (6.5-7.9)',
+                          'Trung bình (5-6.4)',
+                          'Yếu (<5)',
+                          'Thời gian TB (giây)',
+                        ],
+                        rows: stats.map((st) => [
+                          st.className,
+                          st.rosterCount || 0,
+                          st.submissionCount,
+                          st.uniqueStudentCount,
+                          st.submissionCount > 0 ? Number(st.avgScore10.toFixed(2)) : '',
+                          st.submissionCount > 0 ? Number(st.highest10.toFixed(2)) : '',
+                          st.submissionCount > 0 ? Number(st.lowest10.toFixed(2)) : '',
+                          st.submissionCount > 0 ? st.passRate : '',
+                          st.tiers.excellent,
+                          st.tiers.good,
+                          st.tiers.average,
+                          st.tiers.weak,
+                          st.avgDurationSeconds,
+                        ]),
+                      },
+                    ]
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#0F4C3F] bg-[#EFF7F3] text-xs font-semibold text-[#0F4C3F] hover:bg-[#DCECE4] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                <span>Xuất Excel (.xls)</span>
+              </button>
+            </>
           )}
         </div>
       </div>

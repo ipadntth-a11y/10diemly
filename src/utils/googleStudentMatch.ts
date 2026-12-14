@@ -33,6 +33,98 @@ export function getRosterEntryEmail(entry: Pick<ClassRosterEntry, 'email' | 'lin
   return normalizeStudentEmail(entry.email || entry.linkedEmail);
 }
 
+/**
+ * Ranks student codes so canonical G... codes (e.g. G124, G140) always take priority
+ * over other codes (e.g. HS...) and blank/missing codes.
+ */
+export function rankStudentCodePriority(code: string | undefined | null): number {
+  const norm = normalizeCodeAscii(code);
+  if (!norm) return 1;
+  if (/^G/.test(norm)) return 3;
+  return 2;
+}
+
+function entryScore(entry: ClassRosterEntry): number {
+  const codeRank = rankStudentCodePriority(entry.studentCode) * 100;
+  const notGuestId = entry.id && !entry.id.startsWith('gstu_') ? 10 : 0;
+  const hasPin = entry.pinHash ? 4 : 0;
+  const hasUid = entry.linkedUid ? 2 : 0;
+  const hasEmail = getRosterEntryEmail(entry) ? 1 : 0;
+  return codeRank + notGuestId + hasPin + hasUid + hasEmail;
+}
+
+export function pickCanonicalRosterEntry(entries: ClassRosterEntry[]): ClassRosterEntry | null {
+  if (entries.length === 0) return null;
+  let best = entries[0];
+  let bestScore = entryScore(best);
+  for (let i = 1; i < entries.length; i++) {
+    const score = entryScore(entries[i]);
+    if (score > bestScore) {
+      best = entries[i];
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+export function deduplicateRosterEntriesByName(
+  entries: ClassRosterEntry[]
+): ClassRosterEntry[] {
+  const groups = new Map<string, ClassRosterEntry[]>();
+  entries.forEach((entry, idx) => {
+    const nameKey = normalizeFullNameKey(entry.fullName);
+    const codeKey = normalizeCodeAscii(entry.studentCode);
+    const key = nameKey
+      ? `name:${nameKey}`
+      : codeKey
+        ? `code:${codeKey}`
+        : `id:${entry.id || idx}`;
+    const list = groups.get(key);
+    if (list) list.push(entry);
+    else groups.set(key, [entry]);
+  });
+
+  const merged: ClassRosterEntry[] = [];
+  groups.forEach((group) => {
+    const primary = pickCanonicalRosterEntry(group)!;
+    let resolvedEmail = getRosterEntryEmail(primary);
+    let resolvedUid = primary.linkedUid?.trim() || '';
+    let resolvedPinHash = primary.pinHash || '';
+    let resolvedPinUpdatedAt = primary.pinUpdatedAt || '';
+    let resolvedPinResetAt = primary.pinResetRequestedAt || '';
+    let resolvedCode = normalizeCodeAscii(primary.studentCode);
+
+    for (const item of group) {
+      if (!resolvedEmail) resolvedEmail = getRosterEntryEmail(item);
+      if (!resolvedUid && item.linkedUid?.trim()) resolvedUid = item.linkedUid.trim();
+      if (!resolvedPinHash && item.pinHash) {
+        resolvedPinHash = item.pinHash;
+        resolvedPinUpdatedAt = item.pinUpdatedAt || '';
+      }
+      if (!resolvedPinResetAt && item.pinResetRequestedAt) {
+        resolvedPinResetAt = item.pinResetRequestedAt;
+      }
+      const itemCode = normalizeCodeAscii(item.studentCode);
+      if (rankStudentCodePriority(itemCode) > rankStudentCodePriority(resolvedCode)) {
+        resolvedCode = itemCode;
+      }
+    }
+
+    merged.push({
+      id: primary.id,
+      fullName: clampStr(primary.fullName, 120) || 'Học sinh',
+      studentCode: resolvedCode,
+      ...(resolvedEmail ? { email: resolvedEmail } : {}),
+      ...(resolvedUid ? { linkedUid: resolvedUid } : {}),
+      ...(resolvedPinHash ? { pinHash: resolvedPinHash } : {}),
+      ...(resolvedPinUpdatedAt ? { pinUpdatedAt: resolvedPinUpdatedAt } : {}),
+      ...(resolvedPinResetAt ? { pinResetRequestedAt: resolvedPinResetAt } : {}),
+    });
+  });
+
+  return merged.sort(compareStudentsByCode).slice(0, 200);
+}
+
 export function findMatchingEntryInRoster(
   roster: Pick<ClassRoster, 'studentEntries'>,
   params: {
@@ -52,29 +144,43 @@ export function findMatchingEntryInRoster(
   const codeNorm = normalizeCodeAscii(params.studentCode);
   const nameNorm = normalizeFullNameKey(params.studentName);
 
+  const upgradeToCanonicalNameMatch = (hit: ClassRosterEntry): ClassRosterEntry => {
+    if (rankStudentCodePriority(hit.studentCode) > 1) return hit;
+    const hitNameNorm = normalizeFullNameKey(hit.fullName) || nameNorm;
+    if (!hitNameNorm) return hit;
+    const sameNameMatches = entries.filter(
+      (e) => normalizeFullNameKey(e.fullName) === hitNameNorm
+    );
+    return pickCanonicalRosterEntry(sameNameMatches) || hit;
+  };
+
   if (uid) {
-    const byUid = entries.find((e) => e.linkedUid === uid);
-    if (byUid) return byUid;
+    const byUid = entries.filter((e) => e.linkedUid === uid);
+    if (byUid.length > 0) {
+      return upgradeToCanonicalNameMatch(pickCanonicalRosterEntry(byUid)!);
+    }
   }
 
   if (emailNorm) {
-    const byEmail = entries.find((e) => getRosterEntryEmail(e) === emailNorm);
-    if (byEmail) return byEmail;
+    const byEmail = entries.filter((e) => getRosterEntryEmail(e) === emailNorm);
+    if (byEmail.length > 0) {
+      return upgradeToCanonicalNameMatch(pickCanonicalRosterEntry(byEmail)!);
+    }
   }
 
   if (entryId) {
     const byId = entries.find((e) => e.id === entryId);
-    if (byId) return byId;
+    if (byId) return upgradeToCanonicalNameMatch(byId);
   }
 
   if (codeNorm) {
-    const byCode = entries.find((e) => normalizeCodeAscii(e.studentCode) === codeNorm);
-    if (byCode) return byCode;
+    const byCode = entries.filter((e) => normalizeCodeAscii(e.studentCode) === codeNorm);
+    if (byCode.length > 0) return pickCanonicalRosterEntry(byCode);
   }
 
   if (nameNorm) {
-    const byName = entries.find((e) => normalizeFullNameKey(e.fullName) === nameNorm);
-    if (byName) return byName;
+    const byName = entries.filter((e) => normalizeFullNameKey(e.fullName) === nameNorm);
+    if (byName.length > 0) return pickCanonicalRosterEntry(byName);
   }
 
   return null;
@@ -87,38 +193,89 @@ export function mergeRosterEntriesPreservingLinks(
   const prevEntries = Array.isArray(existingEntries) ? existingEntries : [];
   const byId = new Map<string, ClassRosterEntry>();
   const byCode = new Map<string, ClassRosterEntry>();
-  const byName = new Map<string, ClassRosterEntry>();
+  const byNameAll = new Map<string, ClassRosterEntry[]>();
 
   prevEntries.forEach((e) => {
     if (e.id) byId.set(e.id, e);
     const code = normalizeCodeAscii(e.studentCode);
-    if (code) byCode.set(code, e);
+    if (code) {
+      const existing = byCode.get(code);
+      if (!existing || entryScore(e) > entryScore(existing)) {
+        byCode.set(code, e);
+      }
+    }
     const nameKey = normalizeFullNameKey(e.fullName);
-    if (nameKey && !byName.has(nameKey)) byName.set(nameKey, e);
+    if (nameKey) {
+      const list = byNameAll.get(nameKey);
+      if (list) list.push(e);
+      else byNameAll.set(nameKey, [e]);
+    }
   });
+
+  // Deduplicate input students by normalized name, keeping highest-priority code (G... first)
+  const sortedStudents = [...students].sort((a, b) => {
+    const rankDiff = rankStudentCodePriority(b.studentCode) - rankStudentCodePriority(a.studentCode);
+    if (rankDiff !== 0) return rankDiff;
+    return compareStudentsByCode(a, b);
+  });
+
+  const deduplicatedStudents: StudentRecord[] = [];
+  const seenStudentNames = new Set<string>();
+  const extraEmailByName = new Map<string, string>();
+
+  for (const s of sortedStudents) {
+    const nameKey = normalizeFullNameKey(s.fullName);
+    const sEmail = normalizeStudentEmail(s.email);
+    if (nameKey) {
+      if (sEmail && !extraEmailByName.has(nameKey)) {
+        extraEmailByName.set(nameKey, sEmail);
+      }
+      if (seenStudentNames.has(nameKey)) continue;
+      seenStudentNames.add(nameKey);
+    }
+    deduplicatedStudents.push(s);
+  }
 
   const matchedPrevIds = new Set<string>();
   const coveredNames = new Set<string>();
   const coveredCodes = new Set<string>();
 
-  const primaryEntries: ClassRosterEntry[] = [...students]
+  const primaryEntries: ClassRosterEntry[] = deduplicatedStudents
     .sort(compareStudentsByCode)
     .slice(0, 200)
     .map((s) => {
       const code = normalizeCodeAscii(s.studentCode);
       const nameKey = normalizeFullNameKey(s.fullName);
+      const sameNamePrev = nameKey ? byNameAll.get(nameKey) || [] : [];
       const prev =
         byId.get(s.id) ||
         (code ? byCode.get(code) : undefined) ||
-        (nameKey ? byName.get(nameKey) : undefined);
+        pickCanonicalRosterEntry(sameNamePrev) ||
+        undefined;
 
       if (prev?.id) matchedPrevIds.add(prev.id);
+      sameNamePrev.forEach((p) => {
+        if (p.id) matchedPrevIds.add(p.id);
+      });
       if (nameKey) coveredNames.add(nameKey);
       if (code) coveredCodes.add(code);
 
+      const fallbackPrevEmail =
+        sameNamePrev.map((p) => getRosterEntryEmail(p)).find(Boolean) || '';
+      const fallbackPrevUid =
+        sameNamePrev.map((p) => p.linkedUid?.trim() || '').find(Boolean) || '';
+      const fallbackPrevPin = sameNamePrev.find((p) => Boolean(p.pinHash));
+
       const resolvedEmail =
-        normalizeStudentEmail(s.email) || (prev ? getRosterEntryEmail(prev) : '');
-      const resolvedUid = prev?.linkedUid?.trim() || '';
+        normalizeStudentEmail(s.email) ||
+        (nameKey ? extraEmailByName.get(nameKey) || '' : '') ||
+        (prev ? getRosterEntryEmail(prev) : '') ||
+        fallbackPrevEmail;
+      const resolvedUid = prev?.linkedUid?.trim() || fallbackPrevUid || '';
+      const pinHash = prev?.pinHash || fallbackPrevPin?.pinHash;
+      const pinUpdatedAt = prev?.pinUpdatedAt || fallbackPrevPin?.pinUpdatedAt;
+      const pinResetRequestedAt =
+        prev?.pinResetRequestedAt || fallbackPrevPin?.pinResetRequestedAt;
 
       return {
         id: s.id,
@@ -126,13 +283,13 @@ export function mergeRosterEntriesPreservingLinks(
         studentCode: code,
         ...(resolvedEmail ? { email: resolvedEmail } : {}),
         ...(resolvedUid ? { linkedUid: resolvedUid } : {}),
-        ...(prev?.pinHash ? { pinHash: prev.pinHash } : {}),
-        ...(prev?.pinUpdatedAt ? { pinUpdatedAt: prev.pinUpdatedAt } : {}),
-        ...(prev?.pinResetRequestedAt ? { pinResetRequestedAt: prev.pinResetRequestedAt } : {}),
+        ...(pinHash ? { pinHash } : {}),
+        ...(pinUpdatedAt ? { pinUpdatedAt } : {}),
+        ...(pinResetRequestedAt ? { pinResetRequestedAt } : {}),
       };
     });
 
-  // Preserve self-registered Google students (`gstu_*`) not yet in Teacher's StudentRecord subcollection
+  // Preserve self-registered Google students (`gstu_*`) ONLY when their normalized name & code are not already in roster
   const extraGoogleEntries = prevEntries.filter((e) => {
     if (!e.id || !e.id.startsWith('gstu_') || matchedPrevIds.has(e.id)) return false;
     const hasLink = Boolean(e.linkedUid || getRosterEntryEmail(e));
@@ -161,9 +318,27 @@ export function applyStudentBindingToEntries(
   const uid = params.uid.trim();
   const baseEntries = Array.isArray(existingEntries) ? [...existingEntries] : [];
 
-  // Identify target index: explicit selectedEntry first, else matching name in roster
+  const cleanCustomName = clampStr(params.customFullName, 120);
+  const candidateNameKey = normalizeFullNameKey(
+    params.selectedEntry?.fullName || cleanCustomName
+  );
+
+  // Always check all matching-name entries first and pick the highest-ranked canonical entry (G... > other code > blank)
   let targetIdx = -1;
-  if (params.selectedEntry) {
+  if (candidateNameKey) {
+    let bestScore = -1;
+    baseEntries.forEach((e, idx) => {
+      if (normalizeFullNameKey(e.fullName) === candidateNameKey) {
+        const s = entryScore(e);
+        if (s > bestScore) {
+          bestScore = s;
+          targetIdx = idx;
+        }
+      }
+    });
+  }
+
+  if (targetIdx < 0 && params.selectedEntry) {
     targetIdx = baseEntries.findIndex((e) => e.id === params.selectedEntry!.id);
     if (targetIdx < 0 && params.selectedEntry.studentCode) {
       const targetCode = normalizeCodeAscii(params.selectedEntry.studentCode);
@@ -171,14 +346,6 @@ export function applyStudentBindingToEntries(
         (e) => normalizeCodeAscii(e.studentCode) === targetCode
       );
     }
-  }
-
-  const cleanCustomName = clampStr(params.customFullName, 120);
-  if (targetIdx < 0 && cleanCustomName) {
-    const customNameKey = normalizeFullNameKey(cleanCustomName);
-    targetIdx = baseEntries.findIndex(
-      (e) => normalizeFullNameKey(e.fullName) === customNameKey
-    );
   }
 
   // Clear previous link from any other row belonging to the same uid/email inside this roster
