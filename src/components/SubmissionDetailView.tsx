@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  KeyRound,
   MessageSquare,
   Printer,
   RefreshCw,
@@ -59,6 +60,7 @@ interface SubmissionDetailViewProps {
   submission: Submission;
   exam: Exam | undefined;
   allExamSubmissions?: Submission[];
+  onOpenAiKeySettings?: () => void;
   onBack: () => void;
 }
 
@@ -70,6 +72,7 @@ export function SubmissionDetailView({
   submission,
   exam,
   allExamSubmissions = [],
+  onOpenAiKeySettings,
   onBack,
 }: SubmissionDetailViewProps) {
   const [answers, setAnswers] = useState<StudentAnswer[]>(submission.answers);
@@ -1624,7 +1627,7 @@ export function SubmissionDetailView({
                 <div className="leading-relaxed text-[11px]">
                   {aiError}
                 </div>
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
                     onClick={handleGradeAllEssaysAI}
@@ -1632,6 +1635,16 @@ export function SubmissionDetailView({
                   >
                     Thử chấm lại
                   </button>
+                  {onOpenAiKeySettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenAiKeySettings}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>Cài đặt khóa AI</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setAiError(null)}

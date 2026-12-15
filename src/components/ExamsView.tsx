@@ -21,6 +21,7 @@ import {
   FileText,
   Folder,
   Image as ImageIcon,
+  KeyRound,
   LayoutGrid,
   Link2,
   List,
@@ -138,6 +139,7 @@ interface ExamsViewProps {
   onSelectExam: (examId: string | null) => void;
   onSelectSubmission: (submissionId: string) => void;
   openCreateModalSignal?: number;
+  onOpenAiKeySettings?: () => void;
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
@@ -153,6 +155,7 @@ export function ExamsView({
   onSelectExam,
   onSelectSubmission,
   openCreateModalSignal = 0,
+  onOpenAiKeySettings,
 }: ExamsViewProps) {
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [searchSub, setSearchSub] = useState('');
@@ -2183,6 +2186,18 @@ export function ExamsView({
                   </>
                 )}
 
+                {onOpenAiKeySettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenAiKeySettings}
+                    title="Dán hoặc cập nhật khóa Gemini API (AIzaSy...) trực tiếp"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-[#B0831A]" />
+                    <span>Cài đặt khóa AI</span>
+                  </button>
+                )}
+
                 {selectedSubIds.size > 0 && (
                   <button
                     type="button"
@@ -2379,11 +2394,23 @@ export function ExamsView({
                       : ''}
                   </div>
                   {batchResult.failedItems.length > 0 && (
-                    <div className="text-[#991B1B]">
-                      Chưa xử lý được {batchResult.failedItems.length} bài:{' '}
-                      {batchResult.failedItems
-                        .map((f) => `${f.studentName} (${f.error})`)
-                        .join('; ')}
+                    <div className="text-[#991B1B] flex flex-wrap items-center gap-2">
+                      <span>
+                        Chưa xử lý được {batchResult.failedItems.length} bài:{' '}
+                        {batchResult.failedItems
+                          .map((f) => `${f.studentName} (${f.error})`)
+                          .join('; ')}
+                      </span>
+                      {onOpenAiKeySettings && (
+                        <button
+                          type="button"
+                          onClick={onOpenAiKeySettings}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#FECACA] text-[#991B1B] font-semibold hover:bg-[#FEF2F2] cursor-pointer"
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          <span>Cài đặt khóa AI</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

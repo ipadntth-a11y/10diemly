@@ -47,6 +47,9 @@ class AllGeminiKeysExhaustedError extends Error {
   }
 }
 
+const TEACHER_GEMINI_KEY_STORAGE = 'diem10_teacher_gemini_api_key';
+const TEACHER_GROQ_KEY_STORAGE = 'diem10_teacher_groq_api_key';
+
 let geminiRoundRobinCursor = 0;
 const geminiKeyCooldowns = new Map<
   string,
@@ -56,34 +59,166 @@ const geminiKeyCooldowns = new Map<
 let groqRoundRobinCursor = 0;
 const groqKeyCooldowns = new Map<string, { untilMs: number; lastError: string }>();
 
-function parseApiKeyList(raw: string | undefined): string[] {
+function readBrowserStorage(key: string): string {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return '';
+    return window.localStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeBrowserStorage(key: string, value: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (value.trim()) {
+      window.localStorage.setItem(key, value.trim());
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota/restricted errors
+  }
+}
+
+function stripAllSurroundingQuotes(value: string): string {
+  let s = value.trim();
+  while (
+    s.length >= 2 &&
+    ((s.startsWith('"') && s.endsWith('"')) ||
+      (s.startsWith("'") && s.endsWith("'")) ||
+      (s.startsWith('`') && s.endsWith('`')))
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  return s.replace(/^["'`]+|["'`]+$/g, '').trim();
+}
+
+export function isPlaceholderApiKey(rawKey: string): boolean {
+  const cleaned = stripAllSurroundingQuotes(rawKey);
+  if (!cleaned) return true;
+  if (cleaned.length < 20) return true;
+  if (/^<.*>$/.test(cleaned) || /^\[.*\]$/.test(cleaned) || /^\{.*\}$/.test(cleaned)) {
+    return true;
+  }
+  const upper = cleaned.toUpperCase();
+  if (
+    upper === 'NULL' ||
+    upper === 'UNDEFINED' ||
+    upper === 'NONE' ||
+    upper === 'EMPTY' ||
+    upper.includes('MY_GEMINI_API_KEY') ||
+    upper.includes('MY_API_KEY') ||
+    upper.includes('YOUR_API_KEY') ||
+    upper.includes('YOUR_GEMINI_API_KEY') ||
+    upper.includes('YOUR_GROQ_API_KEY') ||
+    upper.includes('PLACEHOLDER') ||
+    upper.includes('INSERT_') ||
+    upper.includes('REPLACE_') ||
+    upper.includes('CHANGE_ME') ||
+    upper.includes('GEMINI_API_KEY') ||
+    upper.includes('GROQ_API_KEY') ||
+    upper.includes('EXAMPLE_KEY') ||
+    upper.includes('TEST_KEY') ||
+    upper.includes('DUMMY')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function parseApiKeyList(raw: string | undefined): string[] {
   if (!raw) return [];
+  const wholeCleaned = stripAllSurroundingQuotes(String(raw));
+  if (!wholeCleaned) return [];
+
   const seen = new Set<string>();
   const result: string[] = [];
-  for (const part of String(raw).split(/[\s,;]+/)) {
-    const cleaned = part.trim().replace(/^["']|["']$/g, '').trim();
-    if (cleaned && !seen.has(cleaned)) {
-      seen.add(cleaned);
-      result.push(cleaned);
+  for (const part of wholeCleaned.split(/[\r\n,;]+/)) {
+    for (const subPart of part.split(/\s+/)) {
+      const cleaned = stripAllSurroundingQuotes(subPart);
+      if (!cleaned || isPlaceholderApiKey(cleaned)) continue;
+      if (!seen.has(cleaned)) {
+        seen.add(cleaned);
+        result.push(cleaned);
+      }
     }
   }
   return result;
 }
 
-function getGeminiConfig(): { apiKeys: string[]; model: string } {
+export function maskApiKey(key: string): string {
+  const cleaned = stripAllSurroundingQuotes(key);
+  if (!cleaned) return '';
+  if (cleaned.length <= 12) return `${cleaned.slice(0, 4)}...`;
+  return `${cleaned.slice(0, 8)}...${cleaned.slice(-4)}`;
+}
+
+export function clearAiKeyCooldowns(): void {
+  geminiKeyCooldowns.clear();
+  groqKeyCooldowns.clear();
+  geminiRoundRobinCursor = 0;
+  groqRoundRobinCursor = 0;
+}
+
+export function getSavedTeacherAiKeys(): { geminiKey: string; groqKey: string } {
+  return {
+    geminiKey: stripAllSurroundingQuotes(readBrowserStorage(TEACHER_GEMINI_KEY_STORAGE)),
+    groqKey: stripAllSurroundingQuotes(readBrowserStorage(TEACHER_GROQ_KEY_STORAGE)),
+  };
+}
+
+export function setSavedTeacherAiKeys(keys: {
+  geminiKey?: string;
+  groqKey?: string;
+}): { geminiKey: string; groqKey: string } {
+  if (typeof keys.geminiKey === 'string') {
+    const cleanedList = parseApiKeyList(keys.geminiKey);
+    writeBrowserStorage(TEACHER_GEMINI_KEY_STORAGE, cleanedList.join(', '));
+  }
+  if (typeof keys.groqKey === 'string') {
+    const cleanedList = parseApiKeyList(keys.groqKey);
+    writeBrowserStorage(TEACHER_GROQ_KEY_STORAGE, cleanedList.join(', '));
+  }
+  clearAiKeyCooldowns();
+  return getSavedTeacherAiKeys();
+}
+
+function getEnvGeminiKeys(): string[] {
   const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
   const primaryKeys = parseApiKeyList(env.VITE_GEMINI_API_KEY);
   const extraKeys = parseApiKeyList(env.VITE_GEMINI_API_KEYS);
   const seen = new Set<string>();
-  const apiKeys: string[] = [];
+  const envKeys: string[] = [];
   for (const k of [...primaryKeys, ...extraKeys]) {
+    if (!seen.has(k)) {
+      seen.add(k);
+      envKeys.push(k);
+    }
+  }
+  return envKeys;
+}
+
+function getEnvGroqKeys(): string[] {
+  const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
+  return parseApiKeyList(env.VITE_GROQ_API_KEY);
+}
+
+function getGeminiConfig(): { apiKeys: string[]; model: string } {
+  const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
+  const teacherKeys = parseApiKeyList(readBrowserStorage(TEACHER_GEMINI_KEY_STORAGE));
+  const envKeys = getEnvGeminiKeys();
+  const seen = new Set<string>();
+  const apiKeys: string[] = [];
+  // Prioritize teacher-supplied keys from Cài đặt khóa AI first, then fallback/rotate with clean env keys
+  for (const k of [...teacherKeys, ...envKeys]) {
     if (!seen.has(k)) {
       seen.add(k);
       apiKeys.push(k);
     }
   }
 
-  const configuredModel = String(env.VITE_GEMINI_MODEL ?? '').trim();
+  const configuredModel = stripAllSurroundingQuotes(String(env.VITE_GEMINI_MODEL ?? ''));
   const model = configuredModel || DEFAULT_GEMINI_MODEL;
 
   return { apiKeys, model };
@@ -91,10 +226,132 @@ function getGeminiConfig(): { apiKeys: string[]; model: string } {
 
 function getGroqConfig(): { apiKeys: string[]; model: string } {
   const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
-  const apiKeys = parseApiKeyList(env.VITE_GROQ_API_KEY);
-  const configuredModel = String(env.VITE_GROQ_MODEL ?? '').trim();
+  const teacherKeys = parseApiKeyList(readBrowserStorage(TEACHER_GROQ_KEY_STORAGE));
+  const envKeys = getEnvGroqKeys();
+  const seen = new Set<string>();
+  const apiKeys: string[] = [];
+  for (const k of [...teacherKeys, ...envKeys]) {
+    if (!seen.has(k)) {
+      seen.add(k);
+      apiKeys.push(k);
+    }
+  }
+  const configuredModel = stripAllSurroundingQuotes(String(env.VITE_GROQ_MODEL ?? ''));
   const model = configuredModel || DEFAULT_GROQ_MODEL;
   return { apiKeys, model };
+}
+
+export interface AiKeyDiagnostics {
+  teacherGeminiCount: number;
+  envGeminiCount: number;
+  totalGeminiCount: number;
+  teacherGroqCount: number;
+  envGroqCount: number;
+  totalGroqCount: number;
+  model: string;
+  groqModel: string;
+  teacherGeminiPreviews: string[];
+  envGeminiPreviews: string[];
+  hasInvalidEnvPlaceholder: boolean;
+}
+
+export function getAiKeyDiagnostics(): AiKeyDiagnostics {
+  const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
+  const rawEnvGemini = String(env.VITE_GEMINI_API_KEY ?? '').trim();
+  const teacherGemini = parseApiKeyList(readBrowserStorage(TEACHER_GEMINI_KEY_STORAGE));
+  const envGemini = getEnvGeminiKeys();
+  const teacherGroq = parseApiKeyList(readBrowserStorage(TEACHER_GROQ_KEY_STORAGE));
+  const envGroq = getEnvGroqKeys();
+  const { apiKeys: totalGemini, model } = getGeminiConfig();
+  const { apiKeys: totalGroq, model: groqModel } = getGroqConfig();
+
+  return {
+    teacherGeminiCount: teacherGemini.length,
+    envGeminiCount: envGemini.length,
+    totalGeminiCount: totalGemini.length,
+    teacherGroqCount: teacherGroq.length,
+    envGroqCount: envGroq.length,
+    totalGroqCount: totalGroq.length,
+    model,
+    groqModel,
+    teacherGeminiPreviews: teacherGemini.map(maskApiKey),
+    envGeminiPreviews: envGemini.map(maskApiKey),
+    hasInvalidEnvPlaceholder: Boolean(rawEnvGemini) && envGemini.length === 0,
+  };
+}
+
+export async function testGeminiApiKeyConnection(
+  rawKeyInput?: string
+): Promise<{ ok: boolean; model: string; message: string; keyCount: number }> {
+  const { model } = getGeminiConfig();
+  const keysToTest =
+    typeof rawKeyInput === 'string' && rawKeyInput.trim().length > 0
+      ? parseApiKeyList(rawKeyInput)
+      : getGeminiConfig().apiKeys;
+
+  if (keysToTest.length === 0) {
+    return {
+      ok: false,
+      model,
+      keyCount: 0,
+      message:
+        'Chưa tìm thấy khóa Gemini API hợp lệ (khóa thường bắt đầu bằng AIzaSy... dài ~39 ký tự).',
+    };
+  }
+
+  let validCount = 0;
+  const errors: string[] = [];
+
+  for (const key of keysToTest) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 15_000);
+    try {
+      const resp = await fetch(buildGeminiEndpoint(model, key), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
+          generationConfig: { maxOutputTokens: 4 },
+        }),
+        signal: controller.signal,
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      if (resp.ok) {
+        validCount += 1;
+        geminiKeyCooldowns.delete(key);
+      } else {
+        const msg = data?.error?.message || `HTTP ${resp.status}`;
+        errors.push(`${maskApiKey(key)}: (${resp.status}) ${msg}`);
+      }
+    } catch (err) {
+      errors.push(
+        `${maskApiKey(key)}: ${err instanceof Error ? err.message : 'Lỗi kết nối mạng'}`
+      );
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  if (validCount > 0) {
+    return {
+      ok: true,
+      model,
+      keyCount: validCount,
+      message:
+        errors.length === 0
+          ? `Kết nối thành công ${validCount}/${keysToTest.length} khóa với model ${model}.`
+          : `Có ${validCount}/${keysToTest.length} khóa hoạt động tốt (khóa lỗi: ${errors.join('; ')}).`,
+    };
+  }
+
+  return {
+    ok: false,
+    model,
+    keyCount: 0,
+    message: `Kiểm tra thất bại: ${errors.join(' | ')}`,
+  };
 }
 
 function hasGroqConfigured(): boolean {
@@ -182,7 +439,7 @@ async function callGeminiDirect(params: {
   const { apiKeys, model } = getGeminiConfig();
   if (apiKeys.length === 0) {
     throw new AllGeminiKeysExhaustedError(
-      'Chưa cấu hình khóa VITE_GEMINI_API_KEY trong biến môi trường để gọi trực tiếp Gemini API.'
+      'Chưa có khóa Gemini API hợp lệ. Vui lòng bấm "Cài đặt khóa AI" ở Cổng giáo viên để dán mã khóa AIzaSy... hoặc kiểm tra VITE_GEMINI_API_KEY.'
     );
   }
 
@@ -213,7 +470,7 @@ async function callGeminiDirect(params: {
     );
     if (!hasProbeableRpmKey) {
       throw new AllGeminiKeysExhaustedError(
-        `Tất cả ${apiKeys.length} khóa Gemini API đều đã chạm giới hạn tần suất hoặc hết lượt miễn phí (429).`
+        `Tất cả ${apiKeys.length} khóa Gemini API đều đã chạm giới hạn tần suất (429) hoặc đang bị lỗi xác thực.`
       );
     }
     entries.sort((a, b) => a.cd.untilMs - b.cd.untilMs);
@@ -221,6 +478,7 @@ async function callGeminiDirect(params: {
   }
 
   let sawRateLimit = false;
+  let sawAuthError = false;
   let lastError: Error | null = null;
 
   for (let idx = 0; idx < candidateKeys.length; idx++) {
@@ -271,7 +529,8 @@ async function callGeminiDirect(params: {
           );
           continue;
         }
-        if (response.status === 401 || response.status === 403) {
+        if (response.status === 401 || response.status === 403 || (response.status === 400 && /api\s*key\s*not\s*valid/i.test(errMsg))) {
+          sawAuthError = true;
           geminiKeyCooldowns.set(apiKey, {
             untilMs: Date.now() + AUTH_ERROR_COOLDOWN_MS,
             setAtMs: Date.now(),
@@ -279,7 +538,7 @@ async function callGeminiDirect(params: {
             lastError: errMsg,
           });
           lastError = new Error(
-            `Khóa VITE_GEMINI_API_KEY không hợp lệ hoặc chưa cấp quyền (${response.status}): ${errMsg}`
+            `Khóa Gemini API không hợp lệ hoặc chưa cấp quyền (${response.status}): ${errMsg}. Hãy bấm "Cài đặt khóa AI" để dán mã khóa AIzaSy... mới.`
           );
           continue;
         }
@@ -318,7 +577,6 @@ async function callGeminiDirect(params: {
         throw err;
       }
       const normalizedErr = err instanceof Error ? err : new Error(String(err));
-      // Non-429 thrown errors (like 404 or empty response) bubble up immediately
       if (normalizedErr !== lastError) {
         throw normalizedErr;
       }
@@ -327,9 +585,16 @@ async function callGeminiDirect(params: {
     }
   }
 
-  if (sawRateLimit) {
+  if (sawRateLimit && !sawAuthError) {
     throw new AllGeminiKeysExhaustedError(
       `Tất cả ${apiKeys.length} khóa Gemini API đều đã chạm giới hạn tần suất / hết lượt trong ngày (429).`
+    );
+  }
+
+  if (sawAuthError) {
+    throw new AllGeminiKeysExhaustedError(
+      lastError?.message ||
+        'Khóa Gemini API không hợp lệ (401/403). Vui lòng bấm "Cài đặt khóa AI" để dán mã khóa AIzaSy... hợp lệ.'
     );
   }
 

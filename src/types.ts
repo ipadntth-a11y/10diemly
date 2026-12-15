@@ -187,6 +187,8 @@ export interface UserProfile {
   boundStudentCode?: string;
   boundRosterEntryId?: string;
   gamificationJson?: string;
+  aiGeminiKey?: string;
+  aiGroqKey?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

@@ -34,7 +34,7 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'role', 'seeded',
           'boundClassJoinCode', 'boundClassId', 'boundClassName', 'boundTeacherId',
           'boundStudentName', 'boundStudentCode', 'boundRosterEntryId',
-          'gamificationJson',
+          'gamificationJson', 'aiGeminiKey', 'aiGroqKey',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -51,6 +51,8 @@ service cloud.firestore {
         && (!('boundStudentCode' in data) || (data.boundStudentCode is string && data.boundStudentCode.size() <= 40))
         && (!('boundRosterEntryId' in data) || isValidId(data.boundRosterEntryId))
         && (!('gamificationJson' in data) || (data.gamificationJson is string && data.gamificationJson.size() <= 16000))
+        && (!('aiGeminiKey' in data) || (data.aiGeminiKey is string && data.aiGeminiKey.size() <= 1500))
+        && (!('aiGroqKey' in data) || (data.aiGroqKey is string && data.aiGroqKey.size() <= 1500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -278,7 +280,7 @@ service cloud.firestore {
           'displayName', 'role', 'seeded',
           'boundClassJoinCode', 'boundClassId', 'boundClassName', 'boundTeacherId',
           'boundStudentName', 'boundStudentCode', 'boundRosterEntryId',
-          'gamificationJson',
+          'gamificationJson', 'aiGeminiKey', 'aiGroqKey',
           'updatedAt'
         ]);
     }

@@ -1,8 +1,9 @@
-import { ArrowRightLeft, Loader2 } from 'lucide-react';
+import { ArrowRightLeft, KeyRound, Loader2 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import type { User } from 'firebase/auth';
 import type { ChangeEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
+import { AiKeySettingsModal } from './components/AiKeySettingsModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { ClassesView } from './components/ClassesView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -35,6 +36,10 @@ import {
   subscribeTeacherWorkspace,
 } from './services/firestoreService';
 import { subscribeTeacherReferenceMaterials } from './services/referenceBankService';
+import {
+  getAiKeyDiagnostics,
+  setSavedTeacherAiKeys,
+} from './services/geminiService';
 import { importVatLi12Tap1PackForTeacher } from './data/vatLi12Tap1ReferencePack';
 import type {
   Classroom,
@@ -150,6 +155,8 @@ function AppShell() {
   } | null>(null);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
   const [legacyMigrationProgress, setLegacyMigrationProgress] = useState('');
+  const [showAiKeyModal, setShowAiKeyModal] = useState(false);
+  const [aiKeyVersion, setAiKeyVersion] = useState(0);
 
   const pendingRoleRef = useRef<PortalRole | null>(null);
   const autoImportedUidsRef = useRef<Set<string>>(new Set());
@@ -216,7 +223,22 @@ function AppShell() {
       setWorkspaceLoading(true);
       try {
         try {
-          await ensureTeacherProfileAndSeed(user);
+          const teacherProfile = await ensureTeacherProfileAndSeed(user);
+          if (
+            teacherProfile &&
+            (typeof teacherProfile.aiGeminiKey === 'string' ||
+              typeof teacherProfile.aiGroqKey === 'string')
+          ) {
+            setSavedTeacherAiKeys({
+              ...(typeof teacherProfile.aiGeminiKey === 'string'
+                ? { geminiKey: teacherProfile.aiGeminiKey }
+                : {}),
+              ...(typeof teacherProfile.aiGroqKey === 'string'
+                ? { groqKey: teacherProfile.aiGroqKey }
+                : {}),
+            });
+            if (active) setAiKeyVersion((v) => v + 1);
+          }
         } catch (seedErr) {
           console.warn('Teacher seed/profile initialization warning:', seedErr);
         }
@@ -520,6 +542,8 @@ function AppShell() {
   const activeSubmissionExam = activeSubmission
     ? exams.find((e) => e.id === activeSubmission.examId)
     : undefined;
+  // Re-evaluate key readiness whenever aiKeyVersion changes
+  const aiDiagnostics = aiKeyVersion >= 0 ? getAiKeyDiagnostics() : getAiKeyDiagnostics();
 
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-[#0D221D] flex flex-col lg:flex-row">
@@ -550,12 +574,36 @@ function AppShell() {
 
       <main className="flex-1 min-w-0 px-5 sm:px-8 lg:px-10 py-6">
         <div className="max-w-6xl mx-auto">
-          <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
+          <div className="mb-5 flex flex-wrap items-center justify-end gap-2.5">
             {migratingLegacy && legacyMigrationProgress && (
               <span className="text-xs font-medium text-[#78350F] bg-[#FFFBEB] border border-[#FDE68A] px-3 py-1.5 rounded-xl">
                 {legacyMigrationProgress}
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => setShowAiKeyModal(true)}
+              title="Dán trực tiếp khóa Gemini API (AIzaSy...) và Groq dự phòng để chấm bài không bị lỗi 401"
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+                aiDiagnostics.totalGeminiCount > 0
+                  ? 'bg-white hover:bg-[#EFF7F3] border-[#CEDCD6] text-[#0F4C3F]'
+                  : 'bg-[#FEF2F2] hover:bg-[#FEE2E2] border-[#FECACA] text-[#B91C1C]'
+              }`}
+            >
+              <KeyRound className="w-4 h-4 shrink-0" />
+              <span>Cài đặt khóa AI</span>
+              <span
+                className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
+                  aiDiagnostics.totalGeminiCount > 0
+                    ? 'bg-[#E3F2EB] text-[#0F4C3F]'
+                    : 'bg-[#FEE2E2] text-[#991B1B]'
+                }`}
+              >
+                {aiDiagnostics.totalGeminiCount > 0
+                  ? `${aiDiagnostics.totalGeminiCount} khóa`
+                  : 'Chưa có khóa'}
+              </span>
+            </button>
             <button
               type="button"
               disabled={migratingLegacy}
@@ -689,6 +737,7 @@ function AppShell() {
                 allExamSubmissions={submissions.filter(
                   (s) => s.examId === activeSubmission.examId
                 )}
+                onOpenAiKeySettings={() => setShowAiKeyModal(true)}
                 onBack={() => setSelectedSubmissionId(null)}
               />
             ) : (
@@ -706,6 +755,7 @@ function AppShell() {
                 }}
                 onSelectSubmission={handleOpenSubmission}
                 openCreateModalSignal={openExamModalSignal}
+                onOpenAiKeySettings={() => setShowAiKeyModal(true)}
               />
             )
           ) : activeTab === 'reference_bank' ? (
@@ -742,6 +792,14 @@ function AppShell() {
           onExportNow={() => void handleExportBackup()}
           onChooseAnotherFile={handleTriggerImportBackup}
           onClose={() => setPendingBackup(null)}
+        />
+      )}
+
+      {showAiKeyModal && (
+        <AiKeySettingsModal
+          teacherId={user.uid}
+          onClose={() => setShowAiKeyModal(false)}
+          onSaved={() => setAiKeyVersion((v) => v + 1)}
         />
       )}
     </div>

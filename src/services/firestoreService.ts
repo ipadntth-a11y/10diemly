@@ -260,6 +260,23 @@ export async function saveStudentGamificationToProfile(
   }
 }
 
+export async function saveTeacherAiKeysToProfile(
+  uid: string,
+  keys: { aiGeminiKey: string; aiGroqKey: string }
+): Promise<void> {
+  if (!uid) return;
+  const userPath = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      aiGeminiKey: clampStr(keys.aiGeminiKey, 1500),
+      aiGroqKey: clampStr(keys.aiGroqKey, 1500),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, userPath);
+  }
+}
+
 export async function ensureTeacherProfileAndSeed(user: User): Promise<UserProfile> {
   const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
