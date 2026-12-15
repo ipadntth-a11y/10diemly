@@ -174,7 +174,7 @@ export function ExamsView({
   const [examStatusFilter, setExamStatusFilter] = useState<'all' | 'open' | 'locked'>('all');
   const [examCategoryFilter, setExamCategoryFilter] = useState<string>('all');
   const [examSortBy, setExamSortBy] = useState<'newest' | 'submissions' | 'avg_desc' | 'title_asc'>('newest');
-  const [examViewMode, setExamViewMode] = useState<'table' | 'card'>('table');
+  const [examViewMode, setExamViewMode] = useState<'table' | 'card'>('card');
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [pinnedOverrideMap, setPinnedOverrideMap] = useState<Record<string, boolean>>(() => {
     try {
@@ -3622,18 +3622,6 @@ export function ExamsView({
             <FileText className="w-4 h-4 text-[#0F4C3F]" />
             <span>Đẩy đề Word (.docx)</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCreateMode('ai');
-              setShowCreateModal(true);
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-[#E5C665]" />
-            <span>Soạn đề mới</span>
-          </button>
         </div>
       </div>
 
@@ -3771,13 +3759,13 @@ export function ExamsView({
           <div className="space-y-4">
             {/* Grade Tabs + Filter Toolbar + View Switcher */}
             <div className="bg-white border border-[#DAE5E0] rounded-2xl p-3.5 space-y-3 shadow-[0_1px_2px_rgba(10,54,44,0.02)]">
-              {/* Row 1: Grade tabs + View Mode Toggle */}
+              {/* Row 1: Grade tabs + View Mode Toggle + Create Button */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setExamGradeFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       examGradeFilter === 'all'
                         ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
                         : 'bg-[#F8FAF9] text-[#3A524A] border-[#DAE5E0] hover:border-[#0F4C3F]'
@@ -3792,7 +3780,7 @@ export function ExamsView({
                         key={opt.key}
                         type="button"
                         onClick={() => setExamGradeFilter(opt.key)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           active
                             ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
                             : 'bg-[#F8FAF9] text-[#3A524A] border-[#DAE5E0] hover:border-[#0F4C3F]'
@@ -3806,7 +3794,7 @@ export function ExamsView({
                     <button
                       type="button"
                       onClick={() => setExamGradeFilter('unclassified')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         examGradeFilter === 'unclassified'
                           ? 'bg-[#8A630D] text-white border-[#8A630D]'
                           : 'bg-[#FDF8EB] text-[#8A630D] border-[#EAD8A6] hover:border-[#C89B2B]'
@@ -3832,7 +3820,7 @@ export function ExamsView({
                       ) : (
                         <>
                           <ChevronRight className="w-3.5 h-3.5" />
-                          <span>Thu gọn tất cả</span>
+                          <span>Thu gọn</span>
                         </>
                       )}
                     </button>
@@ -3865,9 +3853,21 @@ export function ExamsView({
                       }`}
                     >
                       <LayoutGrid className="w-3.5 h-3.5" />
-                      <span>Dạng thẻ</span>
+                      <span>Dạng ô vuông</span>
                     </button>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateMode('ai');
+                      setShowCreateModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-[#0D221D] text-xs font-semibold hover:border-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                    <span>Tạo đề mới</span>
+                  </button>
                 </div>
               </div>
 
@@ -4359,8 +4359,8 @@ export function ExamsView({
                             </table>
                           </div>
                         ) : (
-                          /* Compact Card View */
-                          <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                          /* Square Card Grid View (Dạng ô vuông) */
+                          <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 bg-[#FAFBF9]/60">
                             {section.exams.map((exam) => {
                               const pinned = isExamPinned(exam);
                               const meta = examMetaById.get(exam.id);
@@ -4381,13 +4381,17 @@ export function ExamsView({
                                   : `${exam.questionCount} câu`;
                               const isConfirmingDel = confirmDeleteExamId === exam.id;
                               const isDeleting = deletingExamId === exam.id;
+                              const thumbBadge = inferredGrade
+                                ? `VL${inferredGrade}`
+                                : exam.examCode.slice(0, 4);
 
                               return (
                                 <div
                                   key={exam.id}
-                                  className="border border-[#DAE5E0] rounded-xl p-3.5 bg-white hover:border-[#B5CEC3] transition-colors flex flex-col justify-between gap-3"
+                                  className="group border border-[#DAE5E0] rounded-2xl p-3.5 bg-white hover:border-[#0F4C3F]/45 hover:shadow-[0_4px_14px_rgba(10,54,44,0.06)] transition-all flex flex-col justify-between gap-2.5"
                                 >
-                                  <div className="space-y-2">
+                                  <div className="space-y-2.5">
+                                    {/* Top Row: Star + Exam Code + Open/Closed Status */}
                                     <div className="flex items-center justify-between gap-2">
                                       <div className="flex items-center gap-1.5 min-w-0">
                                         <button
@@ -4395,7 +4399,7 @@ export function ExamsView({
                                           onClick={() => void handleToggleExamPin(exam)}
                                           title={pinned ? 'Bỏ ghim đề' : 'Ghim đề lên đầu'}
                                           aria-label={pinned ? 'Bỏ ghim đề' : 'Ghim đề lên đầu'}
-                                          className="p-1 rounded hover:bg-[#FDF8EB] cursor-pointer shrink-0"
+                                          className="p-1 rounded-md hover:bg-[#FDF8EB] transition-colors cursor-pointer shrink-0"
                                         >
                                           <Star
                                             className={`w-3.5 h-3.5 ${
@@ -4409,52 +4413,101 @@ export function ExamsView({
                                           type="button"
                                           onClick={() => handleCopyCode(exam.examCode)}
                                           title={`Sao chép mã đề ${exam.examCode}`}
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer truncate"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] cursor-pointer truncate"
                                         >
                                           <span className="truncate">{exam.examCode}</span>
                                           {copiedCode === exam.examCode ? (
                                             <Check className="w-3 h-3 text-[#0F6D4F] shrink-0" />
                                           ) : (
-                                            <Copy className="w-3 h-3 text-[#B0831A] shrink-0" />
+                                            <Copy className="w-3 h-3 text-[#B0831A] shrink-0 opacity-75" />
                                           )}
                                         </button>
                                       </div>
 
                                       <span
-                                        className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                          exam.isPublished ? 'text-[#0F6D4F]' : 'text-[#8A630D]'
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                                          exam.isPublished
+                                            ? 'bg-[#EFF7F3] text-[#0F6D4F]'
+                                            : 'bg-[#FEF2F2] text-[#B91C1C]'
                                         }`}
                                       >
-                                        {exam.isPublished ? 'Đang mở' : 'Đã khóa'}
-                                      </span>
-                                    </div>
-
-                                    <div>
-                                      <button
-                                        type="button"
-                                        onClick={() => onSelectExam(exam.id)}
-                                        className="text-left font-serif text-base font-semibold text-[#0D221D] hover:text-[#0F4C3F] line-clamp-2 cursor-pointer"
-                                      >
-                                        {exam.title}
-                                      </button>
-                                      <div className="text-[11px] text-[#597169] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums mt-1">
-                                        <span>{questionCountLabel}</span>
-                                        <span aria-hidden="true">·</span>
-                                        <span>{exam.durationMinutes} phút</span>
-                                        <span aria-hidden="true">·</span>
-                                        <span className="font-medium text-[#0F4C3F]">
-                                          {formatGradeLabel(inferredGrade)}
-                                        </span>
-                                        {assignedLabels.length > 0 ? (
+                                        {exam.isPublished ? (
                                           <>
-                                            <span aria-hidden="true">·</span>
-                                            <span className="truncate max-w-[140px]">
-                                              Lớp {assignedLabels.join(', ')}
-                                            </span>
+                                            <CheckCircle2 className="w-3 h-3" />
+                                            <span>Đang mở</span>
                                           </>
                                         ) : (
                                           <>
-                                            <span aria-hidden="true">·</span>
+                                            <Lock className="w-3 h-3" />
+                                            <span>Đã đóng</span>
+                                          </>
+                                        )}
+                                      </span>
+                                    </div>
+
+                                    {/* Middle Block: Document Thumbnail + Bold Title */}
+                                    <button
+                                      type="button"
+                                      onClick={() => onSelectExam(exam.id)}
+                                      className="w-full flex items-start gap-2.5 text-left cursor-pointer"
+                                    >
+                                      <div
+                                        className={`w-10 h-11 rounded-lg border shrink-0 flex flex-col items-center justify-center px-1 gap-1 ${
+                                          exam.isPublished
+                                            ? 'bg-[#F7F1E1] border-[#E5D7B8] text-[#8A630D]'
+                                            : 'bg-[#FDF2F2] border-[#F3D0D0] text-[#B91C1C]'
+                                        }`}
+                                        aria-hidden="true"
+                                      >
+                                        <span className="text-[9px] font-bold tracking-tight leading-none font-mono">
+                                          {thumbBadge}
+                                        </span>
+                                        <div className="w-5 space-y-0.5">
+                                          <div className="h-[2px] w-full rounded-full bg-current opacity-40" />
+                                          <div className="h-[2px] w-4/5 rounded-full bg-current opacity-30" />
+                                          <div className="h-[2px] w-full rounded-full bg-current opacity-25" />
+                                        </div>
+                                      </div>
+
+                                      <div className="min-w-0 flex-1">
+                                        <div
+                                          title={exam.title}
+                                          className="font-sans text-[13.5px] font-bold leading-snug text-[#0D221D] group-hover:text-[#0F4C3F] transition-colors line-clamp-2 uppercase"
+                                        >
+                                          {exam.title}
+                                        </div>
+                                        {section.isPinnedSection && meta?.category && (
+                                          <div className="text-[10.5px] font-medium text-[#0F4C3F] truncate mt-0.5">
+                                            {meta.category}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </button>
+
+                                    {/* Metadata Lines */}
+                                    <div className="space-y-1 text-[11.5px] text-[#597169] tabular-nums">
+                                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                        <span className="inline-flex items-center gap-1">
+                                          <Clock className="w-3 h-3 text-[#7B9189]" />
+                                          <span>{questionCountLabel}</span>
+                                          <span aria-hidden="true">·</span>
+                                          <span>{exam.durationMinutes} phút</span>
+                                        </span>
+                                        {examGradeFilter === 'all' && (
+                                          <span className="font-medium text-[#0F4C3F]">
+                                            {formatGradeLabel(inferredGrade)}
+                                          </span>
+                                        )}
+                                        <span className="inline-flex items-center gap-1 min-w-0">
+                                          <Users className="w-3 h-3 text-[#7B9189] shrink-0" />
+                                          {assignedLabels.length > 0 ? (
+                                            <span
+                                              title={`Lớp: ${assignedLabels.join(', ')}`}
+                                              className="truncate max-w-[140px]"
+                                            >
+                                              Lớp: {assignedLabels.join(', ')}
+                                            </span>
+                                          ) : (
                                             <button
                                               type="button"
                                               onClick={() => openQuickAssignModal(exam)}
@@ -4462,49 +4515,68 @@ export function ExamsView({
                                             >
                                               Chưa giao lớp
                                             </button>
+                                          )}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                        <span className="inline-flex items-center gap-1 text-[#4A615A]">
+                                          <FileText className="w-3 h-3 text-[#7B9189]" />
+                                          <span>
+                                            <strong className="text-[#0D221D] font-semibold">
+                                              {subCount}
+                                            </strong>{' '}
+                                            bài nộp
+                                          </span>
+                                        </span>
+                                        <span aria-hidden="true">·</span>
+                                        <span
+                                          className={
+                                            subCount > 0
+                                              ? 'font-semibold text-[#B0831A]'
+                                              : 'text-[#7B9189]'
+                                          }
+                                        >
+                                          ĐTB: {subCount > 0 ? `${avgStr}/10` : 'Chưa có bài'}
+                                        </span>
+                                        {pendingCount > 0 && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <button
+                                              type="button"
+                                              onClick={() => onSelectExam(exam.id)}
+                                              className="text-[#8A630D] font-semibold hover:underline cursor-pointer"
+                                            >
+                                              {pendingCount} chờ AI
+                                            </button>
+                                          </>
+                                        )}
+                                        {outOfSyncSubs.length > 0 && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <button
+                                              type="button"
+                                              disabled={syncingExamId === exam.id}
+                                              onClick={async () => {
+                                                setSyncingExamId(exam.id);
+                                                try {
+                                                  await regradeExamSubmissions(
+                                                    outOfSyncSubs,
+                                                    exam.questions
+                                                  );
+                                                } finally {
+                                                  setSyncingExamId(null);
+                                                }
+                                              }}
+                                              className="text-[#8A630D] font-semibold hover:underline cursor-pointer disabled:opacity-60"
+                                            >
+                                              {syncingExamId === exam.id
+                                                ? 'Đang đồng bộ...'
+                                                : `Đồng bộ (${outOfSyncSubs.length})`}
+                                            </button>
                                           </>
                                         )}
                                       </div>
-                                    </div>
-
-                                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] tabular-nums">
-                                      <span className="text-[#4A615A]">
-                                        <strong className="text-[#0D221D]">{subCount}</strong> bài nộp
-                                      </span>
-                                      <span className="text-[#8A630D] font-semibold">
-                                        ĐTB: {subCount > 0 ? `${avgStr}/10` : '—'}
-                                      </span>
-                                      {pendingCount > 0 && (
-                                        <button
-                                          type="button"
-                                          onClick={() => onSelectExam(exam.id)}
-                                          className="text-[#8A630D] font-semibold hover:underline cursor-pointer"
-                                        >
-                                          {pendingCount} chờ AI
-                                        </button>
-                                      )}
-                                      {outOfSyncSubs.length > 0 && (
-                                        <button
-                                          type="button"
-                                          disabled={syncingExamId === exam.id}
-                                          onClick={async () => {
-                                            setSyncingExamId(exam.id);
-                                            try {
-                                              await regradeExamSubmissions(
-                                                outOfSyncSubs,
-                                                exam.questions
-                                              );
-                                            } finally {
-                                              setSyncingExamId(null);
-                                            }
-                                          }}
-                                          className="text-[#8A630D] font-semibold hover:underline cursor-pointer disabled:opacity-60"
-                                        >
-                                          {syncingExamId === exam.id
-                                            ? 'Đang đồng bộ...'
-                                            : `Đồng bộ (${outOfSyncSubs.length})`}
-                                        </button>
-                                      )}
                                     </div>
                                   </div>
 
@@ -4534,12 +4606,12 @@ export function ExamsView({
                                       </div>
                                     ) : (
                                       <>
-                                        <div className="flex items-center gap-1 flex-wrap">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
                                           <button
                                             type="button"
                                             onClick={() => handleCopyDirectLink(exam)}
                                             title="Chép link làm bài cho học sinh"
-                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-indigo-200 bg-indigo-50/70 text-[11px] font-semibold text-[#6D28D9] hover:bg-indigo-100 cursor-pointer"
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-indigo-200 bg-indigo-50/70 text-[11px] font-semibold text-[#6D28D9] hover:bg-indigo-100 whitespace-nowrap cursor-pointer"
                                           >
                                             {copiedCode === `link_${exam.id}` ? (
                                               <>
@@ -4557,9 +4629,9 @@ export function ExamsView({
                                             type="button"
                                             onClick={() => openQuickAssignModal(exam)}
                                             title="Mã đề & Giao lớp"
-                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] font-semibold text-[#0D221D] hover:bg-[#EFF7F3] cursor-pointer"
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] font-semibold text-[#0D221D] hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
                                           >
-                                            <Users className="w-3 h-3 text-[#8A630D]" />
+                                            <Users className="w-3 h-3 text-[#597169]" />
                                             <span>Giao</span>
                                           </button>
                                           <button
@@ -4569,7 +4641,7 @@ export function ExamsView({
                                               setEditingExam(exam);
                                             }}
                                             title="Sửa đề & đáp án"
-                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#CEDCD6] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
                                           >
                                             <Edit3 className="w-3 h-3" />
                                             <span>Sửa</span>
@@ -4597,7 +4669,7 @@ export function ExamsView({
                                             {exam.isPublished ? (
                                               <Unlock className="w-3.5 h-3.5 text-[#0F4C3F]" />
                                             ) : (
-                                              <Lock className="w-3.5 h-3.5 text-[#8A630D]" />
+                                              <Lock className="w-3.5 h-3.5 text-[#B91C1C]" />
                                             )}
                                           </button>
                                           <button
@@ -4608,15 +4680,6 @@ export function ExamsView({
                                             className="p-1.5 rounded-lg text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
                                           >
                                             <Trash2 className="w-3.5 h-3.5" />
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => onSelectExam(exam.id)}
-                                            title="Xem phân tích & bài nộp"
-                                            aria-label="Xem phân tích & bài nộp"
-                                            className="p-1.5 rounded-lg text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer"
-                                          >
-                                            <ArrowRight className="w-3.5 h-3.5" />
                                           </button>
                                         </div>
                                       </>
