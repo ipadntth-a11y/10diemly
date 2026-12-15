@@ -41,6 +41,7 @@ export interface BatchAiResult {
   succeededCount: number;
   failedItems: Array<{ submissionId: string; studentName: string; error: string }>;
   aborted: boolean;
+  groqFallbackCount?: number;
 }
 
 export interface ClassQuestionStat {
@@ -215,6 +216,7 @@ export async function analyzeSingleSubmissionWithAi(options: {
 }): Promise<{
   aiAnalysis: string;
   teacherComment: string;
+  usedGroq?: boolean;
 }> {
   const {
     submission,
@@ -267,6 +269,7 @@ export async function analyzeSingleSubmissionWithAi(options: {
   return {
     aiAnalysis: aiResult.analysis,
     teacherComment: nextComment,
+    usedGroq: aiResult.analyzedBy?.provider === 'Groq',
   };
 }
 
@@ -308,6 +311,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
 
   let completed = 0;
   let succeededCount = 0;
+  let groqFallbackCount = 0;
   let aborted = false;
   const failedItems: BatchAiResult['failedItems'] = [];
 
@@ -356,6 +360,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
       let essayOverallNote = '';
       let finalAnswers = rescoredAnswers;
       let hasPartialEssayFailure = false;
+      let usedGroqInEssay = false;
 
       if (aiTargets.length > 0) {
         const nonBlankQuestionIds = new Set<string>();
@@ -400,6 +405,8 @@ export async function batchRegradeSubmissionsWithAi(options: {
           Awaited<ReturnType<typeof gradeEssayWithAi>>['results'][number]
         >();
 
+        let usedGroqForSub = false;
+
         if (items.length > 0) {
           const essayResult = await gradeEssayWithAi({
             studentName: sub.studentName,
@@ -408,6 +415,9 @@ export async function batchRegradeSubmissionsWithAi(options: {
             items,
           });
 
+          if (essayResult.gradedBy?.provider === 'Groq') {
+            usedGroqForSub = true;
+          }
           hasPartialEssayFailure = Boolean(
             essayResult.failedQuestionIds && essayResult.failedQuestionIds.length > 0
           );
@@ -448,6 +458,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
           exam.questions
         );
         finalAnswers = strippedAnswers;
+        usedGroqInEssay = usedGroqForSub;
       }
 
       const totalScore = Number(
@@ -490,6 +501,9 @@ export async function batchRegradeSubmissionsWithAi(options: {
             classStatsByQId
           ),
         });
+        if (aiData.analyzedBy?.provider === 'Groq') {
+          groqFallbackCount += 1;
+        }
         nextAnalysis = aiData.analysis;
         if (overwriteComment || !nextComment.trim()) {
           nextComment = sanitizeConciseRemark(aiData.suggestedComment, 195);
@@ -542,6 +556,9 @@ export async function batchRegradeSubmissionsWithAi(options: {
         }
       }
 
+      if (usedGroqInEssay && !alsoAnalyzeAfterRegrade) {
+        groqFallbackCount += 1;
+      }
       succeededCount++;
     } catch (err) {
       failedItems.push({
@@ -572,6 +589,7 @@ export async function batchRegradeSubmissionsWithAi(options: {
     succeededCount,
     failedItems,
     aborted,
+    ...(groqFallbackCount > 0 ? { groqFallbackCount } : {}),
   };
 }
 
@@ -605,6 +623,7 @@ export async function batchAnalyzeSubmissionsWithAi(options: {
 
   let completed = 0;
   let succeededCount = 0;
+  let groqFallbackCount = 0;
   let aborted = false;
   const failedItems: BatchAiResult['failedItems'] = [];
 
@@ -660,6 +679,9 @@ export async function batchAnalyzeSubmissionsWithAi(options: {
         }
       }
 
+      if (res.usedGroq) {
+        groqFallbackCount += 1;
+      }
       succeededCount++;
     } catch (err) {
       failedItems.push({
@@ -690,5 +712,6 @@ export async function batchAnalyzeSubmissionsWithAi(options: {
     succeededCount,
     failedItems,
     aborted,
+    ...(groqFallbackCount > 0 ? { groqFallbackCount } : {}),
   };
 }

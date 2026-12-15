@@ -263,7 +263,7 @@ export function ExamsView({
   // Batch AI re-grading & batch analysis state
   const [batchPanelMode, setBatchPanelMode] = useState<'none' | 'regrade' | 'analyze'>('none');
   const [batchCustomBarem, setBatchCustomBarem] = useState('');
-  const [batchAlsoAnalyze, setBatchAlsoAnalyze] = useState(true);
+  const [batchAlsoAnalyze, setBatchAlsoAnalyze] = useState(false);
   const [batchOverwriteComment, setBatchOverwriteComment] = useState(true);
   const [batchSyncMessages, setBatchSyncMessages] = useState(true);
   const [batchRunning, setBatchRunning] = useState(false);
@@ -2374,6 +2374,9 @@ export function ExamsView({
                     {batchResult.aborted
                       ? `Đã dừng sớm — hoàn tất ${batchResult.succeededCount} bài.`
                       : `Hoàn tất xử lý AI cho ${batchResult.succeededCount} bài nộp (tuần tự từng bài).`}
+                    {batchResult.groqFallbackCount && batchResult.groqFallbackCount > 0
+                      ? ` (${batchResult.groqFallbackCount} bài dạng chữ đã tự động chuyển sang Groq dự phòng do hết lượt Gemini)`
+                      : ''}
                   </div>
                   {batchResult.failedItems.length > 0 && (
                     <div className="text-[#991B1B]">

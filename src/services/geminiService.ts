@@ -14,7 +14,12 @@ import { sanitizeConciseRemark } from '../utils/formatters';
 import type { ReferenceContextPayload } from './referenceBankService';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_CHAT_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const DEFAULT_FETCH_TIMEOUT_MS = 60_000;
+const RPM_COOLDOWN_MS = 65_000;
+const DAILY_QUOTA_COOLDOWN_MS = 15 * 60_000;
+const AUTH_ERROR_COOLDOWN_MS = 30 * 60_000;
 
 const SchemaType = {
   OBJECT: 'OBJECT',
@@ -35,25 +40,71 @@ export interface AiLaneAttribution {
   laneLabel: string;
 }
 
-function getGeminiConfig(): { apiKey: string; model: string } {
-  const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
-  const primaryKey = String(env.VITE_GEMINI_API_KEY ?? '').trim();
-  const extraKeys = String(env.VITE_GEMINI_API_KEYS ?? '')
-    .split(/[\s,;]+/)
-    .map((k) => k.trim())
-    .filter(Boolean);
+class AllGeminiKeysExhaustedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AllGeminiKeysExhaustedError';
+  }
+}
 
-  const apiKey = primaryKey || extraKeys[0] || '';
-  if (!apiKey) {
-    throw new Error(
-      'Chưa cấu hình khóa VITE_GEMINI_API_KEY trong biến môi trường để gọi trực tiếp Gemini API.'
-    );
+let geminiRoundRobinCursor = 0;
+const geminiKeyCooldowns = new Map<
+  string,
+  { untilMs: number; setAtMs: number; isDailyQuota: boolean; lastError: string }
+>();
+
+let groqRoundRobinCursor = 0;
+const groqKeyCooldowns = new Map<string, { untilMs: number; lastError: string }>();
+
+function parseApiKeyList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of String(raw).split(/[\s,;]+/)) {
+    const cleaned = part.trim().replace(/^["']|["']$/g, '').trim();
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      result.push(cleaned);
+    }
+  }
+  return result;
+}
+
+function getGeminiConfig(): { apiKeys: string[]; model: string } {
+  const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
+  const primaryKeys = parseApiKeyList(env.VITE_GEMINI_API_KEY);
+  const extraKeys = parseApiKeyList(env.VITE_GEMINI_API_KEYS);
+  const seen = new Set<string>();
+  const apiKeys: string[] = [];
+  for (const k of [...primaryKeys, ...extraKeys]) {
+    if (!seen.has(k)) {
+      seen.add(k);
+      apiKeys.push(k);
+    }
   }
 
   const configuredModel = String(env.VITE_GEMINI_MODEL ?? '').trim();
   const model = configuredModel || DEFAULT_GEMINI_MODEL;
 
-  return { apiKey, model };
+  return { apiKeys, model };
+}
+
+function getGroqConfig(): { apiKeys: string[]; model: string } {
+  const env = (import.meta.env ?? {}) as Record<string, string | undefined>;
+  const apiKeys = parseApiKeyList(env.VITE_GROQ_API_KEY);
+  const configuredModel = String(env.VITE_GROQ_MODEL ?? '').trim();
+  const model = configuredModel || DEFAULT_GROQ_MODEL;
+  return { apiKeys, model };
+}
+
+function hasGroqConfigured(): boolean {
+  return getGroqConfig().apiKeys.length > 0;
+}
+
+function isDailyQuotaMessage(msg: string): boolean {
+  return /per\s*day|daily|rpd|requests_per_day|quota\s*exceeded|exceeded\s*your\s*current\s*quota/i.test(
+    msg
+  );
 }
 
 function buildGeminiEndpoint(model: string, apiKey: string): string {
@@ -82,7 +133,7 @@ function parseAiJson<T = Record<string, unknown>>(rawText: string | undefined): 
     if (firstBrace !== -1 && lastBrace > firstBrace) {
       return JSON.parse(stripped.slice(firstBrace, lastBrace + 1)) as T;
     }
-    throw new Error('Phản hồi từ Gemini không đúng định dạng JSON hợp lệ.');
+    throw new Error('Phản hồi từ AI không đúng định dạng JSON hợp lệ.');
   }
 }
 
@@ -126,98 +177,342 @@ async function callGeminiDirect(params: {
   parts: GeminiPart[];
   generationConfig?: Record<string, unknown>;
   timeoutMs?: number;
+  preferredSlot?: number;
 }): Promise<{ text: string; model: string }> {
-  const { apiKey, model } = getGeminiConfig();
-  const url = buildGeminiEndpoint(model, apiKey);
+  const { apiKeys, model } = getGeminiConfig();
+  if (apiKeys.length === 0) {
+    throw new AllGeminiKeysExhaustedError(
+      'Chưa cấu hình khóa VITE_GEMINI_API_KEY trong biến môi trường để gọi trực tiếp Gemini API.'
+    );
+  }
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(
-    () => controller.abort(),
-    params.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS
-  );
+  const now = Date.now();
+  const startIdx =
+    typeof params.preferredSlot === 'number' && Number.isFinite(params.preferredSlot)
+      ? Math.abs(Math.floor(params.preferredSlot)) % apiKeys.length
+      : geminiRoundRobinCursor % apiKeys.length;
+  geminiRoundRobinCursor = (startIdx + 1) % apiKeys.length;
 
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: params.parts }],
-        generationConfig: params.generationConfig ?? {
-          responseMimeType: 'application/json',
-        },
-      }),
-      signal: controller.signal,
-    });
+  const rotatedKeys = [
+    ...apiKeys.slice(startIdx),
+    ...apiKeys.slice(0, startIdx),
+  ];
 
-    const data = (await response.json().catch(() => ({}))) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-        finishReason?: string;
-      }>;
-      error?: { message?: string; status?: string; code?: number };
-    };
+  const readyKeys = rotatedKeys.filter((k) => {
+    const cd = geminiKeyCooldowns.get(k);
+    return !cd || now >= cd.untilMs;
+  });
 
-    if (!response.ok) {
-      const errMsg = data?.error?.message || `HTTP ${response.status}`;
-      if (response.status === 404) {
-        throw new Error(
-          `Không tìm thấy model Gemini "${model}" (404): ${errMsg}`
-        );
-      }
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(
-          `Khóa VITE_GEMINI_API_KEY không hợp lệ hoặc chưa cấp quyền (${response.status}): ${errMsg}`
-        );
-      }
-      if (response.status === 429) {
-        throw new Error(
-          `Gemini API đang tạm giới hạn tần suất (429): ${errMsg}`
-        );
-      }
-      throw new Error(`Lỗi Gemini API (${response.status}): ${errMsg}`);
-    }
-
-    const text = (data?.candidates?.[0]?.content?.parts || [])
-      .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-      .join('');
-
-    if (!text.trim()) {
-      throw new Error('Gemini API trả về phản hồi trống.');
-    }
-
-    return { text, model };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error(
-        'Kết nối Gemini API vượt quá thời gian chờ. Vui lòng thử lại sau giây lát.'
+  let candidateKeys = readyKeys;
+  if (candidateKeys.length === 0) {
+    const entries = rotatedKeys
+      .map((k) => ({ key: k, cd: geminiKeyCooldowns.get(k)! }))
+      .filter((e) => Boolean(e.cd));
+    const hasProbeableRpmKey = entries.some(
+      (e) => !e.cd.isDailyQuota && now - e.cd.setAtMs >= 25_000
+    );
+    if (!hasProbeableRpmKey) {
+      throw new AllGeminiKeysExhaustedError(
+        `Tất cả ${apiKeys.length} khóa Gemini API đều đã chạm giới hạn tần suất hoặc hết lượt miễn phí (429).`
       );
     }
-    throw err instanceof Error ? err : new Error(String(err));
-  } finally {
-    window.clearTimeout(timer);
+    entries.sort((a, b) => a.cd.untilMs - b.cd.untilMs);
+    candidateKeys = [entries[0].key];
   }
+
+  let sawRateLimit = false;
+  let lastError: Error | null = null;
+
+  for (let idx = 0; idx < candidateKeys.length; idx++) {
+    const apiKey = candidateKeys[idx];
+    const url = buildGeminiEndpoint(model, apiKey);
+    const controller = new AbortController();
+    const timer = window.setTimeout(
+      () => controller.abort(),
+      params.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS
+    );
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: params.parts }],
+          generationConfig: params.generationConfig ?? {
+            responseMimeType: 'application/json',
+          },
+        }),
+        signal: controller.signal,
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+          finishReason?: string;
+        }>;
+        error?: { message?: string; status?: string; code?: number };
+      };
+
+      if (!response.ok) {
+        const errMsg = data?.error?.message || `HTTP ${response.status}`;
+        if (response.status === 429) {
+          sawRateLimit = true;
+          const isDaily = isDailyQuotaMessage(errMsg);
+          geminiKeyCooldowns.set(apiKey, {
+            untilMs: Date.now() + (isDaily ? DAILY_QUOTA_COOLDOWN_MS : RPM_COOLDOWN_MS),
+            setAtMs: Date.now(),
+            isDailyQuota: isDaily,
+            lastError: errMsg,
+          });
+          lastError = new Error(
+            `Gemini API đang giới hạn tần suất (429): ${errMsg}`
+          );
+          continue;
+        }
+        if (response.status === 401 || response.status === 403) {
+          geminiKeyCooldowns.set(apiKey, {
+            untilMs: Date.now() + AUTH_ERROR_COOLDOWN_MS,
+            setAtMs: Date.now(),
+            isDailyQuota: true,
+            lastError: errMsg,
+          });
+          lastError = new Error(
+            `Khóa VITE_GEMINI_API_KEY không hợp lệ hoặc chưa cấp quyền (${response.status}): ${errMsg}`
+          );
+          continue;
+        }
+        if (response.status === 404) {
+          throw new Error(
+            `Không tìm thấy model Gemini "${model}" (404): ${errMsg}`
+          );
+        }
+        if (response.status >= 500 && idx < candidateKeys.length - 1) {
+          lastError = new Error(`Lỗi máy chủ Gemini (${response.status}): ${errMsg}`);
+          await sleep(400);
+          continue;
+        }
+        throw new Error(`Lỗi Gemini API (${response.status}): ${errMsg}`);
+      }
+
+      geminiKeyCooldowns.delete(apiKey);
+
+      const text = (data?.candidates?.[0]?.content?.parts || [])
+        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+        .join('');
+
+      if (!text.trim()) {
+        throw new Error('Gemini API trả về phản hồi trống.');
+      }
+
+      return { text, model };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        lastError = new Error(
+          'Kết nối Gemini API vượt quá thời gian chờ. Vui lòng thử lại sau giây lát.'
+        );
+        throw lastError;
+      }
+      if (err instanceof AllGeminiKeysExhaustedError) {
+        throw err;
+      }
+      const normalizedErr = err instanceof Error ? err : new Error(String(err));
+      // Non-429 thrown errors (like 404 or empty response) bubble up immediately
+      if (normalizedErr !== lastError) {
+        throw normalizedErr;
+      }
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  if (sawRateLimit) {
+    throw new AllGeminiKeysExhaustedError(
+      `Tất cả ${apiKeys.length} khóa Gemini API đều đã chạm giới hạn tần suất / hết lượt trong ngày (429).`
+    );
+  }
+
+  throw (
+    lastError ||
+    new Error('Không thể kết nối Gemini API bằng các khóa hiện có.')
+  );
+}
+
+async function callGroqDirectJson<T>(
+  prompt: string,
+  timeoutMs?: number
+): Promise<{ parsed: T; attribution: AiLaneAttribution }> {
+  const { apiKeys, model } = getGroqConfig();
+  if (apiKeys.length === 0) {
+    throw new Error(
+      'Chưa cấu hình VITE_GROQ_API_KEY để dùng chế độ dự phòng Groq.'
+    );
+  }
+
+  const now = Date.now();
+  const startIdx = groqRoundRobinCursor % apiKeys.length;
+  groqRoundRobinCursor = (startIdx + 1) % apiKeys.length;
+  const rotated = [...apiKeys.slice(startIdx), ...apiKeys.slice(0, startIdx)];
+  const ready = rotated.filter((k) => {
+    const cd = groqKeyCooldowns.get(k);
+    return !cd || now >= cd.untilMs;
+  });
+  const candidates = ready.length > 0 ? ready : rotated;
+
+  let lastError: Error | null = null;
+
+  for (const groqKey of candidates) {
+    const sendGroqRequest = async (useJsonFormat: boolean): Promise<string> => {
+      const controller = new AbortController();
+      const timer = window.setTimeout(
+        () => controller.abort(),
+        timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS
+      );
+      try {
+        const body: Record<string, unknown> = {
+          model,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Bạn là giáo viên THPT chấm bài và phân tích bài làm chính xác. Luôn trả về ĐÚNG 1 JSON object hợp lệ theo đúng cấu trúc được yêu cầu, không giải thích thêm ngoài JSON.',
+            },
+            { role: 'user', content: prompt },
+          ],
+          temperature: 0.15,
+        };
+        if (useJsonFormat) {
+          body.response_format = { type: 'json_object' };
+        }
+
+        const resp = await fetch(GROQ_CHAT_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+
+        const data = (await resp.json().catch(() => ({}))) as {
+          choices?: Array<{ message?: { content?: string } }>;
+          error?: { message?: string; type?: string; code?: string };
+        };
+
+        if (!resp.ok) {
+          const msg = data?.error?.message || `HTTP ${resp.status}`;
+          if (
+            resp.status === 400 &&
+            useJsonFormat &&
+            /response_format|json/i.test(msg)
+          ) {
+            return await sendGroqRequest(false);
+          }
+          const err = new Error(`Groq (${resp.status}): ${msg}`) as Error & {
+            status?: number;
+          };
+          err.status = resp.status;
+          throw err;
+        }
+
+        const content = String(data?.choices?.[0]?.message?.content || '');
+        if (!content.trim()) {
+          throw new Error('Groq API trả về phản hồi trống.');
+        }
+        return content;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw new Error('Kết nối Groq API vượt quá thời gian chờ.');
+        }
+        throw err instanceof Error ? err : new Error(String(err));
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
+
+    try {
+      const rawText = await sendGroqRequest(true);
+      groqKeyCooldowns.delete(groqKey);
+      return {
+        parsed: parseAiJson<T>(rawText),
+        attribution: {
+          provider: 'Groq',
+          model,
+          laneLabel: `Groq (${model})`,
+        },
+      };
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const normalized = err instanceof Error ? err : new Error(String(err));
+      if (status === 429) {
+        groqKeyCooldowns.set(groqKey, {
+          untilMs: Date.now() + RPM_COOLDOWN_MS,
+          lastError: normalized.message,
+        });
+        lastError = normalized;
+        continue;
+      }
+      if (status === 401 || status === 403) {
+        groqKeyCooldowns.set(groqKey, {
+          untilMs: Date.now() + AUTH_ERROR_COOLDOWN_MS,
+          lastError: normalized.message,
+        });
+        lastError = normalized;
+        continue;
+      }
+      throw normalized;
+    }
+  }
+
+  throw lastError || new Error('Không thể kết nối Groq API.');
 }
 
 async function callGeminiDirectJson<T>(
   prompt: string,
   extraParts: GeminiPart[] = [],
   responseSchema?: Record<string, unknown>,
-  timeoutMs?: number
-): Promise<{ parsed: T; model: string }> {
-  const { text, model } = await callGeminiDirect({
-    parts: [...extraParts, { text: prompt }],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      ...(responseSchema ? { responseSchema } : {}),
-    },
-    timeoutMs,
-  });
-  return {
-    parsed: parseAiJson<T>(text),
-    model,
-  };
+  timeoutMs?: number,
+  preferredSlot?: number
+): Promise<{ parsed: T; model: string; attribution: AiLaneAttribution }> {
+  try {
+    const { text, model } = await callGeminiDirect({
+      parts: [...extraParts, { text: prompt }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        ...(responseSchema ? { responseSchema } : {}),
+      },
+      timeoutMs,
+      preferredSlot,
+    });
+    return {
+      parsed: parseAiJson<T>(text),
+      model,
+      attribution: {
+        provider: 'Google Gemini',
+        model,
+        laneLabel: `Gemini (${model})`,
+      },
+    };
+  } catch (err) {
+    if (err instanceof AllGeminiKeysExhaustedError) {
+      if (extraParts.length === 0 && hasGroqConfigured()) {
+        const groqResult = await callGroqDirectJson<T>(prompt, timeoutMs);
+        return {
+          parsed: groqResult.parsed,
+          model: groqResult.attribution.model,
+          attribution: groqResult.attribution,
+        };
+      }
+      if (extraParts.length > 0) {
+        throw new Error(
+          `${err.message} Bài làm có chứa ảnh/PDF nên không thể chuyển sang Groq dạng chữ; vui lòng thêm khóa Gemini mới hoặc chờ hết giới hạn.`
+        );
+      }
+    }
+    throw err;
+  }
 }
 
 // 1. Analyze student performance across every question & response time
@@ -281,30 +576,32 @@ Yêu cầu trả về ĐÚNG 1 JSON object gồm:
 - "analysis": Phân tích ngắn gọn, rõ ràng bằng tiếng Việt (3-4 gạch đầu dòng về điểm mạnh, phần kiến thức cần củng cố và tốc độ làm bài).
 - "suggestedComment": Lời phê ngắn gọn 1-2 câu (tối đa 180 ký tự, văn phong sư phạm tích cực, không dùng ký hiệu markdown hay LaTeX).`;
 
-  const { parsed, model } = await callGeminiDirectJson<{
+  const { parsed, attribution } = await callGeminiDirectJson<{
     analysis?: string;
     suggestedComment?: string;
-  }>(prompt, [], {
-    type: SchemaType.OBJECT,
-    properties: {
-      analysis: { type: SchemaType.STRING },
-      suggestedComment: { type: SchemaType.STRING },
+  }>(
+    prompt,
+    [],
+    {
+      type: SchemaType.OBJECT,
+      properties: {
+        analysis: { type: SchemaType.STRING },
+        suggestedComment: { type: SchemaType.STRING },
+      },
+      required: ['analysis', 'suggestedComment'],
     },
-    required: ['analysis', 'suggestedComment'],
-  });
+    undefined,
+    input.preferredSlot
+  );
 
   return {
     analysis: String(parsed.analysis || '').trim(),
     suggestedComment: sanitizeConciseRemark(parsed.suggestedComment || '', 195),
-    analyzedBy: {
-      provider: 'Google Gemini',
-      model,
-      laneLabel: `Gemini (${model})`,
-    },
+    analyzedBy: attribution,
   };
 }
 
-// 2. Grade essay / short-answer responses (supports text AND 1-2 student photos + teacher barem)
+// 2. Grade essay / short-answer responses (ALL items of 1 student bundled into 1 single AI call; text-only automatically falls back to Groq on 429)
 export interface GradeEssayItemInput {
   questionId: string;
   questionIndex?: number;
@@ -380,6 +677,27 @@ async function collectEssayItemImages(
   return images.slice(0, 2);
 }
 
+function buildBlankEssayResult(questionId: string, maxScore: number): GradeEssayItemResult {
+  const maxS = Math.max(0.1, Number(maxScore || 1));
+  const q1 = Number((maxS * 0.25).toFixed(2));
+  const q2 = Number((maxS * 0.25).toFixed(2));
+  const q3 = Number((maxS * 0.25).toFixed(2));
+  const q4 = Number((maxS - q1 - q2 - q3).toFixed(2));
+  return {
+    questionId,
+    proposedScore: 0,
+    recognizedText: '(Học sinh bỏ trống bài làm)',
+    feedback: 'Học sinh chưa nhập bài làm hoặc chưa nộp ảnh cho câu này.',
+    shortSummary: 'Chưa làm bài tự luận.',
+    breakdown: [
+      { criterion: 'Công thức / Phương pháp giải', score: 0, maxScore: q1, met: false },
+      { criterion: 'Thay số & Biến đổi', score: 0, maxScore: q2, met: false },
+      { criterion: 'Đáp số chính xác', score: 0, maxScore: q3, met: false },
+      { criterion: 'Đơn vị & Kết luận', score: 0, maxScore: q4, met: false },
+    ],
+  };
+}
+
 export async function gradeEssayWithAi(
   input: GradeEssayInput
 ): Promise<GradeEssayOutput> {
@@ -387,98 +705,162 @@ export async function gradeEssayWithAi(
     throw new Error('Không có câu tự luận / ảnh bài làm để chấm.');
   }
 
-  const results: GradeEssayItemResult[] = [];
-  const failedQuestionIds: string[] = [];
-  let firstError: unknown = null;
-  let usedModel = getGeminiConfig().model;
+  const resultsByQId = new Map<string, GradeEssayItemResult>();
+  const nonBlankEntries: Array<{
+    item: GradeEssayItemInput;
+    maxS: number;
+    studentText: string;
+    imageLabels: string[];
+  }> = [];
 
-  for (let idx = 0; idx < input.items.length; idx++) {
-    if (idx > 0) {
-      await sleep(300);
-    }
+  // Deduplicate images across questions (saves tokens when 2 questions share 1 photo)
+  const imageKeyToLabel = new Map<string, string>();
+  const extraParts: GeminiPart[] = [];
+  let imageCounter = 0;
 
-    const item = input.items[idx];
+  for (const item of input.items) {
+    const qId = String(item.questionId);
     const maxS = Math.max(0.1, Number(item.maxScore || 1));
     const itemImages = await collectEssayItemImages(item);
     const studentText = String(item.studentAnswer || '').trim();
     const hasText = studentText.length > 0;
 
     if (itemImages.length === 0 && !hasText) {
-      const q1 = Number((maxS * 0.25).toFixed(2));
-      const q2 = Number((maxS * 0.25).toFixed(2));
-      const q3 = Number((maxS * 0.25).toFixed(2));
-      const q4 = Number((maxS - q1 - q2 - q3).toFixed(2));
-      results.push({
-        questionId: String(item.questionId),
-        proposedScore: 0,
-        recognizedText: '(Học sinh bỏ trống bài làm)',
-        feedback: 'Học sinh chưa nhập bài làm hoặc chưa nộp ảnh cho câu này.',
-        shortSummary: 'Chưa làm bài tự luận.',
-        breakdown: [
-          { criterion: 'Công thức / Phương pháp giải', score: 0, maxScore: q1, met: false },
-          { criterion: 'Thay số & Biến đổi', score: 0, maxScore: q2, met: false },
-          { criterion: 'Đáp số chính xác', score: 0, maxScore: q3, met: false },
-          { criterion: 'Đơn vị & Kết luận', score: 0, maxScore: q4, met: false },
-        ],
-      });
+      resultsByQId.set(qId, buildBlankEssayResult(qId, maxS));
       continue;
     }
 
-    const baremText = [
-      item.barem,
-      input.customBarem,
-      item.correctAnswer,
-      item.explanation,
-    ]
-      .filter((v) => typeof v === 'string' && v.trim().length > 0)
-      .join('\n');
+    const imageLabels: string[] = [];
+    for (const img of itemImages) {
+      const dedupKey = `${img.mimeType}:${img.data.length}:${img.data.slice(0, 140)}:${img.data.slice(-40)}`;
+      let label = imageKeyToLabel.get(dedupKey);
+      if (!label) {
+        imageCounter += 1;
+        label = `Ảnh #${imageCounter}`;
+        imageKeyToLabel.set(dedupKey, label);
+        extraParts.push({ text: `[${label}]` });
+        extraParts.push({
+          inlineData: {
+            mimeType: img.mimeType,
+            data: img.data,
+          },
+        });
+      }
+      imageLabels.push(label);
+    }
 
-    const sharedImageNote = item.isSharedMultiQuestionImage
-      ? `\nLƯU Ý ẢNH CHỤP CHUNG NHIỀU CÂU: Chỉ đọc và chấm phần bài làm thuộc ${
-          item.questionIndex ? `Câu ${item.questionIndex}` : 'câu hỏi này'
-        }. Nếu trong ảnh không có phần bài làm cho câu này thì cho 0 điểm.`
-      : '';
+    nonBlankEntries.push({
+      item,
+      maxS,
+      studentText,
+      imageLabels,
+    });
+  }
 
-    const multiPhotoNote =
-      itemImages.length > 1
-        ? `\nLƯU Ý: Học sinh đã nộp ${itemImages.length} ảnh cho câu này, hãy đọc liên tục toàn bộ bài làm trên cả ${itemImages.length} ảnh.`
-        : '';
-
-    const parts: GeminiPart[] = itemImages.map((img) => ({
-      inlineData: {
-        mimeType: img.mimeType,
-        data: img.data,
+  if (nonBlankEntries.length === 0) {
+    const ordered = input.items
+      .map((it) => resultsByQId.get(String(it.questionId)))
+      .filter((r): r is GradeEssayItemResult => Boolean(r));
+    const { model } = getGeminiConfig();
+    return {
+      results: ordered,
+      overallNote: 'Học sinh chưa làm các câu tự luận.',
+      gradedBy: {
+        provider: 'Google Gemini',
+        model,
+        laneLabel: `Gemini (${model})`,
       },
-    }));
+    };
+  }
 
-    parts.push({
-      text: `Bạn là giáo viên THPT chấm bài tự luận cho học sinh "${input.studentName}" trong đề "${
-        input.examTitle || ''
-      }".${sharedImageNote}${multiPhotoNote}
+  const questionBlocks = nonBlankEntries
+    .map((entry, idx) => {
+      const { item, maxS, studentText, imageLabels } = entry;
+      const baremText = [
+        item.barem,
+        input.customBarem,
+        item.correctAnswer,
+        item.explanation,
+      ]
+        .filter((v) => typeof v === 'string' && v.trim().length > 0)
+        .join('\n');
 
-Thông tin câu hỏi & đáp án/barem của giáo viên:
-- Câu: ${item.questionIndex ? `Câu ${item.questionIndex}` : item.questionId}
+      const qTitle = item.questionIndex
+        ? `Câu ${item.questionIndex}`
+        : `Câu hỏi #${idx + 1}`;
+      const imageDesc =
+        imageLabels.length > 0
+          ? `${imageLabels.join(', ')}${
+              item.isSharedMultiQuestionImage
+                ? ` (Ảnh chụp chung nhiều câu — CHỈ đọc và chấm phần bài làm thuộc ${qTitle}; nếu ảnh không có bài làm cho câu này thì cho 0 điểm)`
+                : imageLabels.length > 1
+                  ? ` (Học sinh nộp ${imageLabels.length} ảnh nối tiếp cho câu này, đọc đủ cả ${imageLabels.length} ảnh)`
+                  : ''
+            }`
+          : 'Không có ảnh — chỉ chấm bài làm văn bản/công thức bên dưới';
+
+      return `--- MỤC ${idx + 1} ---
+- questionId (BẮT BUỘC giữ nguyên chính xác): "${String(item.questionId)}"
+- Tên câu: ${qTitle}
+- Thang điểm tối đa: ${maxS}
 - Đề bài: ${item.prompt}
 - Đáp án / Barem chuẩn của giáo viên:
 ${baremText || '(Chấm theo chuẩn 4 bước: Công thức/phương pháp, thay số/biến đổi, đáp số, đơn vị & kết luận)'}
-- Bài làm gõ chữ của học sinh: ${hasText ? studentText : '(Không nhập chữ — đọc từ ảnh đính kèm)'}
-- Thang điểm tối đa của câu: ${maxS}
+- Bài làm gõ chữ của học sinh: ${studentText || '(Không nhập chữ — đọc từ ảnh đính kèm)'}
+- Ảnh bài làm đính kèm: ${imageDesc}`;
+    })
+    .join('\n\n');
 
-Yêu cầu:
-1. Đọc kỹ nội dung bài làm (cả chữ gõ và ảnh viết tay nếu có) để tóm tắt lại vào "recognizedText".
-2. Đối chiếu từng bước với đáp án/barem của giáo viên để chấm điểm công tâm vào "breakdown" (tổng điểm các tiêu chí <= ${maxS}) và "proposedScore".
-3. Viết nhận xét chi tiết vào "feedback" (chỉ rõ ý đúng, chỗ sai/thiếu) và nhận xét ngắn gọn 1 câu (<= 140 ký tự, không markdown/LaTeX) vào "shortSummary".
-Trả về ĐÚNG 1 JSON object hợp lệ.`,
-    });
+  const unifiedPrompt = `Bạn là giáo viên THPT đang chấm toàn bộ phần tự luận / trả lời ngắn của học sinh "${input.studentName}" trong đề "${
+    input.examTitle || ''
+  }" chỉ trong 1 lượt duy nhất.
+Tổng số câu cần chấm: ${nonBlankEntries.length} câu.
+${input.customBarem?.trim() ? `Lưu ý barem chung của giáo viên: ${input.customBarem.trim()}\n` : ''}
+Danh sách tất cả các câu cần chấm:
 
-    try {
-      const { text, model } = await callGeminiDirect({
-        parts,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: {
+${questionBlocks}
+
+YÊU CẦU TRẢ VỀ ĐÚNG 1 JSON OBJECT HỢP LỆ theo cấu trúc:
+{
+  "overallNote": "Nhận xét tổng quan ngắn gọn 1 câu dành cho học sinh (<= 160 ký tự, không markdown/LaTeX)",
+  "results": [
+    {
+      "questionId": "<giữ nguyên chính xác questionId của từng câu>",
+      "recognizedText": "<đọc/tóm tắt đầy đủ bài làm của học sinh ở câu đó (cả chữ gõ và chữ viết tay trong ảnh nếu có)>",
+      "proposedScore": <số điểm đề xuất từ 0 đến maxScore của câu đó>,
+      "feedback": "<nhận xét chi tiết chỉ rõ ý đúng, chỗ sai hoặc thiếu theo barem>",
+      "shortSummary": "<nhận xét ngắn gọn 1 câu <= 140 ký tự, không markdown/LaTeX>",
+      "breakdown": [
+        { "criterion": "<tên tiêu chí>", "score": <điểm đạt>, "maxScore": <điểm tối đa tiêu chí>, "met": <true|false> }
+      ]
+    }
+  ]
+}
+Lưu ý quan trọng: Mảng "results" phải chứa ĐỦ ${nonBlankEntries.length} phần tử tương ứng đúng từng "questionId" đã liệt kê ở trên; tổng điểm các tiêu chí trong "breakdown" của mỗi câu không vượt quá thang điểm tối đa của câu đó.`;
+
+  const { parsed, attribution } = await callGeminiDirectJson<{
+    overallNote?: string;
+    results?: Array<{
+      questionId?: string;
+      recognizedText?: string;
+      proposedScore?: number;
+      feedback?: string;
+      shortSummary?: string;
+      breakdown?: EssayCriterionResult[];
+    }>;
+  }>(
+    unifiedPrompt,
+    extraParts,
+    {
+      type: SchemaType.OBJECT,
+      properties: {
+        overallNote: { type: SchemaType.STRING },
+        results: {
+          type: SchemaType.ARRAY,
+          items: {
             type: SchemaType.OBJECT,
             properties: {
+              questionId: { type: SchemaType.STRING },
               recognizedText: { type: SchemaType.STRING },
               proposedScore: { type: SchemaType.NUMBER },
               feedback: { type: SchemaType.STRING },
@@ -498,6 +880,7 @@ Trả về ĐÚNG 1 JSON object hợp lệ.`,
               },
             },
             required: [
+              'questionId',
               'recognizedText',
               'proposedScore',
               'feedback',
@@ -506,54 +889,75 @@ Trả về ĐÚNG 1 JSON object hợp lệ.`,
             ],
           },
         },
-      });
-      usedModel = model;
+      },
+      required: ['overallNote', 'results'],
+    },
+    Math.max(DEFAULT_FETCH_TIMEOUT_MS, 90_000),
+    input.preferredSlot
+  );
 
-      const parsed = parseAiJson<{
-        recognizedText?: string;
-        proposedScore?: number;
-        feedback?: string;
-        shortSummary?: string;
-        breakdown?: EssayCriterionResult[];
-      }>(text);
-
-      const rawBreakdown = Array.isArray(parsed.breakdown) ? parsed.breakdown : [];
-      const sumBreakdown = rawBreakdown.reduce(
-        (sum, b) => sum + Number(b?.score || 0),
-        0
-      );
-      const effectiveScore =
-        rawBreakdown.length > 0 && Number.isFinite(sumBreakdown) && sumBreakdown >= 0
-          ? sumBreakdown
-          : Number(parsed.proposedScore || 0);
-      const clampedScore = Math.min(Math.max(effectiveScore, 0), maxS);
-
-      results.push({
-        questionId: String(item.questionId),
-        proposedScore: Number(clampedScore.toFixed(2)),
-        recognizedText: String(parsed.recognizedText || ''),
-        feedback: String(parsed.feedback || ''),
-        shortSummary: sanitizeConciseRemark(
-          parsed.shortSummary || parsed.feedback || '',
-          155
-        ),
-        breakdown: rawBreakdown,
-      });
-    } catch (err) {
-      failedQuestionIds.push(String(item.questionId));
-      if (!firstError) firstError = err;
+  const rawResults = Array.isArray(parsed.results) ? parsed.results : [];
+  const rawById = new Map<string, (typeof rawResults)[number]>();
+  for (const r of rawResults) {
+    if (r?.questionId !== undefined && r?.questionId !== null) {
+      rawById.set(String(r.questionId).trim(), r);
     }
   }
 
-  if (results.length === 0 && firstError) {
-    throw firstError instanceof Error ? firstError : new Error(String(firstError));
+  const failedQuestionIds: string[] = [];
+
+  nonBlankEntries.forEach((entry, idx) => {
+    const qId = String(entry.item.questionId);
+    const matched =
+      rawById.get(qId.trim()) ??
+      (rawResults.length === nonBlankEntries.length ? rawResults[idx] : undefined);
+
+    if (!matched) {
+      failedQuestionIds.push(qId);
+      return;
+    }
+
+    const rawBreakdown = Array.isArray(matched.breakdown) ? matched.breakdown : [];
+    const sumBreakdown = rawBreakdown.reduce(
+      (sum, b) => sum + Number(b?.score || 0),
+      0
+    );
+    const effectiveScore =
+      rawBreakdown.length > 0 && Number.isFinite(sumBreakdown) && sumBreakdown >= 0
+        ? sumBreakdown
+        : Number(matched.proposedScore || 0);
+    const clampedScore = Math.min(Math.max(effectiveScore, 0), entry.maxS);
+
+    resultsByQId.set(qId, {
+      questionId: qId,
+      proposedScore: Number(clampedScore.toFixed(2)),
+      recognizedText: String(matched.recognizedText || ''),
+      feedback: String(matched.feedback || ''),
+      shortSummary: sanitizeConciseRemark(
+        matched.shortSummary || matched.feedback || '',
+        155
+      ),
+      breakdown: rawBreakdown,
+    });
+  });
+
+  const orderedResults = input.items
+    .map((it) => resultsByQId.get(String(it.questionId)))
+    .filter((r): r is GradeEssayItemResult => Boolean(r));
+
+  if (orderedResults.length === 0) {
+    throw new Error('AI không trả về kết quả chấm hợp lệ cho câu hỏi nào.');
   }
 
-  const overallNote =
-    results.length === 1
-      ? sanitizeConciseRemark(results[0].shortSummary || results[0].feedback, 195)
+  const overallNote = parsed.overallNote?.trim()
+    ? sanitizeConciseRemark(parsed.overallNote, 195)
+    : orderedResults.length === 1
+      ? sanitizeConciseRemark(
+          orderedResults[0].shortSummary || orderedResults[0].feedback,
+          195
+        )
       : sanitizeConciseRemark(
-          results
+          orderedResults
             .map((r) => r.shortSummary || r.feedback)
             .filter(Boolean)
             .slice(0, 2)
@@ -562,13 +966,9 @@ Trả về ĐÚNG 1 JSON object hợp lệ.`,
         );
 
   return {
-    results,
+    results: orderedResults,
     overallNote,
-    gradedBy: {
-      provider: 'Google Gemini',
-      model: usedModel,
-      laneLabel: `Gemini (${usedModel})`,
-    },
+    gradedBy: attribution,
     ...(failedQuestionIds.length > 0 ? { failedQuestionIds } : {}),
   };
 }
