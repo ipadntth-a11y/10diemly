@@ -284,6 +284,7 @@ export function computeClassScoreStats(
     let sumMax = 0;
     let sumDuration = 0;
     let passCount = 0;
+    let scoredCount = 0;
     let pendingEssayCount = 0;
     let highest10 = -Infinity;
     let lowest10 = Infinity;
@@ -300,6 +301,14 @@ export function computeClassScoreStats(
       });
       uniqueStudents.add(stuKey);
 
+      const isOfflineNoScore = String(s.aiAnalysis || '').startsWith(
+        '[OFFLINE_CHECK_NO_SCORE]'
+      );
+      if (isOfflineNoScore) {
+        continue;
+      }
+
+      scoredCount++;
       const s10 = getSubmissionScore10(s);
       sum10 += s10;
       sumRaw += s.totalScore;
@@ -325,9 +334,9 @@ export function computeClassScoreStats(
       else tiers.weak++;
     }
 
-    const avgScore10 = Number((sum10 / submissionCount).toFixed(2));
-    const avgRawScore = Number((sumRaw / submissionCount).toFixed(2));
-    const avgMaxScore = Number((sumMax / submissionCount).toFixed(2));
+    const avgScore10 = scoredCount > 0 ? Number((sum10 / scoredCount).toFixed(2)) : 0;
+    const avgRawScore = scoredCount > 0 ? Number((sumRaw / scoredCount).toFixed(2)) : 0;
+    const avgMaxScore = scoredCount > 0 ? Number((sumMax / scoredCount).toFixed(2)) : 10;
 
     results.push({
       key: entry.key,
@@ -340,15 +349,15 @@ export function computeClassScoreStats(
       avgScore10,
       avgRawScore,
       avgMaxScore,
-      hasUniformMaxScore: maxScoreValues.size === 1,
+      hasUniformMaxScore: maxScoreValues.size <= 1,
       avgPercent: Math.round(avgScore10 * 10),
       highest10: Number((highest10 === -Infinity ? 0 : highest10).toFixed(2)),
       lowest10: Number((lowest10 === Infinity ? 0 : lowest10).toFixed(2)),
       highestStudentName,
       lowestStudentName,
       passCount,
-      passRate: Math.round((passCount / submissionCount) * 100),
-      avgDurationSeconds: Math.round(sumDuration / submissionCount),
+      passRate: scoredCount > 0 ? Math.round((passCount / scoredCount) * 100) : 0,
+      avgDurationSeconds: scoredCount > 0 ? Math.round(sumDuration / scoredCount) : 0,
       pendingEssayCount,
       tiers,
     });

@@ -362,13 +362,15 @@ export function analyzeStudentLongitudinalProgress(params: {
 }): StudentLongitudinalAnalysis {
   const { submissions, examsById, classExamAvg = {} } = params;
 
-  // Sort strictly oldest -> newest
-  const orderedSubs = [...submissions].sort((a, b) => {
-    const ta = submissionTimestampMs(a.submittedAt || a.updatedAt);
-    const tb = submissionTimestampMs(b.submittedAt || b.updatedAt);
-    if (ta !== tb) return ta - tb;
-    return a.id.localeCompare(b.id);
-  });
+  // Sort strictly oldest -> newest (exclude un-scored offline checkoffs from numeric score chart)
+  const orderedSubs = [...submissions]
+    .filter((sub) => !String(sub.aiAnalysis || '').startsWith('[OFFLINE_CHECK_NO_SCORE]'))
+    .sort((a, b) => {
+      const ta = submissionTimestampMs(a.submittedAt || a.updatedAt);
+      const tb = submissionTimestampMs(b.submittedAt || b.updatedAt);
+      if (ta !== tb) return ta - tb;
+      return a.id.localeCompare(b.id);
+    });
 
   const timeline: ChronologicalScorePoint[] = orderedSubs.map((sub) => {
     const tsMs = submissionTimestampMs(sub.submittedAt || sub.updatedAt);

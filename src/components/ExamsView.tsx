@@ -25,6 +25,7 @@ import {
   LayoutGrid,
   Link2,
   List,
+  Loader2,
   Lock,
   Plus,
   RefreshCw,
@@ -39,10 +40,13 @@ import {
   TrendingUp,
   Unlock,
   Upload,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
+import { collection, getDocs, query, where } from 'firebase/firestore';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { db } from '../firebase';
 import { PHYSICS_12_QUESTIONS } from '../data/seedData';
 import {
   createExam,
@@ -52,10 +56,13 @@ import {
   extractFriendlyFirestoreError,
   isSubmissionOutOfSyncWithExam,
   normalizeExamCode,
+  recordTeacherOfflineSubmission,
   regradeExamSubmissions,
+  subscribeTeacherClassRosters,
   toggleExamPin,
   toggleExamPublish,
   updateExam,
+  updateTeacherOfflineSubmissionScore,
 } from '../services/firestoreService';
 import {
   batchAnalyzeSubmissionsWithAi,
@@ -72,6 +79,7 @@ import {
 import { selectRelevantReferenceContext } from '../services/referenceBankService';
 import type {
   BankQuestionFormat,
+  ClassRoster,
   Classroom,
   CognitiveLevel,
   EffortLevel,
@@ -80,10 +88,14 @@ import type {
   ParentMessage,
   QuestionType,
   ReferenceMaterial,
+  StudentRecord,
   Submission,
 } from '../types';
 import {
+  canonicalRosterBaseline,
   canonicalStudentIdentityKey,
+  doesSubmissionMatchStudentInClass,
+  findRosterForClassroom,
   getSubmissionScore10,
   resolveClassForSubmission,
 } from '../utils/classStats';
@@ -125,8 +137,14 @@ import {
   getExamTimestampMs,
   stripVietnameseTones,
 } from '../utils/examListHelpers';
-import { formatDurationMMSS, formatScore } from '../utils/formatters';
+import { compareStudentsByCode, formatDurationMMSS, formatScore } from '../utils/formatters';
 import { compressExamPhoto } from '../utils/imageUtils';
+import {
+  getOfflineCheckNote,
+  isOfflineCheckedSubmission,
+  isOfflineNoScoreSubmission,
+  isOfflineScoredSubmission,
+} from '../utils/offlineCompletion';
 import { ClassStatsSection } from './ClassStatsSection';
 import { ExamEditorModal } from './ExamEditorModal';
 import { GradeClassAssignmentField } from './GradeClassAssignmentField';
@@ -281,6 +299,75 @@ export function ExamsView({
   const [syncingExamId, setSyncingExamId] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
+  // Teacher offline checkoff rosters & modal state
+  const [teacherRosters, setTeacherRosters] = useState<ClassRoster[]>([]);
+  const [studentsByClass, setStudentsByClass] = useState<Record<string, StudentRecord[]>>({});
+  const [showOfflineCheckoffModal, setShowOfflineCheckoffModal] = useState(false);
+  const [offlineCheckFilter, setOfflineCheckFilter] = useState<'missing' | 'offline' | 'all'>('missing');
+  const [offlineCheckClassId, setOfflineCheckClassId] = useState<string>('all');
+  const [offlineCheckSearch, setOfflineCheckSearch] = useState('');
+  const [offlineBusyKeys, setOfflineBusyKeys] = useState<Set<string>>(() => new Set());
+  const [batchCheckingOffline, setBatchCheckingOffline] = useState(false);
+  const [offlineCheckError, setOfflineCheckError] = useState<string | null>(null);
+  const [offlineDrafts, setOfflineDrafts] = useState<
+    Record<string, { score: string; note: string }>
+  >({});
+  const [editingOfflineSubModal, setEditingOfflineSubModal] = useState<{
+    submission: Submission;
+    scoreInput: string;
+    noteInput: string;
+    saving: boolean;
+    deleting: boolean;
+    error: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!teacherId) {
+      setTeacherRosters([]);
+      return;
+    }
+    return subscribeTeacherClassRosters(teacherId, setTeacherRosters);
+  }, [teacherId]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadStudentsForClasses() {
+      if (!teacherId || classes.length === 0) {
+        setStudentsByClass({});
+        return;
+      }
+      try {
+        const entries = await Promise.all(
+          classes.map(async (cls) => {
+            try {
+              const snap = await getDocs(
+                query(
+                  collection(db, 'classes', cls.id, 'students'),
+                  where('teacherId', '==', teacherId)
+                )
+              );
+              const list = snap.docs.map((d) => d.data() as StudentRecord);
+              list.sort(compareStudentsByCode);
+              return [cls.id, list] as const;
+            } catch {
+              return [cls.id, [] as StudentRecord[]] as const;
+            }
+          })
+        );
+        if (!active) return;
+        const map: Record<string, StudentRecord[]> = {};
+        for (const [cid, list] of entries) map[cid] = list;
+        setStudentsByClass(map);
+      } catch {
+        // ignore transient fetch errors
+      }
+    }
+    void loadStudentsForClasses();
+    return () => {
+      active = false;
+    };
+  }, [teacherId, classes]);
+
   useEffect(() => {
     if (openCreateModalSignal > 0) {
       setShowCreateModal(true);
@@ -302,6 +389,11 @@ export function ExamsView({
     setBatchPanelMode('none');
     setBatchResult(null);
     setBatchProgress(null);
+    setShowOfflineCheckoffModal(false);
+    setOfflineCheckClassId('all');
+    setOfflineCheckSearch('');
+    setOfflineCheckError(null);
+    setEditingOfflineSubModal(null);
     batchAbortRef.current = true;
   }, [selectedExamId]);
 
@@ -367,17 +459,20 @@ export function ExamsView({
   const examStatsMap = useMemo(() => {
     const grouped = new Map<
       string,
-      { allSubs: Submission[]; pendingCount: number; scoreSum10: number }
+      { allSubs: Submission[]; pendingCount: number; scoreSum10: number; scoredCount: number }
     >();
     for (const sub of submissions) {
       let bucket = grouped.get(sub.examId);
       if (!bucket) {
-        bucket = { allSubs: [], pendingCount: 0, scoreSum10: 0 };
+        bucket = { allSubs: [], pendingCount: 0, scoreSum10: 0, scoredCount: 0 };
         grouped.set(sub.examId, bucket);
       }
       bucket.allSubs.push(sub);
       if (sub.status === 'pending_essay') bucket.pendingCount += 1;
-      bucket.scoreSum10 += getSubmissionScore10(sub);
+      if (!isOfflineNoScoreSubmission(sub)) {
+        bucket.scoreSum10 += getSubmissionScore10(sub);
+        bucket.scoredCount += 1;
+      }
     }
     const result = new Map<
       string,
@@ -394,7 +489,7 @@ export function ExamsView({
         allSubs: bucket.allSubs,
         subCount,
         pendingCount: bucket.pendingCount,
-        avg10: subCount > 0 ? bucket.scoreSum10 / subCount : null,
+        avg10: bucket.scoredCount > 0 ? bucket.scoreSum10 / bucket.scoredCount : null,
       });
     }
     return result;
@@ -1173,22 +1268,27 @@ export function ExamsView({
             (s) => getSubClassLabel(s).toLowerCase() === classFilter.trim().toLowerCase()
           );
     const totalSubs = examSubs.length;
+    const scoredExamSubs = examSubs.filter((s) => !isOfflineNoScoreSubmission(s));
+    const scoredSubCount = scoredExamSubs.length;
+    const onlineExamSubs = examSubs.filter((s) => !isOfflineCheckedSubmission(s));
+    const onlineSubCount = onlineExamSubs.length;
+
     const avgScore10 =
-      totalSubs > 0
-        ? examSubs.reduce((sum, s) => sum + getSubmissionScore10(s), 0) / totalSubs
+      scoredSubCount > 0
+        ? scoredExamSubs.reduce((sum, s) => sum + getSubmissionScore10(s), 0) / scoredSubCount
         : 0;
     const avgRawScore =
-      totalSubs > 0
-        ? examSubs.reduce((sum, s) => sum + s.totalScore, 0) / totalSubs
+      scoredSubCount > 0
+        ? scoredExamSubs.reduce((sum, s) => sum + s.totalScore, 0) / scoredSubCount
         : 0;
     const avgRawMax =
-      totalSubs > 0
-        ? examSubs.reduce((sum, s) => sum + s.maxScore, 0) / totalSubs
+      scoredSubCount > 0
+        ? scoredExamSubs.reduce((sum, s) => sum + s.maxScore, 0) / scoredSubCount
         : 10;
-    const passCount = examSubs.filter(
+    const passCount = scoredExamSubs.filter(
       (s) => s.maxScore > 0 && s.totalScore / s.maxScore >= 0.5
     ).length;
-    const passRate = totalSubs > 0 ? Math.round((passCount / totalSubs) * 100) : 0;
+    const passRate = scoredSubCount > 0 ? Math.round((passCount / scoredSubCount) * 100) : 0;
     const pendingEssaySubs = examSubs.filter((s) => s.status === 'pending_essay');
     const pendingEssay = pendingEssaySubs.length;
     const gradedEssayCount = totalSubs - pendingEssay;
@@ -1200,7 +1300,7 @@ export function ExamsView({
       { label: '75–89%', count: 0 },
       { label: '90–100%', count: 0 },
     ];
-    examSubs.forEach((s) => {
+    scoredExamSubs.forEach((s) => {
       const pct = s.maxScore > 0 ? (s.totalScore / s.maxScore) * 100 : 0;
       if (pct < 40) buckets[0].count++;
       else if (pct < 60) buckets[1].count++;
@@ -1222,12 +1322,12 @@ export function ExamsView({
       const qIds = new Set(
         activeExam.questions.filter((q) => q.type === grp.key).map((q) => q.id)
       );
-      if (qIds.size === 0 || totalSubs === 0) {
+      if (qIds.size === 0 || onlineSubCount === 0) {
         return { label: grp.label, pct: 0, hasQuestions: qIds.size > 0 };
       }
       let earned = 0;
       let max = 0;
-      examSubs.forEach((sub) => {
+      onlineExamSubs.forEach((sub) => {
         sub.answers.forEach((ans) => {
           if (qIds.has(ans.questionId)) {
             earned += ans.score;
@@ -1264,6 +1364,7 @@ export function ExamsView({
       }[] = [];
 
       examSubs.forEach((sub) => {
+        if (isOfflineCheckedSubmission(sub)) return;
         const ans = sub.answers.find((a) => a.questionId === q.id);
         if (ans) {
           earnedSum += ans.score;
@@ -1310,9 +1411,9 @@ export function ExamsView({
       });
 
       const pct =
-        totalSubs > 0
+        onlineSubCount > 0
           ? q.type === 'mcq'
-            ? Math.round((correctCount / totalSubs) * 100)
+            ? Math.round((correctCount / onlineSubCount) * 100)
             : maxSum > 0
               ? Math.round((earnedSum / maxSum) * 100)
               : 0
@@ -1335,7 +1436,7 @@ export function ExamsView({
         question: q,
         typeLabel,
         correctCount,
-        totalSubs,
+        totalSubs: onlineSubCount,
         pct,
         avgSec,
         avgRightSec,
@@ -1358,7 +1459,7 @@ export function ExamsView({
       ...allExamSubs.map((s) => getSubClassLabel(s).trim().toLowerCase()),
     ]).size;
 
-    const cohortEffort = summarizeCohortEffort(examSubs, [activeExam]);
+    const cohortEffort = summarizeCohortEffort(onlineExamSubs, [activeExam]);
     const normalizedSubSearch = stripVietnameseTones(searchSub);
     const matchesSubSearch = (s: Submission) => {
       if (!normalizedSubSearch) return true;
@@ -1373,7 +1474,7 @@ export function ExamsView({
       return true;
     });
 
-    const integritySubs = examSubs
+    const integritySubs = onlineExamSubs
       .filter((s) => {
         if (!matchesSubSearch(s)) return false;
         if (effortFilter !== 'all') {
@@ -1428,15 +1529,21 @@ export function ExamsView({
         }
       });
       return Array.from(grouped.values()).map((g) => {
-        const scores10 = g.subs.map((s) => getSubmissionScore10(s));
-        const avg10 =
+        const scoredSubs = g.subs.filter((s) => !isOfflineNoScoreSubmission(s));
+        const scores10 = scoredSubs.map((s) => getSubmissionScore10(s));
+        const avg10: number | '' =
           scores10.length > 0
             ? Number((scores10.reduce((sum, v) => sum + v, 0) / scores10.length).toFixed(2))
-            : 0;
-        const best10 = scores10.length > 0 ? Number(Math.max(...scores10).toFixed(2)) : 0;
-        const latestSub = g.subs[0];
-        const latest10 = latestSub ? Number(getSubmissionScore10(latestSub).toFixed(2)) : 0;
+            : '';
+        const best10: number | '' =
+          scores10.length > 0 ? Number(Math.max(...scores10).toFixed(2)) : '';
+        const latestScored = scoredSubs[0];
+        const latest10: number | '' = latestScored
+          ? Number(getSubmissionScore10(latestScored).toFixed(2))
+          : '';
         const hasPending = g.subs.some((s) => s.status === 'pending_essay');
+        const allOfflineNoScore = g.subs.every((s) => isOfflineNoScoreSubmission(s));
+        const hasOfflineScored = g.subs.some((s) => isOfflineScoredSubmission(s));
         const comment = g.subs.map((s) => s.teacherComment).find(Boolean) || '';
         return {
           ...g,
@@ -1444,7 +1551,13 @@ export function ExamsView({
           avg10,
           best10,
           latest10,
-          statusText: hasPending ? 'Chờ AI chấm' : 'Đã chấm',
+          statusText: allOfflineNoScore
+            ? 'Đã làm (ngoài HT)'
+            : hasPending
+              ? 'Chờ AI chấm'
+              : hasOfflineScored
+                ? 'Đã chấm (ngoài HT)'
+                : 'Đã chấm',
           comment,
         };
       });
@@ -1527,19 +1640,28 @@ export function ExamsView({
               'Trạng thái',
               'Lời phê',
             ],
-            rows: examSubs.map((s, idx) => [
-              idx + 1,
-              s.studentCode || '',
-              s.studentName,
-              getSubClassLabel(s),
-              s.durationSeconds,
-              s.violationCount,
-              s.totalScore,
-              s.maxScore,
-              Number(getSubmissionScore10(s).toFixed(2)),
-              s.status === 'pending_essay' ? 'Chờ AI chấm' : 'Đã chấm',
-              s.teacherComment || '',
-            ]),
+            rows: examSubs.map((s, idx) => {
+              const noScoreOffline = isOfflineNoScoreSubmission(s);
+              return [
+                idx + 1,
+                s.studentCode || '',
+                s.studentName,
+                getSubClassLabel(s),
+                s.durationSeconds,
+                s.violationCount,
+                noScoreOffline ? '' : s.totalScore,
+                s.maxScore,
+                noScoreOffline ? '' : Number(getSubmissionScore10(s).toFixed(2)),
+                noScoreOffline
+                  ? 'Đã làm (ngoài HT)'
+                  : isOfflineScoredSubmission(s)
+                    ? 'Đã chấm (ngoài HT)'
+                    : s.status === 'pending_essay'
+                      ? 'Chờ AI chấm'
+                      : 'Đã chấm',
+                s.teacherComment || '',
+              ];
+            }),
           },
           {
             title: '3. Tỉ lệ trả lời đúng theo từng câu hỏi',
@@ -1607,10 +1729,223 @@ export function ExamsView({
     const allFilteredSelected =
       filteredSubs.length > 0 && filteredSubs.every((s) => selectedSubIds.has(s.id));
 
-    const targetBatchSubs =
+    const targetBatchSubs = (
       selectedSubIds.size > 0
         ? filteredSubs.filter((s) => selectedSubIds.has(s.id))
-        : filteredSubs;
+        : filteredSubs
+    ).filter((s) => !isOfflineCheckedSubmission(s));
+
+    // Offline checkoff roster rows for classes assigned to this exam
+    const offlineTargetClasses =
+      activeExam.assignedClassIds && activeExam.assignedClassIds.length > 0
+        ? classes.filter((c) => activeExam.assignedClassIds!.includes(c.id))
+        : classes;
+
+    const offlineRosterRows = offlineTargetClasses.flatMap((cls) => {
+      const roster = canonicalRosterBaseline(
+        cls,
+        findRosterForClassroom(cls, teacherRosters),
+        studentsByClass[cls.id] || []
+      );
+      return roster.map((stu) => {
+        const matchedSubs = allExamSubs.filter((s) =>
+          doesSubmissionMatchStudentInClass(s, stu, cls)
+        );
+        const onlineSub = matchedSubs.find((s) => !isOfflineCheckedSubmission(s)) || null;
+        const offlineSub = matchedSubs.find((s) => isOfflineCheckedSubmission(s)) || null;
+        const sub = onlineSub || offlineSub || null;
+        const state: 'online' | 'offline' | 'missing' = onlineSub
+          ? 'online'
+          : offlineSub
+            ? 'offline'
+            : 'missing';
+        return {
+          key: `${cls.id}::${stu.id}`,
+          classroom: cls,
+          student: stu,
+          submission: sub,
+          state,
+        };
+      });
+    });
+
+    const missingRosterCount = offlineRosterRows.filter((r) => r.state === 'missing').length;
+    const offlineCheckedCount = offlineRosterRows.filter((r) => r.state === 'offline').length;
+    const onlineRosterCount = offlineRosterRows.filter((r) => r.state === 'online').length;
+
+    const filteredOfflineRosterRows = offlineRosterRows.filter((r) => {
+      if (offlineCheckClassId !== 'all' && r.classroom.id !== offlineCheckClassId) return false;
+      if (offlineCheckFilter === 'missing' && r.state !== 'missing') return false;
+      if (offlineCheckFilter === 'offline' && r.state !== 'offline') return false;
+      const q = stripVietnameseTones(offlineCheckSearch);
+      if (q) {
+        const blob = stripVietnameseTones(
+          `${r.student.fullName} ${r.student.studentCode || ''} ${r.classroom.name}`
+        );
+        if (!blob.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const visibleMissingOfflineRows = filteredOfflineRosterRows.filter((r) => r.state === 'missing');
+
+    const handleToggleOfflineRow = async (row: (typeof offlineRosterRows)[number]) => {
+      if (row.state === 'online') return;
+      if (offlineBusyKeys.has(row.key)) return;
+      setOfflineCheckError(null);
+      setOfflineBusyKeys((prev) => new Set(prev).add(row.key));
+      try {
+        if (row.state === 'missing') {
+          await recordTeacherOfflineSubmission({
+            teacherId,
+            exam: activeExam,
+            studentName: row.student.fullName,
+            studentCode: row.student.studentCode,
+            className: row.classroom.name,
+            classJoinCode: row.classroom.joinCode,
+            parentPhone: row.student.parentPhone,
+          });
+        } else if (row.submission) {
+          await deleteSubmission(row.submission.id, teacherId);
+        }
+      } catch (err) {
+        setOfflineCheckError(extractFriendlyFirestoreError(err));
+      } finally {
+        setOfflineBusyKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(row.key);
+          return next;
+        });
+      }
+    };
+
+    const handleSaveOfflineRowScore = async (sub: Submission) => {
+      const draft = offlineDrafts[sub.id];
+      const raw = (draft?.score ?? '').trim().replace(',', '.');
+      let parsedScore: number | null = null;
+      if (raw !== '') {
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0 || n > 10) {
+          setOfflineCheckError('Điểm nhập phải nằm trong khoảng 0 đến 10 (hoặc để trống).');
+          return;
+        }
+        parsedScore = n;
+      }
+      setOfflineCheckError(null);
+      setOfflineBusyKeys((prev) => new Set(prev).add(sub.id));
+      try {
+        await updateTeacherOfflineSubmissionScore({
+          submissionId: sub.id,
+          maxScore: sub.maxScore || 10,
+          score10: parsedScore,
+          note: draft?.note ?? getOfflineCheckNote(sub),
+        });
+      } catch (err) {
+        setOfflineCheckError(extractFriendlyFirestoreError(err));
+      } finally {
+        setOfflineBusyKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(sub.id);
+          return next;
+        });
+      }
+    };
+
+    const handleBatchCheckMissingOffline = async () => {
+      if (visibleMissingOfflineRows.length === 0 || batchCheckingOffline) return;
+      setBatchCheckingOffline(true);
+      setOfflineCheckError(null);
+      try {
+        for (const row of visibleMissingOfflineRows) {
+          await recordTeacherOfflineSubmission({
+            teacherId,
+            exam: activeExam,
+            studentName: row.student.fullName,
+            studentCode: row.student.studentCode,
+            className: row.classroom.name,
+            classJoinCode: row.classroom.joinCode,
+            parentPhone: row.student.parentPhone,
+          });
+        }
+      } catch (err) {
+        setOfflineCheckError(extractFriendlyFirestoreError(err));
+      } finally {
+        setBatchCheckingOffline(false);
+      }
+    };
+
+    const openEditOfflineSubModal = (sub: Submission) => {
+      const existingScore = isOfflineScoredSubmission(sub)
+        ? String(Number(getSubmissionScore10(sub).toFixed(2)))
+        : '';
+      const rawNote = getOfflineCheckNote(sub);
+      const customNote = rawNote.startsWith('GV tích xác nhận đã làm bài ngoài hệ thống')
+        ? ''
+        : rawNote;
+      setEditingOfflineSubModal({
+        submission: sub,
+        scoreInput: existingScore,
+        noteInput: customNote,
+        saving: false,
+        deleting: false,
+        error: '',
+      });
+    };
+
+    const handleSaveEditingOfflineSubModal = async () => {
+      if (!editingOfflineSubModal) return;
+      const raw = editingOfflineSubModal.scoreInput.trim().replace(',', '.');
+      let parsedScore: number | null = null;
+      if (raw !== '') {
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0 || n > 10) {
+          setEditingOfflineSubModal((prev) =>
+            prev ? { ...prev, error: 'Điểm nhập phải là số từ 0 đến 10 (hoặc để trống).' } : null
+          );
+          return;
+        }
+        parsedScore = n;
+      }
+      setEditingOfflineSubModal((prev) => (prev ? { ...prev, saving: true, error: '' } : null));
+      try {
+        await updateTeacherOfflineSubmissionScore({
+          submissionId: editingOfflineSubModal.submission.id,
+          maxScore: editingOfflineSubModal.submission.maxScore || 10,
+          score10: parsedScore,
+          note: editingOfflineSubModal.noteInput,
+        });
+        setEditingOfflineSubModal(null);
+      } catch (err) {
+        setEditingOfflineSubModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                saving: false,
+                error: extractFriendlyFirestoreError(err),
+              }
+            : null
+        );
+      }
+    };
+
+    const handleDeleteEditingOfflineSubModal = async () => {
+      if (!editingOfflineSubModal) return;
+      setEditingOfflineSubModal((prev) => (prev ? { ...prev, deleting: true, error: '' } : null));
+      try {
+        await deleteSubmission(editingOfflineSubModal.submission.id, teacherId);
+        setEditingOfflineSubModal(null);
+      } catch (err) {
+        setEditingOfflineSubModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                deleting: false,
+                error: extractFriendlyFirestoreError(err),
+              }
+            : null
+        );
+      }
+    };
 
     const handleRunBatchGradePendingEssays = async () => {
       if (pendingEssaySubs.length === 0 || batchRunning) return;
@@ -1891,9 +2226,10 @@ export function ExamsView({
                 <Star className="w-3.5 h-3.5 text-[#C89B2B]" />
                 <span className="text-[#4A615A]">ĐTB:</span>
                 <span className="font-semibold text-sm text-[#0A362C]">
-                  {totalSubs > 0 ? avgScore10.toFixed(2) : '0'}/10
+                  {scoredSubCount > 0 ? avgScore10.toFixed(2) : '—'}
+                  {scoredSubCount > 0 ? '/10' : ''}
                 </span>
-                {totalSubs > 0 && Math.abs(avgRawMax - 10) > 0.01 && (
+                {scoredSubCount > 0 && Math.abs(avgRawMax - 10) > 0.01 && (
                   <span className="text-[11px] text-[#7A580B]">
                     (gốc {formatScore(avgRawScore)}/{formatScore(avgRawMax)})
                   </span>
@@ -1903,9 +2239,11 @@ export function ExamsView({
               <div className="inline-flex items-center gap-1.5 text-[#0D221D]">
                 <TrendingUp className="w-3.5 h-3.5 text-[#0F6D4F]" />
                 <span className="text-[#4A615A]">Tỉ lệ đạt:</span>
-                <span className="font-semibold text-sm text-[#0F6D4F]">{passRate}%</span>
+                <span className="font-semibold text-sm text-[#0F6D4F]">
+                  {scoredSubCount > 0 ? `${passRate}%` : '—'}
+                </span>
                 <span className="text-[#597169]">
-                  ({passCount}/{totalSubs} em)
+                  ({passCount}/{scoredSubCount} em có điểm)
                 </span>
               </div>
 
@@ -2129,6 +2467,28 @@ export function ExamsView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {offlineRosterRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOfflineCheckError(null);
+                      setOfflineCheckFilter(missingRosterCount > 0 ? 'missing' : 'all');
+                      setShowOfflineCheckoffModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#0F4C3F] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#DCECE4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>
+                      Điểm danh / Tích làm ngoài
+                      {missingRosterCount > 0
+                        ? ` (${missingRosterCount} chưa nộp)`
+                        : offlineCheckedCount > 0
+                          ? ` (${offlineCheckedCount} ngoài HT)`
+                          : ''}
+                    </span>
+                  </button>
+                )}
+
                 {filteredSubs.length > 0 && (
                   <>
                     <button
@@ -2500,17 +2860,25 @@ export function ExamsView({
                   </thead>
                   <tbody className="divide-y divide-[#EDF3F0] text-sm">
                     {filteredSubs.map((sub) => {
-                      const fastCount = sub.answers.filter(
-                        (a) => a.timeSpentSeconds > 0 && a.timeSpentSeconds < 5
-                      ).length;
-                      const eff = cohortEffort.bySubmissionId.get(sub.id);
+                      const isOfflineSub = isOfflineCheckedSubmission(sub);
+                      const isOfflineNoScore = isOfflineNoScoreSubmission(sub);
+                      const fastCount = isOfflineSub
+                        ? 0
+                        : sub.answers.filter(
+                            (a) => a.timeSpentSeconds > 0 && a.timeSpentSeconds < 5
+                          ).length;
+                      const eff = isOfflineSub ? undefined : cohortEffort.bySubmissionId.get(sub.id);
                       const isChecked = selectedSubIds.has(sub.id);
                       const isConfirming = confirmDeleteSubId === sub.id;
                       const isDeleting = deletingSubId === sub.id;
                       return (
                         <tr
                           key={sub.id}
-                          onClick={() => onSelectSubmission(sub.id)}
+                          onClick={() =>
+                            isOfflineSub
+                              ? openEditOfflineSubModal(sub)
+                              : onSelectSubmission(sub.id)
+                          }
                           className={`transition-colors cursor-pointer ${
                             isChecked ? 'bg-[#EFF7F3]' : 'hover:bg-[#F8FAF9]'
                           }`}
@@ -2559,10 +2927,16 @@ export function ExamsView({
                               {sub.studentCode && (
                                 <span className="font-mono">Mã HS: {sub.studentCode}</span>
                               )}
-                              {sub.aiAnalysis?.trim() && (
+                              {isOfflineSub ? (
                                 <span className="text-[#0F6D4F] font-medium">
-                                  Đã phân tích AI
+                                  Đã làm ngoài hệ thống
                                 </span>
+                              ) : (
+                                sub.aiAnalysis?.trim() && (
+                                  <span className="text-[#0F6D4F] font-medium">
+                                    Đã phân tích AI
+                                  </span>
+                                )
                               )}
                             </div>
                             {sub.teacherComment?.trim() && (
@@ -2578,10 +2952,12 @@ export function ExamsView({
                             {sub.className || '—'}
                           </td>
                           <td className="py-3 pr-4 font-mono text-xs text-[#3A524A] tabular-nums whitespace-nowrap">
-                            {formatDurationMMSS(sub.durationSeconds)}
+                            {isOfflineSub ? 'Ngoài HT' : formatDurationMMSS(sub.durationSeconds)}
                           </td>
                           <td className="py-3 pr-4 text-xs">
-                            {eff && eff.reasons.length > 0 ? (
+                            {isOfflineSub ? (
+                              <span className="text-[#0F6D4F] font-medium">GV tích xác nhận</span>
+                            ) : eff && eff.reasons.length > 0 ? (
                               <span
                                 className={
                                   eff.level === 'perfunctory'
@@ -2608,7 +2984,26 @@ export function ExamsView({
                             )}
                           </td>
                           <td className="py-3 pr-4 text-xs font-semibold tabular-nums text-[#0D221D] whitespace-nowrap">
-                            {sub.status === 'pending_essay' ? (
+                            {isOfflineNoScore ? (
+                              <div className="space-y-0.5">
+                                <div className="inline-flex items-center gap-1 text-[#0F4C3F]">
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Đã làm (Ngoài HT)</span>
+                                </div>
+                                <div className="text-[11px] font-normal text-[#597169]">
+                                  Chưa nhập điểm
+                                </div>
+                              </div>
+                            ) : isOfflineSub ? (
+                              <div className="space-y-0.5">
+                                <div>
+                                  {formatScore(sub.totalScore)}/{formatScore(sub.maxScore)}
+                                </div>
+                                <div className="text-[11px] font-medium text-[#0F6D4F]">
+                                  ✓ Ngoài hệ thống
+                                </div>
+                              </div>
+                            ) : sub.status === 'pending_essay' ? (
                               <div className="space-y-0.5">
                                 <div className="inline-flex items-center gap-1 text-[#8A630D]">
                                   <Clock className="w-3 h-3" />
@@ -2651,11 +3046,24 @@ export function ExamsView({
                               <div className="inline-flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => onSelectSubmission(sub.id)}
+                                  onClick={() =>
+                                    isOfflineSub
+                                      ? openEditOfflineSubModal(sub)
+                                      : onSelectSubmission(sub.id)
+                                  }
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
                                 >
-                                  <Eye className="w-3 h-3" />
-                                  <span>Xem bài</span>
+                                  {isOfflineSub ? (
+                                    <>
+                                      <Edit3 className="w-3 h-3" />
+                                      <span>Nhập điểm / Sửa</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Eye className="w-3 h-3" />
+                                      <span>Xem bài</span>
+                                    </>
+                                  )}
                                 </button>
                                 <button
                                   type="button"
@@ -2663,8 +3071,8 @@ export function ExamsView({
                                     setSubActionError(null);
                                     setConfirmDeleteSubId(sub.id);
                                   }}
-                                  title="Xoá bài làm này"
-                                  aria-label="Xoá bài làm này"
+                                  title={isOfflineSub ? 'Bỏ tích đã làm' : 'Xoá bài làm này'}
+                                  aria-label={isOfflineSub ? 'Bỏ tích đã làm' : 'Xoá bài làm này'}
                                   className="p-1.5 rounded-lg text-[#597169] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -3620,6 +4028,396 @@ export function ExamsView({
         )}
 
         {renderQuickAssignModal()}
+
+        {/* Modal Điểm danh & Tích học sinh làm bài ngoài hệ thống */}
+        {showOfflineCheckoffModal && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+            onClick={() => !batchCheckingOffline && setShowOfflineCheckoffModal(false)}
+          >
+            <div
+              className="bg-white border border-[#DAE5E0] rounded-2xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-[#EBF1EE] flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#0F4C3F]">
+                    Điểm danh &amp; Tích hoàn thành ngoài hệ thống
+                  </div>
+                  <h3 className="font-serif text-xl font-semibold text-[#0D221D]">
+                    {activeExam.title}
+                  </h3>
+                  <p className="text-xs text-[#597169] tabular-nums">
+                    Nộp online: <strong className="text-[#0F4C3F]">{onlineRosterCount}</strong> ·
+                    GV tích ngoài HT:{' '}
+                    <strong className="text-[#0F4C3F]">{offlineCheckedCount}</strong> · Chưa nộp:{' '}
+                    <strong className="text-[#B91C1C]">{missingRosterCount}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={batchCheckingOffline}
+                  onClick={() => setShowOfflineCheckoffModal(false)}
+                  className="p-1.5 rounded-lg text-[#597169] hover:bg-slate-100 cursor-pointer"
+                  aria-label="Đóng cửa sổ điểm danh"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="px-5 py-3 bg-[#F8FAF9] border-b border-[#EBF1EE] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    {(
+                      [
+                        { id: 'missing', label: `Chưa nộp (${missingRosterCount})` },
+                        { id: 'offline', label: `Đã làm ngoài HT (${offlineCheckedCount})` },
+                        { id: 'all', label: `Tất cả (${offlineRosterRows.length})` },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setOfflineCheckFilter(tab.id)}
+                        className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer tabular-nums ${
+                          offlineCheckFilter === tab.id
+                            ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
+                            : 'bg-white border-[#DAE5E0] text-[#3A524A] hover:bg-[#EFF7F3]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {visibleMissingOfflineRows.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={batchCheckingOffline}
+                      onClick={() => void handleBatchCheckMissingOffline()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {batchCheckingOffline ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#E5C665]" />
+                      )}
+                      <span>
+                        {batchCheckingOffline
+                          ? 'Đang lưu...'
+                          : `Tích cả ${visibleMissingOfflineRows.length} em đang lọc là Đã làm`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {offlineTargetClasses.length > 1 && (
+                    <select
+                      value={offlineCheckClassId}
+                      onChange={(e) => setOfflineCheckClassId(e.target.value)}
+                      className="px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D]"
+                    >
+                      <option value="all">
+                        Tất cả lớp ({offlineTargetClasses.length})
+                      </option>
+                      {offlineTargetClasses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Lớp {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="w-3.5 h-3.5 text-[#597169] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={offlineCheckSearch}
+                      onChange={(e) => setOfflineCheckSearch(e.target.value)}
+                      placeholder="Tìm tên học sinh hoặc mã HS..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                    />
+                  </div>
+                </div>
+
+                {offlineCheckError && (
+                  <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800">
+                    {offlineCheckError}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 overflow-y-auto divide-y divide-[#EEF3F0]">
+                {filteredOfflineRosterRows.length === 0 ? (
+                  <div className="p-10 text-center text-sm text-[#597169]">
+                    Không có học sinh nào khớp bộ lọc hiện tại.
+                  </div>
+                ) : (
+                  filteredOfflineRosterRows.map((row) => {
+                    const isBusy =
+                      offlineBusyKeys.has(row.key) ||
+                      (row.submission ? offlineBusyKeys.has(row.submission.id) : false);
+                    const sub = row.submission;
+                    const draft = sub
+                      ? offlineDrafts[sub.id] ?? {
+                          score: isOfflineScoredSubmission(sub)
+                            ? String(Number(getSubmissionScore10(sub).toFixed(2)))
+                            : '',
+                          note: getOfflineCheckNote(sub).startsWith(
+                            'GV tích xác nhận đã làm bài ngoài hệ thống'
+                          )
+                            ? ''
+                            : getOfflineCheckNote(sub),
+                        }
+                      : null;
+
+                    return (
+                      <div
+                        key={row.key}
+                        className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[#FAFCFB]"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {row.state === 'online' ? (
+                            <span
+                              title="Học sinh đã nộp bài trực tuyến trên hệ thống"
+                              className="w-5 h-5 rounded-md bg-emerald-100 text-emerald-700 border border-emerald-200 inline-flex items-center justify-center shrink-0"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy || batchCheckingOffline}
+                              onClick={() => void handleToggleOfflineRow(row)}
+                              title={
+                                row.state === 'offline'
+                                  ? 'Bỏ tích (chuyển về Chưa nộp)'
+                                  : 'Tích xác nhận đã làm bài ngoài hệ thống'
+                              }
+                              className={`w-5 h-5 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-60 ${
+                                row.state === 'offline'
+                                  ? 'bg-[#0F4C3F] border-[#0F4C3F] text-white'
+                                  : 'bg-white border-slate-300 hover:border-[#0F4C3F]'
+                              }`}
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : row.state === 'offline' ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : null}
+                            </button>
+                          )}
+
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-[#0D221D] truncate">
+                              {row.student.fullName}
+                            </div>
+                            <div className="text-[11px] text-[#597169] flex flex-wrap items-center gap-2">
+                              <span>Lớp {row.classroom.name}</span>
+                              {row.student.studentCode && (
+                                <span className="font-mono">· {row.student.studentCode}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {row.state === 'online' && sub ? (
+                          <div className="flex items-center gap-2 shrink-0 text-xs">
+                            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold tabular-nums">
+                              Đã nộp trên HT ({formatScore(getSubmissionScore10(sub))}/10)
+                            </span>
+                          </div>
+                        ) : row.state === 'offline' && sub && draft ? (
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={draft.score}
+                              onChange={(e) =>
+                                setOfflineDrafts((prev) => ({
+                                  ...prev,
+                                  [sub.id]: { ...draft, score: e.target.value },
+                                }))
+                              }
+                              placeholder="Điểm /10"
+                              className="w-20 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-mono text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                            />
+                            <input
+                              type="text"
+                              value={draft.note}
+                              onChange={(e) =>
+                                setOfflineDrafts((prev) => ({
+                                  ...prev,
+                                  [sub.id]: { ...draft, note: e.target.value },
+                                }))
+                              }
+                              placeholder="Ghi chú (tùy chọn)..."
+                              className="w-36 sm:w-44 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleSaveOfflineRowScore(sub)}
+                              className="px-2.5 py-1 rounded-lg bg-[#EFF7F3] border border-[#0F4C3F] text-[#0F4C3F] hover:bg-[#DCECE4] text-xs font-semibold cursor-pointer disabled:opacity-60"
+                            >
+                              Lưu
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy || batchCheckingOffline}
+                            onClick={() => void handleToggleOfflineRow(row)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#BFD6CC] bg-[#EFF7F3] hover:bg-[#DCECE4] text-[#0F4C3F] text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-60"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Tích đã làm</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="px-5 py-3 border-t border-[#EBF1EE] bg-[#FAFCFB] flex items-center justify-between gap-2 text-xs text-[#597169]">
+                <span>
+                  Học sinh được tích «Đã làm» mà không nhập điểm vẫn tính đủ chuyên cần/nộp bài và không bị tính 0 điểm vào ĐTB.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowOfflineCheckoffModal(false)}
+                  className="px-4 py-1.5 rounded-xl bg-[#0F4C3F] text-white font-semibold hover:bg-[#0A362C] cursor-pointer shrink-0"
+                >
+                  Xong
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal sửa nhanh điểm/ghi chú hoặc bỏ tích của 1 dòng làm ngoài HT */}
+        {editingOfflineSubModal && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+            onClick={() =>
+              !editingOfflineSubModal.saving &&
+              !editingOfflineSubModal.deleting &&
+              setEditingOfflineSubModal(null)
+            }
+          >
+            <div
+              className="bg-white border border-[#DAE5E0] rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#0F4C3F]">
+                    Đã làm ngoài hệ thống
+                  </div>
+                  <h3 className="font-serif text-lg font-semibold text-[#0D221D]">
+                    {editingOfflineSubModal.submission.studentName}
+                  </h3>
+                  <p className="text-xs text-[#597169]">
+                    {activeExam.title} · Lớp {editingOfflineSubModal.submission.className}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={editingOfflineSubModal.saving || editingOfflineSubModal.deleting}
+                  onClick={() => setEditingOfflineSubModal(null)}
+                  className="p-1.5 rounded-lg text-[#597169] hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#0D221D] mb-1">
+                    Điểm bài làm (thang 10 — để trống nếu chỉ tích hoàn thành)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={editingOfflineSubModal.scoreInput}
+                    onChange={(e) =>
+                      setEditingOfflineSubModal((prev) =>
+                        prev ? { ...prev, scoreInput: e.target.value, error: '' } : null
+                      )
+                    }
+                    placeholder="Ví dụ: 8.5 (để trống = không tính vào ĐTB)"
+                    className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-sm font-mono text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#0D221D] mb-1">
+                    Ghi chú của giáo viên (tùy chọn)
+                  </label>
+                  <input
+                    type="text"
+                    value={editingOfflineSubModal.noteInput}
+                    onChange={(e) =>
+                      setEditingOfflineSubModal((prev) =>
+                        prev ? { ...prev, noteInput: e.target.value } : null
+                      )
+                    }
+                    placeholder="Ví dụ: Nộp bài giấy trên lớp / Làm trên Azota..."
+                    className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-sm text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                </div>
+
+                {editingOfflineSubModal.error && (
+                  <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                    {editingOfflineSubModal.error}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EEF3F0]">
+                <button
+                  type="button"
+                  disabled={editingOfflineSubModal.saving || editingOfflineSubModal.deleting}
+                  onClick={() => void handleDeleteEditingOfflineSubModal()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-800 cursor-pointer disabled:opacity-60"
+                >
+                  {editingOfflineSubModal.deleting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>Bỏ tích (Chưa nộp)</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={editingOfflineSubModal.saving || editingOfflineSubModal.deleting}
+                    onClick={() => setEditingOfflineSubModal(null)}
+                    className="px-3.5 py-2 rounded-xl border border-[#CEDCD6] bg-white hover:bg-slate-50 text-xs font-semibold text-[#3A524A] cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="button"
+                    disabled={editingOfflineSubModal.saving || editingOfflineSubModal.deleting}
+                    onClick={() => void handleSaveEditingOfflineSubModal()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {editingOfflineSubModal.saving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    <span>Lưu thay đổi</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

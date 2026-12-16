@@ -70,6 +70,11 @@ import {
   resolveStudentKey,
   syncStudentJournalsForTeacher,
 } from './studentJournalService';
+import {
+  isOfflineCheckedSubmission,
+  OFFLINE_NO_SCORE_MARKER,
+  OFFLINE_SCORED_MARKER,
+} from '../utils/offlineCompletion';
 
 function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -2342,6 +2347,9 @@ export function isSubmissionOutOfSyncWithExam(
   sub: Submission,
   exam: Pick<Exam, 'questions' | 'updatedAt' | 'activeQuestionCount'> | ExamQuestion[]
 ): boolean {
+  if (isOfflineCheckedSubmission(sub)) {
+    return false;
+  }
   const questions = Array.isArray(exam) ? exam : exam.questions;
   const examUpdatedAt = Array.isArray(exam) ? undefined : exam.updatedAt;
   const activeLimit = Array.isArray(exam) ? undefined : exam.activeQuestionCount;
@@ -2402,6 +2410,7 @@ export async function regradeExamSubmissions(
   let updatedCount = 0;
 
   for (const sub of submissionsToRegrade) {
+    if (isOfflineCheckedSubmission(sub)) continue;
     const rescored = rescoreSubmissionAgainstExam(sub, updatedQuestions);
     const fittedAnswers = await fitSubmissionAnswersToBudget(rescored.answers);
     try {
@@ -3109,6 +3118,106 @@ export async function updateSubmissionGrading(
       );
     }
     await updateDoc(doc(db, 'submissions', submissionId), updatePayload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function recordTeacherOfflineSubmission(input: {
+  teacherId: string;
+  exam: Pick<Exam, 'id' | 'title' | 'teacherId' | 'questions'>;
+  studentName: string;
+  studentCode?: string;
+  className: string;
+  classJoinCode?: string;
+  parentPhone?: string;
+  score10?: number | null;
+  note?: string;
+}): Promise<Submission> {
+  const id = makeSafeId('sub_off');
+  const rawMax = Array.isArray(input.exam.questions)
+    ? input.exam.questions.reduce((acc, q) => acc + (Number(q.maxScore) || 0), 0)
+    : 10;
+  const maxScore = rawMax > 0 && rawMax <= 100 ? Number(rawMax.toFixed(2)) : 10;
+
+  const hasScore = typeof input.score10 === 'number' && Number.isFinite(input.score10);
+  const clampedScore10 = hasScore ? Math.max(0, Math.min(10, Number(input.score10))) : 0;
+  const totalScore = hasScore
+    ? Number(Math.max(0, Math.min(100, (clampedScore10 / 10) * maxScore)).toFixed(2))
+    : 0;
+  const aiAnalysis = hasScore ? OFFLINE_SCORED_MARKER : OFFLINE_NO_SCORE_MARKER;
+  const cleanNote = clampStr(input.note, 2000);
+  const teacherComment =
+    cleanNote ||
+    (hasScore
+      ? 'GV tích xác nhận đã làm bài ngoài hệ thống (có nhập điểm)'
+      : 'GV tích xác nhận đã làm bài ngoài hệ thống');
+
+  const normCode = normalizeStudentCode(input.studentCode);
+  const normJoinCode = normalizeJoinCode(input.classJoinCode);
+
+  const payload = {
+    id,
+    examId: input.exam.id,
+    examTitle: clampStr(input.exam.title, 200) || 'Đề kiểm tra',
+    teacherId: input.teacherId,
+    studentUid: input.teacherId,
+    ...(normCode ? { studentCode: normCode } : {}),
+    ...(normJoinCode.length >= 3 ? { classJoinCode: normJoinCode } : {}),
+    studentName: clampStr(input.studentName, 120) || 'Học sinh',
+    className: clampStr(input.className, 80),
+    durationSeconds: 0,
+    violationCount: 0,
+    status: 'graded' as const,
+    totalScore,
+    maxScore,
+    teacherComment,
+    aiAnalysis,
+    parentPhone: clampStr(input.parentPhone, 30),
+    answers: [] as StudentAnswer[],
+    submittedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'submissions', id), payload);
+    return payload;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `submissions/${id}`);
+  }
+}
+
+export async function updateTeacherOfflineSubmissionScore(input: {
+  submissionId: string;
+  maxScore: number;
+  score10?: number | null;
+  note?: string;
+}): Promise<void> {
+  const path = `submissions/${input.submissionId}`;
+  const safeMaxScore =
+    Number.isFinite(input.maxScore) && input.maxScore > 0 && input.maxScore <= 100
+      ? Number(input.maxScore.toFixed(2))
+      : 10;
+  const hasScore = typeof input.score10 === 'number' && Number.isFinite(input.score10);
+  const clampedScore10 = hasScore ? Math.max(0, Math.min(10, Number(input.score10))) : 0;
+  const totalScore = hasScore
+    ? Number(Math.max(0, Math.min(100, (clampedScore10 / 10) * safeMaxScore)).toFixed(2))
+    : 0;
+  const aiAnalysis = hasScore ? OFFLINE_SCORED_MARKER : OFFLINE_NO_SCORE_MARKER;
+  const cleanNote = clampStr(input.note, 2000);
+  const teacherComment =
+    cleanNote ||
+    (hasScore
+      ? 'GV tích xác nhận đã làm bài ngoài hệ thống (có nhập điểm)'
+      : 'GV tích xác nhận đã làm bài ngoài hệ thống');
+
+  try {
+    await updateDoc(doc(db, 'submissions', input.submissionId), {
+      totalScore,
+      aiAnalysis,
+      teacherComment,
+      updatedAt: serverTimestamp(),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
