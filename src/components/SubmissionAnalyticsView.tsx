@@ -44,12 +44,17 @@ import {
 } from '../utils/formatters';
 import { rankStudentCodePriority } from '../utils/googleStudentMatch';
 import {
+  analyzeStudentLongitudinalProgress,
+  type StudentLongitudinalAnalysis,
+} from '../utils/longitudinalAnalytics';
+import {
   DEFAULT_ATTENDANCE_BONUS_SCORE,
   DEFAULT_WEEKLY_XP_TARGET,
   computeClassStudentsKpiRows,
   normalizeAttendanceBonusScore,
   normalizeClassWeeklyTarget,
 } from '../utils/weeklyKpi';
+import { LongitudinalStudentPanel } from './LongitudinalStudentPanel';
 
 interface SubmissionAnalyticsViewProps {
   teacherId: string;
@@ -58,10 +63,12 @@ interface SubmissionAnalyticsViewProps {
   submissions: Submission[];
   onOpenSubmission: (submissionId: string) => void;
   onOpenExam: (examId: string) => void;
+  onOpenAiKeySettings?: () => void;
 }
 
 type AnalyticsSubTab = 'submissions_stats' | 'gradebook_matrix' | 'insights' | 'live_submissions';
 type MatrixDisplayMode = 'score_and_status' | 'score_only' | 'status_only';
+type CohortTrendFilter = 'all' | 'declining' | 'regressed' | 'chronic' | 'improving';
 
 function toTimestampMs(ts: unknown): number {
   if (!ts) return 0;
@@ -150,6 +157,7 @@ export function SubmissionAnalyticsView({
   submissions,
   onOpenSubmission,
   onOpenExam,
+  onOpenAiKeySettings,
 }: SubmissionAnalyticsViewProps) {
   const [subTab, setSubTab] = useState<AnalyticsSubTab>('submissions_stats');
   const [selectedClassId, setSelectedClassId] = useState<string>(
@@ -198,6 +206,7 @@ export function SubmissionAnalyticsView({
   const [studentSearch, setStudentSearch] = useState('');
   const [matrixDisplayMode, setMatrixDisplayMode] =
     useState<MatrixDisplayMode>('score_and_status');
+  const [cohortTrendFilter, setCohortTrendFilter] = useState<CohortTrendFilter>('all');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
 
   // Insight target mode: either inspect a student or inspect an exam
@@ -603,15 +612,68 @@ export function SubmissionAnalyticsView({
     };
   }, [activeClass, activeClassKpiRows]);
 
+  const examsById = useMemo(
+    () => new Map<string, Exam>(exams.map((e) => [e.id, e])),
+    [exams]
+  );
+
+  const longitudinalByStudentId = useMemo(() => {
+    const map = new Map<string, StudentLongitudinalAnalysis>();
+    for (const row of matrixData.rows) {
+      map.set(
+        row.student.id,
+        analyzeStudentLongitudinalProgress({
+          submissions: row.allSubmissions,
+          examsById,
+          classExamAvg: matrixData.classExamAvg,
+        })
+      );
+    }
+    return map;
+  }, [matrixData.rows, matrixData.classExamAvg, examsById]);
+
+  const cohortTrendCounts = useMemo(() => {
+    let declining = 0;
+    let regressed = 0;
+    let chronic = 0;
+    let improving = 0;
+    for (const row of matrixData.rows) {
+      const la = longitudinalByStudentId.get(row.student.id);
+      if (!la) continue;
+      if (la.flags.isDeclining) declining += 1;
+      if (la.flags.hasRegressedSkill) regressed += 1;
+      if (la.flags.hasChronicMistake) chronic += 1;
+      if (la.flags.isImproving) improving += 1;
+    }
+    return {
+      all: matrixData.rows.length,
+      declining,
+      regressed,
+      chronic,
+      improving,
+    };
+  }, [matrixData.rows, longitudinalByStudentId]);
+
   const filteredMatrixRows = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
-    if (!q) return matrixData.rows;
-    return matrixData.rows.filter(
-      (r) =>
-        r.student.fullName.toLowerCase().includes(q) ||
-        r.student.studentCode.toLowerCase().includes(q)
-    );
-  }, [matrixData.rows, studentSearch]);
+    return matrixData.rows.filter((r) => {
+      if (q) {
+        const matchedQuery =
+          r.student.fullName.toLowerCase().includes(q) ||
+          r.student.studentCode.toLowerCase().includes(q);
+        if (!matchedQuery) return false;
+      }
+      if (cohortTrendFilter !== 'all') {
+        const la = longitudinalByStudentId.get(r.student.id);
+        if (!la) return false;
+        if (cohortTrendFilter === 'declining' && !la.flags.isDeclining) return false;
+        if (cohortTrendFilter === 'regressed' && !la.flags.hasRegressedSkill) return false;
+        if (cohortTrendFilter === 'chronic' && !la.flags.hasChronicMistake) return false;
+        if (cohortTrendFilter === 'improving' && !la.flags.isImproving) return false;
+      }
+      return true;
+    });
+  }, [matrixData.rows, studentSearch, cohortTrendFilter, longitudinalByStudentId]);
 
   useEffect(() => {
     if (
@@ -1597,6 +1659,80 @@ export function SubmissionAnalyticsView({
             </div>
           </div>
 
+          {/* Quick Longitudinal Cohort Filters */}
+          {activeClass && (
+            <div className="bg-white border border-[#DAE5E0] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="font-semibold text-[#3A524A] mr-1">
+                  Lọc theo tiến bộ:
+                </span>
+                {(
+                  [
+                    {
+                      id: 'all' as const,
+                      label: `Tất cả (${cohortTrendCounts.all})`,
+                      activeCls: 'bg-[#0F4C3F] text-white border-[#0F4C3F]',
+                      idleCls: 'bg-[#F8FAF9] text-[#3A524A] border-[#CEDCD6] hover:bg-[#EFF7F3]',
+                    },
+                    {
+                      id: 'declining' as const,
+                      label: `Đang tụt phong độ (${cohortTrendCounts.declining})`,
+                      activeCls: 'bg-[#B91C1C] text-white border-[#B91C1C]',
+                      idleCls:
+                        cohortTrendCounts.declining > 0
+                          ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA] hover:bg-rose-100/70'
+                          : 'bg-[#F8FAF9] text-[#698078] border-[#E2EAE6]',
+                    },
+                    {
+                      id: 'regressed' as const,
+                      label: `Tái sai kiến thức cũ (${cohortTrendCounts.regressed})`,
+                      activeCls: 'bg-[#C2410C] text-white border-[#C2410C]',
+                      idleCls:
+                        cohortTrendCounts.regressed > 0
+                          ? 'bg-[#FFF7ED] text-[#9A3412] border-[#FDBA74] hover:bg-orange-100/70'
+                          : 'bg-[#F8FAF9] text-[#698078] border-[#E2EAE6]',
+                    },
+                    {
+                      id: 'chronic' as const,
+                      label: `Lỗi cố hữu ≥ 2 lần (${cohortTrendCounts.chronic})`,
+                      activeCls: 'bg-[#7F1D1D] text-white border-[#7F1D1D]',
+                      idleCls:
+                        cohortTrendCounts.chronic > 0
+                          ? 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A] hover:bg-amber-100/70'
+                          : 'bg-[#F8FAF9] text-[#698078] border-[#E2EAE6]',
+                    },
+                    {
+                      id: 'improving' as const,
+                      label: `Đang tiến bộ (${cohortTrendCounts.improving})`,
+                      activeCls: 'bg-[#0F6D4F] text-white border-[#0F6D4F]',
+                      idleCls: 'bg-[#EFF7F3] text-[#0F6D4F] border-[#C5DDD3] hover:bg-[#DCECE4]',
+                    },
+                  ]
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setCohortTrendFilter(item.id)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors tabular-nums cursor-pointer ${
+                      cohortTrendFilter === item.id ? item.activeCls : item.idleCls
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {cohortTrendFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setCohortTrendFilter('all')}
+                  className="text-xs font-semibold text-[#0F4C3F] hover:underline cursor-pointer"
+                >
+                  Xóa bộ lọc
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Sticky-Left Gradebook Matrix Table */}
           {!activeClass ? (
             <div className="bg-white border border-[#DAE5E0] rounded-2xl p-10 text-center text-sm text-[#597169]">
@@ -1629,6 +1765,15 @@ export function SubmissionAnalyticsView({
                         </div>
                         <div className="text-[11px] text-indigo-700 mt-1">
                           Tất cả cột
+                        </div>
+                      </th>
+
+                      <th className="min-w-[175px] p-3 border-r border-[#E2EAE6] bg-[#FDF8EB]/80 text-left align-top">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#8A630D]">
+                          Xu hướng &amp; Cảnh báo
+                        </div>
+                        <div className="text-[10px] text-[#597169] mt-1">
+                          Theo chuỗi thời gian
                         </div>
                       </th>
 
@@ -1684,7 +1829,7 @@ export function SubmissionAnalyticsView({
                   </thead>
 
                   <tbody className="divide-y divide-[#EEF3F0] text-xs">
-                    {/* Summary Row: Lớp trung bình (like Screenshot 2) */}
+                    {/* Summary Row: Lớp trung bình */}
                     <tr className="bg-[#F8FAF9] font-semibold text-[#0D221D] border-b border-[#DCE5E0]">
                       <td className="sticky left-0 z-10 bg-[#F8FAF9] p-3.5 border-r border-[#E2EAE6]">
                         <div className="flex items-center gap-2.5">
@@ -1696,6 +1841,11 @@ export function SubmissionAnalyticsView({
                         {matrixData.classOverallAvg10 !== null
                           ? formatScore(matrixData.classOverallAvg10)
                           : '—'}
+                      </td>
+                      <td className="p-3.5 border-r border-[#E2EAE6] bg-[#FDF8EB]/50 text-[11px] text-[#597169] tabular-nums">
+                        {cohortTrendCounts.declining > 0 || cohortTrendCounts.regressed > 0
+                          ? `${cohortTrendCounts.declining} tụt · ${cohortTrendCounts.regressed} tái sai`
+                          : 'Theo dõi chuỗi bài'}
                       </td>
                       <td className="p-3.5 border-r border-[#E2EAE6] bg-[#FEF3C7]/45 text-center font-mono text-xs font-bold text-[#92400E] tabular-nums">
                         {activeClassKpiSummary.avgWeeklyXp} XP
@@ -1725,10 +1875,10 @@ export function SubmissionAnalyticsView({
                     {filteredMatrixRows.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={5 + classExams.length}
+                          colSpan={6 + classExams.length}
                           className="p-8 text-center text-sm text-[#597169]"
                         >
-                          Không tìm thấy học sinh phù hợp.
+                          Không tìm thấy học sinh phù hợp bộ lọc hiện tại.
                         </td>
                       </tr>
                     ) : (
@@ -1809,6 +1959,55 @@ export function SubmissionAnalyticsView({
                               ) : (
                                 <span className="text-slate-400 font-normal">—</span>
                               )}
+                            </td>
+
+                            {/* Longitudinal Trend & Regression Alert Column */}
+                            <td className="p-3 border-r border-[#E2EAE6] bg-[#FDF8EB]/25 align-top">
+                              {(() => {
+                                const la = longitudinalByStudentId.get(row.student.id);
+                                if (!la) return <span className="text-slate-400">—</span>;
+                                const trendColor =
+                                  la.trendStatus === 'improving'
+                                    ? 'text-[#0F6D4F]'
+                                    : la.trendStatus === 'declining'
+                                      ? 'text-[#B91C1C]'
+                                      : la.trendStatus === 'stagnant'
+                                        ? 'text-[#9A3412]'
+                                        : la.trendStatus === 'stable'
+                                          ? 'text-sky-800'
+                                          : 'text-[#698078]';
+                                return (
+                                  <div className="space-y-1 text-[11px]">
+                                    <div className={`font-bold ${trendColor} tabular-nums`}>
+                                      {la.trendLabel}
+                                      {la.deltaLatestVsPrior !== null && (
+                                        <span className="font-mono ml-1">
+                                          ({la.deltaLatestVsPrior >= 0 ? '+' : ''}
+                                          {la.deltaLatestVsPrior.toFixed(1)}đ)
+                                        </span>
+                                      )}
+                                    </div>
+                                    {la.regressedSkills.length > 0 && (
+                                      <div
+                                        className="text-[10.5px] font-semibold text-[#C2410C] leading-snug"
+                                        title={la.regressedSkills
+                                          .map((r) => `${r.skillTag}: ${r.previousExamTitle} -> ${r.latestExamTitle}`)
+                                          .join('\n')}
+                                      >
+                                        Tái sai: {la.regressedSkills[0].skillTag}
+                                        {la.regressedSkills.length > 1
+                                          ? ` (+${la.regressedSkills.length - 1})`
+                                          : ''}
+                                      </div>
+                                    )}
+                                    {la.recurringMistakes.length > 0 && (
+                                      <div className="text-[10px] text-[#7F1D1D]">
+                                        {la.recurringMistakes.length} lỗi cố hữu ≥ 2 lần
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
 
                             {(() => {
@@ -1934,7 +2133,7 @@ export function SubmissionAnalyticsView({
           {/* Quick Inline Preview Bar when a Student Row is clicked */}
           {selectedStudentRow && (
             <div className="bg-white border border-indigo-200 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <span
                   className={`w-10 h-10 rounded-full border text-xs font-bold flex items-center justify-center shrink-0 ${avatarClassForName(
                     selectedStudentRow.student.fullName
@@ -1942,7 +2141,7 @@ export function SubmissionAnalyticsView({
                 >
                   {getInitials(selectedStudentRow.student.fullName)}
                 </span>
-                <div>
+                <div className="min-w-0">
                   <div className="font-serif text-base font-semibold text-[#0D221D]">
                     {selectedStudentRow.student.fullName}
                   </div>
@@ -1957,6 +2156,22 @@ export function SubmissionAnalyticsView({
                         ? `${formatScore(selectedStudentRow.overallAvg10)}/10`
                         : 'Chưa có điểm'}
                     </strong>
+                    {(() => {
+                      const la = longitudinalByStudentId.get(selectedStudentRow.student.id);
+                      if (!la) return null;
+                      return (
+                        <>
+                          {' '}
+                          · Xu hướng: <strong>{la.trendLabel}</strong>
+                          {la.regressedSkills.length > 0 && (
+                            <span className="text-[#C2410C] font-semibold">
+                              {' '}
+                              · Cảnh báo tái sai: {la.regressedSkills.map((r) => r.skillTag).join(', ')}
+                            </span>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -1967,7 +2182,7 @@ export function SubmissionAnalyticsView({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-xs font-semibold cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#E5C665]" />
-                <span>Mở Insight phân tích riêng em này</span>
+                <span>Mở biểu đồ tiến bộ &amp; Insight em này</span>
               </button>
             </div>
           )}
@@ -2143,6 +2358,30 @@ export function SubmissionAnalyticsView({
                     </div>
                   </div>
                 </div>
+
+                {/* Longitudinal Progress Chart, Regression Alerts, Chronic Mistakes & AI Report */}
+                {(() => {
+                  const activeLongitudinal =
+                    longitudinalByStudentId.get(selectedStudentRow.student.id) ||
+                    analyzeStudentLongitudinalProgress({
+                      submissions: selectedStudentRow.allSubmissions,
+                      examsById,
+                      classExamAvg: matrixData.classExamAvg,
+                    });
+                  return (
+                    <LongitudinalStudentPanel
+                      studentId={selectedStudentRow.student.id}
+                      studentName={selectedStudentRow.student.fullName}
+                      className={activeClass?.name || ''}
+                      overallAvg10={selectedStudentRow.overallAvg10}
+                      classOverallAvg10={matrixData.classOverallAvg10}
+                      missingExamCount={selectedStudentRow.missingExamCount}
+                      analysis={activeLongitudinal}
+                      onOpenSubmission={onOpenSubmission}
+                      onOpenAiKeySettings={onOpenAiKeySettings}
+                    />
+                  );
+                })()}
 
                 {/* Comparison Column Chart + Question Type Breakdown */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

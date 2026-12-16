@@ -267,6 +267,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidVirtualLab(data) {
+      return data.keys().hasAll(['id', 'teacherId', 'grade', 'chapterId', 'lessonId', 'title', 'sourceKind', 'xpReward', 'isPublished', 'questions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'grade', 'chapterId', 'lessonId', 'overrideTargetId',
+          'title', 'shortTitle', 'sourceKind', 'embedUrl', 'htmlContent', 'builtinSimId',
+          'formula', 'description', 'xpReward', 'isPublished', 'questions',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && data.teacherId == request.auth.uid
+        && data.grade in ['10', '11', '12']
+        && data.chapterId is string && data.chapterId.size() >= 1 && data.chapterId.size() <= 80
+        && data.lessonId is string && data.lessonId.size() >= 1 && data.lessonId.size() <= 80
+        && (!('overrideTargetId' in data) || (data.overrideTargetId is string && data.overrideTargetId.size() <= 128))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (!('shortTitle' in data) || (data.shortTitle is string && data.shortTitle.size() <= 100))
+        && data.sourceKind in ['phet', 'html_url', 'html_file', 'threejs_builtin']
+        && (!('embedUrl' in data) || (data.embedUrl is string && data.embedUrl.size() <= 1000))
+        && (!('htmlContent' in data) || (data.htmlContent is string && data.htmlContent.size() <= 250000))
+        && (!('builtinSimId' in data) || (data.builtinSimId is string && data.builtinSimId.size() <= 80))
+        && (!('formula' in data) || (data.formula is string && data.formula.size() <= 300))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
+        && data.xpReward is int && data.xpReward >= 0 && data.xpReward <= 200
+        && data.isPublished is bool
+        && data.questions is list && data.questions.size() <= 15
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // /users/{userId}
     match /users/{userId} {
       allow get: if isVerified() && isValidId(userId) && request.auth.uid == userId;
@@ -587,6 +618,32 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'teacherComment', 'updatedAt']);
       allow delete: if isVerified() && isValidId(checkId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /virtualLabs/{labId}
+    match /virtualLabs/{labId} {
+      allow get: if isValidId(labId)
+        && ((isVerified() && existing().teacherId == request.auth.uid) || existing().isPublished == true);
+      allow list: if (isVerified() && existing().teacherId == request.auth.uid)
+        || existing().isPublished == true;
+      allow create: if isVerified() && isValidId(labId)
+        && isValidVirtualLab(incoming())
+        && incoming().id == labId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(labId)
+        && existing().teacherId == request.auth.uid
+        && isValidVirtualLab(incoming())
+        && incoming().id == existing().id
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'grade', 'chapterId', 'lessonId', 'overrideTargetId',
+          'title', 'shortTitle', 'sourceKind', 'embedUrl', 'htmlContent', 'builtinSimId',
+          'formula', 'description', 'xpReward', 'isPublished', 'questions', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(labId) && existing().teacherId == request.auth.uid;
     }
   }
 }

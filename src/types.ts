@@ -39,6 +39,7 @@ export interface ExamQuestion {
   explanation: string;
   explanationImageUrls?: string[];
   topic?: string;
+  skillTag?: string;
   cognitiveLevel?: CognitiveLevel;
   questionFormat?: BankQuestionFormat;
   deliveryConfig?: ExamDeliveryConfig;
@@ -377,3 +378,39 @@ export interface HandwrittenCheck {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export type LabSourceKind = 'phet' | 'html_url' | 'html_file' | 'threejs_builtin';
+
+export interface LabWorksheetQuestion {
+  id: string;
+  type: 'mcq' | 'true_false' | 'short_answer';
+  prompt: string;
+  options?: string[];
+  correctOption?: number;
+  statements?: TrueFalseStatement[];
+  correctAnswer?: string;
+  explanation: string;
+}
+
+export interface VirtualLabDoc {
+  id: string;
+  teacherId: string;
+  grade: '10' | '11' | '12';
+  chapterId: string;
+  lessonId: string;
+  overrideTargetId?: string;
+  title: string;
+  shortTitle?: string;
+  sourceKind: LabSourceKind;
+  embedUrl?: string;
+  htmlContent?: string;
+  builtinSimId?: string;
+  formula: string;
+  description: string;
+  xpReward: number;
+  isPublished: boolean;
+  questions: LabWorksheetQuestion[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+

@@ -766,6 +766,92 @@
         }
       },
       "required": ["id", "teacherId", "studentName", "score", "maxScore", "recognizedText", "teacherComment", "breakdown", "createdAt", "updatedAt"]
+    },
+    "VirtualLab": {
+      "title": "VirtualLab",
+      "description": "Teacher-published or customized PhET, HTML5, or 3D virtual physics lab paired with 3-5 worksheet practice questions",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grade": {
+          "type": "string",
+          "enum": ["10", "11", "12"]
+        },
+        "chapterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "lessonId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "overrideTargetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "shortTitle": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "sourceKind": {
+          "type": "string",
+          "enum": ["phet", "html_url", "html_file", "threejs_builtin"]
+        },
+        "embedUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "htmlContent": {
+          "type": "string",
+          "maxLength": 250000
+        },
+        "builtinSimId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "formula": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "xpReward": {
+          "type": "integer"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "questions": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "teacherId", "grade", "chapterId", "lessonId", "title", "sourceKind", "xpReward", "isPublished", "questions", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -816,6 +902,10 @@
     "/handwrittenChecks/{checkId}": {
       "schema": { "$ref": "#/entities/HandwrittenCheck" },
       "description": "Quick handwritten oral/quiz AI grading logs owned by teachers"
+    },
+    "/virtualLabs/{labId}": {
+      "schema": { "$ref": "#/entities/VirtualLab" },
+      "description": "PhET, HTML5, and interactive physics labs with teacher-curated practice worksheets"
     }
   }
 }

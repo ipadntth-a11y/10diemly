@@ -1883,6 +1883,10 @@ export function sanitizeExamQuestions(
     if (cleanTopic) {
       clean.topic = cleanTopic;
     }
+    const cleanSkillTag = clampStr(q.skillTag, 120);
+    if (cleanSkillTag) {
+      clean.skillTag = cleanSkillTag;
+    }
     if (
       q.cognitiveLevel === 'nhan_biet' ||
       q.cognitiveLevel === 'thong_hieu' ||

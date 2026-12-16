@@ -167,6 +167,7 @@ import {
   CONQUERED_QUESTIONS_UPDATED_EVENT,
   getPriorBestScoreForExam,
   LAB_UPDATED_EVENT,
+  loadCompletedWorksheetIds,
   loadConqueredQuestionKeys,
   loadMasteredFormIds,
   loadSolvedLabIds,
@@ -484,6 +485,9 @@ export function StudentExamView({
     loadMasteredFormIds()
   );
   const [solvedLabIds, setSolvedLabIds] = useState<Set<string>>(() => loadSolvedLabIds());
+  const [completedWorksheetIds, setCompletedWorksheetIds] = useState<Set<string>>(() =>
+    loadCompletedWorksheetIds()
+  );
   const [conqueredQuestionKeys, setConqueredQuestionKeys] = useState<Set<string>>(() =>
     loadConqueredQuestionKeys()
   );
@@ -501,6 +505,7 @@ export function StudentExamView({
     const syncAll = () => {
       setMasteredTheoryIds(loadMasteredFormIds());
       setSolvedLabIds(loadSolvedLabIds());
+      setCompletedWorksheetIds(loadCompletedWorksheetIds());
       setConqueredQuestionKeys(loadConqueredQuestionKeys());
       setStreakRefreshTick((t) => t + 1);
       setPrivacySettings(loadStudentPrivacySettings());
@@ -801,7 +806,8 @@ export function StudentExamView({
         conqueredQuestionKeys,
         dailyStreak.streakCount,
         studentSubmissions,
-        doubleXpSubmissionIdSet
+        doubleXpSubmissionIdSet,
+        completedWorksheetIds
       ),
     [
       journalEntries,
@@ -811,6 +817,7 @@ export function StudentExamView({
       dailyStreak.streakCount,
       studentSubmissions,
       doubleXpSubmissionIdSet,
+      completedWorksheetIds,
     ]
   );
 
@@ -862,7 +869,8 @@ export function StudentExamView({
         conqueredQuestionKeys,
         weeklyKpiSummary.effectiveStreakCount,
         studentSubmissions,
-        doubleXpSubmissionIdSet
+        doubleXpSubmissionIdSet,
+        completedWorksheetIds
       ),
     [
       journalEntries,
@@ -872,6 +880,7 @@ export function StudentExamView({
       weeklyKpiSummary.effectiveStreakCount,
       studentSubmissions,
       doubleXpSubmissionIdSet,
+      completedWorksheetIds,
     ]
   );
 
@@ -3859,6 +3868,10 @@ export function StudentExamView({
         ) : phase !== 'taking' && studentPage === 'lab' ? (
           <PhysicsLabView
             roleLabel="student"
+            teacherId={loadedRoster?.teacherId}
+            studentClassName={className.trim()}
+            activeClassRoster={loadedRoster}
+            teacherClasses={teacherClasses}
             entries={journalEntries}
             initialLabTab={labTabIntent}
             onOpenProgress={() => setStudentPage('progress')}

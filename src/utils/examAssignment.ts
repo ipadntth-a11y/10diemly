@@ -29,11 +29,14 @@ export function normalizeGradeKey(raw: string | undefined | null): GradeKey | nu
   const s = (raw ?? '').trim().toLowerCase();
   if (!s) return null;
 
-  // Ignore auto-generated D10_ prefix (means Diem 10, not Grade 10)
-  const sanitized = s.replace(/\bd10_[a-z0-9_-]*/gi, '').trim();
+  // Ignore auto-generated D10_ prefix or brand name "Điểm 10" (not Grade 10)
+  const sanitized = s
+    .replace(/\bd10_[a-z0-9_-]*/gi, '')
+    .replace(/điểm\s*10|diem\s*10/gi, '')
+    .trim();
   if (!sanitized) return null;
 
-  // Direct grade prefix or class name like "khối 10", "lớp 11", "12a1", "10c2"
+  // Direct grade prefix or class name like "khối 10", "lớp 11", "12a1", "12g4", "10c2"
   const direct = sanitized.match(/^(?:kh[ốo]i|l[ớo]p)?\s*(10|11|12)(?:\b|[a-z])/i);
   if (direct) return direct[1] as GradeKey;
 
@@ -43,9 +46,9 @@ export function normalizeGradeKey(raw: string | undefined | null): GradeKey | nu
   );
   if (subj) return subj[1] as GradeKey;
 
-  // Code prefix like "VL12HK1", "LY11A2", "K10_..."
-  const code = sanitized.match(/(?:^|[^a-z0-9])(?:vl|ly|k|l)(10|11|12)(?:[^0-9]|$)/i);
-  if (code) return code[1] as GradeKey;
+  // Class / track code with prefix letters before grade, e.g. "TN12", "K12", "A12", "12TN1", "VL11A1"
+  const embedded = sanitized.match(/(?:^|[^0-9])(10|11|12)(?:$|[^0-9])/i);
+  if (embedded) return embedded[1] as GradeKey;
 
   return null;
 }

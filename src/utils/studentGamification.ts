@@ -5,6 +5,8 @@ import { markStreakActivityToday } from './dailyStreak';
 export const MASTERED_THEORY_STORAGE_KEY = 'diem10_theory_mastered_forms_v1';
 export const THEORY_UPDATED_EVENT = 'diem10-theory-updated';
 export const SOLVED_LAB_STORAGE_KEY = 'diem10_lab_solved_questions_v1';
+export const COMPLETED_WORKSHEET_STORAGE_KEY = 'diem10_lab_completed_worksheets_v1';
+export const WORKSHEET_XP_REWARD = 30;
 export const LAB_UPDATED_EVENT = 'diem10-lab-updated';
 export const CONQUERED_QUESTIONS_STORAGE_KEY = 'diem10_conquered_questions_v1';
 export const CONQUERED_QUESTIONS_UPDATED_EVENT = 'diem10-conquered-questions-updated';
@@ -146,6 +148,7 @@ export interface StudentProgressionSummary {
   labXp: number;
   examXp: number;
   solvedLabCount: number;
+  completedWorksheetCount: number;
   conqueredQuestionsCount: number;
   masteredFormsCount: number;
   totalFormsCount: number;
@@ -204,6 +207,32 @@ export function loadSolvedLabIds(): Set<string> {
 export function saveSolvedLabIds(ids: Set<string>): void {
   try {
     localStorage.setItem(SOLVED_LAB_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+    if (ids.size > 0) {
+      markStreakActivityToday();
+    }
+    window.dispatchEvent(new CustomEvent(LAB_UPDATED_EVENT));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function loadCompletedWorksheetIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COMPLETED_WORKSHEET_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((x): x is string => typeof x === 'string'));
+    }
+    return new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveCompletedWorksheetIds(ids: Set<string>): void {
+  try {
+    localStorage.setItem(COMPLETED_WORKSHEET_STORAGE_KEY, JSON.stringify(Array.from(ids)));
     if (ids.size > 0) {
       markStreakActivityToday();
     }
@@ -505,17 +534,21 @@ export function computeStudentProgression(
   conqueredQuestionKeys?: Set<string>,
   streakCount = 0,
   submissions?: Submission[],
-  doubleXpSubmissionIds?: Set<string>
+  doubleXpSubmissionIds?: Set<string>,
+  completedWorksheetIds?: Set<string>
 ): StudentProgressionSummary {
   const theoryStats = calculateTheoryXp(masteredIds);
   const resolvedLabIds = solvedLabIds ?? loadSolvedLabIds();
+  const resolvedWorksheetIds = completedWorksheetIds ?? loadCompletedWorksheetIds();
   const solvedLabCount = resolvedLabIds.size;
-  const labXp = solvedLabCount * 15;
+  const completedWorksheetCount = resolvedWorksheetIds.size;
+  const labXp = solvedLabCount * 15 + completedWorksheetCount * WORKSHEET_XP_REWARD;
 
   const uniqueConqueredSet = new Set<string>(
     conqueredQuestionKeys ?? loadConqueredQuestionKeys()
   );
   resolvedLabIds.forEach((labId) => uniqueConqueredSet.add(`lab_${labId}`));
+  resolvedWorksheetIds.forEach((wsId) => uniqueConqueredSet.add(`ws_${wsId}`));
   const submissionById = new Map<string, Submission>();
   if (Array.isArray(submissions)) {
     submissions.forEach((sub) => {
@@ -609,9 +642,9 @@ export function computeStudentProgression(
     {
       id: 'lab_experimenter',
       title: 'Nhà Thực Hành Thí Nghiệm',
-      description: 'Giải đúng từ 5 câu thí nghiệm & xử lí số liệu trở lên (+15 XP/câu).',
-      unlocked: solvedLabCount >= 5,
-      progressLabel: `${Math.min(solvedLabCount, 5)}/5 câu`,
+      description: 'Hoàn thành từ 3 thí nghiệm ảo / câu hỏi thực hành (+30 XP/phiếu PhET).',
+      unlocked: solvedLabCount + completedWorksheetCount >= 3,
+      progressLabel: `${Math.min(solvedLabCount + completedWorksheetCount, 3)}/3 mục`,
       toneClass: 'bg-teal-50 border-teal-300 text-teal-950',
     },
     {
@@ -654,6 +687,7 @@ export function computeStudentProgression(
     labXp,
     examXp,
     solvedLabCount,
+    completedWorksheetCount,
     conqueredQuestionsCount,
     masteredFormsCount: theoryStats.masteredFormsCount,
     totalFormsCount: theoryStats.totalFormsCount,

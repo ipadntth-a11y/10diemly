@@ -2232,3 +2232,283 @@ Chỉ trả JSON { keyFormula, firstStep, conceptReminder, watchOut } dùng LaTe
     },
   };
 }
+
+// 14. Generate 3-5 data-observation worksheet questions for PhET / HTML5 / 3D physics labs
+export interface GenerateLabWorksheetInput {
+  grade: '10' | '11' | '12';
+  chapterTitle: string;
+  lessonTitle: string;
+  labTitle: string;
+  formula?: string;
+  description?: string;
+  embedUrl?: string;
+  questionCount?: number;
+}
+
+export interface GeneratedLabWorksheetQuestion {
+  id: string;
+  type: 'mcq' | 'true_false' | 'short_answer';
+  prompt: string;
+  options?: string[];
+  correctOption?: number;
+  statements?: { text: string; isTrue: boolean }[];
+  correctAnswer?: string;
+  explanation: string;
+}
+
+export interface GenerateLabWorksheetOutput {
+  questions: GeneratedLabWorksheetQuestion[];
+  generatedBy?: AiLaneAttribution;
+}
+
+export async function generateLabWorksheetWithAi(
+  input: GenerateLabWorksheetInput
+): Promise<GenerateLabWorksheetOutput> {
+  if (!input.labTitle?.trim()) {
+    throw new Error('Vui lòng nhập tên thí nghiệm mô phỏng trước khi nhờ AI tạo phiếu thực hành.');
+  }
+
+  const targetCount = Math.min(Math.max(Number(input.questionCount ?? 4), 3), 5);
+  const prompt = `Bạn là giáo viên Vật lí THPT theo chương trình GDPT 2018.
+Hãy soạn ĐÚNG ${targetCount} câu hỏi PHIẾU THỰC HÀNH QUAN SÁT SỐ LIỆU bám sát thí nghiệm mô phỏng dưới đây để học sinh vừa kéo thanh trượt / thay đổi thông số trên mô phỏng vừa trả lời và được tự chấm điểm ngay:
+- Khối lớp: Vật lí ${input.grade}
+- Chương: ${input.chapterTitle || 'Chương trình GDPT 2018'}
+- Bài học: ${input.lessonTitle || input.labTitle}
+- Tên thí nghiệm: ${input.labTitle}
+- Công thức / Đại lượng trọng tâm: ${input.formula || '(Tự suy từ thí nghiệm)'}
+- Mô tả thao tác: ${input.description || '(Thay đổi biến độc lập và quan sát sự thay đổi đại lượng phụ thuộc)'}
+${input.embedUrl ? `- Nguồn mô phỏng: ${input.embedUrl}` : ''}
+
+Yêu cầu phân bổ đa dạng trong ${targetCount} câu:
+- Có ít nhất 2 câu Trắc nghiệm 4 lựa chọn (type: "mcq", có "options" 4 chuỗi và "correctOption" 0..3) hỏi về xu hướng biến thiên khi tăng/giảm thông số trong mô phỏng hoặc kết quả tính từ số liệu đọc được.
+- Có 1 câu Đúng/Sai 4 ý (type: "true_false", có "statements": 4 phần tử { "text": string, "isTrue": boolean }) tổng kết quy luật vật lí quan sát được từ mô phỏng.
+- Có 1 câu Trả lời ngắn (type: "short_answer", có "correctAnswer" là chuỗi số ngắn gọn tối đa 6 ký tự như "24", "1,5", "300") cho bài toán đo đạc/tính nhanh từ số liệu thí nghiệm.
+- Mọi công thức viết bằng LaTeX đặt trong $...$.
+- Mỗi câu đều có "explanation" ngắn gọn giải thích rõ quy luật quan sát và cách tính.
+Trả về JSON { questions: [{ type, prompt, options, correctOption, statements, correctAnswer, explanation }] }.`;
+
+  const { parsed, attribution } = await callGeminiDirectJson<{
+    questions?: Array<{
+      type?: string;
+      prompt?: string;
+      options?: unknown[];
+      correctOption?: number;
+      statements?: Array<{ text?: string; isTrue?: boolean }>;
+      correctAnswer?: string;
+      explanation?: string;
+    }>;
+  }>(prompt);
+
+  const rawList = Array.isArray(parsed.questions) ? parsed.questions.slice(0, 5) : [];
+  const stamp = Date.now().toString(36);
+  const questions: GeneratedLabWorksheetQuestion[] = rawList.map((q, idx) => {
+    const rawType = String(q?.type || 'mcq');
+    const type: 'mcq' | 'true_false' | 'short_answer' =
+      rawType === 'true_false' || rawType === 'short_answer' ? rawType : 'mcq';
+
+    const base: GeneratedLabWorksheetQuestion = {
+      id: `labq_${idx + 1}_${stamp}`,
+      type,
+      prompt: String(q?.prompt || `Câu thực hành ${idx + 1}`).trim(),
+      explanation: String(q?.explanation || 'Quan sát giá trị đo trên mô phỏng để kiểm chứng.').trim(),
+    };
+
+    if (type === 'mcq') {
+      const opts = Array.isArray(q?.options)
+        ? q.options.slice(0, 4).map((o) => String(o || '').trim() || 'Phương án')
+        : [];
+      while (opts.length < 4) {
+        opts.push(`Phương án ${'ABCD'[opts.length]}`);
+      }
+      base.options = opts;
+      base.correctOption =
+        typeof q?.correctOption === 'number'
+          ? Math.min(Math.max(Math.round(q.correctOption), 0), 3)
+          : 0;
+    } else if (type === 'true_false') {
+      const sts = Array.isArray(q?.statements)
+        ? q.statements.slice(0, 4).map((st, sIdx) => ({
+            text: String(st?.text || `Nhận định ${'abcd'[sIdx]}`).trim(),
+            isTrue: Boolean(st?.isTrue),
+          }))
+        : [];
+      while (sts.length < 4) {
+        sts.push({ text: `Nhận định ${'abcd'[sts.length]}`, isTrue: false });
+      }
+      base.statements = sts;
+    } else {
+      base.correctAnswer = String(q?.correctAnswer || '1').trim().slice(0, 20);
+    }
+
+    return base;
+  });
+
+  if (questions.length === 0) {
+    throw new Error('AI chưa trả về danh sách câu hỏi thực hành hợp lệ.');
+  }
+
+  return {
+    questions,
+    generatedBy: attribution,
+  };
+}
+
+// 15. Batch AI auto-tagging of granular skillTag + chapter topic for exam questions
+export interface AutoTagExamSkillsInput {
+  examTitle: string;
+  subject?: string;
+  grade?: string;
+  presetSkillTags?: string[];
+  questions: Array<{
+    id: string;
+    index: number;
+    type: string;
+    prompt: string;
+    explanation?: string;
+    existingTopic?: string;
+    existingSkillTag?: string;
+  }>;
+}
+
+export interface AutoTaggedQuestionSkill {
+  id: string;
+  topic?: string;
+  skillTag: string;
+}
+
+export async function autoTagExamSkillsWithAi(
+  input: AutoTagExamSkillsInput
+): Promise<{
+  tags: AutoTaggedQuestionSkill[];
+  attributedBy?: AiLaneAttribution;
+}> {
+  if (!Array.isArray(input.questions) || input.questions.length === 0) {
+    throw new Error('Đề thi chưa có câu hỏi để gắn thẻ dạng bài.');
+  }
+
+  const presetList = (input.presetSkillTags || []).slice(0, 30).join(', ');
+  const allTags: AutoTaggedQuestionSkill[] = [];
+  let lastAttr: AiLaneAttribution | undefined;
+
+  const chunkSize = 35;
+  for (let start = 0; start < input.questions.length; start += chunkSize) {
+    const chunk = input.questions.slice(start, start + chunkSize).map((q) => ({
+      id: q.id,
+      index: q.index,
+      type: q.type,
+      prompt: String(q.prompt || '').slice(0, 650),
+      explanation: String(q.explanation || '').slice(0, 260),
+      existingTopic: q.existingTopic || '',
+    }));
+
+    const prompt = `Bạn là giáo viên Vật lí THPT. Hãy gắn thẻ "skillTag" (Dạng bài / Kỹ năng cụ thể, ngắn gọn 2-7 chữ, chuẩn hóa để đối chiếu tiến bộ giữa nhiều đề khác nhau) và "topic" (Chuyên đề/Chương) cho từng câu hỏi dưới đây.
+- Tên đề: ${input.examTitle || 'Đề kiểm tra'} (${input.subject || 'Vật lí'} ${input.grade || ''})
+- Một số thẻ Dạng bài chuẩn gợi ý (ưu tiên dùng đúng tên chuẩn nếu khớp nội dung, hoặc đặt tên ngắn gọn tương tự): ${presetList || 'Đổi đơn vị, Đọc đồ thị, Quy tắc bàn tay trái, Định luật Boyle, Định luật Charles, Phương trình trạng thái pV = nRT, Nhiệt dung riêng & Cân bằng nhiệt, Nhiệt nóng chảy & Nhiệt hóa hơi, Định luật phóng xạ & Chu kì bán rã'}
+- Quy tắc:
+  1. "skillTag" PHẢI phản ánh kỹ năng cốt lõi của câu hỏi (VD: "Đổi đơn vị", "Đọc đồ thị", "Quy tắc bàn tay trái", "Định luật Boyle", "Nguyên lí I nhiệt động lực học", ...). Không dùng nhãn chung chung như "Vật lí", "Tổng hợp".
+  2. Nếu câu đã có "existingTopic" rõ ràng thì giữ nguyên, nếu trống thì điền chuyên đề chính (VD: "Vật lí nhiệt", "Khí lí tưởng", "Từ trường", "Vật lí hạt nhân", "Dao động", "Sóng", ...).
+Danh sách câu hỏi:
+${JSON.stringify(chunk)}
+
+Trả về JSON: { "items": [ { "id": string, "skillTag": string, "topic": string } ] }.`;
+
+    const { parsed, attribution } = await callGeminiDirectJson<{
+      items?: Array<{ id?: string; skillTag?: string; topic?: string }>;
+    }>(prompt);
+
+    if (attribution) lastAttr = attribution;
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+    for (const item of rawItems) {
+      if (!item?.id || !item?.skillTag) continue;
+      allTags.push({
+        id: String(item.id),
+        skillTag: String(item.skillTag).trim().slice(0, 100),
+        ...(item.topic ? { topic: String(item.topic).trim().slice(0, 120) } : {}),
+      });
+    }
+  }
+
+  return {
+    tags: allTags,
+    attributedBy: lastAttr,
+  };
+}
+
+// 16. Teacher-facing AI longitudinal progress report for an individual student
+export interface TeacherLongitudinalReportInput {
+  studentName: string;
+  className: string;
+  overallAvg10: number | null;
+  classOverallAvg10: number | null;
+  trendLabel: string;
+  trendDetail: string;
+  timeline: Array<{
+    examTitle: string;
+    dateLabel: string;
+    score10: number;
+    classAvg10: number | null;
+  }>;
+  regressedSkills: Array<{
+    skillTag: string;
+    previousExamTitle: string;
+    latestExamTitle: string;
+    previousScoreLabel: string;
+    latestScoreLabel: string;
+  }>;
+  recurringMistakes: Array<{
+    label: string;
+    occurrenceCount: number;
+    latestFeedbackSnippet: string;
+  }>;
+  missingExamCount: number;
+}
+
+export interface TeacherLongitudinalReportOutput {
+  summary: string;
+  trendDiagnosis: string;
+  regressionAnalysis: string;
+  remedialActions: string;
+  teacherMessageToStudent: string;
+  generatedBy?: AiLaneAttribution;
+}
+
+export async function generateTeacherLongitudinalFeedbackWithAi(
+  input: TeacherLongitudinalReportInput
+): Promise<TeacherLongitudinalReportOutput> {
+  if (!input.timeline || input.timeline.length === 0) {
+    throw new Error('Học sinh chưa có lịch sử bài nộp để AI tổng hợp nhận xét tiến bộ.');
+  }
+
+  const prompt = `Bạn là trợ lý sư phạm chuyên môn Vật lí cho GIÁO VIÊN. Hãy viết báo cáo phân tích sự tiến bộ theo chiều dọc qua chuỗi bài kiểm tra của học sinh dưới đây để giáo viên nắm bắt nhanh và có phương án kèm cặp cụ thể:
+- Học sinh: ${input.studentName} (Lớp ${input.className})
+- Điểm TB tích lũy: ${input.overallAvg10 !== null ? input.overallAvg10.toFixed(2) : 'Chưa có'}/10 (TB lớp: ${input.classOverallAvg10 !== null ? input.classOverallAvg10.toFixed(2) : 'Chưa có'})
+- Phân loại xu hướng: ${input.trendLabel} — ${input.trendDetail}
+- Bài chưa nộp: ${input.missingExamCount} bài
+- Chuỗi điểm theo thời gian (cũ -> mới): ${JSON.stringify(input.timeline.slice(-12))}
+- Cảnh báo "Hôm trước làm được – Hôm nay lại sai": ${JSON.stringify(input.regressedSkills.slice(0, 8))}
+- Lỗi cố hữu lặp lại (>= 2 lần, gồm cả nhận xét tự luận trước đó): ${JSON.stringify(input.recurringMistakes.slice(0, 8))}
+
+Yêu cầu:
+- Trình bày súc tích, thực tế, nêu đích danh các bài kiểm tra, kỹ năng tái sai và lỗi cố hữu nếu có.
+- Trả về JSON gồm 5 trường chuỗi:
+  1. "summary": Tổng quan 2-3 câu về phong độ & vị thế học lực hiện tại.
+  2. "trendDiagnosis": Phân tích nguyên nhân tăng/giảm/giậm chân qua chuỗi điểm theo thời gian.
+  3. "regressionAnalysis": Chỉ rõ kỹ năng từng làm đúng nay lại sai hoặc lỗ hổng lặp lại >= 2 lần cần vá ngay (nếu không có thì khen khả năng giữ vững kiến thức cũ).
+  4. "remedialActions": 2-3 đầu việc cụ thể giáo viên nên giao cho em này trong tuần tới.
+  5. "teacherMessageToStudent": Lời nhắn ngắn gọn (3-4 câu), xưng thầy/cô - em, vừa động viên vừa nhắc đúng lỗi để giáo viên copy gửi học sinh hoặc phụ huynh.`;
+
+  const { parsed, attribution } = await callGeminiDirectJson<
+    Partial<TeacherLongitudinalReportOutput>
+  >(prompt);
+
+  return {
+    summary: String(parsed.summary || '').trim(),
+    trendDiagnosis: String(parsed.trendDiagnosis || '').trim(),
+    regressionAnalysis: String(parsed.regressionAnalysis || '').trim(),
+    remedialActions: String(parsed.remedialActions || '').trim(),
+    teacherMessageToStudent: String(parsed.teacherMessageToStudent || '').trim(),
+    generatedBy: attribution,
+  };
+}
+
+

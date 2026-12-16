@@ -718,6 +718,7 @@ function AppShell() {
                 setSelectedSubmissionId(null);
                 setActiveTab('exams');
               }}
+              onOpenAiKeySettings={() => setShowAiKeyModal(true)}
             />
           ) : activeTab === 'homework_check' ? (
             <HomeworkCheckView
@@ -780,7 +781,11 @@ function AppShell() {
               roleLabel="teacher"
             />
           ) : activeTab === 'lab_sim' ? (
-            <PhysicsLabView roleLabel="teacher" />
+            <PhysicsLabView
+              roleLabel="teacher"
+              teacherId={user.uid}
+              onOpenAiKeySettings={() => setShowAiKeyModal(true)}
+            />
           ) : (
             <ParentMessagesView
               teacherId={user.uid}

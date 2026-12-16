@@ -64,6 +64,7 @@ import {
   type BatchAiResult,
 } from '../services/batchGradingService';
 import {
+  autoTagExamSkillsWithAi,
   generateExamWithAi,
   generateExplanationsWithAi,
   parseWordExamWithAi,
@@ -99,6 +100,10 @@ import {
   parseExamJsonText,
   referenceItemToExamQuestion,
 } from '../utils/jsonExamImporter';
+import {
+  inferSkillTagFromText,
+  PHYSICS_SKILL_TAG_PRESETS,
+} from '../utils/longitudinalAnalytics';
 import { PHYSICS_TOPIC_PRESETS } from '../utils/physicsTopics';
 import {
   auditParsedQuestions,
@@ -683,6 +688,9 @@ export function ExamsView({
           type,
           questionFormat,
           topic: (q.topic || '').trim() || 'Chưa phân loại',
+          skillTag:
+            inferSkillTagFromText(`${q.prompt || ''} ${q.explanation || ''}`) ||
+            undefined,
           cognitiveLevel,
           prompt: q.prompt || `Câu hỏi ${idx + 1}`,
           maxScore: Number(
@@ -3603,6 +3611,7 @@ export function ExamsView({
             examSubmissions={allExamSubs}
             initialFilter="all"
             initialQuestionId={editingQuestionId}
+            onOpenAiKeySettings={onOpenAiKeySettings}
             onClose={() => {
               setEditingExam(null);
               setEditingQuestionId(null);
@@ -5108,6 +5117,60 @@ export function ExamsView({
                           <button
                             type="button"
                             disabled={refiningWordAi || generatingWordExplanations}
+                            onClick={async () => {
+                              setRefiningWordAi(true);
+                              setCreateError(null);
+                              try {
+                                const res = await autoTagExamSkillsWithAi({
+                                  examTitle: newTitle || wordFileName || 'Đề Word',
+                                  subject: newSubject,
+                                  grade: wordGrade,
+                                  presetSkillTags: PHYSICS_SKILL_TAG_PRESETS,
+                                  questions: wordQuestions.map((q) => ({
+                                    id: q.id,
+                                    index: q.index,
+                                    type: q.type,
+                                    prompt: q.prompt,
+                                    explanation: q.explanation,
+                                    existingTopic: q.topic,
+                                    existingSkillTag: q.skillTag,
+                                  })),
+                                });
+                                const tagMap = new Map(res.tags.map((t) => [t.id, t]));
+                                setWordQuestions((prev) =>
+                                  prev.map((q) => {
+                                    const hit = tagMap.get(q.id);
+                                    if (!hit) return q;
+                                    return {
+                                      ...q,
+                                      skillTag: hit.skillTag,
+                                      ...(q.topic?.trim() && q.topic !== 'Chưa phân loại'
+                                        ? {}
+                                        : hit.topic
+                                          ? { topic: hit.topic }
+                                          : {}),
+                                    };
+                                  })
+                                );
+                              } catch (err) {
+                                setCreateError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Không thể gọi AI gắn thẻ dạng bài.'
+                                );
+                              } finally {
+                                setRefiningWordAi(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C5DDD3] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#DCECE4] disabled:opacity-60 cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-[#0F6D4F]" />
+                            <span>Gắn thẻ dạng bài (AI)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={refiningWordAi || generatingWordExplanations}
                             onClick={handleRefineWordWithAI}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#0F4C3F] bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] disabled:opacity-60 cursor-pointer"
                           >
@@ -5120,6 +5183,11 @@ export function ExamsView({
                           </button>
                         </div>
                       </div>
+                      <datalist id="word-physics-skill-presets">
+                        {PHYSICS_SKILL_TAG_PRESETS.map((skill) => (
+                          <option key={skill} value={skill} />
+                        ))}
+                      </datalist>
 
                       {wordResult.warnings.length > 0 && (
                         <div className="p-2.5 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] text-[#7A580B] space-y-1">
@@ -5381,22 +5449,42 @@ export function ExamsView({
                                   </div>
                                 )}
 
-                                <div className="flex items-center gap-2">
-                                  <label className="text-[11px] font-medium text-[#4A615A] shrink-0">
-                                    Chủ đề:
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={q.topic || ''}
-                                    onChange={(e) =>
-                                      updateWordQuestion(qIdx, (prev) => ({
-                                        ...prev,
-                                        topic: e.target.value,
-                                      }))
-                                    }
-                                    placeholder="Nhập chủ đề câu hỏi (hoặc bấm Phân tích AI để tự gán)..."
-                                    className="flex-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-                                  />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <label className="text-[11px] font-medium text-[#4A615A] shrink-0">
+                                      Chủ đề:
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={q.topic || ''}
+                                      onChange={(e) =>
+                                        updateWordQuestion(qIdx, (prev) => ({
+                                          ...prev,
+                                          topic: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Nhập chủ đề (VD: Khí lí tưởng)..."
+                                      className="flex-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                                    />
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <label className="text-[11px] font-medium text-[#0F4C3F] shrink-0">
+                                      Dạng bài:
+                                    </label>
+                                    <input
+                                      type="text"
+                                      list="word-physics-skill-presets"
+                                      value={q.skillTag || ''}
+                                      onChange={(e) =>
+                                        updateWordQuestion(qIdx, (prev) => ({
+                                          ...prev,
+                                          skillTag: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Thẻ kỹ năng (VD: Đổi đơn vị, Đọc đồ thị...)"
+                                      className="flex-1 px-2.5 py-1 rounded-lg border border-[#C5DDD3] bg-[#EFF7F3]/50 text-[11px] font-medium text-[#0F4C3F] focus:outline-none focus:border-[#0F4C3F]"
+                                    />
+                                  </div>
                                 </div>
 
                                 <div>
@@ -6119,6 +6207,7 @@ export function ExamsView({
           examSubmissions={submissions.filter((s) => s.examId === editingExam.id)}
           initialFilter="all"
           initialQuestionId={editingQuestionId}
+          onOpenAiKeySettings={onOpenAiKeySettings}
           onClose={() => {
             setEditingExam(null);
             setEditingQuestionId(null);

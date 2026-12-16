@@ -46,6 +46,7 @@ import {
 import {
   computeStudentProgression,
   LAB_UPDATED_EVENT,
+  loadCompletedWorksheetIds,
   loadMasteredFormIds,
   loadSolvedLabIds,
   STUDENT_RANK_TIERS,
@@ -172,6 +173,9 @@ export function StudentProgressView({
   const [lastAiDigest, setLastAiDigest] = useState<string>('');
   const [masteredIds, setMasteredIds] = useState<Set<string>>(() => loadMasteredFormIds());
   const [solvedLabIds, setSolvedLabIds] = useState<Set<string>>(() => loadSolvedLabIds());
+  const [completedWorksheetIds, setCompletedWorksheetIds] = useState<Set<string>>(() =>
+    loadCompletedWorksheetIds()
+  );
   const [streakTick, setStreakTick] = useState(0);
   const [showRankRoadmap, setShowRankRoadmap] = useState(false);
 
@@ -179,6 +183,7 @@ export function StudentProgressView({
     const syncAll = () => {
       setMasteredIds(loadMasteredFormIds());
       setSolvedLabIds(loadSolvedLabIds());
+      setCompletedWorksheetIds(loadCompletedWorksheetIds());
       setStreakTick((t) => t + 1);
     };
     window.addEventListener(THEORY_UPDATED_EVENT, syncAll);
@@ -229,9 +234,18 @@ export function StudentProgressView({
         undefined,
         streakSummary.streakCount,
         submissions,
-        doubleXpSubSet
+        doubleXpSubSet,
+        completedWorksheetIds
       ),
-    [entries, masteredIds, solvedLabIds, streakSummary.streakCount, submissions, doubleXpSubSet]
+    [
+      entries,
+      masteredIds,
+      solvedLabIds,
+      streakSummary.streakCount,
+      submissions,
+      doubleXpSubSet,
+      completedWorksheetIds,
+    ]
   );
 
   const weeklyKpi = useMemo(() => {
@@ -270,7 +284,8 @@ export function StudentProgressView({
         undefined,
         weeklyKpi.effectiveStreakCount,
         submissions,
-        doubleXpSubSet
+        doubleXpSubSet,
+        completedWorksheetIds
       ),
     [
       entries,
@@ -279,6 +294,7 @@ export function StudentProgressView({
       weeklyKpi.effectiveStreakCount,
       submissions,
       doubleXpSubSet,
+      completedWorksheetIds,
     ]
   );
 

@@ -154,6 +154,9 @@ export function parseExamJsonText(rawText: string): ImportedJsonExamPayload {
       const topic = String(
         item.topic ?? item.topicTag ?? item.chuyenDe ?? ''
       ).trim();
+      const skillTag = String(
+        item.skillTag ?? item.dangBai ?? item.kyNang ?? item.skill ?? ''
+      ).trim();
       const cognitiveLevel = normalizeCognitiveLevel(
         item.cognitiveLevel ?? item.difficulty ?? item.mucDo
       );
@@ -197,6 +200,7 @@ export function parseExamJsonText(rawText: string): ImportedJsonExamPayload {
         maxScore,
         explanation,
         ...(topic ? { topic } : {}),
+        ...(skillTag ? { skillTag } : {}),
         cognitiveLevel,
         ...(imageUrls.length > 0 ? { imageUrls } : {}),
         ...(explanationImageUrls.length > 0 ? { explanationImageUrls } : {}),

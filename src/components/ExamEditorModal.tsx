@@ -9,6 +9,7 @@ import {
   Search,
   Shuffle,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   X,
@@ -20,7 +21,10 @@ import {
   regradeExamSubmissions,
   updateExam,
 } from '../services/firestoreService';
-import { generateExplanationsWithAi } from '../services/geminiService';
+import {
+  autoTagExamSkillsWithAi,
+  generateExplanationsWithAi,
+} from '../services/geminiService';
 import type {
   BankQuestionFormat,
   Classroom,
@@ -37,6 +41,10 @@ import {
 } from '../utils/examAssignment';
 import { compressExamPhoto } from '../utils/imageUtils';
 import { parseExamJsonText } from '../utils/jsonExamImporter';
+import {
+  inferSkillTagFromText,
+  PHYSICS_SKILL_TAG_PRESETS,
+} from '../utils/longitudinalAnalytics';
 import { PHYSICS_TOPIC_PRESETS } from '../utils/physicsTopics';
 import {
   COGNITIVE_LEVEL_LABEL,
@@ -54,6 +62,7 @@ interface ExamEditorModalProps {
   initialFilter?: EditorFilter;
   initialQuestionId?: string | null;
   onClose: () => void;
+  onOpenAiKeySettings?: () => void;
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
@@ -137,6 +146,7 @@ export function ExamEditorModal({
   initialFilter = 'all',
   initialQuestionId = null,
   onClose,
+  onOpenAiKeySettings,
 }: ExamEditorModalProps) {
   const [title, setTitle] = useState(exam.title);
   const [subject, setSubject] = useState(exam.subject);
@@ -184,6 +194,8 @@ export function ExamEditorModal({
   const [jsonImportNotice, setJsonImportNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [generatingExplanations, setGeneratingExplanations] = useState(false);
+  const [autoTaggingSkills, setAutoTaggingSkills] = useState(false);
+  const [skillTagNotice, setSkillTagNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const listContainerRef = useRef<HTMLDivElement | null>(null);
@@ -208,6 +220,7 @@ export function ExamEditorModal({
     questions.reduce((sum, q) => sum + (Number(q.maxScore) || 0), 0).toFixed(2)
   );
   const missingExplanationCount = questions.filter((q) => !q.explanation.trim()).length;
+  const missingSkillTagCount = questions.filter((q) => !q.skillTag?.trim()).length;
 
   const normalizedQuery = searchTerm.trim().toLowerCase();
   const displayedIndices = questions
@@ -220,10 +233,13 @@ export function ExamEditorModal({
         String(idx + 1) === normalizedQuery;
       const promptMatch = q.prompt.toLowerCase().includes(normalizedQuery);
       const ansMatch = (q.correctAnswer || '').toLowerCase().includes(normalizedQuery);
+      const tagMatch =
+        (q.skillTag || '').toLowerCase().includes(normalizedQuery) ||
+        (q.topic || '').toLowerCase().includes(normalizedQuery);
       const optMatch = (q.options || []).some((o) =>
         o.toLowerCase().includes(normalizedQuery)
       );
-      return numMatch || promptMatch || ansMatch || optMatch;
+      return numMatch || promptMatch || ansMatch || tagMatch || optMatch;
     });
 
   const handleGenerateExplanations = async () => {
@@ -255,6 +271,77 @@ export function ExamEditorModal({
       setError(err instanceof Error ? err.message : 'Lỗi khi gọi AI tạo lời giải.');
     } finally {
       setGeneratingExplanations(false);
+    }
+  };
+
+  const handleQuickRuleSkillTag = () => {
+    setError(null);
+    let updatedCount = 0;
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.skillTag?.trim()) return q;
+        const guessed = inferSkillTagFromText(`${q.prompt || ''} ${q.explanation || ''}`);
+        if (!guessed) return q;
+        updatedCount += 1;
+        return { ...q, skillTag: guessed };
+      })
+    );
+    setSkillTagNotice(
+      updatedCount > 0
+        ? `Đã tự nhận diện nhanh thẻ dạng bài cho ${updatedCount} câu hỏi.`
+        : 'Các câu chưa gắn thẻ không khớp từ khóa tự động — bạn có thể bấm "AI gắn thẻ dạng bài" hoặc nhập tay.'
+    );
+  };
+
+  const handleAutoTagSkillsWithAi = async () => {
+    setAutoTaggingSkills(true);
+    setError(null);
+    setSkillTagNotice(null);
+    try {
+      const targets =
+        missingSkillTagCount > 0
+          ? questions.filter((q) => !q.skillTag?.trim())
+          : questions;
+      const res = await autoTagExamSkillsWithAi({
+        examTitle: title,
+        subject,
+        grade: gradeKey ? `Khối ${gradeKey}` : undefined,
+        presetSkillTags: PHYSICS_SKILL_TAG_PRESETS,
+        questions: targets.map((q) => ({
+          id: q.id,
+          index: q.index,
+          type: q.type,
+          prompt: q.prompt,
+          explanation: q.explanation,
+          existingTopic: q.topic,
+          existingSkillTag: q.skillTag,
+        })),
+      });
+      const tagMap = new Map(res.tags.map((t) => [t.id, t]));
+      let taggedCount = 0;
+      setQuestions((prev) =>
+        prev.map((q) => {
+          const hit = tagMap.get(q.id);
+          if (!hit) return q;
+          taggedCount += 1;
+          return {
+            ...q,
+            skillTag: hit.skillTag,
+            ...(q.topic?.trim() ? {} : hit.topic ? { topic: hit.topic } : {}),
+          };
+        })
+      );
+      setSkillTagNotice(
+        `AI đã gắn thẻ Dạng bài / Kỹ năng cho ${taggedCount} câu hỏi (${
+          res.attributedBy?.laneLabel || 'AI'
+        }). Hãy bấm "Lưu thay đổi đề thi" để lưu lại.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Lỗi khi gọi AI gắn thẻ dạng bài cho câu hỏi.'
+      );
+    } finally {
+      setAutoTaggingSkills(false);
     }
   };
 
@@ -508,10 +595,15 @@ export function ExamEditorModal({
             </div>
           </div>
 
-          {/* Exam-wide Physics Topic Tagging */}
+          {/* Exam-wide Physics Topic & Granular Skill Tagging */}
           <datalist id="physics-topic-presets">
             {PHYSICS_TOPIC_PRESETS.map((topicName) => (
               <option key={topicName} value={topicName} />
+            ))}
+          </datalist>
+          <datalist id="physics-skill-presets">
+            {PHYSICS_SKILL_TAG_PRESETS.map((skill) => (
+              <option key={skill} value={skill} />
             ))}
           </datalist>
           <div className="p-3 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
@@ -730,22 +822,61 @@ export function ExamEditorModal({
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={generatingExplanations}
-                onClick={handleGenerateExplanations}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-[#7A580B] text-xs font-semibold hover:bg-[#FAF1D6] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#C89B2B]" />
-                <span>
-                  {generatingExplanations
-                    ? 'AI đang viết lời giải...'
-                    : missingExplanationCount > 0
-                      ? `AI viết lời giải từ đáp án (${missingExplanationCount})`
-                      : 'AI viết lại lời giải từ đáp án'}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleQuickRuleSkillTag}
+                  title="Tự nhận diện thẻ dạng bài từ từ khóa câu hỏi (không tốn lượt AI)"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>Gán nhanh thẻ dạng bài</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={autoTaggingSkills}
+                  onClick={handleAutoTagSkillsWithAi}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#C5DDD3] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#DCECE4] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#0F6D4F]" />
+                  <span>
+                    {autoTaggingSkills
+                      ? 'AI đang gắn thẻ...'
+                      : missingSkillTagCount > 0
+                        ? `AI gắn thẻ dạng bài (${missingSkillTagCount})`
+                        : 'AI gắn lại thẻ dạng bài'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={generatingExplanations}
+                  onClick={handleGenerateExplanations}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-[#7A580B] text-xs font-semibold hover:bg-[#FAF1D6] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#C89B2B]" />
+                  <span>
+                    {generatingExplanations
+                      ? 'AI đang viết lời giải...'
+                      : missingExplanationCount > 0
+                        ? `AI viết lời giải từ đáp án (${missingExplanationCount})`
+                        : 'AI viết lại lời giải từ đáp án'}
+                  </span>
+                </button>
+              </div>
             </div>
+
+            {skillTagNotice && (
+              <div className="p-2.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
+                <span>{skillTagNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setSkillTagNotice(null)}
+                  className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {jsonImportNotice && (
               <div className="p-2.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
@@ -946,8 +1077,23 @@ export function ExamEditorModal({
                               topic: e.target.value,
                             }))
                           }
-                          placeholder="Chuyên đề Vật lí (VD: Nhiệt học)"
-                          className="w-44 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                          placeholder="Chuyên đề (VD: Khí lí tưởng)"
+                          className="w-40 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                        />
+
+                        <input
+                          type="text"
+                          list="physics-skill-presets"
+                          value={q.skillTag || ''}
+                          onChange={(e) =>
+                            updateQuestionAt(idx, (prev) => ({
+                              ...prev,
+                              skillTag: e.target.value,
+                            }))
+                          }
+                          placeholder="Dạng bài / Kỹ năng (VD: Đổi đơn vị, Đọc đồ thị...)"
+                          title="Thẻ Dạng bài / Kỹ năng dùng để đối chiếu tiến bộ học sinh qua các bài kiểm tra"
+                          className="w-52 px-2.5 py-1 rounded-lg border border-[#C5DDD3] bg-[#EFF7F3]/50 text-xs font-medium text-[#0F4C3F] placeholder:font-normal placeholder:text-[#698078] focus:outline-none focus:border-[#0F4C3F]"
                         />
                       </div>
 
@@ -1390,8 +1536,17 @@ export function ExamEditorModal({
           )}
 
           {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] shrink-0">
-              {error}
+            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <span>{error}</span>
+              {onOpenAiKeySettings && (
+                <button
+                  type="button"
+                  onClick={onOpenAiKeySettings}
+                  className="px-2.5 py-1 rounded-lg border border-[#FECACA] bg-white font-semibold text-[#B91C1C] hover:bg-rose-50 cursor-pointer"
+                >
+                  Cài đặt khóa AI
+                </button>
+              )}
             </div>
           )}
 
