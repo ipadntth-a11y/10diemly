@@ -37,6 +37,7 @@ import {
   computeDailyStreakSummary,
   DAILY_STREAK_UPDATED_EVENT,
 } from '../utils/dailyStreak';
+import { findMatchingEntryInRoster } from '../utils/googleStudentMatch';
 import {
   getNameFrameMeta,
   type PendingMysteryBox,
@@ -50,6 +51,14 @@ import {
   STUDENT_RANK_TIERS,
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
+import {
+  buildMakeupTaskSuggestions,
+  computeStudentWeeklyKpi,
+  DEFAULT_ATTENDANCE_BONUS_SCORE,
+  DEFAULT_WEEKLY_XP_TARGET,
+  syncAndReadWeeklyBonusXp,
+} from '../utils/weeklyKpi';
+import type { ClassRoster } from '../types';
 import { MathText } from './MathText';
 import { StudentRewardBagPanel } from './StudentRewardBagPanel';
 
@@ -57,9 +66,14 @@ interface StudentProgressViewProps {
   studentName: string;
   className: string;
   studentCode?: string;
+  studentKey?: string;
   entries: StudentJournalEntry[];
   submissions?: Submission[];
   examsById?: Map<string, Exam>;
+  availableExams?: Exam[];
+  activeClassRoster?: ClassRoster | null;
+  weeklyTarget?: number;
+  attendanceBonusScore?: number;
   wrongQuestionsCount?: number;
   loading: boolean;
   privacyMasked?: boolean;
@@ -124,9 +138,14 @@ export function StudentProgressView({
   studentName,
   className,
   studentCode,
+  studentKey = 'guest',
   entries,
   submissions = [],
   examsById = new Map(),
+  availableExams = [],
+  activeClassRoster = null,
+  weeklyTarget = DEFAULT_WEEKLY_XP_TARGET,
+  attendanceBonusScore = DEFAULT_ATTENDANCE_BONUS_SCORE,
   wrongQuestionsCount = 0,
   loading,
   privacyMasked = false,
@@ -174,20 +193,34 @@ export function StudentProgressView({
     };
   }, []);
 
+  const matchedRosterEntry = useMemo(() => {
+    if (!activeClassRoster) return null;
+    return findMatchingEntryInRoster(activeClassRoster, {
+      studentCode,
+      studentName,
+    });
+  }, [activeClassRoster, studentCode, studentName]);
+
   const streakSummary = useMemo(() => {
     void streakTick;
     const msList = entries
       .map((e) => Date.parse(e.submittedAtIso))
       .filter((ms) => Number.isFinite(ms));
+    if (Array.isArray(matchedRosterEntry?.activeDates)) {
+      matchedRosterEntry.activeDates.forEach((iso) => {
+        const ms = Date.parse(`${iso}T12:00:00`);
+        if (Number.isFinite(ms)) msList.push(ms);
+      });
+    }
     return computeDailyStreakSummary(msList);
-  }, [entries, streakTick]);
+  }, [entries, streakTick, matchedRosterEntry]);
 
   const doubleXpSubSet = useMemo(
     () => new Set(rewardState?.doubleXpSubmissionIds || []),
     [rewardState?.doubleXpSubmissionIds]
   );
 
-  const progression = useMemo(
+  const baseProgression = useMemo(
     () =>
       computeStudentProgression(
         entries,
@@ -199,6 +232,68 @@ export function StudentProgressView({
         doubleXpSubSet
       ),
     [entries, masteredIds, solvedLabIds, streakSummary.streakCount, submissions, doubleXpSubSet]
+  );
+
+  const weeklyKpi = useMemo(() => {
+    const bonusLedger = syncAndReadWeeklyBonusXp(
+      studentKey,
+      baseProgression.theoryXp + baseProgression.labXp,
+      matchedRosterEntry
+    );
+    return computeStudentWeeklyKpi({
+      entries,
+      progression: baseProgression,
+      weeklyTarget,
+      attendanceBonusScore,
+      weeklyBonusXp: bonusLedger.weeklyBonusXp,
+      extraActiveDates: matchedRosterEntry?.activeDates || [],
+      rawStreakCount: streakSummary.streakCount,
+      todayCompleted: streakSummary.todayCompleted,
+    });
+  }, [
+    studentKey,
+    baseProgression,
+    matchedRosterEntry,
+    entries,
+    weeklyTarget,
+    attendanceBonusScore,
+    streakSummary.streakCount,
+    streakSummary.todayCompleted,
+  ]);
+
+  const progression = useMemo(
+    () =>
+      computeStudentProgression(
+        entries,
+        masteredIds,
+        solvedLabIds,
+        undefined,
+        weeklyKpi.effectiveStreakCount,
+        submissions,
+        doubleXpSubSet
+      ),
+    [
+      entries,
+      masteredIds,
+      solvedLabIds,
+      weeklyKpi.effectiveStreakCount,
+      submissions,
+      doubleXpSubSet,
+    ]
+  );
+
+  const makeupTasks = useMemo(
+    () =>
+      weeklyKpi.needsMakeup
+        ? buildMakeupTaskSuggestions({
+            availableExams,
+            entries,
+            activeClassRoster,
+            wrongQuestionsCount,
+            limit: 4,
+          })
+        : [],
+    [weeklyKpi.needsMakeup, availableExams, entries, activeClassRoster, wrongQuestionsCount]
   );
 
   const equippedFrame = getNameFrameMeta(rewardState?.equippedFrameId);
@@ -586,6 +681,246 @@ export function StudentProgressView({
             <span>Vào phòng thi / Làm đề mới</span>
           </button>
         </div>
+      </section>
+
+      {/* Weekly KPI, Attendance Score, Streak & Make-up Dashboard */}
+      <section className="bg-white border border-indigo-100 rounded-3xl p-6 space-y-5 shadow-[0_12px_28px_-14px_rgba(79,70,229,0.2)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6D28D9]">
+              Theo dõi chuyên cần &amp; KPI Tuần ({weeklyKpi.weekLabel})
+            </div>
+            <h2 className="text-lg sm:text-xl font-extrabold text-[#1E1B4B]">
+              Kinh nghiệm tích lũy &amp; Điểm thưởng chuyên cần
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {weeklyKpi.needsMakeup && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-xs font-extrabold text-[#B91C1C]">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>Cần làm bài bù</span>
+              </span>
+            )}
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold ${
+                weeklyKpi.attendanceAchieved
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : weeklyKpi.progressBarTone === 'orange'
+                    ? 'bg-amber-50 border-amber-300 text-[#9A3412]'
+                    : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+              }`}
+            >
+              {weeklyKpi.attendanceAchieved ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Clock className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {weeklyKpi.attendanceAchieved
+                  ? `Đạt chuyên cần (+${weeklyKpi.convertedAttendanceScore}đ)`
+                  : `KPI Tuần: ${weeklyKpi.kpiStatusLabel}`}
+              </span>
+            </span>
+          </div>
+        </div>
+
+        {/* 4 Core KPI Tiles */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="p-4 rounded-2xl bg-[#F5F7FF] border border-indigo-100 space-y-1">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#4338CA]">
+              Tổng XP tích lũy
+            </div>
+            <div className="text-2xl font-extrabold text-[#FF5500] tabular-nums">
+              {progression.totalXp.toLocaleString('vi-VN')} XP
+            </div>
+            <div className="text-[11px] text-slate-600 tabular-nums">
+              Cấp {progression.currentRank.level}/8 · {progression.currentRank.title}
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-white border border-indigo-100 space-y-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#5B21B6]">
+              XP Tuần này / Mục tiêu KPI
+            </div>
+            <div className="text-2xl font-extrabold text-[#1E1B4B] tabular-nums">
+              {weeklyKpi.weeklyXp.toLocaleString('vi-VN')}{' '}
+              <span className="text-sm font-bold text-slate-500">
+                / {weeklyKpi.weeklyTarget.toLocaleString('vi-VN')} XP
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-600 tabular-nums">
+              {weeklyKpi.weeklyExamXp} XP làm bài + {weeklyKpi.weeklyBonusXp} XP lí thuyết/TN
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-1">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#B45309]">
+              Chuỗi ngày đăng nhập (Streak)
+            </div>
+            <div className="text-2xl font-extrabold text-[#1E1B4B] tabular-nums">
+              {weeklyKpi.effectiveStreakCount} ngày
+            </div>
+            <div className="text-[11px] text-[#9A3412]">
+              {weeklyKpi.needsMakeup
+                ? 'Đã reset về 0 do tuần trước thiếu KPI'
+                : streakSummary.todayCompleted
+                  ? 'Đã ghi nhận học tập hôm nay'
+                  : 'Học ít nhất 1 bài hôm nay để giữ chuỗi'}
+            </div>
+          </div>
+
+          <div
+            className={`p-4 rounded-2xl border space-y-1 ${
+              weeklyKpi.attendanceAchieved
+                ? 'bg-emerald-50/80 border-emerald-200'
+                : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div
+              className={`text-[11px] font-bold uppercase tracking-wider ${
+                weeklyKpi.attendanceAchieved ? 'text-emerald-800' : 'text-slate-600'
+              }`}
+            >
+              Điểm chuyên cần quy đổi
+            </div>
+            <div
+              className={`text-2xl font-extrabold tabular-nums ${
+                weeklyKpi.attendanceAchieved ? 'text-emerald-700' : 'text-slate-700'
+              }`}
+            >
+              {weeklyKpi.attendanceAchieved
+                ? `+${weeklyKpi.convertedAttendanceScore} điểm`
+                : '0 điểm'}
+            </div>
+            <div className="text-[11px] text-slate-600 tabular-nums">
+              {weeklyKpi.attendanceAchieved
+                ? 'Tự động cộng vào cột chuyên cần tuần'
+                : `Đạt ${weeklyKpi.weeklyTarget} XP tuần để nhận +${weeklyKpi.attendanceBonusScore}đ`}
+            </div>
+          </div>
+        </div>
+
+        {/* Color-coded Weekly KPI Progress Bar */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#1E1B4B]">
+              Tiến độ KPI Tuần ({weeklyKpi.progressPct}%)
+            </span>
+            <span
+              className={`font-bold tabular-nums ${
+                weeklyKpi.progressBarTone === 'green'
+                  ? 'text-emerald-700'
+                  : weeklyKpi.progressBarTone === 'orange'
+                    ? 'text-[#B45309]'
+                    : 'text-[#DC2626]'
+              }`}
+            >
+              {weeklyKpi.attendanceAchieved
+                ? `Đã hoàn thành mục tiêu tuần (${weeklyKpi.weeklyXp}/${weeklyKpi.weeklyTarget} XP)`
+                : `Còn thiếu ${(weeklyKpi.weeklyTarget - weeklyKpi.weeklyXp).toLocaleString('vi-VN')} XP để đạt chuyên cần`}
+            </span>
+          </div>
+          <div className="h-3.5 rounded-full bg-slate-100 overflow-hidden border border-slate-200/70">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                weeklyKpi.progressBarTone === 'green'
+                  ? 'bg-emerald-500'
+                  : weeklyKpi.progressBarTone === 'orange'
+                    ? 'bg-amber-500'
+                    : 'bg-[#DC2626]'
+              }`}
+              style={{ width: `${weeklyKpi.progressPct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* 7-day streak strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span className="text-xs font-bold text-slate-600">Nhịp độ 7 ngày gần nhất:</span>
+          <div className="flex items-center gap-2">
+            {streakSummary.days.map((d) => (
+              <div key={d.isoDate} className="flex flex-col items-center gap-1">
+                <div
+                  className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold border ${
+                    d.completed
+                      ? 'bg-emerald-500 border-emerald-600 text-white'
+                      : d.isToday
+                        ? 'bg-[#EDE9FE] border-[#6D28D9] text-[#6D28D9]'
+                        : 'bg-slate-100 border-slate-200 text-slate-400'
+                  }`}
+                >
+                  {d.completed ? '✓' : d.isToday ? '•' : ''}
+                </div>
+                <span className={`text-[10px] font-bold ${d.isToday ? 'text-[#6D28D9]' : 'text-slate-500'}`}>
+                  {d.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Make-up Assignment Alert & Actionable Tasks when previous week missed KPI */}
+        {weeklyKpi.needsMakeup && (
+          <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-5 space-y-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="text-sm font-extrabold text-[#991B1B]">
+                    Cảnh báo chuyên cần: Tuần trước đạt {weeklyKpi.prevWeekXp}/{weeklyKpi.weeklyTarget} XP (Chưa đạt KPI)
+                  </div>
+                  <p className="text-xs text-[#7F1D1D] leading-relaxed">
+                    Chuỗi ngày (Streak) đã bị đặt lại về 0. Bạn cần hoàn thành tối thiểu{' '}
+                    <strong>{weeklyKpi.makeupRemainingXp.toLocaleString('vi-VN')} XP</strong> nữa
+                    trong tuần này bằng các bài tập bù đắp bên dưới để gỡ trạng thái{' '}
+                    <strong>&ldquo;Cần làm bài bù&rdquo;</strong> và khôi phục chuyên cần.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {makeupTasks.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {makeupTasks.map((task) => (
+                  <div
+                    key={task.id}
+                    className="p-3.5 rounded-xl bg-white border border-red-200 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
+                        {task.title}
+                      </div>
+                      <div className="text-[11px] text-slate-600 line-clamp-2">
+                        {task.subtitle}
+                      </div>
+                      <span className="inline-block text-[10px] font-bold text-[#B45309] bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                        {task.rewardHint}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (task.exam) {
+                          onRetakeExam(task.exam.id, task.exam.examCode);
+                        } else if (task.kind === 'theory_review' && onGoToTheory) {
+                          onGoToTheory();
+                        } else if (task.kind === 'lab_practice' && onGoToLab) {
+                          onGoToLab();
+                        } else {
+                          onGoToExamRoom();
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-extrabold whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      Làm bù ngay →
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Rank Progression & Honor Badges Showcase */}

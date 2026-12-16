@@ -50,6 +50,7 @@ import {
   saveFirstTimeStudentPinInRoster,
   saveStudentGamificationToProfile,
   submitStudentExam,
+  syncStudentActivityToRoster,
   updateSubmissionGrading,
 } from '../services/firestoreService';
 import {
@@ -145,8 +146,16 @@ import {
 import {
   computeDailyStreakSummary,
   DAILY_STREAK_UPDATED_EVENT,
+  loadActiveStreakDates,
   markStreakActivityToday,
 } from '../utils/dailyStreak';
+import {
+  computeStudentWeeklyKpi,
+  normalizeAttendanceBonusScore,
+  normalizeClassWeeklyTarget,
+  syncAndReadWeeklyBonusXp,
+  toLocalIsoDateStr,
+} from '../utils/weeklyKpi';
 import {
   prepareExamSessionForStudent,
   remapAnswersToCanonicalIndices,
@@ -565,44 +574,6 @@ export function StudentExamView({
     };
   }, []);
 
-  const dailyStreak = useMemo(
-    () => {
-      void streakRefreshTick;
-      const msList = journalEntries
-        .map((e) => Date.parse(e.submittedAtIso))
-        .filter((ms) => Number.isFinite(ms));
-      return computeDailyStreakSummary(msList);
-    },
-    [journalEntries, streakRefreshTick]
-  );
-
-  const doubleXpSubmissionIdSet = useMemo(
-    () => new Set(rewardState.doubleXpSubmissionIds),
-    [rewardState.doubleXpSubmissionIds]
-  );
-
-  const studentProgression = useMemo(
-    () =>
-      computeStudentProgression(
-        journalEntries,
-        masteredTheoryIds,
-        solvedLabIds,
-        conqueredQuestionKeys,
-        dailyStreak.streakCount,
-        studentSubmissions,
-        doubleXpSubmissionIdSet
-      ),
-    [
-      journalEntries,
-      masteredTheoryIds,
-      solvedLabIds,
-      conqueredQuestionKeys,
-      dailyStreak.streakCount,
-      studentSubmissions,
-      doubleXpSubmissionIdSet,
-    ]
-  );
-
   const studentInitials = useMemo(() => {
     const raw = (studentName.trim() || user?.displayName || 'HS').replace(/\([^)]*\)/g, '').trim();
     const parts = raw.split(/\s+/).filter(Boolean);
@@ -765,6 +736,145 @@ export function StudentExamView({
     [resolvedStudentCode, resolvedGuestStudentUid, user?.uid, studentName, className]
   );
 
+  const matchedRosterEntry = useMemo(() => {
+    if (!loadedRoster) return null;
+    return findMatchingEntryInRoster(loadedRoster, {
+      email: user?.email,
+      uid: user?.uid,
+      studentCode: resolvedStudentCode,
+      studentName: studentName.trim(),
+    });
+  }, [loadedRoster, user?.email, user?.uid, resolvedStudentCode, studentName]);
+
+  const activeClassObj = useMemo(() => {
+    if (!loadedRoster) return null;
+    return (
+      teacherClasses.find(
+        (c) =>
+          c.id === loadedRoster.classId ||
+          normalizeJoinCode(c.joinCode) === normalizeJoinCode(loadedRoster.joinCode)
+      ) || null
+    );
+  }, [loadedRoster, teacherClasses]);
+
+  const activeWeeklyTarget = useMemo(
+    () => normalizeClassWeeklyTarget(activeClassObj?.weeklyXpTarget ?? loadedRoster?.weeklyXpTarget),
+    [activeClassObj?.weeklyXpTarget, loadedRoster?.weeklyXpTarget]
+  );
+
+  const activeAttendanceBonusScore = useMemo(
+    () =>
+      normalizeAttendanceBonusScore(
+        activeClassObj?.attendanceBonusScore ?? loadedRoster?.attendanceBonusScore
+      ),
+    [activeClassObj?.attendanceBonusScore, loadedRoster?.attendanceBonusScore]
+  );
+
+  const dailyStreak = useMemo(
+    () => {
+      void streakRefreshTick;
+      const msList = journalEntries
+        .map((e) => Date.parse(e.submittedAtIso))
+        .filter((ms) => Number.isFinite(ms));
+      if (Array.isArray(matchedRosterEntry?.activeDates)) {
+        matchedRosterEntry.activeDates.forEach((iso) => {
+          const ms = Date.parse(`${iso}T12:00:00`);
+          if (Number.isFinite(ms)) msList.push(ms);
+        });
+      }
+      return computeDailyStreakSummary(msList);
+    },
+    [journalEntries, streakRefreshTick, matchedRosterEntry]
+  );
+
+  const doubleXpSubmissionIdSet = useMemo(
+    () => new Set(rewardState.doubleXpSubmissionIds),
+    [rewardState.doubleXpSubmissionIds]
+  );
+
+  const baseStudentProgression = useMemo(
+    () =>
+      computeStudentProgression(
+        journalEntries,
+        masteredTheoryIds,
+        solvedLabIds,
+        conqueredQuestionKeys,
+        dailyStreak.streakCount,
+        studentSubmissions,
+        doubleXpSubmissionIdSet
+      ),
+    [
+      journalEntries,
+      masteredTheoryIds,
+      solvedLabIds,
+      conqueredQuestionKeys,
+      dailyStreak.streakCount,
+      studentSubmissions,
+      doubleXpSubmissionIdSet,
+    ]
+  );
+
+  const bonusXpTracker = useMemo(
+    () =>
+      syncAndReadWeeklyBonusXp(
+        studentJournalKey,
+        baseStudentProgression.theoryXp + baseStudentProgression.labXp,
+        matchedRosterEntry
+      ),
+    [
+      studentJournalKey,
+      baseStudentProgression.theoryXp,
+      baseStudentProgression.labXp,
+      matchedRosterEntry,
+    ]
+  );
+
+  const weeklyKpiSummary = useMemo(
+    () =>
+      computeStudentWeeklyKpi({
+        entries: journalEntries,
+        progression: baseStudentProgression,
+        weeklyTarget: activeWeeklyTarget,
+        attendanceBonusScore: activeAttendanceBonusScore,
+        weeklyBonusXp: bonusXpTracker.weeklyBonusXp,
+        extraActiveDates: matchedRosterEntry?.activeDates || [],
+        rawStreakCount: dailyStreak.streakCount,
+        todayCompleted: dailyStreak.todayCompleted,
+      }),
+    [
+      journalEntries,
+      baseStudentProgression,
+      activeWeeklyTarget,
+      activeAttendanceBonusScore,
+      bonusXpTracker.weeklyBonusXp,
+      matchedRosterEntry?.activeDates,
+      dailyStreak.streakCount,
+      dailyStreak.todayCompleted,
+    ]
+  );
+
+  const studentProgression = useMemo(
+    () =>
+      computeStudentProgression(
+        journalEntries,
+        masteredTheoryIds,
+        solvedLabIds,
+        conqueredQuestionKeys,
+        weeklyKpiSummary.effectiveStreakCount,
+        studentSubmissions,
+        doubleXpSubmissionIdSet
+      ),
+    [
+      journalEntries,
+      masteredTheoryIds,
+      solvedLabIds,
+      conqueredQuestionKeys,
+      weeklyKpiSummary.effectiveStreakCount,
+      studentSubmissions,
+      doubleXpSubmissionIdSet,
+    ]
+  );
+
   const refreshStudentJournal = useCallback(async () => {
     const hasIdentity = Boolean(
       user?.uid ||
@@ -889,7 +999,7 @@ export function StudentExamView({
     const { state: nextState, newBoxesAdded } = evaluateRewardMilestones({
       studentKey: studentJournalKey,
       currentLevel: studentProgression.currentRank.level,
-      streakCount: dailyStreak.streakCount,
+      streakCount: weeklyKpiSummary.effectiveStreakCount,
     });
     setRewardState(nextState);
     if (newBoxesAdded > 0) {
@@ -906,10 +1016,53 @@ export function StudentExamView({
     journalHasHydratedOnce,
     studentJournalKey,
     studentProgression.currentRank.level,
-    dailyStreak.streakCount,
+    weeklyKpiSummary.effectiveStreakCount,
     user?.uid,
     isTeacherPreview,
     activeMysteryBox,
+  ]);
+
+  // Record today's login activity & sync Streak + weekly bonus XP to classRoster for teacher visibility
+  useEffect(() => {
+    if (isTeacherPreview) return;
+    const cleanName = studentName.trim();
+    if (!cleanName) return;
+    markStreakActivityToday();
+    if (!loadedRoster || loadedRoster.teacherId === 'sample_teacher') return;
+
+    const timer = window.setTimeout(() => {
+      const dateSet = new Set<string>(Array.from(loadActiveStreakDates()));
+      journalEntries.forEach((e) => {
+        const ms = Date.parse(e.submittedAtIso || '');
+        if (Number.isFinite(ms) && ms > 0) {
+          dateSet.add(toLocalIsoDateStr(new Date(ms)));
+        }
+      });
+      const activeDates = Array.from(dateSet).sort().slice(-14);
+      void syncStudentActivityToRoster({
+        joinCode: loadedRoster.joinCode,
+        entryId: matchedRosterEntry?.id,
+        studentCode: resolvedStudentCode || matchedRosterEntry?.studentCode,
+        studentName: matchedRosterEntry?.fullName || cleanName,
+        activeDates,
+        weeklyKey: bonusXpTracker.weekKey,
+        weeklyBonusXp: bonusXpTracker.weeklyBonusXp,
+        totalBonusXp: bonusXpTracker.totalBonusXp,
+      });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    isTeacherPreview,
+    studentName,
+    loadedRoster,
+    matchedRosterEntry,
+    resolvedStudentCode,
+    journalEntries,
+    bonusXpTracker.weekKey,
+    bonusXpTracker.weeklyBonusXp,
+    bonusXpTracker.totalBonusXp,
+    streakRefreshTick,
   ]);
 
   const handleOpenMysteryBox = useCallback(
@@ -3079,10 +3232,30 @@ export function StudentExamView({
               </div>
               <div className="mt-2 pt-2 border-t border-indigo-200/60 flex items-center justify-between text-[11px] font-bold text-[#4338CA] tabular-nums">
                 <span className="truncate">{studentProgression.currentRank.title}</span>
-                <span className="shrink-0">Chuỗi {dailyStreak.streakCount} ngày</span>
+                <span className="shrink-0">
+                  Chuỗi {weeklyKpiSummary.effectiveStreakCount} ngày
+                </span>
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2 text-[10px] font-bold tabular-nums">
+                <span
+                  className={
+                    weeklyKpiSummary.attendanceAchieved
+                      ? 'text-emerald-700'
+                      : weeklyKpiSummary.needsMakeup
+                        ? 'text-[#DC2626]'
+                        : 'text-slate-600'
+                  }
+                >
+                  Tuần: {weeklyKpiSummary.weeklyXp}/{weeklyKpiSummary.weeklyTarget} XP
+                </span>
+                {weeklyKpiSummary.needsMakeup ? (
+                  <span className="text-[#DC2626] font-extrabold">Cần làm bài bù</span>
+                ) : weeklyKpiSummary.attendanceAchieved ? (
+                  <span className="text-emerald-700">+{weeklyKpiSummary.convertedAttendanceScore}đ</span>
+                ) : null}
               </div>
               {studentProgression.nextRank && (
-                <div className="mt-1 text-[10px] font-semibold text-slate-600 tabular-nums">
+                <div className="mt-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
                   Còn {studentProgression.xpNeededForNext.toLocaleString('vi-VN')} XP lên Cấp{' '}
                   {studentProgression.nextRank.level}
                 </div>
@@ -3603,6 +3776,7 @@ export function StudentExamView({
             journalEntries={journalEntries}
             progression={studentProgression}
             streak={dailyStreak}
+            weeklyKpi={weeklyKpiSummary}
             activeClassRoster={loadedRoster}
             selectableClassRosters={selectableClassRosters}
             teacherClasses={teacherClasses}
@@ -3694,9 +3868,14 @@ export function StudentExamView({
             studentName={maskedStudentName}
             className={className.trim()}
             studentCode={maskedStudentCode}
+            studentKey={studentJournalKey}
             entries={journalEntries}
             submissions={studentSubmissions}
             examsById={examsByIdMap}
+            availableExams={availableExams}
+            activeClassRoster={loadedRoster}
+            weeklyTarget={activeWeeklyTarget}
+            attendanceBonusScore={activeAttendanceBonusScore}
             wrongQuestionsCount={wrongNotebookItems.length}
             loading={journalLoading}
             privacyMasked={privacySettings.maskIdentityOnScreen}

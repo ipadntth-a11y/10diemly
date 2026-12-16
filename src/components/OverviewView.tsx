@@ -1,32 +1,43 @@
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   BookOpen,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Download,
+  Flame,
   GraduationCap,
   Layers,
   Loader2,
   ShieldAlert,
+  Sparkles,
   Trash2,
   TrendingUp,
+  Trophy,
   Upload,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   deleteSubmission,
   extractFriendlyFirestoreError,
 } from '../services/firestoreService';
-import type { Classroom, Exam, Submission } from '../types';
+import type { ClassRoster, Classroom, Exam, Submission } from '../types';
 import { resolveClassForSubmission } from '../utils/classStats';
 import { summarizeCohortEffort } from '../utils/effortAnalysis';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
+import {
+  computeTeacherRecognitionSummary,
+  formatZaloPraiseMessage,
+} from '../utils/weeklyKpi';
 import { ClassStatsSection } from './ClassStatsSection';
 
 interface OverviewViewProps {
   teacherId: string;
   classes: Classroom[];
+  rosters?: ClassRoster[];
   exams: Exam[];
   submissions: Submission[];
   onOpenExam: (examId: string) => void;
@@ -43,6 +54,7 @@ interface OverviewViewProps {
 export function OverviewView({
   teacherId,
   classes,
+  rosters = [],
   exams,
   submissions,
   onOpenExam,
@@ -60,6 +72,31 @@ export function OverviewView({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [statsExamId, setStatsExamId] = useState<string>('all');
   const [statsClassFilter, setStatsClassFilter] = useState<string>('all');
+  const [recognitionClassId, setRecognitionClassId] = useState<string>('all');
+  const [copiedPraise, setCopiedPraise] = useState(false);
+
+  const recognitionSummary = useMemo(
+    () =>
+      computeTeacherRecognitionSummary({
+        classes,
+        rosters,
+        exams,
+        submissions,
+        classIdFilter: recognitionClassId,
+      }),
+    [classes, rosters, exams, submissions, recognitionClassId]
+  );
+
+  const handleCopyZaloPraise = () => {
+    const selectedCls =
+      recognitionClassId !== 'all'
+        ? classes.find((c) => c.id === recognitionClassId)?.name
+        : undefined;
+    const text = formatZaloPraiseMessage(recognitionSummary, selectedCls);
+    navigator.clipboard.writeText(text);
+    setCopiedPraise(true);
+    window.setTimeout(() => setCopiedPraise(false), 2400);
+  };
 
   const avgPercent =
     submissions.length > 0
@@ -152,6 +189,203 @@ export function OverviewView({
           </div>
         )}
       </div>
+
+      {/* Prominent Teacher Recognition Board ("Bảng Vinh Danh & Ghi Nhận Thành Tích") */}
+      <section className="rounded-2xl border border-[#EAD8A6] bg-gradient-to-br from-[#FFFDF7] via-white to-[#EFF7F3] p-6 space-y-5 shadow-2xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#EAD8A6]/60">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#9A6B11]">
+              <Trophy className="w-3.5 h-3.5 text-[#D97706]" />
+              <span>Bảng Vinh Danh &amp; Ghi Nhận Thành Tích (Tuần {recognitionSummary.weekLabel})</span>
+            </div>
+            <h2 className="font-serif text-xl sm:text-2xl font-semibold text-[#0D221D]">
+              Tuyên dương gương mặt tiêu biểu &amp; Chuyên cần Điểm 10
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {classes.length > 0 && (
+              <select
+                value={recognitionClassId}
+                onChange={(e) => setRecognitionClassId(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+              >
+                <option value="all">Tất cả các lớp ({classes.length})</option>
+                {classes.map((cls) => (
+                  <option key={cls.id} value={cls.id}>
+                    Lớp {cls.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={handleCopyZaloPraise}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-2xs transition-all cursor-pointer whitespace-nowrap ${
+                copiedPraise
+                  ? 'bg-emerald-700 text-white border border-emerald-800'
+                  : 'bg-gradient-to-r from-[#FDE68A] to-[#FBBF24] hover:brightness-95 border border-[#D97706]/45 text-[#451A03]'
+              }`}
+            >
+              {copiedPraise ? (
+                <>
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>Đã chép lời khen — dán vào Zalo lớp!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-4 h-4 shrink-0" />
+                  <span>Sao chép lời khen gửi nhóm lớp</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Column (a): Recent 10/10 Scorers */}
+          <div className="rounded-2xl bg-white border border-[#EAD8A6] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#9A6B11]">
+                <Award className="w-4 h-4 text-[#D97706]" />
+                <span>Vừa đạt Điểm 10 xuất sắc</span>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] font-bold text-[#8A630D] tabular-nums">
+                {recognitionSummary.perfectScorers.length} lượt
+              </span>
+            </div>
+
+            {recognitionSummary.perfectScorers.length === 0 ? (
+              <p className="text-xs text-[#597169] py-4 text-center">
+                Chưa có bài nộp đạt 10/10 trong phạm vi đang chọn.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {recognitionSummary.perfectScorers.slice(0, 6).map((item) => (
+                  <button
+                    key={item.submissionId}
+                    type="button"
+                    onClick={() => onOpenSubmission(item.submissionId)}
+                    className="w-full text-left p-2.5 rounded-xl bg-[#FFFDF5] hover:bg-[#FDF8EB] border border-[#F3E4B8] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#0D221D] truncate">
+                        {item.studentName}
+                        {item.className ? (
+                          <span className="font-medium text-[#597169]"> · {item.className}</span>
+                        ) : null}
+                      </div>
+                      <div className="text-[11px] text-[#597169] truncate">
+                        {item.examTitle}
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-mono text-xs font-extrabold text-emerald-700 shrink-0 tabular-nums">
+                      10/10
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Column (b): Top Weekly XP */}
+          <div className="rounded-2xl bg-white border border-[#C5DDD3] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#0F4C3F]">
+                <Sparkles className="w-4 h-4 text-[#0F6D4F]" />
+                <span>Top XP Tuần cao nhất</span>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-[#EFF7F3] border border-[#C5DDD3] text-[11px] font-bold text-[#0F4C3F] tabular-nums">
+                Top {Math.min(5, recognitionSummary.topWeeklyXp.length)}
+              </span>
+            </div>
+
+            {recognitionSummary.topWeeklyXp.length === 0 ? (
+              <p className="text-xs text-[#597169] py-4 text-center">
+                Chưa có học sinh ghi nhận XP trong tuần {recognitionSummary.weekLabel}.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {recognitionSummary.topWeeklyXp.slice(0, 5).map((item, idx) => (
+                  <div
+                    key={`${item.classId}_${item.studentId}`}
+                    className="p-2.5 rounded-xl bg-[#F8FAF9] border border-[#E2EAE6] flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-5 h-5 rounded-full text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums ${
+                          idx === 0
+                            ? 'bg-[#FBBF24] text-[#451A03]'
+                            : idx === 1
+                              ? 'bg-slate-300 text-slate-800'
+                              : idx === 2
+                                ? 'bg-amber-700/20 text-amber-900'
+                                : 'bg-[#EFF7F3] text-[#0F4C3F]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#0D221D] truncate">
+                          {item.studentName}
+                        </div>
+                        <div className="text-[11px] text-[#597169] truncate">
+                          Lớp {item.className} · {item.kpiStatusLabel}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs font-extrabold text-[#0F4C3F] shrink-0 tabular-nums">
+                      {item.weeklyXp.toLocaleString('vi-VN')} XP
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Column (c): Streak >= 5 Days */}
+          <div className="rounded-2xl bg-white border border-orange-200 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#B45309]">
+                <Flame className="w-4 h-4 text-[#EA580C]" />
+                <span>Chăm chỉ (Streak ≥ 5 ngày)</span>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-[11px] font-bold text-[#C2410C] tabular-nums">
+                {recognitionSummary.longStreaks.length} HS
+              </span>
+            </div>
+
+            {recognitionSummary.longStreaks.length === 0 ? (
+              <p className="text-xs text-[#597169] py-4 text-center">
+                Chưa có học sinh đạt chuỗi 5 ngày liên tiếp trong phạm vi này.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {recognitionSummary.longStreaks.slice(0, 6).map((item) => (
+                  <div
+                    key={`${item.classId}_${item.studentId}`}
+                    className="p-2.5 rounded-xl bg-orange-50/45 border border-orange-200/80 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#0D221D] truncate">
+                        {item.studentName}
+                      </div>
+                      <div className="text-[11px] text-[#597169] truncate">
+                        Lớp {item.className} · Tuần {item.weeklyXp} XP
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-orange-300 font-mono text-xs font-extrabold text-[#C2410C] shrink-0 tabular-nums">
+                      <Flame className="w-3 h-3 text-[#EA580C]" />
+                      {item.streakCount} ngày
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

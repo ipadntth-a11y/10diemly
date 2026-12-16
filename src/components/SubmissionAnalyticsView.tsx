@@ -43,6 +43,13 @@ import {
   formatScore,
 } from '../utils/formatters';
 import { rankStudentCodePriority } from '../utils/googleStudentMatch';
+import {
+  DEFAULT_ATTENDANCE_BONUS_SCORE,
+  DEFAULT_WEEKLY_XP_TARGET,
+  computeClassStudentsKpiRows,
+  normalizeAttendanceBonusScore,
+  normalizeClassWeeklyTarget,
+} from '../utils/weeklyKpi';
 
 interface SubmissionAnalyticsViewProps {
   teacherId: string;
@@ -555,6 +562,47 @@ export function SubmissionAnalyticsView({
     return { rows, classExamAvg, classOverallAvg10 };
   }, [activeClass, classRoster, classExams, submissions]);
 
+  const activeClassKpiRows = useMemo(() => {
+    if (!activeClass) return [];
+    const matchedRoster = findRosterForClassroom(activeClass, teacherRosters);
+    return computeClassStudentsKpiRows({
+      classroom: activeClass,
+      roster: matchedRoster,
+      students: classRoster,
+      submissions,
+      exams,
+    });
+  }, [activeClass, teacherRosters, classRoster, submissions, exams]);
+
+  const activeClassKpiByStudentId = useMemo(() => {
+    const map = new Map<string, (typeof activeClassKpiRows)[number]>();
+    activeClassKpiRows.forEach((r) => map.set(r.studentId, r));
+    return map;
+  }, [activeClassKpiRows]);
+
+  const activeClassKpiSummary = useMemo(() => {
+    if (!activeClass || activeClassKpiRows.length === 0) {
+      return {
+        avgWeeklyXp: 0,
+        achievedCount: 0,
+        totalCount: 0,
+        weeklyTarget: DEFAULT_WEEKLY_XP_TARGET,
+        bonusScore: DEFAULT_ATTENDANCE_BONUS_SCORE,
+      };
+    }
+    const weeklyTarget = normalizeClassWeeklyTarget(activeClass.weeklyXpTarget);
+    const bonusScore = normalizeAttendanceBonusScore(activeClass.attendanceBonusScore);
+    const sumXp = activeClassKpiRows.reduce((s, r) => s + r.weeklyXp, 0);
+    const achievedCount = activeClassKpiRows.filter((r) => r.attendanceAchieved).length;
+    return {
+      avgWeeklyXp: Math.round(sumXp / activeClassKpiRows.length),
+      achievedCount,
+      totalCount: activeClassKpiRows.length,
+      weeklyTarget,
+      bonusScore,
+    };
+  }, [activeClass, activeClassKpiRows]);
+
   const filteredMatrixRows = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
     if (!q) return matrixData.rows;
@@ -863,6 +911,10 @@ export function SubmissionAnalyticsView({
         'Lớp',
         'Số lần làm bài',
         'Điểm TB (/10)',
+        'XP Tuần',
+        'Trạng thái KPI',
+        'Streak (ngày)',
+        'Chuyên cần (+đ)',
         ...classExams.map((ex) => ex.title),
       ],
       [
@@ -874,24 +926,39 @@ export function SubmissionAnalyticsView({
           matrixData.classOverallAvg10 !== null
             ? Number(matrixData.classOverallAvg10.toFixed(2))
             : '',
+          activeClassKpiSummary.avgWeeklyXp,
+          `${activeClassKpiSummary.achievedCount}/${activeClassKpiSummary.totalCount} đạt`,
+          '',
+          '',
           ...classExams.map((ex) => {
             const v = matrixData.classExamAvg[ex.id];
             return v !== null && v !== undefined ? Number(v.toFixed(2)) : '';
           }),
         ],
-        ...filteredMatrixRows.map((row) => [
-          row.student.studentCode,
-          row.student.fullName,
-          activeClass.name,
-          row.allSubmissions.length,
-          row.overallAvg10 !== null ? Number(row.overallAvg10.toFixed(2)) : '',
-          ...classExams.map((ex) => {
-            const cell = row.cellsByExamId[ex.id];
-            if (!cell?.submission) return 'Chưa nộp';
-            if (cell.submission.status === 'pending_essay') return 'Chờ AI chấm';
-            return cell.score10 !== null ? Number(cell.score10.toFixed(2)) : '';
-          }),
-        ]),
+        ...filteredMatrixRows.map((row) => {
+          const kpi = activeClassKpiByStudentId.get(row.student.id);
+          return [
+            row.student.studentCode,
+            row.student.fullName,
+            activeClass.name,
+            row.allSubmissions.length,
+            row.overallAvg10 !== null ? Number(row.overallAvg10.toFixed(2)) : '',
+            kpi ? kpi.weeklyXp : 0,
+            kpi
+              ? kpi.needsMakeup
+                ? `${kpi.kpiStatusLabel} (Cần làm bài bù)`
+                : kpi.kpiStatusLabel
+              : 'Chưa đạt',
+            kpi ? kpi.effectiveStreakCount : 0,
+            kpi ? kpi.convertedAttendanceScore : 0,
+            ...classExams.map((ex) => {
+              const cell = row.cellsByExamId[ex.id];
+              if (!cell?.submission) return 'Chưa nộp';
+              if (cell.submission.status === 'pending_essay') return 'Chờ AI chấm';
+              return cell.score10 !== null ? Number(cell.score10.toFixed(2)) : '';
+            }),
+          ];
+        }),
       ]
     );
   };
@@ -910,6 +977,10 @@ export function SubmissionAnalyticsView({
             'Lớp',
             'Số lần làm bài',
             'Điểm TB (/10)',
+            'XP Tuần',
+            'Trạng thái KPI',
+            'Streak (ngày)',
+            'Chuyên cần (+đ)',
             ...classExams.map((ex) => ex.title),
           ],
           rows: [
@@ -921,24 +992,39 @@ export function SubmissionAnalyticsView({
               matrixData.classOverallAvg10 !== null
                 ? Number(matrixData.classOverallAvg10.toFixed(2))
                 : '',
+              activeClassKpiSummary.avgWeeklyXp,
+              `${activeClassKpiSummary.achievedCount}/${activeClassKpiSummary.totalCount} đạt`,
+              '—',
+              '—',
               ...classExams.map((ex) => {
                 const v = matrixData.classExamAvg[ex.id];
                 return v !== null && v !== undefined ? Number(v.toFixed(2)) : '';
               }),
             ],
-            ...filteredMatrixRows.map((row) => [
-              row.student.studentCode,
-              row.student.fullName,
-              activeClass.name,
-              row.allSubmissions.length,
-              row.overallAvg10 !== null ? Number(row.overallAvg10.toFixed(2)) : '',
-              ...classExams.map((ex) => {
-                const cell = row.cellsByExamId[ex.id];
-                if (!cell?.submission) return 'Chưa nộp';
-                if (cell.submission.status === 'pending_essay') return 'Chờ AI chấm';
-                return cell.score10 !== null ? Number(cell.score10.toFixed(2)) : '';
-              }),
-            ]),
+            ...filteredMatrixRows.map((row) => {
+              const kpi = activeClassKpiByStudentId.get(row.student.id);
+              return [
+                row.student.studentCode,
+                row.student.fullName,
+                activeClass.name,
+                row.allSubmissions.length,
+                row.overallAvg10 !== null ? Number(row.overallAvg10.toFixed(2)) : '',
+                kpi ? kpi.weeklyXp : 0,
+                kpi
+                  ? kpi.needsMakeup
+                    ? `${kpi.kpiStatusLabel} (Cần làm bài bù)`
+                    : kpi.kpiStatusLabel
+                  : 'Chưa đạt',
+                kpi ? kpi.effectiveStreakCount : 0,
+                kpi ? kpi.convertedAttendanceScore : 0,
+                ...classExams.map((ex) => {
+                  const cell = row.cellsByExamId[ex.id];
+                  if (!cell?.submission) return 'Chưa nộp';
+                  if (cell.submission.status === 'pending_essay') return 'Chờ AI chấm';
+                  return cell.score10 !== null ? Number(cell.score10.toFixed(2)) : '';
+                }),
+              ];
+            }),
           ],
         },
       ]
@@ -1537,12 +1623,39 @@ export function SubmissionAnalyticsView({
                       </th>
 
                       {/* Overall Avg Column */}
-                      <th className="min-w-[110px] p-3 border-r border-[#E2EAE6] bg-[#EEF0FA]/70 text-center align-top">
+                      <th className="min-w-[100px] p-3 border-r border-[#E2EAE6] bg-[#EEF0FA]/70 text-center align-top">
                         <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-900">
                           Điểm TB
                         </div>
                         <div className="text-[11px] text-indigo-700 mt-1">
                           Tất cả cột
+                        </div>
+                      </th>
+
+                      <th className="min-w-[105px] p-3 border-r border-[#E2EAE6] bg-[#FFFBEB]/80 text-center align-top">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#92400E]">
+                          XP Tuần
+                        </div>
+                        <div className="text-[10px] text-[#B45309] mt-1 tabular-nums">
+                          KPI {activeClassKpiSummary.weeklyTarget} XP
+                        </div>
+                      </th>
+
+                      <th className="min-w-[125px] p-3 border-r border-[#E2EAE6] bg-[#FAFCFB] text-center align-top">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#0F4C3F]">
+                          KPI &amp; Streak
+                        </div>
+                        <div className="text-[10px] text-[#597169] mt-1">
+                          {activeClassKpiSummary.achievedCount}/{activeClassKpiSummary.totalCount} đạt
+                        </div>
+                      </th>
+
+                      <th className="min-w-[95px] p-3 border-r border-[#E2EAE6] bg-[#EFF7F3]/70 text-center align-top">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#0F4C3F]">
+                          Chuyên cần
+                        </div>
+                        <div className="text-[10px] text-[#0F6D4F] mt-1 tabular-nums">
+                          +{activeClassKpiSummary.bonusScore}đ
                         </div>
                       </th>
 
@@ -1584,6 +1697,15 @@ export function SubmissionAnalyticsView({
                           ? formatScore(matrixData.classOverallAvg10)
                           : '—'}
                       </td>
+                      <td className="p-3.5 border-r border-[#E2EAE6] bg-[#FEF3C7]/45 text-center font-mono text-xs font-bold text-[#92400E] tabular-nums">
+                        {activeClassKpiSummary.avgWeeklyXp} XP
+                      </td>
+                      <td className="p-3.5 border-r border-[#E2EAE6] text-center text-[11px] font-semibold text-[#0F4C3F] tabular-nums">
+                        {activeClassKpiSummary.achievedCount}/{activeClassKpiSummary.totalCount} đạt KPI
+                      </td>
+                      <td className="p-3.5 border-r border-[#E2EAE6] bg-[#EFF7F3]/45 text-center font-mono text-xs font-bold text-[#0F6D4F] tabular-nums">
+                        +{activeClassKpiSummary.bonusScore}đ
+                      </td>
                       {classExams.map((ex) => {
                         const avgVal = matrixData.classExamAvg[ex.id];
                         return (
@@ -1603,7 +1725,7 @@ export function SubmissionAnalyticsView({
                     {filteredMatrixRows.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={2 + classExams.length}
+                          colSpan={5 + classExams.length}
                           className="p-8 text-center text-sm text-[#597169]"
                         >
                           Không tìm thấy học sinh phù hợp.
@@ -1688,6 +1810,52 @@ export function SubmissionAnalyticsView({
                                 <span className="text-slate-400 font-normal">—</span>
                               )}
                             </td>
+
+                            {(() => {
+                              const kpi = activeClassKpiByStudentId.get(row.student.id);
+                              const wXp = kpi?.weeklyXp ?? 0;
+                              const tone =
+                                kpi?.kpiStatus === 'exceeded'
+                                  ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                                  : kpi?.kpiStatus === 'achieved'
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                    : kpi?.kpiStatus === 'close'
+                                      ? 'bg-amber-50 border-amber-200 text-[#9A3412]'
+                                      : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]';
+                              return (
+                                <>
+                                  <td className="p-3 border-r border-[#E2EAE6] bg-[#FFFBEB]/40 text-center font-mono font-bold text-[#92400E] tabular-nums whitespace-nowrap">
+                                    {wXp.toLocaleString('vi-VN')} XP
+                                  </td>
+                                  <td className="p-3 border-r border-[#E2EAE6] text-center whitespace-nowrap">
+                                    <div className="inline-flex flex-col items-center gap-0.5">
+                                      <span
+                                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${tone}`}
+                                      >
+                                        {kpi?.kpiStatusLabel ?? 'Chưa đạt'}
+                                      </span>
+                                      {kpi?.needsMakeup && (
+                                        <span className="text-[9px] font-bold text-[#B91C1C]">
+                                          Cần làm bài bù
+                                        </span>
+                                      )}
+                                      <span className="text-[10px] text-[#597169] tabular-nums">
+                                        {kpi?.effectiveStreakCount ?? 0} ngày streak
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="p-3 border-r border-[#E2EAE6] bg-[#EFF7F3]/40 text-center font-mono font-bold tabular-nums whitespace-nowrap">
+                                    {kpi?.attendanceAchieved ? (
+                                      <span className="text-emerald-700">
+                                        +{kpi.convertedAttendanceScore}đ
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-400 font-normal">0đ</span>
+                                    )}
+                                  </td>
+                                </>
+                              );
+                            })()}
 
                             {/* Score / Status per Exam Column */}
                             {classExams.map((ex) => {

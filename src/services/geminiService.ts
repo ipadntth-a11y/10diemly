@@ -14,6 +14,9 @@ import { sanitizeConciseRemark } from '../utils/formatters';
 import type { ReferenceContextPayload } from './referenceBankService';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash-lite', 'gemini-3-flash-preview'];
+const GEMINI_503_RETRY_DELAY_MS = 3_000;
+const GEMINI_503_MAX_RETRIES = 2;
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 const GROQ_CHAT_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const DEFAULT_FETCH_TIMEOUT_MS = 60_000;
@@ -320,7 +323,8 @@ export async function testGeminiApiKeyConnection(
       };
       if (resp.ok) {
         validCount += 1;
-        geminiKeyCooldowns.delete(key);
+        geminiKeyCooldowns.delete(`AUTH::${key}`);
+        geminiKeyCooldowns.delete(`${model}::${key}`);
       } else {
         const msg = data?.error?.message || `HTTP ${resp.status}`;
         errors.push(`${maskApiKey(key)}: (${resp.status}) ${msg}`);
@@ -430,20 +434,27 @@ async function resolveImageSourceToInlineData(
   return { mimeType: 'image/jpeg', data: raw };
 }
 
+function getGeminiAuthCooldownKey(apiKey: string): string {
+  return `AUTH::${apiKey}`;
+}
+
+function getGeminiModelCooldownKey(modelName: string, apiKey: string): string {
+  return `${modelName}::${apiKey}`;
+}
+
 async function callGeminiDirect(params: {
   parts: GeminiPart[];
   generationConfig?: Record<string, unknown>;
   timeoutMs?: number;
   preferredSlot?: number;
 }): Promise<{ text: string; model: string }> {
-  const { apiKeys, model } = getGeminiConfig();
+  const { apiKeys, model: primaryModel } = getGeminiConfig();
   if (apiKeys.length === 0) {
     throw new AllGeminiKeysExhaustedError(
       'Chưa có khóa Gemini API hợp lệ. Vui lòng bấm "Cài đặt khóa AI" ở Cổng giáo viên để dán mã khóa AIzaSy... hoặc kiểm tra VITE_GEMINI_API_KEY.'
     );
   }
 
-  const now = Date.now();
   const startIdx =
     typeof params.preferredSlot === 'number' && Number.isFinite(params.preferredSlot)
       ? Math.abs(Math.floor(params.preferredSlot)) % apiKeys.length
@@ -455,143 +466,195 @@ async function callGeminiDirect(params: {
     ...apiKeys.slice(0, startIdx),
   ];
 
-  const readyKeys = rotatedKeys.filter((k) => {
-    const cd = geminiKeyCooldowns.get(k);
-    return !cd || now >= cd.untilMs;
-  });
+  const modelChain = Array.from(new Set([primaryModel, ...FALLBACK_GEMINI_MODELS]));
 
-  let candidateKeys = readyKeys;
-  if (candidateKeys.length === 0) {
-    const entries = rotatedKeys
-      .map((k) => ({ key: k, cd: geminiKeyCooldowns.get(k)! }))
-      .filter((e) => Boolean(e.cd));
-    const hasProbeableRpmKey = entries.some(
-      (e) => !e.cd.isDailyQuota && now - e.cd.setAtMs >= 25_000
-    );
-    if (!hasProbeableRpmKey) {
-      throw new AllGeminiKeysExhaustedError(
-        `Tất cả ${apiKeys.length} khóa Gemini API đều đã chạm giới hạn tần suất (429) hoặc đang bị lỗi xác thực.`
-      );
-    }
-    entries.sort((a, b) => a.cd.untilMs - b.cd.untilMs);
-    candidateKeys = [entries[0].key];
-  }
-
-  let sawRateLimit = false;
-  let sawAuthError = false;
+  let sawRateLimitAcrossAll = false;
+  let sawAuthErrorAcrossAll = false;
+  let sawServerOverloadAcrossAll = false;
   let lastError: Error | null = null;
 
-  for (let idx = 0; idx < candidateKeys.length; idx++) {
-    const apiKey = candidateKeys[idx];
-    const url = buildGeminiEndpoint(model, apiKey);
-    const controller = new AbortController();
-    const timer = window.setTimeout(
-      () => controller.abort(),
-      params.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS
-    );
+  for (let modelIdx = 0; modelIdx < modelChain.length; modelIdx++) {
+    const activeModel = modelChain[modelIdx];
+    const now = Date.now();
 
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: params.parts }],
-          generationConfig: params.generationConfig ?? {
-            responseMimeType: 'application/json',
+    // Filter out globally auth-failed keys first, then check per-model rate-limit cooldown
+    const validAuthKeys = rotatedKeys.filter((k) => {
+      const authCd = geminiKeyCooldowns.get(getGeminiAuthCooldownKey(k));
+      return !authCd || now >= authCd.untilMs;
+    });
+
+    if (validAuthKeys.length === 0) {
+      sawAuthErrorAcrossAll = true;
+      continue;
+    }
+
+    const readyKeys = validAuthKeys.filter((k) => {
+      const cd = geminiKeyCooldowns.get(getGeminiModelCooldownKey(activeModel, k));
+      return !cd || now >= cd.untilMs;
+    });
+
+    let candidateKeys = readyKeys;
+    if (candidateKeys.length === 0) {
+      const entries = validAuthKeys
+        .map((k) => ({
+          key: k,
+          cd: geminiKeyCooldowns.get(getGeminiModelCooldownKey(activeModel, k))!,
+        }))
+        .filter((e) => Boolean(e.cd));
+      const hasProbeableRpmKey = entries.some(
+        (e) => !e.cd.isDailyQuota && now - e.cd.setAtMs >= 25_000
+      );
+      if (!hasProbeableRpmKey) {
+        sawRateLimitAcrossAll = true;
+        continue;
+      }
+      entries.sort((a, b) => a.cd.untilMs - b.cd.untilMs);
+      candidateKeys = [entries[0].key];
+    }
+
+    // Track 503 overload retries per model: primary gets 2 retries (3s each), fallback gets 1 retry (1.5s)
+    const max503Retries = modelIdx === 0 ? GEMINI_503_MAX_RETRIES : 1;
+    let retries503Used = 0;
+    let keyIdx = 0;
+
+    while (keyIdx < candidateKeys.length) {
+      const apiKey = candidateKeys[keyIdx];
+      const url = buildGeminiEndpoint(activeModel, apiKey);
+      const controller = new AbortController();
+      const timer = window.setTimeout(
+        () => controller.abort(),
+        params.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS
+      );
+
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
           },
-        }),
-        signal: controller.signal,
-      });
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: params.parts }],
+            generationConfig: params.generationConfig ?? {
+              responseMimeType: 'application/json',
+            },
+          }),
+          signal: controller.signal,
+        });
 
-      const data = (await response.json().catch(() => ({}))) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-          finishReason?: string;
-        }>;
-        error?: { message?: string; status?: string; code?: number };
-      };
+        const data = (await response.json().catch(() => ({}))) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+            finishReason?: string;
+          }>;
+          error?: { message?: string; status?: string; code?: number };
+        };
 
-      if (!response.ok) {
-        const errMsg = data?.error?.message || `HTTP ${response.status}`;
-        if (response.status === 429) {
-          sawRateLimit = true;
-          const isDaily = isDailyQuotaMessage(errMsg);
-          geminiKeyCooldowns.set(apiKey, {
-            untilMs: Date.now() + (isDaily ? DAILY_QUOTA_COOLDOWN_MS : RPM_COOLDOWN_MS),
-            setAtMs: Date.now(),
-            isDailyQuota: isDaily,
-            lastError: errMsg,
-          });
+        if (!response.ok) {
+          const errMsg = data?.error?.message || `HTTP ${response.status}`;
+
+          if (response.status === 429) {
+            sawRateLimitAcrossAll = true;
+            const isDaily = isDailyQuotaMessage(errMsg);
+            geminiKeyCooldowns.set(getGeminiModelCooldownKey(activeModel, apiKey), {
+              untilMs: Date.now() + (isDaily ? DAILY_QUOTA_COOLDOWN_MS : RPM_COOLDOWN_MS),
+              setAtMs: Date.now(),
+              isDailyQuota: isDaily,
+              lastError: errMsg,
+            });
+            lastError = new Error(
+              `Gemini API (${activeModel}) đang giới hạn tần suất (429): ${errMsg}`
+            );
+            keyIdx += 1;
+            continue;
+          }
+
+          if (
+            response.status === 401 ||
+            response.status === 403 ||
+            (response.status === 400 && /api\s*key\s*not\s*valid/i.test(errMsg))
+          ) {
+            sawAuthErrorAcrossAll = true;
+            geminiKeyCooldowns.set(getGeminiAuthCooldownKey(apiKey), {
+              untilMs: Date.now() + AUTH_ERROR_COOLDOWN_MS,
+              setAtMs: Date.now(),
+              isDailyQuota: true,
+              lastError: errMsg,
+            });
+            lastError = new Error(
+              `Khóa Gemini API không hợp lệ hoặc chưa cấp quyền (${response.status}): ${errMsg}. Hãy bấm "Cài đặt khóa AI" để dán mã khóa AIzaSy... mới.`
+            );
+            keyIdx += 1;
+            continue;
+          }
+
+          if (response.status === 503 || response.status >= 500) {
+            sawServerOverloadAcrossAll = true;
+            lastError = new Error(
+              `Máy chủ Gemini (${activeModel}) đang quá tải (${response.status}): ${errMsg}`
+            );
+            if (retries503Used < max503Retries) {
+              retries503Used += 1;
+              await sleep(modelIdx === 0 ? GEMINI_503_RETRY_DELAY_MS : 1_200);
+              if (candidateKeys.length > 1) {
+                keyIdx = (keyIdx + 1) % candidateKeys.length;
+              }
+              continue;
+            }
+            // Exhausted 503 retries on this model -> break key loop and switch immediately to fallback model
+            break;
+          }
+
+          if (response.status === 404) {
+            lastError = new Error(
+              `Không tìm thấy model Gemini "${activeModel}" (404): ${errMsg}`
+            );
+            // Try fallback model instead of failing hard if a preview/lite alias is unavailable
+            break;
+          }
+
+          throw new Error(`Lỗi Gemini API (${response.status}): ${errMsg}`);
+        }
+
+        geminiKeyCooldowns.delete(getGeminiAuthCooldownKey(apiKey));
+        geminiKeyCooldowns.delete(getGeminiModelCooldownKey(activeModel, apiKey));
+
+        const text = (data?.candidates?.[0]?.content?.parts || [])
+          .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+          .join('');
+
+        if (!text.trim()) {
+          throw new Error(`Gemini API (${activeModel}) trả về phản hồi trống.`);
+        }
+
+        return { text, model: activeModel };
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
           lastError = new Error(
-            `Gemini API đang giới hạn tần suất (429): ${errMsg}`
+            `Kết nối Gemini API (${activeModel}) vượt quá thời gian chờ. Đang chuyển model dự phòng...`
           );
-          continue;
+          sawServerOverloadAcrossAll = true;
+          break;
         }
-        if (response.status === 401 || response.status === 403 || (response.status === 400 && /api\s*key\s*not\s*valid/i.test(errMsg))) {
-          sawAuthError = true;
-          geminiKeyCooldowns.set(apiKey, {
-            untilMs: Date.now() + AUTH_ERROR_COOLDOWN_MS,
-            setAtMs: Date.now(),
-            isDailyQuota: true,
-            lastError: errMsg,
-          });
-          lastError = new Error(
-            `Khóa Gemini API không hợp lệ hoặc chưa cấp quyền (${response.status}): ${errMsg}. Hãy bấm "Cài đặt khóa AI" để dán mã khóa AIzaSy... mới.`
-          );
-          continue;
+        if (err instanceof AllGeminiKeysExhaustedError) {
+          throw err;
         }
-        if (response.status === 404) {
-          throw new Error(
-            `Không tìm thấy model Gemini "${model}" (404): ${errMsg}`
-          );
+        const normalizedErr = err instanceof Error ? err : new Error(String(err));
+        if (normalizedErr !== lastError) {
+          throw normalizedErr;
         }
-        if (response.status >= 500 && idx < candidateKeys.length - 1) {
-          lastError = new Error(`Lỗi máy chủ Gemini (${response.status}): ${errMsg}`);
-          await sleep(400);
-          continue;
-        }
-        throw new Error(`Lỗi Gemini API (${response.status}): ${errMsg}`);
+      } finally {
+        window.clearTimeout(timer);
       }
-
-      geminiKeyCooldowns.delete(apiKey);
-
-      const text = (data?.candidates?.[0]?.content?.parts || [])
-        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-        .join('');
-
-      if (!text.trim()) {
-        throw new Error('Gemini API trả về phản hồi trống.');
-      }
-
-      return { text, model };
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        lastError = new Error(
-          'Kết nối Gemini API vượt quá thời gian chờ. Vui lòng thử lại sau giây lát.'
-        );
-        throw lastError;
-      }
-      if (err instanceof AllGeminiKeysExhaustedError) {
-        throw err;
-      }
-      const normalizedErr = err instanceof Error ? err : new Error(String(err));
-      if (normalizedErr !== lastError) {
-        throw normalizedErr;
-      }
-    } finally {
-      window.clearTimeout(timer);
     }
   }
 
-  if (sawRateLimit && !sawAuthError) {
+  if (sawRateLimitAcrossAll && !sawAuthErrorAcrossAll) {
     throw new AllGeminiKeysExhaustedError(
-      `Tất cả ${apiKeys.length} khóa Gemini API đều đã chạm giới hạn tần suất / hết lượt trong ngày (429).`
+      `Tất cả ${apiKeys.length} khóa Gemini API (cả model chính và dự phòng) đều đã chạm giới hạn tần suất / hết lượt trong ngày (429).`
     );
   }
 
-  if (sawAuthError) {
+  if (sawAuthErrorAcrossAll && !sawRateLimitAcrossAll && !sawServerOverloadAcrossAll) {
     throw new AllGeminiKeysExhaustedError(
       lastError?.message ||
         'Khóa Gemini API không hợp lệ (401/403). Vui lòng bấm "Cài đặt khóa AI" để dán mã khóa AIzaSy... hợp lệ.'
@@ -600,7 +663,11 @@ async function callGeminiDirect(params: {
 
   throw (
     lastError ||
-    new Error('Không thể kết nối Gemini API bằng các khóa hiện có.')
+    new Error(
+      sawServerOverloadAcrossAll
+        ? 'Máy chủ Gemini (kể cả model dự phòng) đang quá tải (503). Vui lòng thử lại sau ít phút.'
+        : 'Không thể kết nối Gemini API bằng các khóa hiện có.'
+    )
   );
 }
 

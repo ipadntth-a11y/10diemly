@@ -59,7 +59,7 @@ service cloud.firestore {
 
     function isValidClassroom(data) {
       return data.keys().hasAll(['id', 'teacherId', 'name', 'subject', 'grade', 'academicYear', 'joinCode', 'studentCount', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'teacherId', 'name', 'subject', 'grade', 'academicYear', 'joinCode', 'studentCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'teacherId', 'name', 'subject', 'grade', 'academicYear', 'joinCode', 'studentCount', 'weeklyXpTarget', 'attendanceBonusScore', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.teacherId)
         && data.teacherId == request.auth.uid
@@ -69,6 +69,8 @@ service cloud.firestore {
         && data.academicYear is string && data.academicYear.size() <= 30
         && data.joinCode is string && data.joinCode.size() >= 3 && data.joinCode.size() <= 20 && data.joinCode.matches('^[a-zA-Z0-9_\\-]+$')
         && data.studentCount is int && data.studentCount >= 0 && data.studentCount <= 1000
+        && (!('weeklyXpTarget' in data) || (data.weeklyXpTarget is int && data.weeklyXpTarget >= 20 && data.weeklyXpTarget <= 2000))
+        && (!('attendanceBonusScore' in data) || (data.attendanceBonusScore is number && data.attendanceBonusScore >= 0 && data.attendanceBonusScore <= 10))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -155,13 +157,15 @@ service cloud.firestore {
 
     function isValidClassRosterShape(data) {
       return data.keys().hasAll(['id', 'teacherId', 'classId', 'className', 'subject', 'joinCode', 'studentEntries', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'teacherId', 'classId', 'className', 'subject', 'joinCode', 'studentEntries', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'teacherId', 'classId', 'className', 'subject', 'joinCode', 'weeklyXpTarget', 'attendanceBonusScore', 'studentEntries', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.teacherId)
         && isValidId(data.classId)
         && data.className is string && data.className.size() >= 1 && data.className.size() <= 100
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
         && data.joinCode is string && data.joinCode.size() >= 3 && data.joinCode.size() <= 30 && data.joinCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('weeklyXpTarget' in data) || (data.weeklyXpTarget is int && data.weeklyXpTarget >= 20 && data.weeklyXpTarget <= 2000))
+        && (!('attendanceBonusScore' in data) || (data.attendanceBonusScore is number && data.attendanceBonusScore >= 0 && data.attendanceBonusScore <= 10))
         && data.studentEntries is list && data.studentEntries.size() <= 200
         && (data.studentEntries.size() == 0 || data.studentEntries[0] is map)
         && data.createdAt is timestamp
@@ -301,7 +305,7 @@ service cloud.firestore {
         && incoming().teacherId == existing().teacherId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'grade', 'academicYear', 'joinCode', 'studentCount', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'grade', 'academicYear', 'joinCode', 'studentCount', 'weeklyXpTarget', 'attendanceBonusScore', 'updatedAt']);
       allow delete: if isVerified() && isValidId(classId) && existing().teacherId == request.auth.uid;
 
       // /classes/{classId}/students/{studentId}
@@ -380,7 +384,7 @@ service cloud.firestore {
           && incoming().joinCode == existing().joinCode
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['className', 'subject', 'studentEntries', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['className', 'subject', 'weeklyXpTarget', 'attendanceBonusScore', 'studentEntries', 'updatedAt'])
         ) || (
           isVerified()
           && request.auth.token.email is string

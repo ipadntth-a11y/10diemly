@@ -33,6 +33,7 @@ import {
   ensureTeacherProfileAndSeed,
   extractFriendlyFirestoreError,
   getUserProfile,
+  subscribeTeacherClassRosters,
   subscribeTeacherWorkspace,
 } from './services/firestoreService';
 import { subscribeTeacherReferenceMaterials } from './services/referenceBankService';
@@ -42,6 +43,7 @@ import {
 } from './services/geminiService';
 import { importVatLi12Tap1PackForTeacher } from './data/vatLi12Tap1ReferencePack';
 import type {
+  ClassRoster,
   Classroom,
   Exam,
   ParentMessage,
@@ -134,6 +136,7 @@ function AppShell() {
 
   // Live Firestore collections for Teacher Workspace
   const [classes, setClasses] = useState<Classroom[]>([]);
+  const [teacherRosters, setTeacherRosters] = useState<ClassRoster[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [parentMessages, setParentMessages] = useState<ParentMessage[]>([]);
@@ -205,6 +208,7 @@ function AppShell() {
   useEffect(() => {
     if (!authReady || !user || sessionRole !== 'teacher') {
       setClasses([]);
+      setTeacherRosters([]);
       setExams([]);
       setSubmissions([]);
       setParentMessages([]);
@@ -215,6 +219,7 @@ function AppShell() {
 
     let active = true;
     let unsubWorkspace: (() => void) | null = null;
+    let unsubRosters: (() => void) | null = null;
     let unsubReferences: (() => void) | null = null;
     setReferencesLoaded(false);
 
@@ -250,6 +255,9 @@ function AppShell() {
           setSubmissions,
           setParentMessages
         );
+        unsubRosters = subscribeTeacherClassRosters(user.uid, (rows) => {
+          if (active) setTeacherRosters(rows);
+        });
         unsubReferences = subscribeTeacherReferenceMaterials(user.uid, (mats) => {
           if (!active) return;
           setReferenceMaterials(mats);
@@ -265,6 +273,7 @@ function AppShell() {
     return () => {
       active = false;
       if (unsubWorkspace) unsubWorkspace();
+      if (unsubRosters) unsubRosters();
       if (unsubReferences) unsubReferences();
     };
   }, [authReady, user, sessionRole]);
@@ -658,6 +667,7 @@ function AppShell() {
             <OverviewView
               teacherId={user.uid}
               classes={classes}
+              rosters={teacherRosters}
               exams={exams}
               submissions={submissions}
               onOpenExam={(examId) => {

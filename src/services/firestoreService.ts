@@ -59,6 +59,10 @@ import {
 } from '../utils/googleStudentMatch';
 import { hashStudentPin, isValidFourDigitPin, normalizeFourDigitPin } from '../utils/studentPin';
 import {
+  normalizeAttendanceBonusScore,
+  normalizeClassWeeklyTarget,
+} from '../utils/weeklyKpi';
+import {
   fetchStudentJournalDoc,
   loadLocalJournalEntriesForStudent,
   loadLocalSubmissionsForClass,
@@ -162,6 +166,8 @@ async function syncSingleClassRoster(
   const joinCode = normalizeJoinCode(cls.joinCode);
   if (joinCode.length < 3) return;
   const rosterRef = doc(db, 'classRosters', joinCode);
+  const weeklyXpTarget = normalizeClassWeeklyTarget(cls.weeklyXpTarget);
+  const attendanceBonusScore = normalizeAttendanceBonusScore(cls.attendanceBonusScore);
   try {
     const existingSnap = await getDoc(rosterRef);
     const existingEntries = existingSnap.exists()
@@ -172,6 +178,8 @@ async function syncSingleClassRoster(
       await updateDoc(rosterRef, {
         className: clampStr(cls.name, 100) || 'Lớp',
         subject: clampStr(cls.subject, 80) || 'Vật lí',
+        weeklyXpTarget,
+        attendanceBonusScore,
         studentEntries,
         updatedAt: serverTimestamp(),
       });
@@ -183,6 +191,8 @@ async function syncSingleClassRoster(
         className: clampStr(cls.name, 100) || 'Lớp',
         subject: clampStr(cls.subject, 80) || 'Vật lí',
         joinCode,
+        weeklyXpTarget,
+        attendanceBonusScore,
         studentEntries,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -731,6 +741,8 @@ export async function createClassroom(
     grade: string;
     academicYear: string;
     joinCode?: string;
+    weeklyXpTarget?: number;
+    attendanceBonusScore?: number;
   }
 ): Promise<string> {
   if (!teacherId) {
@@ -777,6 +789,8 @@ export async function createClassroom(
     academicYear: clampStr(input.academicYear, 30) || '2025–2026',
     joinCode,
     studentCount: 0,
+    weeklyXpTarget: normalizeClassWeeklyTarget(input.weeklyXpTarget),
+    attendanceBonusScore: normalizeAttendanceBonusScore(input.attendanceBonusScore),
   };
   try {
     await setDoc(doc(db, 'classes', id), {
@@ -800,6 +814,8 @@ export async function updateClassroom(
     grade?: string;
     academicYear?: string;
     joinCode?: string;
+    weeklyXpTarget?: number;
+    attendanceBonusScore?: number;
   }
 ): Promise<void> {
   const path = `classes/${classId}`;
@@ -858,6 +874,14 @@ export async function updateClassroom(
     patch.academicYear !== undefined
       ? clampStr(patch.academicYear, 30) || existingCls.academicYear
       : existingCls.academicYear;
+  const nextWeeklyXpTarget =
+    patch.weeklyXpTarget !== undefined
+      ? normalizeClassWeeklyTarget(patch.weeklyXpTarget)
+      : normalizeClassWeeklyTarget(existingCls.weeklyXpTarget);
+  const nextAttendanceBonusScore =
+    patch.attendanceBonusScore !== undefined
+      ? normalizeAttendanceBonusScore(patch.attendanceBonusScore)
+      : normalizeAttendanceBonusScore(existingCls.attendanceBonusScore);
 
   try {
     await updateDoc(doc(db, 'classes', classId), {
@@ -866,6 +890,8 @@ export async function updateClassroom(
       grade: nextGrade,
       academicYear: nextAcademicYear,
       joinCode: nextJoinCode,
+      weeklyXpTarget: nextWeeklyXpTarget,
+      attendanceBonusScore: nextAttendanceBonusScore,
       updatedAt: serverTimestamp(),
     });
 
@@ -876,6 +902,8 @@ export async function updateClassroom(
       grade: nextGrade,
       academicYear: nextAcademicYear,
       joinCode: nextJoinCode,
+      weeklyXpTarget: nextWeeklyXpTarget,
+      attendanceBonusScore: nextAttendanceBonusScore,
     };
 
     const stuSnap = await getDocs(
@@ -3662,15 +3690,14 @@ export async function saveFirstTimeStudentPinInRoster(params: {
   const pinHash = await hashStudentPin(cleanPin, `${joinCode}:${target.id}`);
   const nowIso = new Date().toISOString();
   const nextEntry: ClassRosterEntry = {
+    ...target,
     id: target.id,
     fullName: target.fullName,
     studentCode: target.studentCode || '',
-    ...(target.email ? { email: target.email } : {}),
-    ...(target.linkedEmail ? { linkedEmail: target.linkedEmail } : {}),
-    ...(target.linkedUid ? { linkedUid: target.linkedUid } : {}),
     pinHash,
     pinUpdatedAt: nowIso,
   };
+  delete nextEntry.pinResetRequestedAt;
   entries[idx] = nextEntry;
 
   try {
@@ -3724,14 +3751,10 @@ export async function requestStudentPinResetInRoster(params: {
 
   const target = entries[idx];
   const nextEntry: ClassRosterEntry = {
+    ...target,
     id: target.id,
     fullName: target.fullName,
     studentCode: target.studentCode || '',
-    ...(target.email ? { email: target.email } : {}),
-    ...(target.linkedEmail ? { linkedEmail: target.linkedEmail } : {}),
-    ...(target.linkedUid ? { linkedUid: target.linkedUid } : {}),
-    ...(target.pinHash ? { pinHash: target.pinHash } : {}),
-    ...(target.pinUpdatedAt ? { pinUpdatedAt: target.pinUpdatedAt } : {}),
     pinResetRequestedAt: new Date().toISOString(),
   };
   entries[idx] = nextEntry;
@@ -3801,16 +3824,18 @@ export async function teacherUpdateStudentPinInRoster(params: {
   }
 
   const nextEntry: ClassRosterEntry = {
+    ...target,
     id: target.id,
     fullName: target.fullName,
     studentCode: target.studentCode || '',
-    ...(target.email ? { email: target.email } : {}),
-    ...(target.linkedEmail ? { linkedEmail: target.linkedEmail } : {}),
-    ...(target.linkedUid ? { linkedUid: target.linkedUid } : {}),
-    ...(params.action === 'set' && nextPinHash
-      ? { pinHash: nextPinHash, pinUpdatedAt: nowIso }
-      : {}),
   };
+  delete nextEntry.pinHash;
+  delete nextEntry.pinUpdatedAt;
+  delete nextEntry.pinResetRequestedAt;
+  if (params.action === 'set' && nextPinHash) {
+    nextEntry.pinHash = nextPinHash;
+    nextEntry.pinUpdatedAt = nowIso;
+  }
   entries[idx] = nextEntry;
 
   try {
@@ -3826,6 +3851,81 @@ export async function teacherUpdateStudentPinInRoster(params: {
     ...freshData,
     studentEntries: [...entries].sort(compareStudentsByCode),
   };
+}
+
+export async function syncStudentActivityToRoster(params: {
+  joinCode: string;
+  entryId?: string;
+  studentCode?: string;
+  studentName: string;
+  activeDates: string[];
+  weeklyKey: string;
+  weeklyBonusXp: number;
+  totalBonusXp: number;
+}): Promise<void> {
+  const joinCode = normalizeJoinCode(params.joinCode);
+  if (joinCode.length < 3 || !params.studentName.trim()) return;
+  const rosterRef = doc(db, 'classRosters', joinCode);
+  try {
+    const snap = await getDoc(rosterRef);
+    if (!snap.exists()) return;
+    const freshData = snap.data() as ClassRoster;
+    const entries = Array.isArray(freshData.studentEntries)
+      ? [...freshData.studentEntries]
+      : [];
+    const idx = rosterEntryMatchIndex(entries, {
+      entryId: params.entryId,
+      studentCode: params.studentCode,
+      studentName: params.studentName,
+    });
+    if (idx < 0) return;
+    const target = entries[idx];
+
+    const dateSet = new Set<string>(Array.isArray(target.activeDates) ? target.activeDates : []);
+    params.activeDates.forEach((d) => {
+      if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+        dateSet.add(d);
+      }
+    });
+    const mergedDates = Array.from(dateSet).sort().slice(-14);
+
+    const existingWeekBonus =
+      target.weeklyKey === params.weeklyKey ? Number(target.weeklyBonusXp || 0) : 0;
+    const nextWeeklyBonus = Math.max(0, Math.round(Math.max(existingWeekBonus, params.weeklyBonusXp)));
+    const nextTotalBonus = Math.max(
+      0,
+      Math.round(Math.max(Number(target.totalBonusXp || 0), params.totalBonusXp))
+    );
+
+    const prevDatesStr = JSON.stringify(target.activeDates || []);
+    const nextDatesStr = JSON.stringify(mergedDates);
+    if (
+      prevDatesStr === nextDatesStr &&
+      target.weeklyKey === params.weeklyKey &&
+      Number(target.weeklyBonusXp || 0) === nextWeeklyBonus &&
+      Number(target.totalBonusXp || 0) === nextTotalBonus
+    ) {
+      return;
+    }
+
+    const nextEntry: ClassRosterEntry = {
+      ...target,
+      ...(mergedDates.length > 0 ? { activeDates: mergedDates } : {}),
+      weeklyKey: params.weeklyKey,
+      ...(nextWeeklyBonus > 0 ? { weeklyBonusXp: nextWeeklyBonus } : {}),
+      ...(nextTotalBonus > 0 ? { totalBonusXp: nextTotalBonus } : {}),
+    };
+    if (nextWeeklyBonus === 0) delete nextEntry.weeklyBonusXp;
+    if (nextTotalBonus === 0) delete nextEntry.totalBonusXp;
+
+    entries[idx] = nextEntry;
+    await updateDoc(rosterRef, {
+      studentEntries: entries,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn(`Could not sync student activity to roster ${joinCode}:`, err);
+  }
 }
 
 function sanitizeSubmissionForStudentLookup(sub: Submission): Submission {

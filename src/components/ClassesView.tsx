@@ -51,6 +51,14 @@ import { downloadExcelWorkbook } from '../utils/exportReports';
 import { compareStudentsByCode, formatScore } from '../utils/formatters';
 import { findMatchingEntryInRoster } from '../utils/googleStudentMatch';
 import { isValidFourDigitPin, normalizeFourDigitPin } from '../utils/studentPin';
+import {
+  computeClassStudentsKpiRows,
+  DEFAULT_ATTENDANCE_BONUS_SCORE,
+  DEFAULT_WEEKLY_XP_TARGET,
+  getCurrentWeekWindow,
+  normalizeAttendanceBonusScore,
+  normalizeClassWeeklyTarget,
+} from '../utils/weeklyKpi';
 
 interface ClassesViewProps {
   teacherId: string;
@@ -95,6 +103,12 @@ export function ClassesView({
   const [classJoinCode, setClassJoinCode] = useState('');
   const [classSubject, setClassSubject] = useState('Vật lí 12');
   const [classGrade, setClassGrade] = useState('Khối 12');
+  const [createWeeklyXpTarget, setCreateWeeklyXpTarget] = useState(
+    String(DEFAULT_WEEKLY_XP_TARGET)
+  );
+  const [createAttendanceBonus, setCreateAttendanceBonus] = useState(
+    String(DEFAULT_ATTENDANCE_BONUS_SCORE)
+  );
   const [creatingClass, setCreatingClass] = useState(false);
   const [createClassError, setCreateClassError] = useState<string | null>(null);
   const [seedingSample, setSeedingSample] = useState(false);
@@ -106,8 +120,23 @@ export function ClassesView({
   const [editClassSubject, setEditClassSubject] = useState('');
   const [editClassGrade, setEditClassGrade] = useState('');
   const [editClassYear, setEditClassYear] = useState('');
+  const [editWeeklyXpTarget, setEditWeeklyXpTarget] = useState(
+    String(DEFAULT_WEEKLY_XP_TARGET)
+  );
+  const [editAttendanceBonus, setEditAttendanceBonus] = useState(
+    String(DEFAULT_ATTENDANCE_BONUS_SCORE)
+  );
   const [savingClassEdit, setSavingClassEdit] = useState(false);
   const [editClassError, setEditClassError] = useState<string | null>(null);
+
+  // Inline quick KPI settings for selected class
+  const [quickWeeklyXpTarget, setQuickWeeklyXpTarget] = useState(
+    String(DEFAULT_WEEKLY_XP_TARGET)
+  );
+  const [quickAttendanceBonus, setQuickAttendanceBonus] = useState(
+    String(DEFAULT_ATTENDANCE_BONUS_SCORE)
+  );
+  const [savingQuickKpi, setSavingQuickKpi] = useState(false);
 
   // Bulk import / add student modal
   const [showImportModal, setShowImportModal] = useState(false);
@@ -230,6 +259,33 @@ export function ClassesView({
     setConfirmMergeDuplicates(false);
   }, [selectedClassId]);
 
+  useEffect(() => {
+    if (!activeClass) return;
+    setQuickWeeklyXpTarget(String(normalizeClassWeeklyTarget(activeClass.weeklyXpTarget)));
+    setQuickAttendanceBonus(
+      String(normalizeAttendanceBonusScore(activeClass.attendanceBonusScore))
+    );
+  }, [activeClass]);
+
+  const classKpiRows = useMemo(() => {
+    if (!activeClass) return [];
+    return computeClassStudentsKpiRows({
+      classroom: activeClass,
+      roster: activeRoster,
+      students,
+      submissions,
+      exams,
+    });
+  }, [activeClass, activeRoster, students, submissions, exams]);
+
+  const classKpiByStudentId = useMemo(() => {
+    const map = new Map<string, (typeof classKpiRows)[number]>();
+    classKpiRows.forEach((row) => {
+      map.set(row.studentId, row);
+    });
+    return map;
+  }, [classKpiRows]);
+
   const handleQuickClearPin = async (
     joinCode: string,
     classNameLabel: string,
@@ -328,12 +384,16 @@ export function ClassesView({
         subject: classSubject.trim() || 'Vật lí',
         grade: classGrade.trim() || 'Khối 12',
         academicYear: '2025–2026',
+        weeklyXpTarget: normalizeClassWeeklyTarget(Number(createWeeklyXpTarget)),
+        attendanceBonusScore: normalizeAttendanceBonusScore(Number(createAttendanceBonus)),
         ...(classJoinCode.trim() ? { joinCode: classJoinCode.trim() } : {}),
       });
       pendingClassIdRef.current = id;
       setSelectedClassId(id);
       setClassName('');
       setClassJoinCode('');
+      setCreateWeeklyXpTarget(String(DEFAULT_WEEKLY_XP_TARGET));
+      setCreateAttendanceBonus(String(DEFAULT_ATTENDANCE_BONUS_SCORE));
       setShowCreateClass(false);
     } catch (err) {
       setCreateClassError(extractFriendlyFirestoreError(err));
@@ -350,6 +410,8 @@ export function ClassesView({
     setEditClassSubject(cls.subject);
     setEditClassGrade(cls.grade || '');
     setEditClassYear(cls.academicYear || '2025–2026');
+    setEditWeeklyXpTarget(String(normalizeClassWeeklyTarget(cls.weeklyXpTarget)));
+    setEditAttendanceBonus(String(normalizeAttendanceBonusScore(cls.attendanceBonusScore)));
   };
 
   const handleSaveClassEdit = async (e: React.FormEvent) => {
@@ -376,12 +438,44 @@ export function ClassesView({
         subject: editClassSubject.trim() || editingClass.subject,
         grade: editClassGrade.trim(),
         academicYear: editClassYear.trim() || editingClass.academicYear,
+        weeklyXpTarget: normalizeClassWeeklyTarget(Number(editWeeklyXpTarget)),
+        attendanceBonusScore: normalizeAttendanceBonusScore(Number(editAttendanceBonus)),
       });
       setEditingClass(null);
     } catch (err) {
       setEditClassError(extractFriendlyFirestoreError(err));
     } finally {
       setSavingClassEdit(false);
+    }
+  };
+
+  const handleSaveQuickKpi = async (
+    targetOverride?: number,
+    bonusOverride?: number
+  ) => {
+    if (!activeClass) return;
+    const nextTarget = normalizeClassWeeklyTarget(
+      targetOverride ?? Number(quickWeeklyXpTarget)
+    );
+    const nextBonus = normalizeAttendanceBonusScore(
+      bonusOverride ?? Number(quickAttendanceBonus)
+    );
+    setQuickWeeklyXpTarget(String(nextTarget));
+    setQuickAttendanceBonus(String(nextBonus));
+    setSavingQuickKpi(true);
+    setPageError(null);
+    try {
+      await updateClassroom(activeClass.id, teacherId, {
+        weeklyXpTarget: nextTarget,
+        attendanceBonusScore: nextBonus,
+      });
+      setPageNotice(
+        `Đã lưu KPI Tuần Lớp ${activeClass.name}: tối thiểu ${nextTarget} XP/tuần · Thưởng chuyên cần +${nextBonus}đ.`
+      );
+    } catch (err) {
+      setPageError(extractFriendlyFirestoreError(err));
+    } finally {
+      setSavingQuickKpi(false);
     }
   };
 
@@ -1158,23 +1252,40 @@ export function ClassesView({
                       'Điểm TB (/10)',
                       'Cao nhất (/10)',
                       'Gần nhất (/10)',
+                      'XP Tuần',
+                      'Mục tiêu KPI Tuần',
+                      'Trạng thái KPI',
+                      'Streak (ngày)',
+                      'Điểm chuyên cần (+đ)',
                       'SĐT phụ huynh',
                       'Chi tiết các bài làm',
                     ],
-                    rows: reportRows.map((row, rIdx) => [
-                      rIdx + 1,
-                      row.student.studentCode || '',
-                      row.student.fullName,
-                      row.className,
-                      row.submissionCount,
-                      row.avgScore10 !== null ? Number(row.avgScore10.toFixed(2)) : '',
-                      row.highestScore10 !== null ? Number(row.highestScore10.toFixed(2)) : '',
-                      row.latestScore10 !== null ? Number(row.latestScore10.toFixed(2)) : '',
-                      row.student.parentPhone || '',
-                      row.attempts
-                        .map((a) => `${a.examTitle}: ${a.score10.toFixed(2)}/10`)
-                        .join(' | '),
-                    ]),
+                    rows: reportRows.map((row, rIdx) => {
+                      const kpiRow = classKpiByStudentId.get(row.student.id);
+                      return [
+                        rIdx + 1,
+                        row.student.studentCode || '',
+                        row.student.fullName,
+                        row.className,
+                        row.submissionCount,
+                        row.avgScore10 !== null ? Number(row.avgScore10.toFixed(2)) : '',
+                        row.highestScore10 !== null ? Number(row.highestScore10.toFixed(2)) : '',
+                        row.latestScore10 !== null ? Number(row.latestScore10.toFixed(2)) : '',
+                        kpiRow ? kpiRow.weeklyXp : 0,
+                        kpiRow ? kpiRow.weeklyTarget : normalizeClassWeeklyTarget(activeClass.weeklyXpTarget),
+                        kpiRow
+                          ? kpiRow.needsMakeup
+                            ? `${kpiRow.kpiStatusLabel} (Cần làm bài bù)`
+                            : kpiRow.kpiStatusLabel
+                          : 'Chưa đạt',
+                        kpiRow ? kpiRow.effectiveStreakCount : 0,
+                        kpiRow ? kpiRow.convertedAttendanceScore : 0,
+                        row.student.parentPhone || '',
+                        row.attempts
+                          .map((a) => `${a.examTitle}: ${a.score10.toFixed(2)}/10`)
+                          .join(' | '),
+                      ];
+                    }),
                   },
                 ]
               );
@@ -1264,12 +1375,83 @@ export function ClassesView({
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-white border border-[#DAE5E0]">
-                    <div className="text-[#597169]">Cao nhất / Thấp nhất</div>
-                    <div className="font-serif text-lg font-semibold text-[#0D221D] mt-0.5 tabular-nums">
-                      {clsStat && clsStat.submissionCount > 0
-                        ? `${clsStat.highest10.toFixed(2)} / ${clsStat.lowest10.toFixed(2)}`
-                        : '—'}
+                    <div className="text-[#597169]">Đạt KPI Tuần ({getCurrentWeekWindow().label})</div>
+                    <div className="font-serif text-xl font-semibold text-[#0F4C3F] mt-0.5 tabular-nums">
+                      {classKpiRows.filter((r) => r.attendanceAchieved).length}/{classKpiRows.length} HS
                     </div>
+                  </div>
+                </div>
+
+                {/* Per-Class Weekly KPI & Attendance Bonus Quick Settings */}
+                <div className="p-3.5 rounded-xl bg-white border border-[#DAE5E0] flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-[#0D221D]">
+                      Cài đặt KPI XP Tuần &amp; Điểm chuyên cần — Lớp {activeClass.name}
+                    </div>
+                    <div className="text-[11px] text-[#597169]">
+                      HS đạt đủ XP tối thiểu trong tuần (T2–CN) tự động nhận trạng thái &ldquo;Đạt chuyên cần&rdquo; và cộng điểm thưởng; thiếu KPI tuần trước sẽ reset Streak và nhắc làm bài bù.
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={savingQuickKpi}
+                      onClick={() => void handleSaveQuickKpi(100, Number(quickAttendanceBonus) || 0.5)}
+                      className={`px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                        Number(quickWeeklyXpTarget) === 100
+                          ? 'bg-[#EFF7F3] border-[#0F4C3F] text-[#0F4C3F]'
+                          : 'bg-[#F8FAF9] border-[#CEDCD6] text-[#4A615A]'
+                      }`}
+                    >
+                      100 XP (Thường)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingQuickKpi}
+                      onClick={() => void handleSaveQuickKpi(150, Number(quickAttendanceBonus) || 0.5)}
+                      className={`px-2.5 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                        Number(quickWeeklyXpTarget) === 150
+                          ? 'bg-[#FDF8EB] border-[#C89B2B] text-[#7A580B]'
+                          : 'bg-[#F8FAF9] border-[#CEDCD6] text-[#4A615A]'
+                      }`}
+                    >
+                      150 XP (Ôn thi)
+                    </button>
+                    <label className="inline-flex items-center gap-1.5 text-[#3A524A] font-medium">
+                      <span>KPI:</span>
+                      <input
+                        type="number"
+                        min={20}
+                        max={2000}
+                        step={10}
+                        value={quickWeeklyXpTarget}
+                        onChange={(e) => setQuickWeeklyXpTarget(e.target.value)}
+                        className="w-20 px-2 py-1 rounded-lg border border-[#CEDCD6] font-mono text-xs text-[#0D221D] tabular-nums"
+                      />
+                      <span>XP</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-[#3A524A] font-medium">
+                      <span>Thưởng:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        step={0.1}
+                        value={quickAttendanceBonus}
+                        onChange={(e) => setQuickAttendanceBonus(e.target.value)}
+                        className="w-16 px-2 py-1 rounded-lg border border-[#CEDCD6] font-mono text-xs text-[#0D221D] tabular-nums"
+                      />
+                      <span>đ</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={savingQuickKpi}
+                      onClick={() => void handleSaveQuickKpi()}
+                      className="px-3 py-1.5 rounded-lg bg-[#0F4C3F] hover:bg-[#0A362C] text-white font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {savingQuickKpi ? 'Đang lưu...' : 'Lưu KPI lớp'}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1315,6 +1497,9 @@ export function ClassesView({
                       </button>
                     </th>
                     <th className="py-3 pr-4">Kết quả làm bài</th>
+                    <th className="py-3 pr-4 whitespace-nowrap">XP Tuần</th>
+                    <th className="py-3 pr-4 whitespace-nowrap">Trạng thái KPI</th>
+                    <th className="py-3 pr-4 whitespace-nowrap">Chuyên cần</th>
                     <th className="py-3 pr-4">Phụ huynh</th>
                     <th className="py-3 pr-4">SĐT phụ huynh</th>
                     <th className="py-3 text-right">Thao tác</th>
@@ -1567,6 +1752,62 @@ export function ClassesView({
                               <span className="text-[#8DA29B]">Chưa nộp bài</span>
                             )}
                           </td>
+                          {(() => {
+                            const kpiRow = classKpiByStudentId.get(stu.id);
+                            const wXp = kpiRow?.weeklyXp ?? 0;
+                            const wTarget =
+                              kpiRow?.weeklyTarget ??
+                              normalizeClassWeeklyTarget(activeClass.weeklyXpTarget);
+                            const bonus = kpiRow?.convertedAttendanceScore ?? 0;
+                            const statusLabel = kpiRow?.kpiStatusLabel ?? 'Chưa đạt';
+                            const statusTone =
+                              kpiRow?.kpiStatus === 'exceeded'
+                                ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                                : kpiRow?.kpiStatus === 'achieved'
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : kpiRow?.kpiStatus === 'close'
+                                    ? 'bg-amber-50 border-amber-200 text-[#9A3412]'
+                                    : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]';
+
+                            return (
+                              <>
+                                <td className="py-3 pr-4 text-xs tabular-nums whitespace-nowrap">
+                                  <div className="font-mono font-bold text-[#0D221D]">
+                                    {wXp.toLocaleString('vi-VN')} / {wTarget.toLocaleString('vi-VN')} XP
+                                  </div>
+                                  <div className="text-[11px] text-[#597169]">
+                                    Tổng {(kpiRow?.totalXp ?? 0).toLocaleString('vi-VN')} XP
+                                  </div>
+                                </td>
+                                <td className="py-3 pr-4 text-xs whitespace-nowrap">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${statusTone}`}
+                                    >
+                                      {statusLabel}
+                                    </span>
+                                    {kpiRow?.needsMakeup && (
+                                      <span className="px-2 py-0.5 rounded-md bg-[#FEF2F2] border border-[#FCA5A5] text-[10px] font-bold text-[#B91C1C]">
+                                        Cần làm bài bù
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-[#597169] mt-0.5 tabular-nums">
+                                    Streak: {kpiRow?.effectiveStreakCount ?? 0} ngày
+                                  </div>
+                                </td>
+                                <td className="py-3 pr-4 text-xs whitespace-nowrap tabular-nums">
+                                  {kpiRow?.attendanceAchieved ? (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-bold text-emerald-800">
+                                      +{bonus}đ · Đạt
+                                    </span>
+                                  ) : (
+                                    <span className="text-[#8DA29B] font-medium">0đ</span>
+                                  )}
+                                </td>
+                              </>
+                            );
+                          })()}
                       <td className="py-3 pr-4 text-[#3A524A]">
                         {stu.parentName || '—'}
                       </td>
@@ -1710,6 +1951,37 @@ export function ClassesView({
                     value={classGrade}
                     onChange={(e) => setClassGrade(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCD6] text-sm focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#3A524A] mb-1.5">
+                    Mục tiêu KPI tuần (XP)
+                  </label>
+                  <input
+                    type="number"
+                    min={20}
+                    max={2000}
+                    step={10}
+                    value={createWeeklyXpTarget}
+                    onChange={(e) => setCreateWeeklyXpTarget(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCD6] text-sm font-mono focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#3A524A] mb-1.5">
+                    Thưởng chuyên cần (+đ)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    step={0.1}
+                    value={createAttendanceBonus}
+                    onChange={(e) => setCreateAttendanceBonus(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCD6] text-sm font-mono focus:outline-none focus:border-[#0F4C3F]"
                   />
                 </div>
               </div>
@@ -2032,6 +2304,37 @@ export function ClassesView({
                   onChange={(e) => setEditClassYear(e.target.value)}
                   className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm focus:outline-none focus:border-[#0F4C3F]"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                    Mục tiêu KPI tuần (XP)
+                  </label>
+                  <input
+                    type="number"
+                    min={20}
+                    max={2000}
+                    step={10}
+                    value={editWeeklyXpTarget}
+                    onChange={(e) => setEditWeeklyXpTarget(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm font-mono focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                    Thưởng chuyên cần (+đ)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    step={0.1}
+                    value={editAttendanceBonus}
+                    onChange={(e) => setEditAttendanceBonus(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm font-mono focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                </div>
               </div>
 
               {editClassError && (

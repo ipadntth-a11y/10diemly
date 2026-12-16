@@ -47,6 +47,7 @@ import {
 } from '../utils/mysteryRewards';
 import type { StudentProgressionSummary } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
+import type { StudentWeeklyKpiSummary } from '../utils/weeklyKpi';
 
 interface StudentExploreHomeProps {
   studentName: string;
@@ -54,6 +55,7 @@ interface StudentExploreHomeProps {
   journalEntries: StudentJournalEntry[];
   progression: StudentProgressionSummary;
   streak: DailyStreakSummary;
+  weeklyKpi?: StudentWeeklyKpiSummary;
   activeClassRoster?: ClassRoster | null;
   selectableClassRosters?: ClassRoster[];
   teacherClasses?: Classroom[];
@@ -79,6 +81,7 @@ export function StudentExploreHome({
   journalEntries,
   progression,
   streak,
+  weeklyKpi,
   activeClassRoster = null,
   selectableClassRosters = [],
   teacherClasses = [],
@@ -962,23 +965,100 @@ export function StudentExploreHome({
             </div>
           </div>
 
+          {/* Weekly KPI & Attendance Status Mini Card */}
+          {weeklyKpi && (
+            <div
+              className={`rounded-3xl border p-5 shadow-[0_12px_26px_-14px_rgba(79,70,229,0.2)] space-y-3 ${
+                weeklyKpi.needsMakeup
+                  ? 'bg-[#FEF2F2] border-[#FECACA]'
+                  : weeklyKpi.attendanceAchieved
+                    ? 'bg-emerald-50/70 border-emerald-200'
+                    : 'bg-white border-indigo-100'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-[#1E1B4B]">
+                  KPI Tuần ({weeklyKpi.weekLabel})
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold border ${
+                    weeklyKpi.attendanceAchieved
+                      ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                      : weeklyKpi.needsMakeup
+                        ? 'bg-red-100 border-red-300 text-[#B91C1C]'
+                        : weeklyKpi.progressBarTone === 'orange'
+                          ? 'bg-amber-100 border-amber-300 text-[#9A3412]'
+                          : 'bg-red-50 border-red-200 text-[#B91C1C]'
+                  }`}
+                >
+                  {weeklyKpi.needsMakeup
+                    ? 'Cần làm bài bù'
+                    : weeklyKpi.attendanceAchieved
+                      ? `Đạt chuyên cần (+${weeklyKpi.convertedAttendanceScore}đ)`
+                      : weeklyKpi.kpiStatusLabel}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums">
+                  <span className="font-extrabold text-[#1E1B4B]">
+                    {weeklyKpi.weeklyXp.toLocaleString('vi-VN')} /{' '}
+                    {weeklyKpi.weeklyTarget.toLocaleString('vi-VN')} XP
+                  </span>
+                  <span className="font-bold text-slate-600">{weeklyKpi.progressPct}%</span>
+                </div>
+                <div className="h-2.5 rounded-full bg-slate-200/80 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      weeklyKpi.progressBarTone === 'green'
+                        ? 'bg-emerald-500'
+                        : weeklyKpi.progressBarTone === 'orange'
+                          ? 'bg-amber-500'
+                          : 'bg-[#DC2626]'
+                    }`}
+                    style={{ width: `${weeklyKpi.progressPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-600 font-medium tabular-nums">
+                  {weeklyKpi.attendanceAchieved
+                    ? `Thưởng chuyên cần: +${weeklyKpi.convertedAttendanceScore}đ`
+                    : `Thiếu ${(weeklyKpi.weeklyTarget - weeklyKpi.weeklyXp).toLocaleString('vi-VN')} XP để đạt +${weeklyKpi.attendanceBonusScore}đ`}
+                </span>
+                <button
+                  type="button"
+                  onClick={onGoToProgress}
+                  className="font-extrabold text-[#5B21B6] hover:underline cursor-pointer shrink-0"
+                >
+                  {weeklyKpi.needsMakeup ? 'Làm bù ngay →' : 'Chi tiết →'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* 7-Day Streak Mini Card */}
           <div className="rounded-3xl bg-white border border-indigo-100 p-5 shadow-[0_12px_26px_-14px_rgba(79,70,229,0.2)] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Flame
                   className={`w-5 h-5 ${
-                    streak.streakCount > 0
+                    (weeklyKpi?.effectiveStreakCount ?? streak.streakCount) > 0
                       ? 'text-[#FF5500] fill-[#FF8A00]'
                       : 'text-amber-500 fill-amber-400'
                   }`}
                 />
                 <span className="text-sm font-extrabold text-[#1E1B4B] tabular-nums">
-                  Chuỗi {streak.streakCount} ngày
+                  Chuỗi {weeklyKpi?.effectiveStreakCount ?? streak.streakCount} ngày
                 </span>
               </div>
               <span className="text-[11px] font-semibold text-[#6D28D9]">
-                {streak.todayCompleted ? 'Đã học hôm nay' : 'Học ngay'}
+                {weeklyKpi?.needsMakeup
+                  ? 'Reset (thiếu KPI tuần trước)'
+                  : streak.todayCompleted
+                    ? 'Đã học hôm nay'
+                    : 'Học ngay'}
               </span>
             </div>
 

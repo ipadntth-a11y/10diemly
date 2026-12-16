@@ -93,6 +93,12 @@ export function deduplicateRosterEntriesByName(
     let resolvedPinUpdatedAt = primary.pinUpdatedAt || '';
     let resolvedPinResetAt = primary.pinResetRequestedAt || '';
     let resolvedCode = normalizeCodeAscii(primary.studentCode);
+    const activeDatesSet = new Set<string>(
+      Array.isArray(primary.activeDates) ? primary.activeDates : []
+    );
+    let resolvedWeeklyKey = primary.weeklyKey || '';
+    let resolvedWeeklyBonusXp = primary.weeklyBonusXp ?? 0;
+    let resolvedTotalBonusXp = primary.totalBonusXp ?? 0;
 
     for (const item of group) {
       if (!resolvedEmail) resolvedEmail = getRosterEntryEmail(item);
@@ -108,7 +114,22 @@ export function deduplicateRosterEntriesByName(
       if (rankStudentCodePriority(itemCode) > rankStudentCodePriority(resolvedCode)) {
         resolvedCode = itemCode;
       }
+      if (Array.isArray(item.activeDates)) {
+        item.activeDates.forEach((d) => {
+          if (typeof d === 'string' && d.trim()) activeDatesSet.add(d.trim());
+        });
+      }
+      if (item.weeklyKey && (!resolvedWeeklyKey || item.weeklyKey > resolvedWeeklyKey)) {
+        resolvedWeeklyKey = item.weeklyKey;
+        resolvedWeeklyBonusXp = item.weeklyBonusXp ?? 0;
+      } else if (item.weeklyKey && item.weeklyKey === resolvedWeeklyKey) {
+        resolvedWeeklyBonusXp = Math.max(resolvedWeeklyBonusXp, item.weeklyBonusXp ?? 0);
+      }
+      if (typeof item.totalBonusXp === 'number') {
+        resolvedTotalBonusXp = Math.max(resolvedTotalBonusXp, item.totalBonusXp);
+      }
     }
+    const mergedActiveDates = Array.from(activeDatesSet).sort().slice(-14);
 
     merged.push({
       id: primary.id,
@@ -119,6 +140,10 @@ export function deduplicateRosterEntriesByName(
       ...(resolvedPinHash ? { pinHash: resolvedPinHash } : {}),
       ...(resolvedPinUpdatedAt ? { pinUpdatedAt: resolvedPinUpdatedAt } : {}),
       ...(resolvedPinResetAt ? { pinResetRequestedAt: resolvedPinResetAt } : {}),
+      ...(mergedActiveDates.length > 0 ? { activeDates: mergedActiveDates } : {}),
+      ...(resolvedWeeklyKey ? { weeklyKey: resolvedWeeklyKey } : {}),
+      ...(resolvedWeeklyBonusXp > 0 ? { weeklyBonusXp: resolvedWeeklyBonusXp } : {}),
+      ...(resolvedTotalBonusXp > 0 ? { totalBonusXp: resolvedTotalBonusXp } : {}),
     });
   });
 
@@ -276,6 +301,31 @@ export function mergeRosterEntriesPreservingLinks(
       const pinUpdatedAt = prev?.pinUpdatedAt || fallbackPrevPin?.pinUpdatedAt;
       const pinResetRequestedAt =
         prev?.pinResetRequestedAt || fallbackPrevPin?.pinResetRequestedAt;
+      const activeDatesSet = new Set<string>(
+        Array.isArray(prev?.activeDates) ? prev!.activeDates! : []
+      );
+      sameNamePrev.forEach((p) => {
+        if (Array.isArray(p.activeDates)) {
+          p.activeDates.forEach((d) => {
+            if (typeof d === 'string' && d.trim()) activeDatesSet.add(d.trim());
+          });
+        }
+      });
+      const mergedActiveDates = Array.from(activeDatesSet).sort().slice(-14);
+      let resolvedWeeklyKey = prev?.weeklyKey || '';
+      let resolvedWeeklyBonusXp = prev?.weeklyBonusXp ?? 0;
+      let resolvedTotalBonusXp = prev?.totalBonusXp ?? 0;
+      sameNamePrev.forEach((p) => {
+        if (p.weeklyKey && (!resolvedWeeklyKey || p.weeklyKey > resolvedWeeklyKey)) {
+          resolvedWeeklyKey = p.weeklyKey;
+          resolvedWeeklyBonusXp = p.weeklyBonusXp ?? 0;
+        } else if (p.weeklyKey && p.weeklyKey === resolvedWeeklyKey) {
+          resolvedWeeklyBonusXp = Math.max(resolvedWeeklyBonusXp, p.weeklyBonusXp ?? 0);
+        }
+        if (typeof p.totalBonusXp === 'number') {
+          resolvedTotalBonusXp = Math.max(resolvedTotalBonusXp, p.totalBonusXp);
+        }
+      });
 
       return {
         id: s.id,
@@ -286,6 +336,10 @@ export function mergeRosterEntriesPreservingLinks(
         ...(pinHash ? { pinHash } : {}),
         ...(pinUpdatedAt ? { pinUpdatedAt } : {}),
         ...(pinResetRequestedAt ? { pinResetRequestedAt } : {}),
+        ...(mergedActiveDates.length > 0 ? { activeDates: mergedActiveDates } : {}),
+        ...(resolvedWeeklyKey ? { weeklyKey: resolvedWeeklyKey } : {}),
+        ...(resolvedWeeklyBonusXp > 0 ? { weeklyBonusXp: resolvedWeeklyBonusXp } : {}),
+        ...(resolvedTotalBonusXp > 0 ? { totalBonusXp: resolvedTotalBonusXp } : {}),
       };
     });
 
@@ -361,6 +415,10 @@ export function applyStudentBindingToEntries(
       ...(entry.pinHash ? { pinHash: entry.pinHash } : {}),
       ...(entry.pinUpdatedAt ? { pinUpdatedAt: entry.pinUpdatedAt } : {}),
       ...(entry.pinResetRequestedAt ? { pinResetRequestedAt: entry.pinResetRequestedAt } : {}),
+      ...(Array.isArray(entry.activeDates) && entry.activeDates.length > 0 ? { activeDates: entry.activeDates } : {}),
+      ...(entry.weeklyKey ? { weeklyKey: entry.weeklyKey } : {}),
+      ...(typeof entry.weeklyBonusXp === 'number' && entry.weeklyBonusXp > 0 ? { weeklyBonusXp: entry.weeklyBonusXp } : {}),
+      ...(typeof entry.totalBonusXp === 'number' && entry.totalBonusXp > 0 ? { totalBonusXp: entry.totalBonusXp } : {}),
     };
     return next;
   });
@@ -376,6 +434,10 @@ export function applyStudentBindingToEntries(
       ...(target.pinHash ? { pinHash: target.pinHash } : {}),
       ...(target.pinUpdatedAt ? { pinUpdatedAt: target.pinUpdatedAt } : {}),
       ...(target.pinResetRequestedAt ? { pinResetRequestedAt: target.pinResetRequestedAt } : {}),
+      ...(Array.isArray(target.activeDates) && target.activeDates.length > 0 ? { activeDates: target.activeDates } : {}),
+      ...(target.weeklyKey ? { weeklyKey: target.weeklyKey } : {}),
+      ...(typeof target.weeklyBonusXp === 'number' && target.weeklyBonusXp > 0 ? { weeklyBonusXp: target.weeklyBonusXp } : {}),
+      ...(typeof target.totalBonusXp === 'number' && target.totalBonusXp > 0 ? { totalBonusXp: target.totalBonusXp } : {}),
     };
     cleanedEntries[targetIdx] = boundEntry;
     return {

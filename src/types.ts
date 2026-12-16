@@ -72,6 +72,8 @@ export interface Classroom {
   academicYear: string;
   joinCode: string;
   studentCount: number;
+  weeklyXpTarget?: number;
+  attendanceBonusScore?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -214,6 +216,10 @@ export interface ClassRosterEntry {
   pinHash?: string;
   pinUpdatedAt?: string;
   pinResetRequestedAt?: string;
+  activeDates?: string[];
+  weeklyKey?: string;
+  weeklyBonusXp?: number;
+  totalBonusXp?: number;
 }
 
 export interface ClassRoster {
@@ -223,6 +229,8 @@ export interface ClassRoster {
   className: string;
   subject: string;
   joinCode: string;
+  weeklyXpTarget?: number;
+  attendanceBonusScore?: number;
   studentEntries: ClassRosterEntry[];
   createdAt?: unknown;
   updatedAt?: unknown;
