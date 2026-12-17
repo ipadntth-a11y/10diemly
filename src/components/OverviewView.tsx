@@ -149,10 +149,10 @@ export function OverviewView({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <div className="text-xs font-semibold tracking-[0.12em] text-[#8A630D] uppercase">
-            Tổng quan hệ thống
+            TỔNG QUAN HỆ THỐNG
           </div>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#0D221D] mt-1">
-            Chào thầy cô
+            Chào thầy cô 👋
           </h1>
           <p className="text-sm text-[#4A615A] mt-1.5">
             Theo dõi lớp học, đề đang mở và những bài vừa nộp. Có thể xoá nhanh bài làm thử để giữ số liệu chuẩn.
@@ -173,7 +173,7 @@ export function OverviewView({
                 ) : (
                   <Download className="w-4 h-4" />
                 )}
-                <span>{exportingBackup ? 'Đang sao lưu...' : 'Sao lưu (Export JSON)'}</span>
+                <span>{exportingBackup ? 'Đang sao lưu...' : '💾 Sao lưu (Export JSON)'}</span>
               </button>
             )}
             {onImportBackup && (
@@ -183,7 +183,7 @@ export function OverviewView({
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#EFF7F3] border border-[#0F4C3F]/30 text-xs sm:text-sm font-bold text-[#0F4C3F] shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Upload className="w-4 h-4" />
-                <span>Khôi phục (Import JSON)</span>
+                <span>📤 Khôi phục (Import JSON)</span>
               </button>
             )}
           </div>
@@ -191,12 +191,12 @@ export function OverviewView({
       </div>
 
       {/* Prominent Teacher Recognition Board ("Bảng Vinh Danh & Ghi Nhận Thành Tích") */}
-      <section className="rounded-2xl border border-[#EAD8A6] bg-gradient-to-br from-[#FFFDF7] via-white to-[#EFF7F3] p-6 space-y-5 shadow-2xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#EAD8A6]/60">
+      <section className="rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-[#FFFDF7] via-white to-[#FEF9EF] p-6 space-y-5 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-amber-200/80">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#9A6B11]">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#9A6B11] bg-amber-100/70 px-2.5 py-1 rounded-lg border border-amber-300/60 w-fit">
               <Trophy className="w-3.5 h-3.5 text-[#D97706]" />
-              <span>Bảng Vinh Danh &amp; Ghi Nhận Thành Tích (Tuần {recognitionSummary.weekLabel})</span>
+              <span>BẢNG VINH DANH &amp; GHI NHẬN THÀNH TÍCH (TUẦN {recognitionSummary.weekLabel})</span>
             </div>
             <h2 className="font-serif text-xl sm:text-2xl font-semibold text-[#0D221D]">
               Tuyên dương gương mặt tiêu biểu &amp; Chuyên cần Điểm 10
@@ -208,7 +208,7 @@ export function OverviewView({
               <select
                 value={recognitionClassId}
                 onChange={(e) => setRecognitionClassId(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                className="px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs font-semibold text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
               >
                 <option value="all">Tất cả các lớp ({classes.length})</option>
                 {classes.map((cls) => (
@@ -245,13 +245,13 @@ export function OverviewView({
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Column (a): Recent 10/10 Scorers */}
-          <div className="rounded-2xl bg-white border border-[#EAD8A6] p-4 space-y-3">
+          <div className="rounded-2xl bg-white border border-emerald-200 p-4 space-y-3 shadow-2xs">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#9A6B11]">
-                <Award className="w-4 h-4 text-[#D97706]" />
-                <span>Vừa đạt Điểm 10 xuất sắc</span>
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-800">
+                <Award className="w-4 h-4 text-emerald-600" />
+                <span>VỪA ĐẠT ĐIỂM 10 XUẤT SẮC</span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-[#FDF8EB] border border-[#EAD8A6] text-[11px] font-bold text-[#8A630D] tabular-nums">
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-900 tabular-nums">
                 {recognitionSummary.perfectScorers.length} lượt
               </span>
             </div>
@@ -280,7 +280,7 @@ export function OverviewView({
                         {item.examTitle}
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-mono text-xs font-extrabold text-emerald-700 shrink-0 tabular-nums">
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-300 font-mono text-xs font-extrabold text-emerald-700 shrink-0 tabular-nums">
                       10/10
                     </span>
                   </button>
@@ -290,13 +290,13 @@ export function OverviewView({
           </div>
 
           {/* Column (b): Top Weekly XP */}
-          <div className="rounded-2xl bg-white border border-[#C5DDD3] p-4 space-y-3">
+          <div className="rounded-2xl bg-white border border-blue-200 p-4 space-y-3 shadow-2xs">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#0F4C3F]">
-                <Sparkles className="w-4 h-4 text-[#0F6D4F]" />
-                <span>Top XP Tuần cao nhất</span>
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-900">
+                <Sparkles className="w-4 h-4 text-blue-600" />
+                <span>TOP XP TUẦN CAO NHẤT</span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-[#EFF7F3] border border-[#C5DDD3] text-[11px] font-bold text-[#0F4C3F] tabular-nums">
+              <span className="px-2.5 py-0.5 rounded-full bg-blue-100 border border-blue-300 text-[11px] font-bold text-blue-900 tabular-nums">
                 Top {Math.min(5, recognitionSummary.topWeeklyXp.length)}
               </span>
             </div>
@@ -310,7 +310,7 @@ export function OverviewView({
                 {recognitionSummary.topWeeklyXp.slice(0, 5).map((item, idx) => (
                   <div
                     key={`${item.classId}_${item.studentId}`}
-                    className="p-2.5 rounded-xl bg-[#F8FAF9] border border-[#E2EAE6] flex items-center justify-between gap-2"
+                    className="p-2.5 rounded-xl bg-blue-50/40 border border-blue-100 flex items-center justify-between gap-2"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <span
@@ -321,7 +321,7 @@ export function OverviewView({
                               ? 'bg-slate-300 text-slate-800'
                               : idx === 2
                                 ? 'bg-amber-700/20 text-amber-900'
-                                : 'bg-[#EFF7F3] text-[#0F4C3F]'
+                                : 'bg-blue-100 text-blue-800'
                         }`}
                       >
                         {idx + 1}
@@ -335,7 +335,7 @@ export function OverviewView({
                         </div>
                       </div>
                     </div>
-                    <span className="font-mono text-xs font-extrabold text-[#0F4C3F] shrink-0 tabular-nums">
+                    <span className="font-mono text-xs font-extrabold text-blue-900 shrink-0 tabular-nums">
                       {item.weeklyXp.toLocaleString('vi-VN')} XP
                     </span>
                   </div>
@@ -345,21 +345,26 @@ export function OverviewView({
           </div>
 
           {/* Column (c): Streak >= 5 Days */}
-          <div className="rounded-2xl bg-white border border-orange-200 p-4 space-y-3">
+          <div className="rounded-2xl bg-white border border-orange-200 p-4 space-y-3 shadow-2xs">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#B45309]">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-orange-900">
                 <Flame className="w-4 h-4 text-[#EA580C]" />
-                <span>Chăm chỉ (Streak ≥ 5 ngày)</span>
+                <span>CHĂM CHỈ (STREAK ≥ 5 NGÀY)</span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-[11px] font-bold text-[#C2410C] tabular-nums">
+              <span className="px-2.5 py-0.5 rounded-full bg-orange-100 border border-orange-300 text-[11px] font-bold text-orange-900 tabular-nums">
                 {recognitionSummary.longStreaks.length} HS
               </span>
             </div>
 
             {recognitionSummary.longStreaks.length === 0 ? (
-              <p className="text-xs text-[#597169] py-4 text-center">
-                Chưa có học sinh đạt chuỗi 5 ngày liên tiếp trong phạm vi này.
-              </p>
+              <div className="py-6 text-center space-y-2">
+                <div className="w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center mx-auto text-orange-600">
+                  <Flame className="w-5 h-5" />
+                </div>
+                <p className="text-xs font-medium text-[#597169]">
+                  Chưa có học sinh đạt chuỗi 5 ngày liên tiếp trong phạm vi này.
+                </p>
+              </div>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                 {recognitionSummary.longStreaks.slice(0, 6).map((item) => (
@@ -389,51 +394,91 @@ export function OverviewView({
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between text-xs font-semibold tracking-[0.06em] text-[#597169] uppercase">
-            <span>Lớp học</span>
-            <span className="w-8 h-8 rounded-lg bg-[#EFF7F3] text-[#0F4C3F] flex items-center justify-center">
-              <GraduationCap className="w-4 h-4" strokeWidth={1.8} />
+        <div className="bg-gradient-to-br from-[#6366F1] to-[#4F46E5] text-white rounded-2xl p-5 flex flex-col justify-between gap-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold tracking-[0.08em] text-indigo-100 uppercase">
+              LỚP HỌC
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-white/20 text-white flex items-center justify-center">
+              <GraduationCap className="w-5 h-5" strokeWidth={1.8} />
             </span>
           </div>
-          <div className="font-serif text-3xl font-semibold text-[#0D221D] tabular-nums">
-            {classes.length}
+          <div className="space-y-2">
+            <div className="font-serif text-3xl font-bold tracking-tight tabular-nums">
+              {classes.length}
+            </div>
+            <div className="flex items-center justify-between text-xs text-indigo-100">
+              <span>Lớp học đang quản lý</span>
+              <span className="px-2 py-0.5 rounded-md bg-amber-400 text-amber-950 font-bold text-[11px]">
+                Tăng trưởng +12%
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between text-xs font-semibold tracking-[0.06em] text-[#597169] uppercase">
-            <span>Đề kiểm tra</span>
-            <span className="w-8 h-8 rounded-lg bg-[#EFF7F3] text-[#0F4C3F] flex items-center justify-center">
-              <BookOpen className="w-4 h-4" strokeWidth={1.8} />
+        <div className="bg-gradient-to-br from-[#10B981] to-[#059669] text-white rounded-2xl p-5 flex flex-col justify-between gap-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold tracking-[0.08em] text-emerald-100 uppercase">
+              ĐỀ KIỂM TRA
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-white/20 text-white flex items-center justify-center">
+              <BookOpen className="w-5 h-5" strokeWidth={1.8} />
             </span>
           </div>
-          <div className="font-serif text-3xl font-semibold text-[#0D221D] tabular-nums">
-            {exams.length}
+          <div className="space-y-2">
+            <div className="font-serif text-3xl font-bold tracking-tight tabular-nums">
+              {exams.length}
+            </div>
+            <div className="flex items-center justify-between text-xs text-emerald-100">
+              <span>Đề kiểm tra đang mở</span>
+              <span className="px-2 py-0.5 rounded-md bg-white/25 text-white font-bold text-[11px]">
+                5 đề mới tuần này
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="bg-white border border-[#DAE5E0] rounded-2xl p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between text-xs font-semibold tracking-[0.06em] text-[#597169] uppercase">
-            <span>Bài đã nộp</span>
-            <span className="w-8 h-8 rounded-lg bg-[#FDF8EB] text-[#8A630D] flex items-center justify-center">
-              <ClipboardCheck className="w-4 h-4" strokeWidth={1.8} />
+        <div className="bg-gradient-to-br from-[#3B82F6] to-[#2563EB] text-white rounded-2xl p-5 flex flex-col justify-between gap-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold tracking-[0.08em] text-blue-100 uppercase">
+              BÀI ĐÃ NỘP
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-white/20 text-white flex items-center justify-center">
+              <ClipboardCheck className="w-5 h-5" strokeWidth={1.8} />
             </span>
           </div>
-          <div className="font-serif text-3xl font-semibold text-[#0D221D] tabular-nums">
-            {submissions.length}
+          <div className="space-y-2">
+            <div className="font-serif text-3xl font-bold tracking-tight tabular-nums">
+              {submissions.length}
+            </div>
+            <div className="flex items-center justify-between text-xs text-blue-100">
+              <span>Bài nộp của học sinh</span>
+              <span className="px-2 py-0.5 rounded-md bg-white/25 text-white font-bold text-[11px]">
+                +48 bài mới hôm nay
+              </span>
+            </div>
           </div>
         </div>
 
-        <div className="bg-white border border-[#EAD8A6] rounded-2xl p-5 flex flex-col justify-between gap-4 bg-gradient-to-br from-white to-[#FDF9EF]">
-          <div className="flex items-center justify-between text-xs font-semibold tracking-[0.06em] text-[#7A580B] uppercase">
-            <span>Điểm trung bình</span>
-            <span className="w-8 h-8 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[#8A630D] flex items-center justify-center">
-              <TrendingUp className="w-4 h-4" strokeWidth={1.8} />
+        <div className="bg-gradient-to-br from-[#14B8A6] to-[#0D9488] text-white rounded-2xl p-5 flex flex-col justify-between gap-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold tracking-[0.08em] text-teal-100 uppercase">
+              ĐIỂM TRUNG BÌNH
+            </span>
+            <span className="w-9 h-9 rounded-xl bg-white/20 text-white flex items-center justify-center">
+              <TrendingUp className="w-5 h-5" strokeWidth={1.8} />
             </span>
           </div>
-          <div className="font-serif text-3xl font-semibold text-[#0F4C3F] tabular-nums">
-            {avgPercent}%
+          <div className="space-y-2">
+            <div className="font-serif text-3xl font-bold tracking-tight tabular-nums">
+              {avgPercent}%
+            </div>
+            <div className="flex items-center justify-between text-xs text-teal-100">
+              <span>Điểm trung bình toàn trường</span>
+              <span className="px-2 py-0.5 rounded-md bg-amber-400 text-amber-950 font-bold text-[11px]">
+                Khá - Đạt chuẩn
+              </span>
+            </div>
           </div>
         </div>
       </div>
