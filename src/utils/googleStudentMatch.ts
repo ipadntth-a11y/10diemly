@@ -29,6 +29,52 @@ export function normalizeFullNameKey(name: string | undefined | null): string {
   return (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+/**
+ * Splits a Vietnamese or Latin full name into accent-stripped, lowercase,
+ * punctuation-free words sorted A-Z so reversed word orders
+ * (e.g. "Minh Kiệt Đoàn" vs "Đoàn Minh Kiệt") produce identical token arrays.
+ */
+export function normalizeStudentNameTokens(name: string | undefined | null): string[] {
+  const stripped = stripVietnameseAccents((name ?? '').trim()).toLowerCase();
+  const cleaned = stripped.replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+  return cleaned
+    .split(' ')
+    .filter(Boolean)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+export function normalizeStudentNameTokenKey(name: string | undefined | null): string {
+  return normalizeStudentNameTokens(name).join(' ');
+}
+
+export function isStrictFullNameMatch(
+  a: string | undefined | null,
+  b: string | undefined | null
+): boolean {
+  const ka = normalizeFullNameKey(a);
+  const kb = normalizeFullNameKey(b);
+  return Boolean(ka && kb && ka === kb);
+}
+
+export function doStudentNamesMatch(
+  a: string | undefined | null,
+  b: string | undefined | null,
+  options?: { strictOnly?: boolean }
+): boolean {
+  if (isStrictFullNameMatch(a, b)) return true;
+  if (options?.strictOnly) return false;
+  const ta = normalizeStudentNameTokenKey(a);
+  const tb = normalizeStudentNameTokenKey(b);
+  return Boolean(ta && tb && ta === tb);
+}
+
+function hasVietnameseDiacritics(val: string | undefined | null): boolean {
+  const raw = (val ?? '').trim();
+  if (!raw) return false;
+  return stripVietnameseAccents(raw) !== raw;
+}
+
 export function getRosterEntryEmail(entry: Pick<ClassRosterEntry, 'email' | 'linkedEmail'>): string {
   return normalizeStudentEmail(entry.email || entry.linkedEmail);
 }
@@ -50,7 +96,8 @@ function entryScore(entry: ClassRosterEntry): number {
   const hasPin = entry.pinHash ? 4 : 0;
   const hasUid = entry.linkedUid ? 2 : 0;
   const hasEmail = getRosterEntryEmail(entry) ? 1 : 0;
-  return codeRank + notGuestId + hasPin + hasUid + hasEmail;
+  const hasAccents = hasVietnameseDiacritics(entry.fullName) ? 0.5 : 0;
+  return codeRank + notGuestId + hasPin + hasUid + hasEmail + hasAccents;
 }
 
 export function pickCanonicalRosterEntry(entries: ClassRosterEntry[]): ClassRosterEntry | null {
@@ -72,7 +119,7 @@ export function deduplicateRosterEntriesByName(
 ): ClassRosterEntry[] {
   const groups = new Map<string, ClassRosterEntry[]>();
   entries.forEach((entry, idx) => {
-    const nameKey = normalizeFullNameKey(entry.fullName);
+    const nameKey = normalizeStudentNameTokenKey(entry.fullName);
     const codeKey = normalizeCodeAscii(entry.studentCode);
     const key = nameKey
       ? `name:${nameKey}`
@@ -158,6 +205,7 @@ export function findMatchingEntryInRoster(
     rosterEntryId?: string | null;
     studentCode?: string | null;
     studentName?: string | null;
+    strictNameOnly?: boolean;
   }
 ): ClassRosterEntry | null {
   const entries = Array.isArray(roster.studentEntries) ? roster.studentEntries : [];
@@ -167,14 +215,15 @@ export function findMatchingEntryInRoster(
   const uid = (params.uid ?? '').trim();
   const entryId = (params.rosterEntryId ?? '').trim();
   const codeNorm = normalizeCodeAscii(params.studentCode);
-  const nameNorm = normalizeFullNameKey(params.studentName);
+  const strictNameNorm = normalizeFullNameKey(params.studentName);
+  const tokenNameNorm = normalizeStudentNameTokenKey(params.studentName);
 
   const upgradeToCanonicalNameMatch = (hit: ClassRosterEntry): ClassRosterEntry => {
     if (rankStudentCodePriority(hit.studentCode) > 1) return hit;
-    const hitNameNorm = normalizeFullNameKey(hit.fullName) || nameNorm;
-    if (!hitNameNorm) return hit;
+    const hitTokenNorm = normalizeStudentNameTokenKey(hit.fullName) || tokenNameNorm;
+    if (!hitTokenNorm) return hit;
     const sameNameMatches = entries.filter(
-      (e) => normalizeFullNameKey(e.fullName) === hitNameNorm
+      (e) => normalizeStudentNameTokenKey(e.fullName) === hitTokenNorm
     );
     return pickCanonicalRosterEntry(sameNameMatches) || hit;
   };
@@ -203,9 +252,18 @@ export function findMatchingEntryInRoster(
     if (byCode.length > 0) return pickCanonicalRosterEntry(byCode);
   }
 
-  if (nameNorm) {
-    const byName = entries.filter((e) => normalizeFullNameKey(e.fullName) === nameNorm);
-    if (byName.length > 0) return pickCanonicalRosterEntry(byName);
+  if (strictNameNorm) {
+    const byStrictName = entries.filter(
+      (e) => normalizeFullNameKey(e.fullName) === strictNameNorm
+    );
+    if (byStrictName.length > 0) return pickCanonicalRosterEntry(byStrictName);
+  }
+
+  if (!params.strictNameOnly && tokenNameNorm) {
+    const byTokenName = entries.filter(
+      (e) => normalizeStudentNameTokenKey(e.fullName) === tokenNameNorm
+    );
+    if (byTokenName.length > 0) return pickCanonicalRosterEntry(byTokenName);
   }
 
   return null;
@@ -229,7 +287,7 @@ export function mergeRosterEntriesPreservingLinks(
         byCode.set(code, e);
       }
     }
-    const nameKey = normalizeFullNameKey(e.fullName);
+    const nameKey = normalizeStudentNameTokenKey(e.fullName);
     if (nameKey) {
       const list = byNameAll.get(nameKey);
       if (list) list.push(e);
@@ -237,10 +295,14 @@ export function mergeRosterEntriesPreservingLinks(
     }
   });
 
-  // Deduplicate input students by normalized name, keeping highest-priority code (G... first)
+  // Deduplicate input students by token-set name, keeping highest-priority code (G... first, accented Vietnamese first)
   const sortedStudents = [...students].sort((a, b) => {
     const rankDiff = rankStudentCodePriority(b.studentCode) - rankStudentCodePriority(a.studentCode);
     if (rankDiff !== 0) return rankDiff;
+    const accDiff =
+      (hasVietnameseDiacritics(b.fullName) ? 1 : 0) -
+      (hasVietnameseDiacritics(a.fullName) ? 1 : 0);
+    if (accDiff !== 0) return accDiff;
     return compareStudentsByCode(a, b);
   });
 
@@ -249,7 +311,7 @@ export function mergeRosterEntriesPreservingLinks(
   const extraEmailByName = new Map<string, string>();
 
   for (const s of sortedStudents) {
-    const nameKey = normalizeFullNameKey(s.fullName);
+    const nameKey = normalizeStudentNameTokenKey(s.fullName);
     const sEmail = normalizeStudentEmail(s.email);
     if (nameKey) {
       if (sEmail && !extraEmailByName.has(nameKey)) {
@@ -270,7 +332,7 @@ export function mergeRosterEntriesPreservingLinks(
     .slice(0, 200)
     .map((s) => {
       const code = normalizeCodeAscii(s.studentCode);
-      const nameKey = normalizeFullNameKey(s.fullName);
+      const nameKey = normalizeStudentNameTokenKey(s.fullName);
       const sameNamePrev = nameKey ? byNameAll.get(nameKey) || [] : [];
       const prev =
         byId.get(s.id) ||
@@ -343,13 +405,13 @@ export function mergeRosterEntriesPreservingLinks(
       };
     });
 
-  // Preserve self-registered Google students (`gstu_*`) ONLY when their normalized name & code are not already in roster
+  // Preserve self-registered Google students (`gstu_*`) ONLY when their token-set name & code are not already in roster
   const extraGoogleEntries = prevEntries.filter((e) => {
     if (!e.id || !e.id.startsWith('gstu_') || matchedPrevIds.has(e.id)) return false;
     const hasLink = Boolean(e.linkedUid || getRosterEntryEmail(e));
     if (!hasLink) return false;
     const code = normalizeCodeAscii(e.studentCode);
-    const nameKey = normalizeFullNameKey(e.fullName);
+    const nameKey = normalizeStudentNameTokenKey(e.fullName);
     if (code && coveredCodes.has(code)) return false;
     if (nameKey && coveredNames.has(nameKey)) return false;
     return true;
@@ -373,16 +435,31 @@ export function applyStudentBindingToEntries(
   const baseEntries = Array.isArray(existingEntries) ? [...existingEntries] : [];
 
   const cleanCustomName = clampStr(params.customFullName, 120);
-  const candidateNameKey = normalizeFullNameKey(
+  const candidateStrictKey = normalizeFullNameKey(
+    params.selectedEntry?.fullName || cleanCustomName
+  );
+  const candidateTokenKey = normalizeStudentNameTokenKey(
     params.selectedEntry?.fullName || cleanCustomName
   );
 
-  // Always check all matching-name entries first and pick the highest-ranked canonical entry (G... > other code > blank)
+  // Always check matching-name entries first (strict name, then token-set name) and pick canonical entry (G... first)
   let targetIdx = -1;
-  if (candidateNameKey) {
+  if (candidateStrictKey) {
     let bestScore = -1;
     baseEntries.forEach((e, idx) => {
-      if (normalizeFullNameKey(e.fullName) === candidateNameKey) {
+      if (normalizeFullNameKey(e.fullName) === candidateStrictKey) {
+        const s = entryScore(e);
+        if (s > bestScore) {
+          bestScore = s;
+          targetIdx = idx;
+        }
+      }
+    });
+  }
+  if (targetIdx < 0 && candidateTokenKey) {
+    let bestScore = -1;
+    baseEntries.forEach((e, idx) => {
+      if (normalizeStudentNameTokenKey(e.fullName) === candidateTokenKey) {
         const s = entryScore(e);
         if (s > bestScore) {
           bestScore = s;

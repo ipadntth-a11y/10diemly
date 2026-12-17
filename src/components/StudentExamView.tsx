@@ -20,6 +20,7 @@ import {
   Lightbulb,
   Loader2,
   Lock,
+  LogOut,
   Maximize2,
   RotateCcw,
   Search,
@@ -33,7 +34,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
+import { signOut, type User } from 'firebase/auth';
+import { auth } from '../firebase';
 import { PHYSICS_12_QUESTIONS } from '../data/seedData';
 import {
   bindGoogleStudentToClass,
@@ -87,8 +89,11 @@ import type {
 } from '../types';
 import { getSubmissionScore10 } from '../utils/classStats';
 import {
+  doStudentNamesMatch,
   findMatchingEntryInRoster,
+  isStrictFullNameMatch,
   normalizeFullNameKey,
+  normalizeStudentNameTokenKey,
 } from '../utils/googleStudentMatch';
 import {
   getEssayPairInfo,
@@ -382,7 +387,6 @@ export function StudentExamView({
   const [bindRoster, setBindRoster] = useState<ClassRoster | null>(null);
   const [bindJoinCodeInput, setBindJoinCodeInput] = useState(initialClassCode || '');
   const [bindSelectedEntry, setBindSelectedEntry] = useState<ClassRosterEntry | null>(null);
-  const [bindNameMode, setBindNameMode] = useState<'pick' | 'manual'>('pick');
   const [bindCustomName, setBindCustomName] = useState('');
   const [bindRosterSearch, setBindRosterSearch] = useState('');
   const [bindLookupLoading, setBindLookupLoading] = useState(false);
@@ -1325,23 +1329,33 @@ export function StudentExamView({
       setBindError(null);
 
       const entries = roster.studentEntries || [];
-      const nameHit = findMatchingEntryInRoster(roster, {
-        uid: user?.uid,
-        email: user?.email,
-        studentName: hintName || user?.displayName,
-      });
-
       if (entries.length === 0) {
         setBindSelectedEntry(null);
-        setBindNameMode('manual');
         setBindCustomName((prev) => (prev.trim() ? prev : user?.displayName || ''));
-      } else if (nameHit) {
-        setBindSelectedEntry(nameHit);
-        setBindNameMode('pick');
-        setBindCustomName(nameHit.fullName);
+        return;
+      }
+
+      // Only pre-select automatically if linked by uid/email OR strict 100% full name match (not already bound to another uid)
+      const identityHit = findMatchingEntryInRoster(roster, {
+        uid: user?.uid,
+        email: user?.email,
+      });
+      const strictNameHit = !identityHit
+        ? findMatchingEntryInRoster(roster, {
+            studentName: hintName || user?.displayName,
+            strictNameOnly: true,
+          })
+        : null;
+      const candidate = identityHit || strictNameHit;
+      const boundToOtherUid = Boolean(
+        candidate?.linkedUid && user?.uid && candidate.linkedUid !== user.uid
+      );
+
+      if (candidate && !boundToOtherUid) {
+        setBindSelectedEntry(candidate);
+        setBindCustomName(candidate.fullName);
       } else {
         setBindSelectedEntry(null);
-        setBindNameMode('pick');
       }
     },
     [user?.displayName, user?.email, user?.uid]
@@ -1388,27 +1402,30 @@ export function StudentExamView({
       return;
     }
 
-    const usePick = bindNameMode === 'pick' && (targetRoster.studentEntries || []).length > 0;
-    const chosenEntry = usePick ? bindSelectedEntry : null;
+    const hasRosterStudents = (targetRoster.studentEntries || []).length > 0;
+    const chosenEntry = hasRosterStudents ? bindSelectedEntry : null;
     const typedName = bindCustomName.trim();
 
-    if (usePick && !chosenEntry) {
-      setBindError('Vui lòng bấm chọn đúng Họ và tên của bạn trong lớp (hoặc chuyển sang Tự nhập Họ và tên).');
+    if (hasRosterStudents && !chosenEntry) {
+      setBindError(
+        'Vui lòng bấm chọn đúng Họ và tên của bạn trong danh sách lớp để liên kết với mã học sinh (G...).'
+      );
       return;
     }
-    if (!usePick && !typedName) {
+    if (
+      chosenEntry &&
+      chosenEntry.linkedUid &&
+      chosenEntry.linkedUid !== user.uid
+    ) {
+      setBindError(
+        `Hồ sơ "${chosenEntry.fullName}" đã được liên kết với một tài khoản Google khác. Vui lòng chọn đúng tên của bạn hoặc báo thầy/cô hỗ trợ.`
+      );
+      return;
+    }
+    if (!hasRosterStudents && !typedName) {
       setBindError('Vui lòng nhập đầy đủ Họ và tên của bạn.');
       return;
     }
-
-    const matchedManualBindEntry = usePick
-      ? null
-      : findMatchingEntryInRoster(targetRoster, {
-          uid: user.uid,
-          email: user.email,
-          studentName: typedName,
-        });
-    const effectiveBindEntry = chosenEntry || matchedManualBindEntry;
 
     setSavingBinding(true);
     setBindError(null);
@@ -1416,7 +1433,7 @@ export function StudentExamView({
       const saved = await bindGoogleStudentToClass({
         user,
         roster: targetRoster,
-        selectedEntry: effectiveBindEntry,
+        selectedEntry: chosenEntry,
         customFullName: typedName,
       });
       setOpenRosters((prev) => {
@@ -1466,9 +1483,11 @@ export function StudentExamView({
         setBindCustomName(res.studentName || user.displayName || '');
         const initCode = normalizeJoinCode(initialClassCode);
         const preselected =
+          res.roster ||
           (initCode
             ? res.openRosters.find((r) => normalizeJoinCode(r.joinCode) === initCode) || null
-            : null) || (res.openRosters.length === 1 ? res.openRosters[0] : null);
+            : null) ||
+          (res.openRosters.length === 1 ? res.openRosters[0] : null);
 
         if (preselected) {
           selectBindRoster(preselected, user.displayName || '');
@@ -1486,7 +1505,6 @@ export function StudentExamView({
         } else {
           setBindRoster(null);
           setBindSelectedEntry(null);
-          setBindNameMode('pick');
         }
         setGoogleBindState('needs_binding');
       })
@@ -3462,320 +3480,342 @@ export function StudentExamView({
         )}
 
         {phase !== 'taking' && user && !isTeacherPreview && googleBindState === 'needs_binding' && (
-          <section
-            aria-label="Liên kết lớp học với tài khoản Google"
-            className="mb-6 bg-white border border-indigo-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-[0_8px_24px_rgba(79,70,229,0.08)]"
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Xác nhận họ tên trong danh sách lớp"
+            className="fixed inset-0 z-50 bg-[#1E1B4B]/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
           >
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 pb-3 border-b border-indigo-100">
-              <div>
-                <div className="text-[11px] font-bold tracking-[0.08em] text-[#6D28D9] uppercase">
-                  Hoàn tất hồ sơ vào lớp
+            <div className="bg-white border border-indigo-200 rounded-2xl max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 pb-3 border-b border-indigo-100">
+                <div>
+                  <div className="text-[11px] font-bold tracking-[0.08em] text-[#6D28D9] uppercase">
+                    Bắt buộc xác nhận danh sách lớp
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-extrabold text-[#1E1B4B] mt-0.5">
+                    Chọn đúng Lớp &amp; Họ tên của bạn
+                  </h2>
+                  <p className="text-xs text-[#475569] mt-0.5 leading-relaxed">
+                    Tài khoản Google <strong className="text-[#1E1B4B]">{user.displayName || user.email}</strong>{' '}
+                    {user.email ? `(${user.email}) ` : ''}
+                    chưa liên kết cố định vào mã học sinh nào. Hãy chọn đúng tên của bạn trong sổ điểm lớp để gắn vĩnh viễn tài khoản Google này (chỉ làm 1 lần duy nhất).
+                  </p>
                 </div>
-                <h2 className="text-lg sm:text-xl font-extrabold text-[#1E1B4B] mt-0.5">
-                  Chọn lớp &amp; Họ tên của bạn
-                </h2>
-                <p className="text-xs text-[#475569] mt-0.5">
-                  Tài khoản <strong className="text-[#1E1B4B]">{user.email || user.displayName}</strong> chưa có trong sổ điểm. Liên kết 1 lần để các lần đăng nhập sau vào thẳng lớp.
-                </p>
-              </div>
-              {loadedRoster && (
-                <button
-                  type="button"
-                  onClick={() => setGoogleBindState('matched')}
-                  className="text-xs font-semibold text-[#4F46E5] hover:text-[#312E81] underline cursor-pointer self-start shrink-0"
-                >
-                  Giữ lớp {loadedRoster.className}
-                </button>
-              )}
-            </div>
-
-            <form onSubmit={handleSaveGoogleBinding} className="space-y-4">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs font-bold text-[#1E1B4B] mr-1">Lọc theo khối:</span>
-                <button
-                  type="button"
-                  onClick={() => setBindGradeFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    bindGradeFilter === 'all'
-                      ? 'bg-[#4F46E5] text-white'
-                      : 'bg-[#F5F7FF] text-[#475569] hover:bg-indigo-100'
-                  }`}
-                >
-                  Tất cả ({openRosters.length})
-                </button>
-                {GRADE_LEVEL_OPTIONS.map((opt) => {
-                  const count = openRosters.filter(
-                    (r) => inferRosterGrade(r, teacherClasses) === opt.key
-                  ).length;
-                  return (
+                <div className="flex items-center gap-2 shrink-0 self-start">
+                  {loadedRoster && googleMatchSource && (
                     <button
-                      key={opt.key}
                       type="button"
-                      onClick={() => {
-                        setBindGradeFilter(opt.key);
-                        if (bindRoster && inferRosterGrade(bindRoster, teacherClasses) !== opt.key) {
+                      onClick={() => setGoogleBindState('matched')}
+                      className="text-xs font-semibold text-[#4F46E5] hover:text-[#312E81] underline cursor-pointer"
+                    >
+                      Giữ lớp {loadedRoster.className}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void signOut(auth)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-[#F5F7FF] text-xs font-semibold text-[#475569] cursor-pointer"
+                    title="Đăng xuất để chọn tài khoản Google khác"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Đổi tài khoản</span>
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveGoogleBinding} className="space-y-4">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-bold text-[#1E1B4B] mr-1">Lọc theo khối:</span>
+                  <button
+                    type="button"
+                    onClick={() => setBindGradeFilter('all')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      bindGradeFilter === 'all'
+                        ? 'bg-[#4F46E5] text-white'
+                        : 'bg-[#F5F7FF] text-[#475569] hover:bg-indigo-100'
+                    }`}
+                  >
+                    Tất cả ({openRosters.length})
+                  </button>
+                  {GRADE_LEVEL_OPTIONS.map((opt) => {
+                    const count = openRosters.filter(
+                      (r) => inferRosterGrade(r, teacherClasses) === opt.key
+                    ).length;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setBindGradeFilter(opt.key);
+                          if (bindRoster && inferRosterGrade(bindRoster, teacherClasses) !== opt.key) {
+                            setBindRoster(null);
+                            setBindSelectedEntry(null);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                          bindGradeFilter === opt.key
+                            ? 'bg-[#4F46E5] text-white'
+                            : 'bg-[#F5F7FF] text-[#475569] hover:bg-indigo-100'
+                        }`}
+                      >
+                        {opt.label} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="google-bind-class-select"
+                      className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
+                    >
+                      1. Chọn lớp của bạn
+                    </label>
+                    <select
+                      id="google-bind-class-select"
+                      value={bindRoster ? normalizeJoinCode(bindRoster.joinCode) : ''}
+                      onChange={(e) => {
+                        const code = normalizeJoinCode(e.target.value);
+                        const hit = openRosters.find((r) => normalizeJoinCode(r.joinCode) === code);
+                        if (hit) {
+                          selectBindRoster(hit, user.displayName || '');
+                        } else {
                           setBindRoster(null);
                           setBindSelectedEntry(null);
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                        bindGradeFilter === opt.key
-                          ? 'bg-[#4F46E5] text-white'
-                          : 'bg-[#F5F7FF] text-[#475569] hover:bg-indigo-100'
-                      }`}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
                     >
-                      {opt.label} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="google-bind-class-select"
-                    className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
-                  >
-                    1. Chọn lớp đang mở
-                  </label>
-                  <select
-                    id="google-bind-class-select"
-                    value={bindRoster ? normalizeJoinCode(bindRoster.joinCode) : ''}
-                    onChange={(e) => {
-                      const code = normalizeJoinCode(e.target.value);
-                      const hit = openRosters.find((r) => normalizeJoinCode(r.joinCode) === code);
-                      if (hit) {
-                        selectBindRoster(hit, user.displayName || '');
-                      } else {
-                        setBindRoster(null);
-                        setBindSelectedEntry(null);
-                      }
-                    }}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                  >
-                    <option value="">-- Chọn lớp trong danh sách ({filteredBindRosters.length} lớp) --</option>
-                    {filteredBindRosters.map((r) => {
-                      const rGrade = inferRosterGrade(r, teacherClasses);
-                      return (
-                        <option key={r.joinCode} value={normalizeJoinCode(r.joinCode)}>
-                          {rGrade ? `${formatGradeLabel(rGrade)} · ` : ''}Lớp {r.className} · {r.subject} (Mã: {r.joinCode})
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="google-bind-join-code"
-                    className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
-                  >
-                    Hoặc nhập Mã lớp
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="google-bind-join-code"
-                      type="text"
-                      value={bindJoinCodeInput}
-                      onChange={(e) => {
-                        setBindJoinCodeInput(e.target.value.toUpperCase());
-                        if (bindError) setBindError(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleFindBindRosterByCode(bindJoinCodeInput);
-                        }
-                      }}
-                      placeholder="VD: LY12A1..."
-                      className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-sm font-mono uppercase text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                    />
-                    <button
-                      type="button"
-                      disabled={bindLookupLoading}
-                      onClick={() => void handleFindBindRosterByCode(bindJoinCodeInput)}
-                      className="px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-[#4338CA] hover:bg-indigo-50 whitespace-nowrap disabled:opacity-60 cursor-pointer"
-                    >
-                      {bindLookupLoading ? 'Đang tìm...' : 'Tìm lớp'}
-                    </button>
+                      <option value="">-- Chọn lớp trong danh sách ({filteredBindRosters.length} lớp) --</option>
+                      {filteredBindRosters.map((r) => {
+                        const rGrade = inferRosterGrade(r, teacherClasses);
+                        return (
+                          <option key={r.joinCode} value={normalizeJoinCode(r.joinCode)}>
+                            {rGrade ? `${formatGradeLabel(rGrade)} · ` : ''}Lớp {r.className} · {r.subject} (Mã: {r.joinCode})
+                          </option>
+                        );
+                      })}
+                    </select>
                   </div>
-                </div>
-              </div>
 
-              {bindRoster && (
-                <div className="p-4 rounded-xl bg-[#F5F7FF] border border-indigo-100 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs font-bold text-[#047857] flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>
-                        Lớp {bindRoster.className} · {bindRoster.subject} ({bindRoster.studentEntries.length} học sinh)
-                      </span>
+                  <div>
+                    <label
+                      htmlFor="google-bind-join-code"
+                      className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
+                    >
+                      Hoặc nhập Mã lớp
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="google-bind-join-code"
+                        type="text"
+                        value={bindJoinCodeInput}
+                        onChange={(e) => {
+                          setBindJoinCodeInput(e.target.value.toUpperCase());
+                          if (bindError) setBindError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleFindBindRosterByCode(bindJoinCodeInput);
+                          }
+                        }}
+                        placeholder="VD: LY12A1..."
+                        className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-sm font-mono uppercase text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                      />
+                      <button
+                        type="button"
+                        disabled={bindLookupLoading}
+                        onClick={() => void handleFindBindRosterByCode(bindJoinCodeInput)}
+                        className="px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-[#4338CA] hover:bg-indigo-50 whitespace-nowrap disabled:opacity-60 cursor-pointer"
+                      >
+                        {bindLookupLoading ? 'Đang tìm...' : 'Tìm lớp'}
+                      </button>
                     </div>
-
-                    {bindRoster.studentEntries.length > 0 && (
-                      <div className="inline-flex p-0.5 rounded-lg bg-[#E0E7FF] text-[11px] font-bold">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBindNameMode('pick');
-                            setBindError(null);
-                          }}
-                          className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                            bindNameMode === 'pick'
-                              ? 'bg-white text-[#5B21B6] shadow-2xs'
-                              : 'text-[#475569] hover:text-[#1E1B4B]'
-                          }`}
-                        >
-                          Chọn tên trong lớp
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBindNameMode('manual');
-                            setBindSelectedEntry(null);
-                            if (!bindCustomName.trim()) {
-                              setBindCustomName(user.displayName || '');
-                            }
-                            setBindError(null);
-                          }}
-                          className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                            bindNameMode === 'manual'
-                              ? 'bg-white text-[#5B21B6] shadow-2xs'
-                              : 'text-[#475569] hover:text-[#1E1B4B]'
-                          }`}
-                        >
-                          Nhập tên mới
-                        </button>
-                      </div>
-                    )}
                   </div>
+                </div>
 
-                  {bindNameMode === 'pick' && bindRoster.studentEntries.length > 0 ? (
-                    <div className="space-y-2.5">
+                {bindRoster && (() => {
+                  const hasStrictMatch = Boolean(
+                    user.displayName &&
+                      bindRoster.studentEntries.some((s) =>
+                        isStrictFullNameMatch(s.fullName, user.displayName)
+                      )
+                  );
+                  const googleTokenKey = normalizeStudentNameTokenKey(user.displayName);
+                  const sortedEntries = [...bindRoster.studentEntries].sort((a, b) => {
+                    const aStrict = isStrictFullNameMatch(a.fullName, user.displayName);
+                    const bStrict = isStrictFullNameMatch(b.fullName, user.displayName);
+                    if (aStrict !== bStrict) return aStrict ? -1 : 1;
+                    const aToken =
+                      Boolean(googleTokenKey) &&
+                      normalizeStudentNameTokenKey(a.fullName) === googleTokenKey;
+                    const bToken =
+                      Boolean(googleTokenKey) &&
+                      normalizeStudentNameTokenKey(b.fullName) === googleTokenKey;
+                    if (aToken !== bToken) return aToken ? -1 : 1;
+                    return a.fullName.localeCompare(b.fullName, 'vi');
+                  });
+
+                  return (
+                    <div className="p-4 rounded-xl bg-[#F5F7FF] border border-indigo-100 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="text-xs font-bold text-[#1E1B4B]">
-                          2. Chọn đúng tên của bạn trong sổ điểm *
-                        </label>
-                        <div className="relative w-full sm:w-56">
-                          <Search className="w-3.5 h-3.5 text-[#6366F1] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={bindRosterSearch}
-                            onChange={(e) => setBindRosterSearch(e.target.value)}
-                            placeholder="Tìm nhanh tên bạn..."
-                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                          />
+                        <div className="text-xs font-bold text-[#047857] flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>
+                            Lớp {bindRoster.className} · {bindRoster.subject} ({bindRoster.studentEntries.length} học sinh)
+                          </span>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
-                        {bindRoster.studentEntries
-                          .filter((s) => {
-                            const q = bindRosterSearch.trim().toLowerCase();
-                            if (!q) return true;
-                            return (
-                              s.fullName.toLowerCase().includes(q) ||
-                              (s.studentCode || '').toLowerCase().includes(q)
-                            );
-                          })
-                          .map((stu, idx) => {
-                            const isPicked = bindSelectedEntry?.id === stu.id;
-                            return (
-                              <button
-                                key={stu.id}
-                                type="button"
-                                onClick={() => {
-                                  setBindSelectedEntry(stu);
-                                  setBindCustomName(stu.fullName);
-                                  setBindError(null);
-                                }}
-                                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
-                                  isPicked
-                                    ? 'bg-[#EDE9FE] border-[#6D28D9] ring-1 ring-[#6D28D9]/35'
-                                    : 'bg-white border-indigo-100 hover:border-indigo-300'
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <div className="text-xs font-bold text-[#1E1B4B] truncate">
-                                    {idx + 1}. {stu.fullName}
-                                  </div>
-                                  {(stu.studentCode || stu.email) && (
-                                    <div className="text-[11px] text-[#5B21B6] truncate">
-                                      {stu.studentCode ? `Mã HS: ${stu.studentCode}` : ''}
-                                      {stu.studentCode && stu.email ? ' · ' : ''}
-                                      {stu.email ? 'Đã liên kết email' : ''}
-                                    </div>
-                                  )}
-                                </div>
-                                {isPicked && (
-                                  <CheckCircle2 className="w-4 h-4 text-[#6D28D9] shrink-0" />
-                                )}
-                              </button>
-                            );
-                          })}
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <label
-                        htmlFor="google-bind-custom-name"
-                        className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
-                      >
-                        2. Nhập Họ và tên của bạn *
-                      </label>
-                      <input
-                        id="google-bind-custom-name"
-                        type="text"
-                        value={bindCustomName}
-                        onChange={(e) => {
-                          setBindCustomName(e.target.value);
-                          if (bindError) setBindError(null);
-                        }}
-                        placeholder="Ví dụ: Nguyễn Văn An"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
-                      />
-                      {(() => {
-                        const matched =
-                          bindCustomName.trim().length > 0
-                            ? findMatchingEntryInRoster(bindRoster, {
-                                studentName: bindCustomName,
-                              })
-                            : null;
-                        if (!matched) return null;
-                        return (
-                          <div className="mt-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-1.5">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                            <span>
-                              Tìm thấy hồ sơ có sẵn trong lớp:{' '}
-                              <strong>{matched.fullName}</strong>
-                              {matched.studentCode ? ` · Mã HS: ${matched.studentCode}` : ''}. Tài khoản sẽ tự động liên kết vào mã này (không tạo trùng).
-                            </span>
+                      {bindRoster.studentEntries.length > 0 ? (
+                        <div className="space-y-2.5">
+                          {!hasStrictMatch && (
+                            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                              <span>
+                                Tên Google <strong>&ldquo;{user.displayName || user.email}&rdquo;</strong> chưa khớp hoàn toàn với danh sách Lớp {bindRoster.className}. Bạn bắt buộc phải chọn đúng Họ và tên của mình bên dưới để liên kết vào đúng mã học sinh (G...).
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="text-xs font-bold text-[#1E1B4B]">
+                              2. Chọn đúng Họ và tên của bạn trong sổ điểm *
+                            </label>
+                            <div className="relative w-full sm:w-56">
+                              <Search className="w-3.5 h-3.5 text-[#6366F1] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                value={bindRosterSearch}
+                                onChange={(e) => setBindRosterSearch(e.target.value)}
+                                placeholder="Tìm nhanh tên hoặc mã G..."
+                                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                              />
+                            </div>
                           </div>
-                        );
-                      })()}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                            {sortedEntries
+                              .filter((s) => {
+                                const q = bindRosterSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  s.fullName.toLowerCase().includes(q) ||
+                                  (s.studentCode || '').toLowerCase().includes(q)
+                                );
+                              })
+                              .map((stu, idx) => {
+                                const isPicked = bindSelectedEntry?.id === stu.id;
+                                const isBoundToOther = Boolean(
+                                  stu.linkedUid && stu.linkedUid !== user.uid
+                                );
+                                const isTokenSuggestion =
+                                  !isBoundToOther &&
+                                  Boolean(user.displayName) &&
+                                  doStudentNamesMatch(stu.fullName, user.displayName);
+
+                                return (
+                                  <button
+                                    key={stu.id}
+                                    type="button"
+                                    disabled={isBoundToOther}
+                                    onClick={() => {
+                                      setBindSelectedEntry(stu);
+                                      setBindCustomName(stu.fullName);
+                                      setBindError(null);
+                                    }}
+                                    title={
+                                      isBoundToOther
+                                        ? 'Hồ sơ này đã liên kết với một Gmail khác. Liên hệ giáo viên nếu cần mở lại.'
+                                        : undefined
+                                    }
+                                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-colors ${
+                                      isBoundToOther
+                                        ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed'
+                                        : isPicked
+                                          ? 'bg-[#EDE9FE] border-[#6D28D9] ring-1 ring-[#6D28D9]/35 cursor-pointer'
+                                          : isTokenSuggestion
+                                            ? 'bg-amber-50/70 border-amber-300 hover:border-[#6D28D9] cursor-pointer'
+                                            : 'bg-white border-indigo-100 hover:border-indigo-300 cursor-pointer'
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-bold text-[#1E1B4B] truncate flex items-center gap-1.5">
+                                        <span className="truncate">
+                                          {idx + 1}. {stu.fullName}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-[#5B21B6] truncate mt-0.5">
+                                        {stu.studentCode ? `Mã HS: ${stu.studentCode}` : 'Chưa có mã HS'}
+                                        {isTokenSuggestion ? ' · Gợi ý khớp tên' : ''}
+                                        {isBoundToOther
+                                          ? ' · Đã liên kết tài khoản khác'
+                                          : stu.email
+                                            ? ' · Đã gắn email'
+                                            : ''}
+                                      </div>
+                                    </div>
+                                    {isPicked && (
+                                      <CheckCircle2 className="w-4 h-4 text-[#6D28D9] shrink-0" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <label
+                            htmlFor="google-bind-custom-name"
+                            className="block text-xs font-bold text-[#1E1B4B] mb-1.5"
+                          >
+                            2. Lớp chưa nhập sổ điểm — Nhập Họ và tên của bạn *
+                          </label>
+                          <input
+                            id="google-bind-custom-name"
+                            type="text"
+                            value={bindCustomName}
+                            onChange={(e) => {
+                              setBindCustomName(e.target.value);
+                              if (bindError) setBindError(null);
+                            }}
+                            placeholder="Ví dụ: Nguyễn Văn An"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                          />
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
+                  );
+                })()}
 
-              {bindError && (
-                <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
-                  {bindError}
-                </div>
-              )}
+                {bindError && (
+                  <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                    {bindError}
+                  </div>
+                )}
 
-              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
-                <button
-                  type="submit"
-                  disabled={savingBinding || !bindRoster}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:opacity-95 text-white text-xs sm:text-sm font-bold disabled:opacity-55 cursor-pointer shadow-xs"
-                >
-                  {savingBinding && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{savingBinding ? 'Đang lưu liên kết...' : 'Lưu liên kết & Vào lớp'}</span>
-                </button>
-              </div>
-            </form>
-          </section>
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-indigo-100">
+                  <div className="text-[11px] text-[#597169]">
+                    Nếu chưa thấy tên mình trong danh sách lớp, hãy báo thầy/cô bổ sung vào sổ lớp.
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={
+                      savingBinding ||
+                      !bindRoster ||
+                      (bindRoster.studentEntries.length > 0 && !bindSelectedEntry)
+                    }
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:opacity-95 text-white text-xs sm:text-sm font-bold disabled:opacity-55 cursor-pointer shadow-xs"
+                  >
+                    {savingBinding && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>{savingBinding ? 'Đang lưu liên kết...' : 'Xác nhận liên kết & Vào lớp'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
 
         {phase !== 'taking' && studentPage === 'home' ? (
@@ -4132,7 +4172,6 @@ export function StudentExamView({
                         setBindJoinCodeInput(loadedRoster.joinCode);
                         setBindSelectedEntry(selectedRosterEntry);
                         setBindCustomName(studentName || user.displayName || '');
-                        setBindNameMode(loadedRoster.studentEntries.length > 0 ? 'pick' : 'manual');
                         setBindError(null);
                         setGoogleBindState('needs_binding');
                       }}

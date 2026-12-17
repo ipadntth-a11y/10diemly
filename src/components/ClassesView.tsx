@@ -25,6 +25,7 @@ import {
   extractFriendlyFirestoreError,
   inspectClassDuplicates,
   mergeDuplicateStudentsInClass,
+  mergeStudentIntoExisting,
   normalizeJoinCode,
   seedDemoDataForTeacher,
   subscribeClassStudents,
@@ -59,6 +60,11 @@ import {
   normalizeAttendanceBonusScore,
   normalizeClassWeeklyTarget,
 } from '../utils/weeklyKpi';
+import {
+  MergeStudentModal,
+  type MergeSourceCandidate,
+  type MergeTargetCandidate,
+} from './MergeStudentModal';
 
 interface ClassesViewProps {
   teacherId: string;
@@ -173,6 +179,11 @@ export function ClassesView({
   const [savingPinAction, setSavingPinAction] = useState(false);
   const [pinActionError, setPinActionError] = useState<string | null>(null);
 
+  // Manual merge single student into existing canonical student
+  const [mergeModalSource, setMergeModalSource] = useState<MergeSourceCandidate | null>(null);
+  const [mergingSingleStudent, setMergingSingleStudent] = useState(false);
+  const [mergeSingleError, setMergeSingleError] = useState<string | null>(null);
+
   useEffect(() => {
     if (openCreateModalSignal > 0) {
       setCreateClassError(null);
@@ -285,6 +296,30 @@ export function ClassesView({
     });
     return map;
   }, [classKpiRows]);
+
+  const classCanonicalReportRows = useMemo(() => {
+    if (!activeClass) return [];
+    return buildCanonicalClassReportRows(activeClass, activeRoster, students, submissions);
+  }, [activeClass, activeRoster, students, submissions]);
+
+  const extraUnlinkedSubmitters = useMemo(() => {
+    return classCanonicalReportRows.filter((r) => r.student.id.startsWith('extra_'));
+  }, [classCanonicalReportRows]);
+
+  const mergeTargetCandidates = useMemo<MergeTargetCandidate[]>(() => {
+    if (!activeClass) return [];
+    const baseline =
+      students.length > 0
+        ? students
+        : classCanonicalReportRows
+            .filter((r) => !r.student.id.startsWith('extra_'))
+            .map((r) => r.student);
+    return baseline.map((stu) => ({
+      student: stu,
+      submissionCount: computeStudentPerformanceInClass(stu, activeClass, submissions)
+        .submissionCount,
+    }));
+  }, [activeClass, classCanonicalReportRows, students, submissions]);
 
   const handleQuickClearPin = async (
     joinCode: string,
@@ -664,6 +699,43 @@ export function ClassesView({
       setPageError(extractFriendlyFirestoreError(err));
     } finally {
       setMergingDuplicates(false);
+    }
+  };
+
+  const handleConfirmSingleStudentMerge = async (targetStudent: StudentRecord) => {
+    if (!activeClass || !mergeModalSource) return;
+    setMergingSingleStudent(true);
+    setMergeSingleError(null);
+    setPageError(null);
+    setPageNotice(null);
+    try {
+      const res = await mergeStudentIntoExisting({
+        teacherId,
+        classroom: activeClass,
+        source: {
+          studentId: mergeModalSource.studentId,
+          fullName: mergeModalSource.fullName,
+          studentCode: mergeModalSource.studentCode,
+          submissionIds: mergeModalSource.submissionIds,
+        },
+        target: {
+          studentId: targetStudent.id,
+          fullName: targetStudent.fullName,
+          studentCode: targetStudent.studentCode,
+        },
+      });
+      setMergeModalSource(null);
+      setPageNotice(
+        `Đã gộp "${mergeModalSource.fullName}" vào "${targetStudent.fullName}"` +
+          (targetStudent.studentCode ? ` (${targetStudent.studentCode})` : '') +
+          `: chuyển ${res.migratedSubmissions} bài nộp` +
+          (res.transferredBonusXp > 0 ? ` và +${res.transferredBonusXp} XP` : '') +
+          '.'
+      );
+    } catch (err) {
+      setMergeSingleError(extractFriendlyFirestoreError(err));
+    } finally {
+      setMergingSingleStudent(false);
     }
   };
 
@@ -1458,6 +1530,49 @@ export function ClassesView({
             );
           })()}
 
+          {extraUnlinkedSubmitters.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-[#FDF8EB] border border-[#EAD8A6] space-y-2 text-xs">
+              <div className="font-semibold text-[#664809]">
+                Phát hiện {extraUnlinkedSubmitters.length} học sinh đã nộp bài nhưng chưa khớp danh sách Lớp {activeClass.name}:
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {extraUnlinkedSubmitters.map((row) => (
+                  <div
+                    key={row.student.id}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-[#E5D39E]"
+                  >
+                    <span className="font-semibold text-[#0D221D]">{row.student.fullName}</span>
+                    {row.student.studentCode && (
+                      <span className="font-mono text-[11px] text-[#597169]">
+                        ({row.student.studentCode})
+                      </span>
+                    )}
+                    <span className="text-[#597169] tabular-nums">
+                      · {row.submissionCount} bài
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMergeSingleError(null);
+                        setMergeModalSource({
+                          studentId: row.student.id,
+                          fullName: row.student.fullName,
+                          studentCode: row.student.studentCode,
+                          submissionCount: row.submissionCount,
+                          submissionIds: row.attempts.map((a) => a.submissionId),
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      <GitMerge className="w-3 h-3 text-[#E5C665]" />
+                      <span>Gộp vào HS có sẵn</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {filteredStudents.length === 0 ? (
             <div className="py-10 text-center text-sm text-[#597169]">
               {students.length === 0
@@ -1846,6 +1961,25 @@ export function ClassesView({
                               <KeyRound className="w-4 h-4" />
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMergeSingleError(null);
+                              setMergeModalSource({
+                                studentId: stu.id,
+                                fullName: stu.fullName,
+                                studentCode: stu.studentCode,
+                                email: stu.email,
+                                submissionCount: perf.submissionCount,
+                                submissionIds: perf.attempts.map((a) => a.submissionId),
+                              });
+                            }}
+                            title="Gộp học sinh này vào một học sinh có sẵn trong lớp"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
+                          >
+                            <GitMerge className="w-3.5 h-3.5 text-[#8A630D]" />
+                            <span>Gộp</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -2461,6 +2595,18 @@ export function ClassesView({
             </form>
           </div>
         </div>
+      )}
+
+      {activeClass && mergeModalSource && (
+        <MergeStudentModal
+          classroom={activeClass}
+          source={mergeModalSource}
+          targets={mergeTargetCandidates}
+          merging={mergingSingleStudent}
+          error={mergeSingleError}
+          onClose={() => !mergingSingleStudent && setMergeModalSource(null)}
+          onConfirm={handleConfirmSingleStudentMerge}
+        />
       )}
     </div>
   );

@@ -10,6 +10,7 @@ import type {
 import {
   buildCanonicalClassReportRows,
   getSubmissionScore10,
+  normalizeLabel,
   normalizeStudentNameKey,
   resolveClassForSubmission,
 } from './classStats';
@@ -696,7 +697,7 @@ export function computeTeacherRecognitionSummary(params: {
         if (!targetCls) return false;
         const matches =
           resolved?.id === targetCls.id ||
-          normalizeStudentNameKey(sub.className) === normalizeStudentNameKey(targetCls.name);
+          normalizeLabel(sub.className) === normalizeLabel(targetCls.name);
         if (!matches) return false;
       }
       return true;
@@ -722,7 +723,7 @@ export function computeTeacherRecognitionSummary(params: {
   const seenPerfect = new Set<string>();
   const perfectScorers: PerfectScoreHighlight[] = [];
   for (const item of perfectSource) {
-    const dedupeKey = `${normalizeStudentNameKey(item.className)}::${normalizeStudentNameKey(item.studentName)}::${item.examTitle}`;
+    const dedupeKey = `${normalizeLabel(item.className)}::${normalizeStudentNameKey(item.studentName)}::${item.examTitle}`;
     if (seenPerfect.has(dedupeKey)) continue;
     seenPerfect.add(dedupeKey);
     perfectScorers.push(item);

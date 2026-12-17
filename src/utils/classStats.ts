@@ -2,8 +2,8 @@ import type { ClassRoster, Classroom, StudentRecord, Submission } from '../types
 import { compareStudentsByCode } from './formatters';
 import {
   deduplicateRosterEntriesByName,
-  normalizeFullNameKey,
   normalizeStudentEmail,
+  normalizeStudentNameTokenKey,
   rankStudentCodePriority,
 } from './googleStudentMatch';
 
@@ -41,7 +41,7 @@ export function normalizeLabel(val: string | undefined | null): string {
 }
 
 export function normalizeStudentNameKey(val: string | undefined | null): string {
-  return normalizeFullNameKey(val);
+  return normalizeStudentNameTokenKey(val);
 }
 
 function normalizeCode(val: string | undefined | null): string {

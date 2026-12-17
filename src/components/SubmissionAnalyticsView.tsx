@@ -11,6 +11,7 @@ import {
   Edit3,
   ExternalLink,
   FileSpreadsheet,
+  GitMerge,
   Loader2,
   MoreHorizontal,
   Search,
@@ -27,6 +28,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { db } from '../firebase';
 import {
   deleteSubmission,
+  extractFriendlyFirestoreError,
+  mergeStudentIntoExisting,
   recordTeacherOfflineSubmission,
   subscribeTeacherClassRosters,
   updateTeacherOfflineSubmissionScore,
@@ -71,6 +74,11 @@ import {
   isOfflineScoredSubmission,
 } from '../utils/offlineCompletion';
 import { LongitudinalStudentPanel } from './LongitudinalStudentPanel';
+import {
+  MergeStudentModal,
+  type MergeSourceCandidate,
+  type MergeTargetCandidate,
+} from './MergeStudentModal';
 
 interface SubmissionAnalyticsViewProps {
   teacherId: string;
@@ -248,6 +256,10 @@ export function SubmissionAnalyticsView({
     deleting: boolean;
     error: string;
   } | null>(null);
+  const [mergeModalSource, setMergeModalSource] = useState<MergeSourceCandidate | null>(null);
+  const [mergingSingleStudent, setMergingSingleStudent] = useState(false);
+  const [mergeSingleError, setMergeSingleError] = useState<string | null>(null);
+  const [mergeSuccessNotice, setMergeSuccessNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (
@@ -1851,6 +1863,19 @@ export function SubmissionAnalyticsView({
           </div>
 
           {/* Quick Longitudinal Cohort Filters */}
+          {mergeSuccessNotice && (
+            <div className="p-3.5 rounded-2xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0F4C3F] flex items-center justify-between gap-3">
+              <span>{mergeSuccessNotice}</span>
+              <button
+                type="button"
+                onClick={() => setMergeSuccessNotice(null)}
+                className="font-semibold hover:underline shrink-0 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          )}
+
           {activeClass && (
             <div className="bg-white border border-[#DAE5E0] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -2112,18 +2137,40 @@ export function SubmissionAnalyticsView({
                                   </div>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openStudentInsight(row.student.id);
-                                  }}
-                                  title="Mở Insight phân tích riêng học sinh này"
-                                  className="px-2 py-1 rounded-md bg-indigo-600 text-white hover:bg-indigo-700 text-[10px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                                >
-                                  <MoreHorizontal className="w-3 h-3" />
-                                  <span>Insight</span>
-                                </button>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setMergeSingleError(null);
+                                      setMergeModalSource({
+                                        studentId: row.student.id,
+                                        fullName: row.student.fullName,
+                                        studentCode: row.student.studentCode,
+                                        email: row.student.email,
+                                        submissionCount: row.allSubmissions.length,
+                                        submissionIds: row.allSubmissions.map((s) => s.id),
+                                      });
+                                    }}
+                                    title="Gộp vào học sinh có sẵn trong lớp"
+                                    className="px-2 py-1 rounded-md border border-[#CEDCD6] bg-white text-[#0F4C3F] hover:bg-[#EFF7F3] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <GitMerge className="w-3 h-3 text-[#8A630D]" />
+                                    <span>Gộp</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openStudentInsight(row.student.id);
+                                    }}
+                                    title="Mở Insight phân tích riêng học sinh này"
+                                    className="px-2 py-1 rounded-md bg-indigo-600 text-white hover:bg-indigo-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <MoreHorizontal className="w-3 h-3" />
+                                    <span>Insight</span>
+                                  </button>
+                                </div>
                               </div>
                             </td>
 
@@ -3145,6 +3192,74 @@ export function SubmissionAnalyticsView({
             </div>
           </div>
         </div>
+      )}
+
+      {activeClass && mergeModalSource && (
+        <MergeStudentModal
+          classroom={activeClass}
+          source={mergeModalSource}
+          targets={(canonicalStudentsByClass[activeClass.id] || []).map(
+            (stu): MergeTargetCandidate => {
+              const row = matrixData.rows.find((r) => r.student.id === stu.id);
+              return {
+                student: stu,
+                submissionCount: row?.allSubmissions.length,
+              };
+            }
+          )}
+          merging={mergingSingleStudent}
+          error={mergeSingleError}
+          onClose={() => !mergingSingleStudent && setMergeModalSource(null)}
+          onConfirm={async (targetStudent) => {
+            if (!activeClass || !mergeModalSource) return;
+            setMergingSingleStudent(true);
+            setMergeSingleError(null);
+            setMergeSuccessNotice(null);
+            try {
+              const res = await mergeStudentIntoExisting({
+                teacherId,
+                classroom: activeClass,
+                source: {
+                  studentId: mergeModalSource.studentId,
+                  fullName: mergeModalSource.fullName,
+                  studentCode: mergeModalSource.studentCode,
+                  submissionIds: mergeModalSource.submissionIds,
+                },
+                target: {
+                  studentId: targetStudent.id,
+                  fullName: targetStudent.fullName,
+                  studentCode: targetStudent.studentCode,
+                },
+              });
+              try {
+                const freshSnap = await getDocs(
+                  query(
+                    collection(db, 'classes', activeClass.id, 'students'),
+                    where('teacherId', '==', teacherId)
+                  )
+                );
+                const freshList = freshSnap.docs
+                  .map((d) => d.data() as StudentRecord)
+                  .sort(compareStudentsByCode);
+                setStudentsByClass((prev) => ({ ...prev, [activeClass.id]: freshList }));
+              } catch {
+                // Ignore secondary refresh error
+              }
+              setMergeModalSource(null);
+              setMergeSuccessNotice(
+                `Đã gộp "${mergeModalSource.fullName}" vào "${targetStudent.fullName}"` +
+                  (targetStudent.studentCode ? ` (${targetStudent.studentCode})` : '') +
+                  `: chuyển ${res.migratedSubmissions} bài nộp` +
+                  (res.transferredBonusXp > 0 ? ` và +${res.transferredBonusXp} XP` : '') +
+                  '.'
+              );
+            } catch (err) {
+              setMergeSingleError(extractFriendlyFirestoreError(err));
+            } finally {
+              setMergingSingleStudent(false);
+            }
+          }}
+        />
       )}
     </div>
   );
