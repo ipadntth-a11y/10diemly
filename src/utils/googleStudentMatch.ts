@@ -127,6 +127,11 @@ export function mergeRosterEntryGamificationFields(
   const unlockedBadgeIds = new Set<string>();
   let doubleXpCards = 0;
   const voucherMap = new Map<string, { code: string; title: string }>();
+  let pinnedTitleLabel = '';
+  let pinnedTitleTier: 'bronze' | 'silver' | 'gold' | undefined;
+  let pinnedCertBadgeLabel = '';
+  let pinnedCertBadgeTier: 'bronze' | 'silver' | 'gold' | undefined;
+  let pinnedCertBadgeEmoji = '';
 
   for (const item of items) {
     if (typeof item.totalXpSnapshot === 'number' && item.totalXpSnapshot > totalXpSnapshot) {
@@ -171,6 +176,15 @@ export function mergeRosterEntryGamificationFields(
         }
       });
     }
+    if (!pinnedTitleLabel && typeof item.pinnedTitleLabel === 'string' && item.pinnedTitleLabel.trim()) {
+      pinnedTitleLabel = clampStr(item.pinnedTitleLabel, 80);
+      pinnedTitleTier = item.pinnedTitleTier;
+    }
+    if (!pinnedCertBadgeLabel && typeof item.pinnedCertBadgeLabel === 'string' && item.pinnedCertBadgeLabel.trim()) {
+      pinnedCertBadgeLabel = clampStr(item.pinnedCertBadgeLabel, 80);
+      pinnedCertBadgeTier = item.pinnedCertBadgeTier;
+      pinnedCertBadgeEmoji = clampStr(item.pinnedCertBadgeEmoji, 8);
+    }
   }
 
   return {
@@ -183,6 +197,11 @@ export function mergeRosterEntryGamificationFields(
     ...(unlockedBadgeIds.size > 0 ? { unlockedBadgeIds: Array.from(unlockedBadgeIds).slice(0, 15) } : {}),
     ...(doubleXpCards > 0 ? { doubleXpCards } : {}),
     ...(voucherMap.size > 0 ? { voucherSummaries: Array.from(voucherMap.values()).slice(0, 10) } : {}),
+    ...(pinnedTitleLabel ? { pinnedTitleLabel } : {}),
+    ...(pinnedTitleLabel && pinnedTitleTier ? { pinnedTitleTier } : {}),
+    ...(pinnedCertBadgeLabel ? { pinnedCertBadgeLabel } : {}),
+    ...(pinnedCertBadgeLabel && pinnedCertBadgeTier ? { pinnedCertBadgeTier } : {}),
+    ...(pinnedCertBadgeLabel && pinnedCertBadgeEmoji ? { pinnedCertBadgeEmoji } : {}),
   };
 }
 

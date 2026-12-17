@@ -1,9 +1,14 @@
 import { Award, CheckCircle2, Crown, Gift, Sparkles, Ticket, X, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import type {
   OpenedBoxOutcome,
   PendingMysteryBox,
 } from '../utils/mysteryRewards';
+import {
+  Christmas3DGiftBox,
+  ChristmasPineGarlandCorner,
+} from './Christmas3DIcons';
 
 interface MysteryBoxModalProps {
   pendingBox: PendingMysteryBox | null;
@@ -22,6 +27,7 @@ export function MysteryBoxModal({
   onOpenRewardBag,
   onClose,
 }: MysteryBoxModalProps) {
+  const { effectiveTheme, themeMeta } = useAppTheme();
   const [stage, setStage] = useState<'closed' | 'opening' | 'revealed'>('closed');
   const [outcome, setOutcome] = useState<OpenedBoxOutcome | null>(null);
 
@@ -59,10 +65,32 @@ export function MysteryBoxModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Hộp quà bí ẩn"
+      aria-label={themeMeta.giftBoxName}
       className="fixed inset-0 z-50 bg-[#1E1B4B]/65 backdrop-blur-xs flex items-center justify-center p-4"
     >
-      <div className="relative w-full max-w-md rounded-3xl bg-white border-2 border-amber-300 shadow-[0_24px_60px_-14px_rgba(30,27,75,0.45)] overflow-hidden">
+      <div
+        className={`relative w-full max-w-md rounded-3xl bg-white border-2 shadow-[0_24px_60px_-14px_rgba(30,27,75,0.45)] overflow-hidden ${
+          effectiveTheme === 'christmas'
+            ? 'border-red-300'
+            : effectiveTheme === 'tet'
+              ? 'border-rose-300'
+              : effectiveTheme === 'exam'
+                ? 'border-teal-300'
+                : 'border-amber-300'
+        }`}
+      >
+        {effectiveTheme === 'christmas' && (
+          <>
+            <ChristmasPineGarlandCorner
+              side="left"
+              className="absolute -top-1 -left-2 w-24 h-14 z-10"
+            />
+            <ChristmasPineGarlandCorner
+              side="right"
+              className="absolute -top-1 -right-2 w-24 h-14 z-10"
+            />
+          </>
+        )}
         <button
           type="button"
           onClick={handleCloseModal}
@@ -97,21 +125,55 @@ export function MysteryBoxModal({
                 type="button"
                 onClick={handleClickOpen}
                 disabled={stage === 'opening'}
-                aria-label="Bấm để mở hộp quà bí ẩn"
-                className={`group relative w-36 h-36 rounded-3xl bg-gradient-to-br from-[#FF8A00] via-[#F59E0B] to-[#6D28D9] p-1 shadow-[0_18px_36px_-10px_rgba(245,158,11,0.65)] transition-transform duration-300 cursor-pointer ${
+                aria-label={`Bấm để mở ${themeMeta.giftBoxName}`}
+                className={`group relative w-36 h-36 rounded-3xl p-1 transition-transform duration-300 cursor-pointer ${
+                  effectiveTheme === 'christmas'
+                    ? 'bg-gradient-to-br from-[#DC2626] via-[#F59E0B] to-[#15803D] shadow-[0_18px_36px_-10px_rgba(220,38,38,0.55)]'
+                    : effectiveTheme === 'tet'
+                      ? 'bg-gradient-to-br from-[#E11D48] via-[#F97316] to-[#F59E0B] shadow-[0_18px_36px_-10px_rgba(225,29,72,0.55)]'
+                      : 'bg-gradient-to-br from-[#FF8A00] via-[#F59E0B] to-[#6D28D9] shadow-[0_18px_36px_-10px_rgba(245,158,11,0.65)]'
+                } ${
                   stage === 'opening'
                     ? 'scale-110 rotate-6'
                     : 'hover:scale-105 active:scale-95'
                 }`}
               >
-                <div className="w-full h-full rounded-[22px] bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#EDE9FE] flex flex-col items-center justify-center gap-2 border border-white/80">
-                  <Gift
-                    className={`w-14 h-14 text-[#FF5500] transition-transform duration-300 ${
-                      stage === 'opening'
-                        ? 'scale-125 -rotate-12'
-                        : 'group-hover:-translate-y-1'
-                    }`}
-                  />
+                <div
+                  className={`w-full h-full rounded-[22px] flex flex-col items-center justify-center gap-2 border border-white/80 ${
+                    effectiveTheme === 'christmas'
+                      ? 'bg-gradient-to-br from-[#FEF2F2] via-[#FFFBEB] to-[#ECFDF5]'
+                      : effectiveTheme === 'tet'
+                        ? 'bg-gradient-to-br from-[#FFF1F2] via-[#FFFBEB] to-[#FEF3C7]'
+                        : 'bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#EDE9FE]'
+                  }`}
+                >
+                  {effectiveTheme === 'christmas' ? (
+                    <Christmas3DGiftBox
+                      className={`w-16 h-16 transition-transform duration-300 ${
+                        stage === 'opening'
+                          ? 'scale-125 -rotate-12'
+                          : 'group-hover:-translate-y-1'
+                      }`}
+                    />
+                  ) : effectiveTheme === 'tet' ? (
+                    <span
+                      className={`text-5xl leading-none transition-transform duration-300 ${
+                        stage === 'opening'
+                          ? 'scale-125 -rotate-12'
+                          : 'group-hover:-translate-y-1'
+                      }`}
+                    >
+                      {themeMeta.giftBoxEmoji}
+                    </span>
+                  ) : (
+                    <Gift
+                      className={`w-14 h-14 text-[#FF5500] transition-transform duration-300 ${
+                        stage === 'opening'
+                          ? 'scale-125 -rotate-12'
+                          : 'group-hover:-translate-y-1'
+                      }`}
+                    />
+                  )}
                   <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#5B21B6]">
                     {stage === 'opening' ? 'Đang mở quà...' : 'Chạm để mở'}
                   </span>
@@ -124,9 +186,15 @@ export function MysteryBoxModal({
                 type="button"
                 onClick={handleClickOpen}
                 disabled={stage === 'opening'}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-sm font-extrabold shadow-sm cursor-pointer disabled:opacity-70"
+                className={`w-full py-3 px-4 rounded-xl text-white text-sm font-extrabold shadow-sm cursor-pointer disabled:opacity-70 hover:brightness-105 ${
+                  effectiveTheme === 'christmas'
+                    ? 'bg-gradient-to-r from-[#DC2626] to-[#15803D]'
+                    : effectiveTheme === 'tet'
+                      ? 'bg-gradient-to-r from-[#E11D48] to-[#F59E0B]'
+                      : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500]'
+                }`}
               >
-                {stage === 'opening' ? 'Đang bốc quà ngẫu nhiên...' : 'Mở Hộp Quà Bí Ẩn Ngay'}
+                {stage === 'opening' ? 'Đang bốc quà ngẫu nhiên...' : themeMeta.giftBoxButtonLabel}
               </button>
               <p className="text-[11px] text-slate-500">
                 Có cơ hội nhận: Thẻ nhân đôi XP · Huy hiệu khung tên · Phiếu thưởng chuyên cần

@@ -19,6 +19,8 @@ import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { PHYSICS_12_QUESTIONS, SEED_CLASSES, SEED_SUBMISSIONS } from '../data/seedData';
 import type {
+  AppThemeSelection,
+  AppThemeSettings,
   ClassRoster,
   ClassRosterEntry,
   Classroom,
@@ -4098,6 +4100,11 @@ export async function syncStudentActivityToRoster(params: {
   unlockedBadgeIds?: string[];
   doubleXpCards?: number;
   voucherSummaries?: Array<{ code: string; title: string }>;
+  pinnedTitleLabel?: string | null;
+  pinnedTitleTier?: 'bronze' | 'silver' | 'gold' | null;
+  pinnedCertBadgeLabel?: string | null;
+  pinnedCertBadgeTier?: 'bronze' | 'silver' | 'gold' | null;
+  pinnedCertBadgeEmoji?: string | null;
 }): Promise<void> {
   const joinCode = normalizeJoinCode(params.joinCode);
   if (joinCode.length < 3 || !params.studentName.trim()) return;
@@ -4180,6 +4187,27 @@ export async function syncStudentActivityToRoster(params: {
           }))
       : target.voucherSummaries;
 
+    const nextPinnedTitleLabel =
+      params.pinnedTitleLabel !== undefined
+        ? clampStr(params.pinnedTitleLabel || '', 80) || undefined
+        : target.pinnedTitleLabel;
+    const nextPinnedTitleTier =
+      params.pinnedTitleTier !== undefined
+        ? params.pinnedTitleTier || undefined
+        : target.pinnedTitleTier;
+    const nextPinnedCertBadgeLabel =
+      params.pinnedCertBadgeLabel !== undefined
+        ? clampStr(params.pinnedCertBadgeLabel || '', 80) || undefined
+        : target.pinnedCertBadgeLabel;
+    const nextPinnedCertBadgeTier =
+      params.pinnedCertBadgeTier !== undefined
+        ? params.pinnedCertBadgeTier || undefined
+        : target.pinnedCertBadgeTier;
+    const nextPinnedCertBadgeEmoji =
+      params.pinnedCertBadgeEmoji !== undefined
+        ? clampStr(params.pinnedCertBadgeEmoji || '', 8) || undefined
+        : target.pinnedCertBadgeEmoji;
+
     const prevDigest = JSON.stringify({
       d: target.activeDates || [],
       wk: target.weeklyKey || '',
@@ -4194,6 +4222,11 @@ export async function syncStudentActivityToRoster(params: {
       ub: target.unlockedBadgeIds || [],
       dx: target.doubleXpCards ?? null,
       vs: target.voucherSummaries || [],
+      pt: target.pinnedTitleLabel || '',
+      ptt: target.pinnedTitleTier || '',
+      pb: target.pinnedCertBadgeLabel || '',
+      pbt: target.pinnedCertBadgeTier || '',
+      pbe: target.pinnedCertBadgeEmoji || '',
     });
 
     const nextDigest = JSON.stringify({
@@ -4210,6 +4243,11 @@ export async function syncStudentActivityToRoster(params: {
       ub: nextUnlockedBadgeIds || [],
       dx: nextDoubleXpCards ?? null,
       vs: nextVoucherSummaries || [],
+      pt: nextPinnedTitleLabel || '',
+      ptt: nextPinnedTitleTier || '',
+      pb: nextPinnedCertBadgeLabel || '',
+      pbt: nextPinnedCertBadgeTier || '',
+      pbe: nextPinnedCertBadgeEmoji || '',
     });
 
     if (prevDigest === nextDigest) {
@@ -4247,6 +4285,17 @@ export async function syncStudentActivityToRoster(params: {
       ...(nextVoucherSummaries && nextVoucherSummaries.length > 0
         ? { voucherSummaries: nextVoucherSummaries }
         : {}),
+      ...(nextPinnedTitleLabel ? { pinnedTitleLabel: nextPinnedTitleLabel } : {}),
+      ...(nextPinnedTitleLabel && nextPinnedTitleTier
+        ? { pinnedTitleTier: nextPinnedTitleTier }
+        : {}),
+      ...(nextPinnedCertBadgeLabel ? { pinnedCertBadgeLabel: nextPinnedCertBadgeLabel } : {}),
+      ...(nextPinnedCertBadgeLabel && nextPinnedCertBadgeTier
+        ? { pinnedCertBadgeTier: nextPinnedCertBadgeTier }
+        : {}),
+      ...(nextPinnedCertBadgeLabel && nextPinnedCertBadgeEmoji
+        ? { pinnedCertBadgeEmoji: nextPinnedCertBadgeEmoji }
+        : {}),
     };
     if (nextWeeklyBonus === 0) delete nextEntry.weeklyBonusXp;
     if (nextTotalBonus === 0) delete nextEntry.totalBonusXp;
@@ -4257,6 +4306,15 @@ export async function syncStudentActivityToRoster(params: {
     if (!nextUnlockedBadgeIds || nextUnlockedBadgeIds.length === 0) delete nextEntry.unlockedBadgeIds;
     if (!nextDoubleXpCards) delete nextEntry.doubleXpCards;
     if (!nextVoucherSummaries || nextVoucherSummaries.length === 0) delete nextEntry.voucherSummaries;
+    if (!nextPinnedTitleLabel) {
+      delete nextEntry.pinnedTitleLabel;
+      delete nextEntry.pinnedTitleTier;
+    }
+    if (!nextPinnedCertBadgeLabel) {
+      delete nextEntry.pinnedCertBadgeLabel;
+      delete nextEntry.pinnedCertBadgeTier;
+      delete nextEntry.pinnedCertBadgeEmoji;
+    }
 
     entries[idx] = nextEntry;
     await updateDoc(rosterRef, {
@@ -5868,6 +5926,154 @@ export async function mergeStudentIntoExisting(
     handleFirestoreError(err, OperationType.WRITE, `classes/${classId}/mergeStudent`);
   }
 }
+
+function normalizeAppThemeSelection(val: unknown): AppThemeSelection {
+  if (
+    val === 'auto' ||
+    val === 'default' ||
+    val === 'christmas' ||
+    val === 'tet' ||
+    val === 'exam'
+  ) {
+    return val;
+  }
+  return 'auto';
+}
+
+function toTimestampMillis(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'object' && val !== null && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if (val instanceof Date) return val.getTime();
+  return 0;
+}
+
+export function subscribeTeacherAppTheme(
+  teacherId: string,
+  onTheme: (settings: AppThemeSettings | null) => void
+): () => void {
+  if (!teacherId) {
+    onTheme(null);
+    return () => {};
+  }
+  const ref = doc(db, 'appThemes', teacherId);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onTheme(null);
+        return;
+      }
+      const data = snap.data() as Partial<AppThemeSettings>;
+      onTheme({
+        id: data.id || snap.id,
+        teacherId: data.teacherId || teacherId,
+        themeSelection: normalizeAppThemeSelection(data.themeSelection),
+        particlesEnabled: data.particlesEnabled !== false,
+        examTargetDate: typeof data.examTargetDate === 'string' ? data.examTargetDate : '',
+        examLabel: typeof data.examLabel === 'string' ? data.examLabel : '',
+        isPublic: data.isPublic !== false,
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt,
+      });
+    },
+    (err) => {
+      console.warn('subscribeTeacherAppTheme warning:', err);
+      onTheme(null);
+    }
+  );
+}
+
+export function subscribePublicAppThemeFallback(
+  onTheme: (settings: AppThemeSettings | null) => void
+): () => void {
+  const q = query(collection(db, 'appThemes'), where('isPublic', '==', true), limit(10));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onTheme(null);
+        return;
+      }
+      const docs = snap.docs.map((d) => {
+        const data = d.data() as Partial<AppThemeSettings>;
+        return {
+          id: data.id || d.id,
+          teacherId: data.teacherId || d.id,
+          themeSelection: normalizeAppThemeSelection(data.themeSelection),
+          particlesEnabled: data.particlesEnabled !== false,
+          examTargetDate: typeof data.examTargetDate === 'string' ? data.examTargetDate : '',
+          examLabel: typeof data.examLabel === 'string' ? data.examLabel : '',
+          isPublic: data.isPublic !== false,
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        } as AppThemeSettings;
+      });
+      docs.sort((a, b) => toTimestampMillis(b.updatedAt) - toTimestampMillis(a.updatedAt));
+      onTheme(docs[0] || null);
+    },
+    (err) => {
+      console.warn('subscribePublicAppThemeFallback warning:', err);
+      onTheme(null);
+    }
+  );
+}
+
+export async function saveTeacherAppTheme(params: {
+  teacherId: string;
+  themeSelection: AppThemeSelection;
+  particlesEnabled: boolean;
+  examTargetDate?: string;
+  examLabel?: string;
+}): Promise<AppThemeSettings> {
+  const cleanTeacherId = clampStr(params.teacherId, 128);
+  const path = `appThemes/${cleanTeacherId}`;
+  const ref = doc(db, 'appThemes', cleanTeacherId);
+  const cleanExamDate =
+    params.examTargetDate && /^\d{4}-\d{2}-\d{2}$/.test(params.examTargetDate.trim())
+      ? params.examTargetDate.trim()
+      : '';
+  const cleanExamLabel = clampStr(params.examLabel, 80);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        themeSelection: params.themeSelection,
+        particlesEnabled: Boolean(params.particlesEnabled),
+        examTargetDate: cleanExamDate,
+        examLabel: cleanExamLabel,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: cleanTeacherId,
+        teacherId: cleanTeacherId,
+        themeSelection: params.themeSelection,
+        particlesEnabled: Boolean(params.particlesEnabled),
+        examTargetDate: cleanExamDate,
+        examLabel: cleanExamLabel,
+        isPublic: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return {
+      id: cleanTeacherId,
+      teacherId: cleanTeacherId,
+      themeSelection: params.themeSelection,
+      particlesEnabled: Boolean(params.particlesEnabled),
+      examTargetDate: cleanExamDate,
+      examLabel: cleanExamLabel,
+      isPublic: true,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 
 
 

@@ -30,6 +30,11 @@ interface ClassLeaderboardViewProps {
   currentLevel: number;
   currentStreak: number;
   currentEquippedFrameId: string | null;
+  currentPinnedTitleLabel?: string | null;
+  currentPinnedTitleTier?: 'bronze' | 'silver' | 'gold' | null;
+  currentPinnedCertBadgeLabel?: string | null;
+  currentPinnedCertBadgeTier?: 'bronze' | 'silver' | 'gold' | null;
+  currentPinnedCertBadgeEmoji?: string | null;
   privacyMasked?: boolean;
   loading?: boolean;
   onRefresh?: () => void;
@@ -49,6 +54,21 @@ interface LeaderboardStudentRow {
   rankInfo: RankTier;
   streak: number;
   equippedFrameId: string | null;
+  pinnedTitleLabel?: string | null;
+  pinnedTitleTier?: 'bronze' | 'silver' | 'gold' | null;
+  pinnedCertBadgeLabel?: string | null;
+  pinnedCertBadgeTier?: 'bronze' | 'silver' | 'gold' | null;
+  pinnedCertBadgeEmoji?: string | null;
+}
+
+function getTierPillClass(tier: 'bronze' | 'silver' | 'gold' | null | undefined): string {
+  if (tier === 'gold') {
+    return 'bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 border-amber-500 text-amber-950';
+  }
+  if (tier === 'silver') {
+    return 'bg-gradient-to-r from-slate-200 via-white to-slate-300 border-slate-400 text-slate-800';
+  }
+  return 'bg-gradient-to-r from-orange-200 via-amber-200 to-orange-300 border-orange-400 text-orange-950';
 }
 
 function getInitials(name: string): string {
@@ -121,6 +141,11 @@ export function ClassLeaderboardView({
   currentLevel,
   currentStreak,
   currentEquippedFrameId,
+  currentPinnedTitleLabel = null,
+  currentPinnedTitleTier = null,
+  currentPinnedCertBadgeLabel = null,
+  currentPinnedCertBadgeTier = null,
+  currentPinnedCertBadgeEmoji = null,
   privacyMasked = false,
   loading = false,
   onRefresh,
@@ -192,6 +217,17 @@ export function ClassLeaderboardView({
         rankInfo,
         streak: entryStreak,
         equippedFrameId: frameId,
+        pinnedTitleLabel: isSelf ? currentPinnedTitleLabel : entry.pinnedTitleLabel ?? null,
+        pinnedTitleTier: isSelf ? currentPinnedTitleTier : entry.pinnedTitleTier ?? null,
+        pinnedCertBadgeLabel: isSelf
+          ? currentPinnedCertBadgeLabel
+          : entry.pinnedCertBadgeLabel ?? null,
+        pinnedCertBadgeTier: isSelf
+          ? currentPinnedCertBadgeTier
+          : entry.pinnedCertBadgeTier ?? null,
+        pinnedCertBadgeEmoji: isSelf
+          ? currentPinnedCertBadgeEmoji
+          : entry.pinnedCertBadgeEmoji ?? null,
       };
     });
 
@@ -222,6 +258,11 @@ export function ClassLeaderboardView({
     currentLevel,
     currentStreak,
     currentEquippedFrameId,
+    currentPinnedTitleLabel,
+    currentPinnedTitleTier,
+    currentPinnedCertBadgeLabel,
+    currentPinnedCertBadgeTier,
+    currentPinnedCertBadgeEmoji,
     privacyMasked,
     activeTab,
   ]);
@@ -470,6 +511,29 @@ export function ClassLeaderboardView({
                     · Cấp {selfRow.level} ({selfRow.rankInfo.title})
                   </span>
                 </div>
+                {(selfRow.pinnedTitleLabel || selfRow.pinnedCertBadgeLabel) && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {selfRow.pinnedTitleLabel && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                          selfRow.pinnedTitleTier
+                        )}`}
+                      >
+                        🎓 {selfRow.pinnedTitleLabel}
+                      </span>
+                    )}
+                    {selfRow.pinnedCertBadgeLabel && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                          selfRow.pinnedCertBadgeTier
+                        )}`}
+                      >
+                        <span>{selfRow.pinnedCertBadgeEmoji || '🏅'}</span>
+                        <span>{selfRow.pinnedCertBadgeLabel}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
                 <p className="text-xs font-semibold text-[#92400E] leading-relaxed">
                   {selfEncourageText}
                 </p>
@@ -561,6 +625,29 @@ export function ClassLeaderboardView({
                     <div className="text-xs font-bold text-[#5B21B6] truncate">
                       Cấp {row.level} · {row.rankInfo.title}
                     </div>
+                    {(row.pinnedTitleLabel || row.pinnedCertBadgeLabel) && (
+                      <div className="flex flex-wrap items-center gap-1 mt-1">
+                        {row.pinnedTitleLabel && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                              row.pinnedTitleTier
+                            )}`}
+                          >
+                            🎓 {row.pinnedTitleLabel}
+                          </span>
+                        )}
+                        {row.pinnedCertBadgeLabel && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                              row.pinnedCertBadgeTier
+                            )}`}
+                          >
+                            <span>{row.pinnedCertBadgeEmoji || '🏅'}</span>
+                            <span>{row.pinnedCertBadgeLabel}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -643,6 +730,25 @@ export function ClassLeaderboardView({
                         {row.isSelf && (
                           <span className="px-1.5 py-0.5 rounded bg-[#7C3AED] text-white text-[10px] font-bold">
                             Em
+                          </span>
+                        )}
+                        {row.pinnedTitleLabel && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                              row.pinnedTitleTier
+                            )}`}
+                          >
+                            🎓 {row.pinnedTitleLabel}
+                          </span>
+                        )}
+                        {row.pinnedCertBadgeLabel && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                              row.pinnedCertBadgeTier
+                            )}`}
+                          >
+                            <span>{row.pinnedCertBadgeEmoji || '🏅'}</span>
+                            <span>{row.pinnedCertBadgeLabel}</span>
                           </span>
                         )}
                         {frameMeta && (

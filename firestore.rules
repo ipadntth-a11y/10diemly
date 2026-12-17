@@ -209,6 +209,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAppTheme(data) {
+      return data.keys().hasAll(['id', 'teacherId', 'themeSelection', 'particlesEnabled', 'isPublic', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'themeSelection', 'particlesEnabled',
+          'examTargetDate', 'examLabel', 'isPublic', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && data.teacherId == request.auth.uid
+        && data.themeSelection in ['auto', 'default', 'christmas', 'tet', 'exam']
+        && data.particlesEnabled is bool
+        && data.isPublic is bool
+        && (!('examTargetDate' in data) || (data.examTargetDate is string && data.examTargetDate.size() <= 20))
+        && (!('examLabel' in data) || (data.examLabel is string && data.examLabel.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidReferenceMaterial(data) {
       return data.keys().hasAll(['id', 'teacherId', 'title', 'subject', 'topic', 'grade', 'sourceFileName', 'knowledgeSummary', 'items', 'itemCount', 'isActiveForAi', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'teacherId', 'title', 'subject', 'topic', 'grade', 'sourceFileName', 'knowledgeSummary', 'items', 'itemCount', 'isActiveForAi', 'createdAt', 'updatedAt'])
@@ -644,6 +662,31 @@ service cloud.firestore {
           'formula', 'description', 'xpReward', 'isPublished', 'questions', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(labId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /appThemes/{teacherId}
+    match /appThemes/{teacherId} {
+      allow get: if isValidId(teacherId)
+        && ((isVerified() && existing().teacherId == request.auth.uid) || existing().isPublic == true);
+      allow list: if (isVerified() && existing().teacherId == request.auth.uid)
+        || existing().isPublic == true;
+      allow create: if isVerified() && isValidId(teacherId)
+        && isValidAppTheme(incoming())
+        && incoming().id == teacherId
+        && incoming().teacherId == teacherId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(teacherId)
+        && existing().teacherId == request.auth.uid
+        && isValidAppTheme(incoming())
+        && incoming().id == existing().id
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'themeSelection', 'particlesEnabled', 'examTargetDate', 'examLabel', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(teacherId) && existing().teacherId == request.auth.uid;
     }
   }
 }

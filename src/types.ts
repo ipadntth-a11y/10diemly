@@ -230,6 +230,11 @@ export interface ClassRosterEntry {
   unlockedBadgeIds?: string[];
   doubleXpCards?: number;
   voucherSummaries?: Array<{ code: string; title: string }>;
+  pinnedTitleLabel?: string;
+  pinnedTitleTier?: 'bronze' | 'silver' | 'gold';
+  pinnedCertBadgeLabel?: string;
+  pinnedCertBadgeTier?: 'bronze' | 'silver' | 'gold';
+  pinnedCertBadgeEmoji?: string;
 }
 
 export interface ClassRoster {
@@ -256,7 +261,8 @@ export type TeacherNavTab =
   | 'reference_bank'
   | 'theory_review'
   | 'lab_sim'
-  | 'messages';
+  | 'messages'
+  | 'themes';
 
 export type ReferenceDifficulty = 'nhan_biet' | 'thong_hieu' | 'van_dung';
 
@@ -419,6 +425,21 @@ export interface VirtualLabDoc {
   xpReward: number;
   isPublished: boolean;
   questions: LabWorksheetQuestion[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type AppThemeMode = 'default' | 'christmas' | 'tet' | 'exam';
+export type AppThemeSelection = 'auto' | AppThemeMode;
+
+export interface AppThemeSettings {
+  id: string;
+  teacherId: string;
+  themeSelection: AppThemeSelection;
+  particlesEnabled: boolean;
+  examTargetDate?: string;
+  examLabel?: string;
+  isPublic: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

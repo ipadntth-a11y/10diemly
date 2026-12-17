@@ -852,6 +852,50 @@
         }
       },
       "required": ["id", "teacherId", "grade", "chapterId", "lessonId", "title", "sourceKind", "xpReward", "isPublished", "questions", "createdAt", "updatedAt"]
+    },
+    "AppThemeSetting": {
+      "title": "AppThemeSetting",
+      "description": "Seasonal theme switcher and effect preferences saved by a teacher and synced live to students",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "teacherId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "themeSelection": {
+          "type": "string",
+          "enum": ["auto", "default", "christmas", "tet", "exam"]
+        },
+        "particlesEnabled": {
+          "type": "boolean"
+        },
+        "examTargetDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "examLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "teacherId", "themeSelection", "particlesEnabled", "isPublic", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -906,6 +950,10 @@
     "/virtualLabs/{labId}": {
       "schema": { "$ref": "#/entities/VirtualLab" },
       "description": "PhET, HTML5, and interactive physics labs with teacher-curated practice worksheets"
+    },
+    "/appThemes/{teacherId}": {
+      "schema": { "$ref": "#/entities/AppThemeSetting" },
+      "description": "Non-PII seasonal UI theme preferences persisted by each teacher for live synchronization across student devices"
     }
   }
 }

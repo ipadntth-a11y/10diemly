@@ -107,6 +107,8 @@ export interface StudentRewardState {
   highestKnownLevel: number;
   hydratedOnce: boolean;
   history: MysteryBoxOpenHistoryItem[];
+  pinnedTitleId?: string | null;
+  pinnedCertBadgeId?: string | null;
 }
 
 export function createEmptyRewardState(): StudentRewardState {
@@ -122,6 +124,8 @@ export function createEmptyRewardState(): StudentRewardState {
     highestKnownLevel: 1,
     hydratedOnce: false,
     history: [],
+    pinnedTitleId: null,
+    pinnedCertBadgeId: null,
   };
 }
 
@@ -216,6 +220,14 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
           )
           .slice(0, 30)
       : [],
+    pinnedTitleId:
+      typeof rec.pinnedTitleId === 'string' && rec.pinnedTitleId.trim()
+        ? rec.pinnedTitleId.trim().slice(0, 64)
+        : null,
+    pinnedCertBadgeId:
+      typeof rec.pinnedCertBadgeId === 'string' && rec.pinnedCertBadgeId.trim()
+        ? rec.pinnedCertBadgeId.trim().slice(0, 64)
+        : null,
   };
 }
 
@@ -300,6 +312,8 @@ export function mergeCloudRewardState(
       history: Array.from(historyMap.values())
         .sort((a, b) => (Date.parse(b.openedAtIso) || 0) - (Date.parse(a.openedAtIso) || 0))
         .slice(0, 30),
+      pinnedTitleId: local.pinnedTitleId || cloud.pinnedTitleId || null,
+      pinnedCertBadgeId: local.pinnedCertBadgeId || cloud.pinnedCertBadgeId || null,
     };
     return saveStudentRewardState(studentKey, merged);
   } catch {
@@ -533,3 +547,21 @@ export function consumeDoubleXpCardForSubmission(
     doubleXpSubmissionIds: [...prev.doubleXpSubmissionIds, submissionId].slice(-120),
   });
 }
+
+export function pinStudentDisplayShowcase(
+  studentKey: string,
+  patch: {
+    pinnedTitleId?: string | null;
+    pinnedCertBadgeId?: string | null;
+  }
+): StudentRewardState {
+  const prev = loadStudentRewardState(studentKey);
+  return saveStudentRewardState(studentKey, {
+    ...prev,
+    ...(patch.pinnedTitleId !== undefined ? { pinnedTitleId: patch.pinnedTitleId } : {}),
+    ...(patch.pinnedCertBadgeId !== undefined
+      ? { pinnedCertBadgeId: patch.pinnedCertBadgeId }
+      : {}),
+  });
+}
+

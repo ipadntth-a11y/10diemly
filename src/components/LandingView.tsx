@@ -4,6 +4,7 @@ import {
   BookOpen,
   BookOpenCheck,
   CheckSquare,
+  Flame,
   FlaskConical,
   GraduationCap,
   KeyRound,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import { PHYSICS_SHOWCASE_IMAGES } from '../data/physicsShowcaseAssets';
 import type { PhysicsGradeId } from '../data/physicsTheoryCurriculum';
 
@@ -56,6 +58,7 @@ export function LandingView({
   onSignOut,
   authError,
 }: LandingViewProps) {
+  const { effectiveTheme, themeMeta, examCountdown } = useAppTheme();
   const [teacherEmailInput, setTeacherEmailInput] = useState('');
   const [classCodeInput, setClassCodeInput] = useState('');
   const [examCodeInput, setExamCodeInput] = useState('');
@@ -256,9 +259,9 @@ export function LandingView({
     GRADE_TABS.find((t) => t.id === activeGrade) || GRADE_TABS[2];
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#F4F7FF] via-[#F7F5FF] to-[#F4F8FF] text-[#1E1B4B] flex flex-col">
+    <div className="min-h-screen theme-landing-bg text-[#1E1B4B] flex flex-col">
       {/* Top 3-Zone Header Bar */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-indigo-100/80">
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-[var(--app-border)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-6">
           {/* Zone 1: Brand Logo */}
           <button
@@ -357,12 +360,23 @@ export function LandingView({
       </header>
 
       {/* Vibrant Hero Banner Showcase */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-[#D8F3FF] via-[#E8EAFF] to-[#EAE0FF] border-b border-indigo-100/80">
+      <section className="relative overflow-hidden theme-landing-hero border-b border-[var(--app-border)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8 sm:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           {/* Hero Copy & CTAs */}
           <div className="lg:col-span-6 space-y-5 z-10">
-            <div className="inline-flex items-center px-3.5 py-1 rounded-full bg-[#FEF3C7] text-[#9A3412] text-xs font-extrabold tracking-[0.06em] uppercase shadow-2xs">
-              KHÁM PHÁ • THỰC HÀNH • CHINH PHỤC
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center px-3.5 py-1 rounded-full bg-[#FEF3C7] text-[#9A3412] text-xs font-extrabold tracking-[0.06em] uppercase shadow-2xs">
+                {effectiveTheme !== 'default' ? `${themeMeta.giftBoxEmoji} ` : ''}
+                KHÁM PHÁ • THỰC HÀNH • CHINH PHỤC
+              </div>
+              {effectiveTheme === 'exam' && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-700 text-white text-xs font-extrabold shadow-2xs tabular-nums">
+                  <Flame className="w-3.5 h-3.5 text-amber-300" />
+                  <span>
+                    {examCountdown.label}: {examCountdown.statusText}
+                  </span>
+                </div>
+              )}
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.12] text-balance">

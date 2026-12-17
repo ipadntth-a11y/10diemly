@@ -815,3 +815,367 @@ export function computeStudentProgression(
     perEntryXp,
   };
 }
+
+export type EvolutionTier = 'locked' | 'bronze' | 'silver' | 'gold';
+
+export interface KnowledgeTitleSpec {
+  id: string;
+  order: number;
+  grade: '10' | '11' | '12';
+  title: string;
+  supremeTitle?: string;
+  focusDomain: string;
+  topicKeywords: string[];
+  emoji: string;
+}
+
+export interface StudentKnowledgeTitleStatus extends KnowledgeTitleSpec {
+  displayTitle: string;
+  pct: number;
+  tier: EvolutionTier;
+  tierLabel: string;
+  isSupreme: boolean;
+}
+
+export interface GradeKnowledgeSummary {
+  grade: '10' | '11' | '12';
+  overallPct: number;
+  titles: StudentKnowledgeTitleStatus[];
+  currentTitle: StudentKnowledgeTitleStatus;
+  nextTitle: StudentKnowledgeTitleStatus | null;
+  unlockedCount: number;
+  goldCount: number;
+}
+
+export interface CertificateBadgeStatus {
+  id: string;
+  domain: string;
+  title: string;
+  description: string;
+  emoji: string;
+  pct: number;
+  tier: EvolutionTier;
+  tierLabel: string;
+  progressLabel: string;
+  gradientClass: string;
+}
+
+export const GRADE_KNOWLEDGE_TITLES: Record<'10' | '11' | '12', KnowledgeTitleSpec[]> = {
+  '10': [
+    { id: 'k10_1', order: 1, grade: '10', title: 'Mầm Non Vật Lí', focusDomain: 'Đo lường & Sai số', topicKeywords: ['sai số', 'đo lường', 'đơn vị', 'mở đầu'], emoji: '🌱' },
+    { id: 'k10_2', order: 2, grade: '10', title: 'Thợ Săn Chuyển Động', focusDomain: 'Động học thẳng', topicKeywords: ['động học', 'vận tốc', 'quãng đường', 'độ dịch chuyển'], emoji: '🏹' },
+    { id: 'k10_3', order: 3, grade: '10', title: 'Kẻ Chinh Phục Gia Tốc', focusDomain: 'Biến đổi đều & Rơi tự do', topicKeywords: ['gia tốc', 'rơi tự do', 'ném ngang', 'chuyển động thẳng'], emoji: '⚡' },
+    { id: 'k10_4', order: 4, grade: '10', title: 'Hiệp Sĩ Newton', focusDomain: 'Ba định luật Newton', topicKeywords: ['newton', 'định luật', 'quán tính'], emoji: '🛡️' },
+    { id: 'k10_5', order: 5, grade: '10', title: 'Vệ Binh Lực Học', focusDomain: 'Tổng hợp lực & Ma sát', topicKeywords: ['động lực học', 'ma sát', 'đàn hồi', 'trọng lực', 'hợp lực'], emoji: '⚔️' },
+    { id: 'k10_6', order: 6, grade: '10', title: 'Pháp Sư Moment', focusDomain: 'Moment lực & Cân bằng', topicKeywords: ['momen', 'moment', 'cân bằng', 'ngẫu lực'], emoji: '🔮' },
+    { id: 'k10_7', order: 7, grade: '10', title: 'Kỵ Sĩ Công Suất', focusDomain: 'Công cơ học & Hiệu suất', topicKeywords: ['công suất', 'công cơ học', 'hiệu suất'], emoji: '🏇' },
+    { id: 'k10_8', order: 8, grade: '10', title: 'Người Giữ Năng Lượng', focusDomain: 'Động năng, Thế năng & Cơ năng', topicKeywords: ['năng lượng', 'động năng', 'thế năng', 'cơ năng'], emoji: '🔋' },
+    { id: 'k10_9', order: 9, grade: '10', title: 'Chúa Tể Động Lượng', focusDomain: 'Động lượng & Va chạm', topicKeywords: ['động lượng', 'va chạm', 'xung lượng', 'chuyển động tròn'], emoji: '🌀' },
+    {
+      id: 'k10_10',
+      order: 10,
+      grade: '10',
+      title: 'Bậc Thầy Cơ Học',
+      supremeTitle: 'Thống Lĩnh Cơ Học',
+      focusDomain: 'Tổng hợp Cơ học Vật lí 10',
+      topicKeywords: ['cơ học', 'động học', 'động lực học', 'năng lượng', 'động lượng'],
+      emoji: '👑',
+    },
+  ],
+  '11': [
+    { id: 'k11_1', order: 1, grade: '11', title: 'Tân Binh Dao Động', focusDomain: 'Khái niệm dao động cơ', topicKeywords: ['dao động', 'li độ', 'biên độ'], emoji: '🌊' },
+    { id: 'k11_2', order: 2, grade: '11', title: 'Người Canh Giữ Chu Kì', focusDomain: 'Chu kì, Tần số & Pha', topicKeywords: ['chu kì', 'tần số', 'pha ban đầu', 'tần số góc'], emoji: '⏱️' },
+    { id: 'k11_3', order: 3, grade: '11', title: 'Nhạc Trưởng Điều Hòa', focusDomain: 'Con lắc & Cộng hưởng', topicKeywords: ['điều hòa', 'con lắc', 'tắt dần', 'cộng hưởng'], emoji: '🎼' },
+    { id: 'k11_4', order: 4, grade: '11', title: 'Kỵ Sĩ Sóng Xanh', focusDomain: 'Sóng cơ & Bước sóng', topicKeywords: ['sóng', 'bước sóng', 'sóng âm', 'truyền sóng'], emoji: '🐬' },
+    { id: 'k11_5', order: 5, grade: '11', title: 'Phù Thủy Giao Thoa', focusDomain: 'Giao thoa sóng & Ánh sáng', topicKeywords: ['giao thoa', 'khe young', 'cực đại', 'cực tiểu'], emoji: '✨' },
+    { id: 'k11_6', order: 6, grade: '11', title: 'Bậc Thầy Sóng Dừng', focusDomain: 'Sóng dừng trên dây', topicKeywords: ['sóng dừng', 'nút sóng', 'bụng sóng'], emoji: '🎻' },
+    { id: 'k11_7', order: 7, grade: '11', title: 'Thợ Săn Điện Tích', focusDomain: 'Định luật Coulomb', topicKeywords: ['điện tích', 'coulomb', 'tương tác điện'], emoji: '🧲' },
+    { id: 'k11_8', order: 8, grade: '11', title: 'Vệ Binh Điện Trường', focusDomain: 'Cường độ điện trường & Tụ điện', topicKeywords: ['điện trường', 'tụ điện', 'điện thế', 'hiệu điện thế'], emoji: '⚡' },
+    { id: 'k11_9', order: 9, grade: '11', title: 'Người Điều Khiển Dòng Điện', focusDomain: 'Định luật Ôm & Mạch điện', topicKeywords: ['dòng điện', 'mạch điện', 'điện trở', 'suất điện động', 'ohm'], emoji: '🔌' },
+    {
+      id: 'k11_10',
+      order: 10,
+      grade: '11',
+      title: 'Pháp Sư Sóng Điện',
+      supremeTitle: 'Thống Lĩnh Sóng Điện',
+      focusDomain: 'Tổng hợp Dao động · Sóng · Điện',
+      topicKeywords: ['dao động', 'sóng', 'điện trường', 'dòng điện'],
+      emoji: '👑',
+    },
+  ],
+  '12': [
+    { id: 'k12_1', order: 1, grade: '12', title: 'Nhà Thám Hiểm Nhiệt Năng', focusDomain: 'Mô hình động học phân tử', topicKeywords: ['vật lí nhiệt', 'nội năng', 'nguyên lí i'], emoji: '🧭' },
+    { id: 'k12_2', order: 2, grade: '12', title: 'Người Giải Mã Nhiệt Độ', focusDomain: 'Thang đo Kelvin & Celsius', topicKeywords: ['nhiệt độ', 'kelvin', 'celsius', 'nhiệt kế'], emoji: '🌡️' },
+    { id: 'k12_3', order: 3, grade: '12', title: 'Kỵ Sĩ Nhiệt Lượng', focusDomain: 'Nhiệt dung riêng Q = mcΔT', topicKeywords: ['nhiệt dung riêng', 'nhiệt lượng'], emoji: '🔥' },
+    { id: 'k12_4', order: 4, grade: '12', title: 'Pháp Sư Chuyển Thể', focusDomain: 'Nóng chảy & Hóa hơi', topicKeywords: ['chuyển thể', 'nóng chảy', 'hóa hơi', 'ẩn nhiệt'], emoji: '❄️' },
+    { id: 'k12_5', order: 5, grade: '12', title: 'Người Thuần Hóa Phân Tử', focusDomain: 'Khí lí tưởng & Phương trình trạng thái', topicKeywords: ['khí lí tưởng', 'boyle', 'charles', 'clapeyron', 'áp suất khí'], emoji: '🫧' },
+    { id: 'k12_6', order: 6, grade: '12', title: 'Thợ Săn Từ Trường', focusDomain: 'Từ trường & Lực từ', topicKeywords: ['từ trường', 'cảm ứng từ', 'lực từ', 'lorentz'], emoji: '🧭' },
+    { id: 'k12_7', order: 7, grade: '12', title: 'Kẻ Đánh Thức Dòng Điện', focusDomain: 'Từ thông & Cảm ứng điện từ', topicKeywords: ['từ thông', 'cảm ứng', 'faraday', 'lenz'], emoji: '⚡' },
+    { id: 'k12_8', order: 8, grade: '12', title: 'Vệ Binh Điện Từ', focusDomain: 'Dòng xoay chiều & Sóng điện từ', topicKeywords: ['xoay chiều', 'máy biến áp', 'sóng điện từ'], emoji: '🛡️' },
+    { id: 'k12_9', order: 9, grade: '12', title: 'Người Giải Mã Hạt Nhân', focusDomain: 'Hạt nhân, Phóng xạ & Năng lượng liên kết', topicKeywords: ['hạt nhân', 'phóng xạ', 'bán rã', 'độ hụt khối', 'liên kết'], emoji: '⚛️' },
+    {
+      id: 'k12_10',
+      order: 10,
+      grade: '12',
+      title: 'Bậc Thầy Vật Lí Hiện Đại',
+      supremeTitle: 'Thống Lĩnh Vật Lí Hiện Đại',
+      focusDomain: 'Tổng hợp Vật lí 12 & Lượng tử',
+      topicKeywords: ['nhiệt', 'khí lí tưởng', 'từ trường', 'hạt nhân', 'lượng tử'],
+      emoji: '👑',
+    },
+  ],
+};
+
+export function resolveEvolutionTier(pct: number): {
+  tier: EvolutionTier;
+  label: string;
+} {
+  if (pct >= 100) return { tier: 'gold', label: 'Vàng · 100%' };
+  if (pct >= 80) return { tier: 'silver', label: 'Bạc · 80%' };
+  if (pct >= 60) return { tier: 'bronze', label: 'Đồng · 60%' };
+  return { tier: 'locked', label: `Đang tích lũy (${Math.max(0, Math.round(pct))}%)` };
+}
+
+export function computeGradeKnowledgeProgress(params: {
+  grade: '10' | '11' | '12';
+  progression: StudentProgressionSummary;
+  entries: StudentJournalEntry[];
+  topicStats?: Array<{ topic: string; accuracyPct: number; attemptCount: number }>;
+  masteredIds: Set<string>;
+}): GradeKnowledgeSummary {
+  const { grade, progression, entries, topicStats = [], masteredIds } = params;
+  const specs = GRADE_KNOWLEDGE_TITLES[grade];
+
+  // Count mastered theory forms specifically belonging to this grade (falling back cleanly to overall forms)
+  const gradeChapters = ALL_THEORY_CHAPTERS.filter((ch) => {
+    const id = (ch.id || '').toLowerCase();
+    if (grade === '10') return id.startsWith('vl10') || id.includes('10_');
+    if (grade === '11') return id.startsWith('vl11') || id.includes('11_');
+    return !id.startsWith('vl10') && !id.startsWith('vl11') && !id.includes('10_') && !id.includes('11_');
+  });
+  const gradeFormIds = gradeChapters.flatMap((ch) =>
+    ch.topics.flatMap((t) => t.forms.map((f) => f.id))
+  );
+  const gradeMasteredCount = gradeFormIds.filter((id) => masteredIds.has(id)).length;
+  const theoryRatio =
+    gradeFormIds.length > 0
+      ? gradeMasteredCount / Math.max(1, Math.min(gradeFormIds.length, 16))
+      : progression.masteredFormsCount / Math.max(1, Math.min(progression.totalFormsCount, 20));
+
+  const validEntries = entries.filter((e) => e.effortLevel !== 'perfunctory');
+  const avgScore10 =
+    validEntries.length > 0
+      ? validEntries.reduce((s, e) => s + Number(e.score10 || 0), 0) / validEntries.length
+      : 0;
+  const bestScore10 =
+    validEntries.length > 0
+      ? Math.max(...validEntries.map((e) => Number(e.score10 || 0)))
+      : 0;
+
+  // Overall grade mastery index (0..1000) driven by XP, theory mastery, conquered questions, labs & exam scores
+  const xpFactor = Math.min(420, (progression.totalXp / 3200) * 420);
+  const theoryFactor = Math.min(260, Math.max(theoryRatio, progression.masteredFormsCount / 18) * 260);
+  const questionFactor = Math.min(200, (progression.conqueredQuestionsCount / 40) * 200);
+  const qualityFactor = Math.min(120, ((avgScore10 * 0.6 + bestScore10 * 0.4) / 10) * 120);
+  const labBonus = Math.min(80, (progression.solvedLabCount + progression.completedWorksheetCount) * 16);
+  const masteryIndex = Math.min(1000, xpFactor + theoryFactor + questionFactor + qualityFactor + labBonus);
+  const overallPct = Math.min(100, Math.round((masteryIndex / 1000) * 100));
+
+  const titles: StudentKnowledgeTitleStatus[] = specs.map((spec, idx) => {
+    // Check if the student has direct topic accuracy matching this title's domain
+    const matchingTopics = topicStats.filter((ts) => {
+      const low = ts.topic.toLowerCase();
+      return spec.topicKeywords.some((kw) => low.includes(kw));
+    });
+    const topicAccuracy =
+      matchingTopics.length > 0
+        ? Math.round(
+            matchingTopics.reduce((s, m) => s + m.accuracyPct, 0) / matchingTopics.length
+          )
+        : null;
+
+    // Sequential threshold across the 10 titles so earlier titles advance Bronze -> Silver -> Gold smoothly
+    const windowStart = idx * 65;
+    const windowSpan = 260;
+    const basePct = Math.max(
+      0,
+      Math.min(100, Math.round(((masteryIndex - windowStart) / windowSpan) * 100))
+    );
+    const pct =
+      topicAccuracy !== null
+        ? Math.min(100, Math.round(basePct * 0.65 + topicAccuracy * 0.35))
+        : basePct;
+
+    const { tier, label } = resolveEvolutionTier(pct);
+    const isSupreme = idx === 9 && tier === 'gold' && Boolean(spec.supremeTitle);
+    const displayTitle = isSupreme && spec.supremeTitle ? spec.supremeTitle : spec.title;
+
+    return {
+      ...spec,
+      displayTitle,
+      pct,
+      tier,
+      tierLabel: label,
+      isSupreme,
+    };
+  });
+
+  const unlockedList = titles.filter((t) => t.tier !== 'locked');
+  const currentTitle =
+    unlockedList.length > 0 ? unlockedList[unlockedList.length - 1] : titles[0];
+  const nextTitle =
+    titles.find((t) => t.order === currentTitle.order + 1) ?? null;
+
+  return {
+    grade,
+    overallPct,
+    titles,
+    currentTitle,
+    nextTitle,
+    unlockedCount: unlockedList.length,
+    goldCount: titles.filter((t) => t.tier === 'gold').length,
+  };
+}
+
+export function computeCertificateBadges(params: {
+  progression: StudentProgressionSummary;
+  entries: StudentJournalEntry[];
+  submissions: Submission[];
+  streakCount: number;
+}): CertificateBadgeStatus[] {
+  const { progression, entries, submissions, streakCount } = params;
+
+  // 1. Đồ thị & Phân tích số liệu (true_false / lab / graph-heavy questions)
+  let tfTotal = 0;
+  let tfCorrect = 0;
+  let calcTotal = 0;
+  let calcCorrect = 0;
+  submissions.forEach((sub) => {
+    (sub.answers || []).forEach((ans) => {
+      const ok =
+        Boolean(ans.isCorrect) ||
+        (Number(ans.maxScore || 0) > 0 && Number(ans.score || 0) >= Number(ans.maxScore) - 0.001);
+      if (ans.type === 'true_false') {
+        tfTotal += 1;
+        if (ok) tfCorrect += 1;
+      } else if (ans.type === 'mcq' || ans.type === 'short_answer') {
+        calcTotal += 1;
+        if (ok) calcCorrect += 1;
+      }
+    });
+  });
+
+  const graphFromLab = (progression.solvedLabCount + progression.completedWorksheetCount) * 18;
+  const graphFromTf = tfTotal > 0 ? (tfCorrect / tfTotal) * 70 : Math.min(45, entries.length * 12);
+  const graphPct = Math.min(100, Math.round(graphFromLab + graphFromTf));
+
+  const calcAccuracy =
+    calcTotal > 0
+      ? Math.round((calcCorrect / calcTotal) * 85 + Math.min(15, calcCorrect * 1.2))
+      : Math.min(80, Math.round((progression.conqueredQuestionsCount / 25) * 80));
+  const calcPct = Math.min(100, Math.max(0, calcAccuracy));
+
+  const labItems = progression.solvedLabCount + progression.completedWorksheetCount;
+  const labPct = Math.min(100, Math.round((labItems / 5) * 100));
+
+  const streakPct = Math.min(100, Math.round((streakCount / 7) * 100));
+
+  const theoryPct = Math.min(
+    100,
+    Math.round(
+      (progression.masteredFormsCount / 10) * 80 + progression.completedChaptersCount * 20
+    )
+  );
+
+  const validEntries = entries.filter((e) => e.effortLevel !== 'perfunctory');
+  const seriousZeroViol = validEntries.filter(
+    (e) => e.effortLevel === 'serious' && e.violationCount === 0
+  ).length;
+  const bestScore =
+    validEntries.length > 0
+      ? Math.max(...validEntries.map((e) => Number(e.score10 || 0)))
+      : 0;
+  const examPct = Math.min(
+    100,
+    Math.round(Math.min(50, seriousZeroViol * 15) + (bestScore / 10) * 50)
+  );
+
+  const specs = [
+    {
+      id: 'cert_graph',
+      domain: 'Đồ thị & Số liệu',
+      title: 'Bậc Thầy Đọc Đồ Thị',
+      description: 'Phân tích đồ thị biến thiên, câu Đúng/Sai và đọc số liệu thực nghiệm.',
+      emoji: '📈',
+      pct: graphPct,
+      progressLabel:
+        tfTotal > 0
+          ? `${tfCorrect}/${tfTotal} ý Đ/S · ${labItems} TN`
+          : `${labItems} thí nghiệm · ${graphPct}%`,
+      gradientClass: 'bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-700',
+    },
+    {
+      id: 'cert_calc',
+      domain: 'Tính toán & Chuẩn SI',
+      title: 'Kĩ Sư Tính Toán Chính Xác',
+      description: 'Thành thạo công thức, quy đổi đơn vị SI và giải nhanh trắc nghiệm / đáp số.',
+      emoji: '🧮',
+      pct: calcPct,
+      progressLabel:
+        calcTotal > 0
+          ? `${calcCorrect}/${calcTotal} câu đúng`
+          : `${progression.conqueredQuestionsCount} câu chinh phục`,
+      gradientClass: 'bg-gradient-to-br from-amber-400 via-orange-500 to-red-600',
+    },
+    {
+      id: 'cert_lab',
+      domain: 'Thí nghiệm & Mô phỏng 3D',
+      title: 'Nhà Thực Nghiệm Tài Ba',
+      description: 'Hoàn thành các mô phỏng 3D, thí nghiệm ảo PhET và phiếu đo đạc thực hành.',
+      emoji: '🔬',
+      pct: labPct,
+      progressLabel: `${labItems}/5 bài thực hành`,
+      gradientClass: 'bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-700',
+    },
+    {
+      id: 'cert_diligence',
+      domain: 'Chuyên cần & Bền bỉ',
+      title: 'Ngọn Lửa Chuyên Cần',
+      description: 'Giữ nhịp ôn luyện mỗi ngày liên tục để tích lũy điểm thưởng chuyên cần.',
+      emoji: '🔥',
+      pct: streakPct,
+      progressLabel: `${streakCount}/7 ngày liên tiếp`,
+      gradientClass: 'bg-gradient-to-br from-red-500 via-rose-600 to-amber-600',
+    },
+    {
+      id: 'cert_theory',
+      domain: 'Lí thuyết trọng tâm',
+      title: 'Học Giả Lí Thuyết Vững Vàng',
+      description: 'Đánh dấu nắm vững các dạng công thức trọng tâm và hoàn thành chương.',
+      emoji: '📘',
+      pct: theoryPct,
+      progressLabel: `${progression.masteredFormsCount} dạng · ${progression.completedChaptersCount} chương`,
+      gradientClass: 'bg-gradient-to-br from-fuchsia-500 via-purple-600 to-indigo-700',
+    },
+    {
+      id: 'cert_exam',
+      domain: 'Bản lĩnh Phòng thi',
+      title: 'Chiến Binh Điểm Cao Trung Thực',
+      description: 'Hoàn thành bài kiểm tra nghiêm túc 0 vi phạm và đạt điểm số bứt phá.',
+      emoji: '🏅',
+      pct: examPct,
+      progressLabel: `${seriousZeroViol} bài nghiêm túc · Max ${bestScore.toFixed(1)}đ`,
+      gradientClass: 'bg-gradient-to-br from-yellow-400 via-amber-500 to-orange-600',
+    },
+  ];
+
+  return specs.map((item) => {
+    const { tier, label } = resolveEvolutionTier(item.pct);
+    return {
+      ...item,
+      tier,
+      tierLabel: label,
+    };
+  });
+}
+

@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   Flag,
+  Flame,
   FlaskConical,
   Gift,
   HelpCircle,
@@ -26,6 +27,7 @@ import {
   Search,
   Send,
   ShieldAlert,
+  Snowflake,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -35,6 +37,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
+import {
+  Christmas3DGiftBox,
+  Christmas3DNavIcon,
+  ChristmasPineGarlandCorner,
+  ChristmasSantaHatOverlay,
+} from './Christmas3DIcons';
 import { signOut, type User } from 'firebase/auth';
 import { auth } from '../firebase';
 import { PHYSICS_12_QUESTIONS } from '../data/seedData';
@@ -133,7 +142,10 @@ import { StudentProgressView } from './StudentProgressView';
 import { StudentSubmissionLookupView } from './StudentSubmissionLookupView';
 import { TheoryReviewView } from './TheoryReviewView';
 import { WrongQuestionNotebookView } from './WrongQuestionNotebookView';
-import { extractWrongQuestionsFromSubmissions } from '../utils/physicsTopics';
+import {
+  computeTopicStatsFromSubmissions,
+  extractWrongQuestionsFromSubmissions,
+} from '../utils/physicsTopics';
 import {
   isValidFourDigitPin,
   normalizeFourDigitPin,
@@ -170,6 +182,8 @@ import {
 import { MysteryBoxModal } from './MysteryBoxModal';
 import {
   calculateEntryXp,
+  computeCertificateBadges,
+  computeGradeKnowledgeProgress,
   computeStudentProgression,
   CONQUERED_QUESTIONS_UPDATED_EVENT,
   getPriorBestScoreForExam,
@@ -190,6 +204,7 @@ import {
   mergeCloudRewardState,
   MYSTERY_REWARDS_UPDATED_EVENT,
   openPendingMysteryBox,
+  pinStudentDisplayShowcase,
   toggleDoubleXpArmed,
   type PendingMysteryBox,
   type StudentRewardState,
@@ -223,6 +238,7 @@ interface StudentExamViewProps {
   teacherClasses?: Classroom[];
   teacherReferenceMaterials?: ReferenceMaterial[];
   isTeacherPreview?: boolean;
+  onActiveTeacherIdChange?: (teacherId: string | null) => void;
   onExit: () => void;
   onSignInRequest: () => Promise<void>;
 }
@@ -349,9 +365,19 @@ export function StudentExamView({
   teacherClasses = [],
   teacherReferenceMaterials,
   isTeacherPreview = false,
+  onActiveTeacherIdChange,
   onExit,
   onSignInRequest,
 }: StudentExamViewProps) {
+  const {
+    settings: themeSettings,
+    effectiveTheme,
+    themeMeta,
+    examCountdown,
+    localParticlesMuted,
+    setLocalParticlesMuted,
+    setParticlesPausedForExam,
+  } = useAppTheme();
   const [availableExams, setAvailableExams] = useState<Exam[]>([]);
   const [loadingExams, setLoadingExams] = useState(false);
 
@@ -515,6 +541,25 @@ export function StudentExamView({
   );
   const [activeMysteryBox, setActiveMysteryBox] = useState<PendingMysteryBox | null>(null);
   const [journalHasHydratedOnce, setJournalHasHydratedOnce] = useState(false);
+
+  useEffect(() => {
+    const resolvedTid =
+      loadedRoster?.teacherId ||
+      verifiedStudent?.teacherId ||
+      selectedExam?.teacherId ||
+      null;
+    onActiveTeacherIdChange?.(resolvedTid);
+  }, [
+    loadedRoster?.teacherId,
+    verifiedStudent?.teacherId,
+    selectedExam?.teacherId,
+    onActiveTeacherIdChange,
+  ]);
+
+  useEffect(() => {
+    setParticlesPausedForExam(phase === 'taking');
+    return () => setParticlesPausedForExam(false);
+  }, [phase, setParticlesPausedForExam]);
 
   useEffect(() => {
     const syncAll = () => {
@@ -1046,6 +1091,125 @@ export function StudentExamView({
     activeMysteryBox,
   ]);
 
+  const resolvedStudentGrade = useMemo<'10' | '11' | '12'>(() => {
+    if (loadedRoster) {
+      const g = inferRosterGrade(loadedRoster, teacherClasses);
+      if (g) return g;
+    }
+    if (verifiedStudent) {
+      const matched = teacherClasses.find(
+        (c) =>
+          (verifiedStudent.classId && c.id === verifiedStudent.classId) ||
+          c.name.trim().toLowerCase() === verifiedStudent.className.trim().toLowerCase()
+      );
+      const g =
+        (matched ? inferClassGrade(matched) : null) ||
+        normalizeGradeKey(verifiedStudent.className);
+      if (g) return g;
+    }
+    const fromClass = normalizeGradeKey(className);
+    if (fromClass) return fromClass;
+    if (selectedExam) {
+      const g = inferExamGrade(selectedExam, teacherClasses);
+      if (g) return g;
+    }
+    const urlExamParam =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('exam') || ''
+        : '';
+    const examCodeHint = initialExamCode || urlExamParam;
+    if (examCodeHint) {
+      const matchedExam = availableExams.find(
+        (e) => e.examCode.toLowerCase() === examCodeHint.toLowerCase()
+      );
+      const g =
+        (matchedExam ? inferExamGrade(matchedExam, teacherClasses) : null) ||
+        normalizeGradeKey(examCodeHint);
+      if (g) return g;
+    }
+    for (const entry of journalEntries) {
+      const g = normalizeGradeKey(entry.className) || normalizeGradeKey(entry.examTitle);
+      if (g) return g;
+    }
+    return '12';
+  }, [
+    loadedRoster,
+    teacherClasses,
+    verifiedStudent,
+    className,
+    selectedExam,
+    initialExamCode,
+    availableExams,
+    journalEntries,
+  ]);
+
+  const studentTopicStats = useMemo(
+    () => computeTopicStatsFromSubmissions(studentSubmissions, examsByIdMap).topics,
+    [studentSubmissions, examsByIdMap]
+  );
+
+  const studentGradeKnowledge = useMemo(
+    () =>
+      computeGradeKnowledgeProgress({
+        grade: resolvedStudentGrade,
+        progression: studentProgression,
+        entries: journalEntries,
+        topicStats: studentTopicStats,
+        masteredIds: masteredTheoryIds,
+      }),
+    [
+      resolvedStudentGrade,
+      studentProgression,
+      journalEntries,
+      studentTopicStats,
+      masteredTheoryIds,
+    ]
+  );
+
+  const studentCertificateBadges = useMemo(
+    () =>
+      computeCertificateBadges({
+        progression: studentProgression,
+        entries: journalEntries,
+        submissions: studentSubmissions,
+        streakCount: weeklyKpiSummary.effectiveStreakCount,
+      }),
+    [
+      studentProgression,
+      journalEntries,
+      studentSubmissions,
+      weeklyKpiSummary.effectiveStreakCount,
+    ]
+  );
+
+  const pinnedShowcaseMeta = useMemo(() => {
+    const pinnedTitle = rewardState.pinnedTitleId
+      ? studentGradeKnowledge.titles.find(
+          (t) => t.id === rewardState.pinnedTitleId && t.tier !== 'locked'
+        ) ?? null
+      : null;
+    const pinnedBadge = rewardState.pinnedCertBadgeId
+      ? studentCertificateBadges.find(
+          (b) => b.id === rewardState.pinnedCertBadgeId && b.tier !== 'locked'
+        ) ?? null
+      : null;
+
+    return {
+      pinnedTitleLabel: pinnedTitle ? pinnedTitle.displayTitle : null,
+      pinnedTitleTier:
+        pinnedTitle && pinnedTitle.tier !== 'locked' ? pinnedTitle.tier : null,
+      pinnedCertBadgeLabel: pinnedBadge ? pinnedBadge.title : null,
+      pinnedCertBadgeTier:
+        pinnedBadge && pinnedBadge.tier !== 'locked' ? pinnedBadge.tier : null,
+      pinnedCertBadgeEmoji: pinnedBadge ? pinnedBadge.emoji : null,
+    };
+  }, [
+    rewardState.pinnedTitleId,
+    rewardState.pinnedCertBadgeId,
+    studentGradeKnowledge,
+    studentCertificateBadges,
+  ]);
+
   // Record today's login activity & sync Streak + weekly bonus XP + gamification snapshot to classRoster
   useEffect(() => {
     if (isTeacherPreview) return;
@@ -1089,6 +1253,11 @@ export function StudentExamView({
         unlockedBadgeIds,
         doubleXpCards: rewardState.doubleXpCards,
         voucherSummaries,
+        pinnedTitleLabel: pinnedShowcaseMeta.pinnedTitleLabel,
+        pinnedTitleTier: pinnedShowcaseMeta.pinnedTitleTier,
+        pinnedCertBadgeLabel: pinnedShowcaseMeta.pinnedCertBadgeLabel,
+        pinnedCertBadgeTier: pinnedShowcaseMeta.pinnedCertBadgeTier,
+        pinnedCertBadgeEmoji: pinnedShowcaseMeta.pinnedCertBadgeEmoji,
       });
     }, 1500);
 
@@ -1112,6 +1281,7 @@ export function StudentExamView({
     rewardState.unlockedFrameIds,
     rewardState.doubleXpCards,
     rewardState.vouchers,
+    pinnedShowcaseMeta,
     streakRefreshTick,
   ]);
 
@@ -1137,6 +1307,14 @@ export function StudentExamView({
   const handleEquipFrame = useCallback(
     (frameId: string | null) => {
       const next = equipStudentNameFrame(studentJournalKey, frameId);
+      persistAndSyncRewards(next);
+    },
+    [studentJournalKey, persistAndSyncRewards]
+  );
+
+  const handlePinShowcase = useCallback(
+    (patch: { pinnedTitleId?: string | null; pinnedCertBadgeId?: string | null }) => {
+      const next = pinStudentDisplayShowcase(studentJournalKey, patch);
       persistAndSyncRewards(next);
     },
     [studentJournalKey, persistAndSyncRewards]
@@ -3193,13 +3371,25 @@ export function StudentExamView({
     studentNavItems.find((n) => n.id === studentPage) || studentNavItems[0];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#1E1B4B] flex flex-col md:flex-row">
+    <div className="min-h-screen theme-app-bg text-[#1E1B4B] flex flex-col md:flex-row transition-colors duration-200">
       {/* Vibrant Labeled Sidebar Matching 10diemly Outer Cover (Desktop, outside timed exam) */}
       {phase !== 'taking' && (
         <aside
           aria-label="Thanh điều hướng Học sinh"
-          className="hidden md:flex flex-col justify-between w-64 bg-white/95 backdrop-blur-md border-r border-indigo-100 py-5 px-4 shrink-0 sticky top-0 h-screen z-30 shadow-[4px_0_24px_rgba(79,70,229,0.05)]"
+          className="relative overflow-x-clip hidden md:flex flex-col justify-between w-64 theme-student-sidebar backdrop-blur-md border-r py-5 px-4 shrink-0 sticky top-0 h-screen z-30 shadow-[4px_0_24px_rgba(15,23,42,0.05)]"
         >
+          {effectiveTheme === 'christmas' && (
+            <>
+              <ChristmasPineGarlandCorner
+                side="left"
+                className="absolute -top-1 -left-2 w-24 h-14 z-10"
+              />
+              <ChristmasPineGarlandCorner
+                side="right"
+                className="absolute -top-1 -right-2 w-24 h-14 z-10"
+              />
+            </>
+          )}
           <div className="space-y-6">
             {/* Brand Logo matching LandingView */}
             <button
@@ -3208,12 +3398,20 @@ export function StudentExamView({
               aria-label="10diemly — Không gian học tập"
               className="flex flex-col items-start w-full px-1 py-0.5 text-left cursor-pointer group"
             >
-              <img
-                src="/assets/aistudio/image_fe8d2b1f.png"
-                alt="10diemly"
-                className="h-11 w-auto object-contain rounded-xl group-hover:scale-[1.02] transition-transform"
-              />
-              <div className="text-[11px] font-bold text-[#6D28D9] mt-1 px-1 truncate">
+              <span className="relative inline-block">
+                {effectiveTheme === 'christmas' && (
+                  <ChristmasSantaHatOverlay className="absolute -top-2.5 -left-1.5 w-7 h-6 -rotate-12 z-10" />
+                )}
+                <img
+                  src="/assets/aistudio/image_fe8d2b1f.png"
+                  alt="10diemly"
+                  className="h-11 w-auto object-contain rounded-xl group-hover:scale-[1.02] transition-transform"
+                />
+              </span>
+              <div
+                className="text-[11px] font-bold mt-1 px-1 truncate"
+                style={{ color: 'var(--student-accent-primary)' }}
+              >
                 Không gian học tập
               </div>
             </button>
@@ -3230,16 +3428,27 @@ export function StudentExamView({
                     onClick={() => setStudentPage(item.id)}
                     className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
                       isActive
-                        ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white shadow-sm'
-                        : 'text-[#312E81] hover:bg-[#F5F7FF] hover:text-[#5B21B6]'
+                        ? `theme-student-nav-active ${effectiveTheme === 'christmas' ? 'christmas-nav-pill-active' : ''}`
+                        : 'text-[#312E81] theme-student-nav-idle hover:text-[#1E1B4B]'
                     }`}
                   >
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        isActive ? 'text-amber-200' : 'text-[#6D28D9]'
-                      }`}
-                      strokeWidth={2.2}
-                    />
+                    {effectiveTheme === 'christmas' ? (
+                      <Christmas3DNavIcon
+                        iconId={item.id}
+                        active={isActive}
+                        className="w-4 h-4 shrink-0"
+                      />
+                    ) : (
+                      <Icon
+                        className="w-4 h-4 shrink-0"
+                        style={{
+                          color: isActive
+                            ? 'var(--student-nav-active-icon)'
+                            : 'var(--student-nav-icon)',
+                        }}
+                        strokeWidth={2.2}
+                      />
+                    )}
                     <span className="truncate flex-1 text-left">{item.label}</span>
                     {item.id === 'wrong_bank' && wrongNotebookItems.length > 0 && (
                       <span
@@ -3262,10 +3471,24 @@ export function StudentExamView({
               <button
                 type="button"
                 onClick={() => setActiveMysteryBox(rewardState.pendingBoxes[0])}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer"
+                className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer ${
+                  effectiveTheme === 'christmas'
+                    ? 'bg-gradient-to-r from-[#DC2626] to-[#15803D]'
+                    : effectiveTheme === 'tet'
+                      ? 'bg-gradient-to-r from-[#E11D48] to-[#F59E0B]'
+                      : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500]'
+                }`}
               >
-                <Gift className="w-4 h-4 shrink-0" />
-                <span>Mở Hộp quà bí ẩn ({rewardState.pendingBoxes.length})</span>
+                {effectiveTheme === 'christmas' ? (
+                  <Christmas3DGiftBox className="w-5 h-5 shrink-0" />
+                ) : effectiveTheme === 'tet' ? (
+                  <span className="text-sm leading-none shrink-0">{themeMeta.giftBoxEmoji}</span>
+                ) : (
+                  <Gift className="w-4 h-4 shrink-0" />
+                )}
+                <span className="truncate">
+                  Mở {themeMeta.giftBoxName} ({rewardState.pendingBoxes.length})
+                </span>
               </button>
             )}
 
@@ -3280,10 +3503,13 @@ export function StudentExamView({
             >
               <div className="flex items-center gap-2.5">
                 <span
-                  className={`w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 ${
+                  className={`relative w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 ${
                     equippedNameFrame ? equippedNameFrame.avatarRingClass : ''
                   }`}
                 >
+                  {effectiveTheme === 'christmas' && (
+                    <ChristmasSantaHatOverlay className="absolute -top-2.5 -left-1 w-6 h-5 -rotate-12 pointer-events-none" />
+                  )}
                   {studentInitials}
                 </span>
                 <div className="min-w-0">
@@ -3401,7 +3627,7 @@ export function StudentExamView({
         ) : (
           <>
             {/* Mobile bright header matching LandingView */}
-            <header className="md:hidden bg-white/95 backdrop-blur-md border-b border-indigo-100 px-3.5 py-2.5 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-2xs">
+            <header className="md:hidden theme-student-sidebar backdrop-blur-md border-b px-3.5 py-2.5 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-2xs">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
@@ -3414,11 +3640,16 @@ export function StudentExamView({
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
-                <img
-                  src="/assets/aistudio/image_fe8d2b1f.png"
-                  alt="10diemly"
-                  className="h-8 w-auto object-contain rounded-lg shrink-0"
-                />
+                <span className="relative inline-block shrink-0">
+                  {effectiveTheme === 'christmas' && (
+                    <ChristmasSantaHatOverlay className="absolute -top-2 -left-1.5 w-6 h-5 -rotate-12 z-10" />
+                  )}
+                  <img
+                    src="/assets/aistudio/image_fe8d2b1f.png"
+                    alt="10diemly"
+                    className="h-8 w-auto object-contain rounded-lg block"
+                  />
+                </span>
               </div>
 
               <div className="flex items-center gap-1 overflow-x-auto">
@@ -3433,8 +3664,8 @@ export function StudentExamView({
                       aria-label={item.label}
                       className={`p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
                         active
-                          ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white shadow-2xs'
-                          : 'text-[#4338CA] hover:bg-[#F5F7FF]'
+                          ? 'theme-student-nav-active shadow-2xs'
+                          : 'text-[#4338CA] theme-student-nav-idle'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
@@ -3444,13 +3675,24 @@ export function StudentExamView({
               </div>
             </header>
 
+            {effectiveTheme === 'exam' && (
+              <div className="md:hidden mx-4 mt-3 px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-extrabold flex items-center justify-between gap-2 shadow-xs tabular-nums">
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Flame className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="truncate">{examCountdown.label}</span>
+                </span>
+                <span className="shrink-0 text-amber-200">{examCountdown.statusText}</span>
+              </div>
+            )}
+
             {/* Desktop Top Breadcrumb & Context Strip matching reference */}
             <div className="hidden md:flex items-center justify-between gap-4 px-8 pt-4 pb-1 max-w-6xl w-full mx-auto">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#475569]">
                 <button
                   type="button"
                   onClick={() => setStudentPage('home')}
-                  className="text-[#4F46E5] hover:text-[#6D28D9] cursor-pointer"
+                  className="hover:opacity-80 cursor-pointer"
+                  style={{ color: 'var(--student-accent-primary)' }}
                 >
                   {activeStudentGrade
                     ? `Vật lí ${activeStudentGrade}`
@@ -3465,14 +3707,52 @@ export function StudentExamView({
               </div>
 
               <div className="flex items-center gap-2.5">
+                {effectiveTheme === 'exam' && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-teal-700 text-white text-xs font-extrabold shadow-2xs tabular-nums whitespace-nowrap">
+                    <Flame className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>
+                      {examCountdown.label}: {examCountdown.statusText}
+                    </span>
+                  </div>
+                )}
+                {themeSettings.particlesEnabled &&
+                  (effectiveTheme === 'christmas' || effectiveTheme === 'tet') && (
+                    <button
+                      type="button"
+                      onClick={() => setLocalParticlesMuted(!localParticlesMuted)}
+                      title={
+                        localParticlesMuted
+                          ? 'Bật hiệu ứng rơi nhẹ theo mùa'
+                          : 'Tạm tắt hiệu ứng rơi để nhẹ máy'
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50 cursor-pointer whitespace-nowrap shadow-2xs"
+                    >
+                      <Snowflake className="w-3.5 h-3.5 text-sky-600" />
+                      <span>{localParticlesMuted ? 'Bật hiệu ứng' : 'Tắt hiệu ứng'}</span>
+                    </button>
+                  )}
                 {rewardState.pendingBoxes.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setActiveMysteryBox(rewardState.pendingBoxes[0])}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold hover:brightness-105 cursor-pointer whitespace-nowrap shadow-xs"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-white text-xs font-extrabold hover:brightness-105 cursor-pointer whitespace-nowrap shadow-xs ${
+                      effectiveTheme === 'christmas'
+                        ? 'bg-gradient-to-r from-[#DC2626] to-[#15803D]'
+                        : effectiveTheme === 'tet'
+                          ? 'bg-gradient-to-r from-[#E11D48] to-[#F59E0B]'
+                          : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500]'
+                    }`}
                   >
-                    <Gift className="w-3.5 h-3.5" />
-                    <span>Mở quà ({rewardState.pendingBoxes.length})</span>
+                    {effectiveTheme === 'christmas' ? (
+                      <Christmas3DGiftBox className="w-4 h-4 shrink-0" />
+                    ) : effectiveTheme === 'tet' ? (
+                      <span className="text-sm leading-none">{themeMeta.giftBoxEmoji}</span>
+                    ) : (
+                      <Gift className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      Mở {themeMeta.giftBoxShortName} ({rewardState.pendingBoxes.length})
+                    </span>
                   </button>
                 )}
                 <button
@@ -3959,6 +4239,7 @@ export function StudentExamView({
           <StudentProgressView
             studentName={maskedStudentName}
             className={className.trim()}
+            gradeHint={resolvedStudentGrade}
             studentCode={maskedStudentCode}
             studentKey={studentJournalKey}
             entries={journalEntries}
@@ -3975,6 +4256,7 @@ export function StudentExamView({
             onOpenPendingBox={(box) => setActiveMysteryBox(box)}
             onToggleDoubleXpArmed={handleToggleDoubleXpArmed}
             onEquipFrame={handleEquipFrame}
+            onPinShowcase={handlePinShowcase}
             onRefresh={() => void refreshStudentJournal()}
             onGoToExamRoom={() => {
               setStudentPage('exam');
@@ -4020,6 +4302,11 @@ export function StudentExamView({
             currentLevel={studentProgression.currentRank.level}
             currentStreak={weeklyKpiSummary.effectiveStreakCount}
             currentEquippedFrameId={rewardState.equippedFrameId}
+            currentPinnedTitleLabel={pinnedShowcaseMeta.pinnedTitleLabel}
+            currentPinnedTitleTier={pinnedShowcaseMeta.pinnedTitleTier}
+            currentPinnedCertBadgeLabel={pinnedShowcaseMeta.pinnedCertBadgeLabel}
+            currentPinnedCertBadgeTier={pinnedShowcaseMeta.pinnedCertBadgeTier}
+            currentPinnedCertBadgeEmoji={pinnedShowcaseMeta.pinnedCertBadgeEmoji}
             privacyMasked={privacySettings.maskIdentityOnScreen}
             loading={journalLoading}
             onRefresh={() => {

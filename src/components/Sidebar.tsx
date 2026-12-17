@@ -14,11 +14,17 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Palette,
   Upload,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import type { TeacherNavTab } from '../types';
+import {
+  ChristmasPineGarlandCorner,
+  ChristmasSantaHatOverlay,
+} from './Christmas3DIcons';
 
 interface SidebarProps {
   activeTab: TeacherNavTab;
@@ -42,6 +48,7 @@ const NAV_ITEMS: { id: TeacherNavTab; label: string; icon: typeof LayoutGrid }[]
   { id: 'theory_review', label: 'Ôn luyện lí thuyết', icon: Layers },
   { id: 'lab_sim', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
   { id: 'messages', label: 'Tin nhắn phụ huynh', icon: MessageSquare },
+  { id: 'themes', label: 'Giao diện & Lễ hội', icon: Palette },
 ];
 
 export function Sidebar({
@@ -55,19 +62,45 @@ export function Sidebar({
   onImportBackup,
 }: SidebarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { effectiveTheme } = useAppTheme();
+  const isChristmas = effectiveTheme === 'christmas';
 
   const navContent = (
-    <div className="flex flex-col justify-between h-full py-5 px-4 text-[#1E1B4B]">
+    <div className="relative overflow-x-clip flex flex-col justify-between h-full py-5 px-4 text-[#1E1B4B]">
+      {isChristmas && (
+        <>
+          <ChristmasPineGarlandCorner
+            side="left"
+            className="absolute -top-1 -left-2 w-24 h-14 z-10"
+          />
+          <ChristmasPineGarlandCorner
+            side="right"
+            className="absolute -top-1 -right-2 w-24 h-14 z-10"
+          />
+        </>
+      )}
       <div className="min-h-0 flex-1 flex flex-col">
-        <div className="flex flex-col gap-1.5 px-1 mb-5 pb-4 border-b border-[#FCD34D]/40 shrink-0">
-          <div className="bg-white rounded-2xl p-2 inline-flex items-center justify-center shadow-xs w-fit border border-[#FDE68A]">
+        <div
+          className="flex flex-col gap-1.5 px-1 mb-5 pb-4 border-b shrink-0"
+          style={{ borderColor: 'var(--teacher-sidebar-border)' }}
+        >
+          <div
+            className="relative bg-white rounded-2xl p-2 inline-flex items-center justify-center shadow-xs w-fit border"
+            style={{ borderColor: 'var(--teacher-sidebar-border)' }}
+          >
+            {isChristmas && (
+              <ChristmasSantaHatOverlay className="absolute -top-2.5 -left-1.5 w-7 h-6 -rotate-12 z-10" />
+            )}
             <img
               src="/assets/aistudio/image_fe8d2b1f.png"
               alt="10diemly"
               className="h-8 w-auto object-contain"
             />
           </div>
-          <div className="text-[11px] font-extrabold tracking-[0.1em] text-[#B45309] px-1 uppercase">
+          <div
+            className="text-[11px] font-extrabold tracking-[0.1em] px-1 uppercase"
+            style={{ color: 'var(--teacher-accent-label)' }}
+          >
             Cổng Giáo viên
           </div>
         </div>
@@ -86,12 +119,17 @@ export function Sidebar({
                 }}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
-                    ? 'bg-gradient-to-r from-[#FDE68A] to-[#FBBF24] text-[#451A03] shadow-[0_4px_12px_rgba(251,191,36,0.35)] ring-1 ring-[#D97706]/40'
-                    : 'text-[#475569] hover:bg-[#FEF3C7]/60 hover:text-[#1E1B4B]'
+                    ? `theme-teacher-nav-active ${isChristmas ? 'christmas-nav-pill-active' : ''}`
+                    : 'text-[#475569] theme-teacher-nav-idle hover:text-[#1E1B4B]'
                 }`}
               >
                 <Icon
-                  className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#92400E]' : 'text-[#D97706]'}`}
+                  className="w-4 h-4 shrink-0"
+                  style={{
+                    color: isActive
+                      ? 'var(--teacher-nav-active-icon)'
+                      : 'var(--teacher-nav-icon)',
+                  }}
                   strokeWidth={2.2}
                 />
                 <span className="truncate">{item.label}</span>
@@ -181,9 +219,12 @@ export function Sidebar({
   return (
     <>
       {/* Mobile compact header */}
-      <div className="lg:hidden flex items-center justify-between px-4 py-3 bg-[#FFFDF7] border-b border-[#FDE68A] sticky top-0 z-30 text-[#1E1B4B] shadow-2xs">
+      <div className="lg:hidden flex items-center justify-between px-4 py-3 theme-teacher-sidebar border-b sticky top-0 z-30 text-[#1E1B4B] shadow-2xs">
         <div className="flex items-center gap-2.5">
-          <div className="bg-white rounded-xl px-2 py-1 inline-flex items-center border border-amber-200">
+          <div className="relative bg-white rounded-xl px-2 py-1 inline-flex items-center border border-amber-200">
+            {isChristmas && (
+              <ChristmasSantaHatOverlay className="absolute -top-2 -left-1.5 w-6 h-5 -rotate-12 z-10" />
+            )}
             <img
               src="/assets/aistudio/image_fe8d2b1f.png"
               alt="10diemly"
@@ -204,7 +245,7 @@ export function Sidebar({
       {/* Mobile drawer */}
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-40 flex">
-          <div className="w-64 bg-[#FFFDF7] border-r border-[#FDE68A] h-full shadow-2xl">
+          <div className="w-64 theme-teacher-sidebar border-r h-full shadow-2xl">
             {navContent}
           </div>
           <button
@@ -217,7 +258,7 @@ export function Sidebar({
       )}
 
       {/* Desktop persistent sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 bg-[#FFFDF7] border-r border-[#FDE68A] min-h-screen sticky top-0 h-screen shadow-[4px_0_24px_rgba(251,191,36,0.08)]">
+      <aside className="hidden lg:block w-64 shrink-0 theme-teacher-sidebar border-r min-h-screen sticky top-0 h-screen shadow-[4px_0_24px_rgba(15,23,42,0.05)]">
         {navContent}
       </aside>
     </>

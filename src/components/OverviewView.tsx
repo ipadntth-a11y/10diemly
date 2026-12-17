@@ -148,7 +148,10 @@ export function OverviewView({
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <div className="text-xs font-semibold tracking-[0.12em] text-[#8A630D] uppercase">
+          <div
+            className="text-xs font-semibold tracking-[0.12em] uppercase"
+            style={{ color: 'var(--teacher-accent-label)' }}
+          >
             TỔNG QUAN HỆ THỐNG
           </div>
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#0D221D] mt-1">
@@ -191,7 +194,10 @@ export function OverviewView({
       </div>
 
       {/* Prominent Teacher Recognition Board ("Bảng Vinh Danh & Ghi Nhận Thành Tích") */}
-      <section className="rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-[#FFFDF7] via-white to-[#FEF9EF] p-6 space-y-5 shadow-sm">
+      <section
+        className="rounded-2xl border-2 bg-gradient-to-br from-[#FFFDF7] via-white to-[#FEF9EF] p-6 space-y-5 shadow-sm"
+        style={{ borderColor: 'var(--teacher-board-border)' }}
+      >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-amber-200/80">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#9A6B11] bg-amber-100/70 px-2.5 py-1 rounded-lg border border-amber-300/60 w-fit">

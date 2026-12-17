@@ -13,6 +13,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Pin,
   RefreshCw,
   RotateCcw,
   Search,
@@ -25,11 +26,21 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
+import {
+  Christmas3DBadgeIcon,
+  Christmas3DChickSanta,
+  Christmas3DCrown,
+  Christmas3DShieldMedal,
+  Christmas3DStar,
+  ChristmasPineGarlandCorner,
+} from './Christmas3DIcons';
 import {
   analyzeStudentProgressWithAi,
   type AnalyzeStudentProgressOutput,
 } from '../services/geminiService';
 import type { EffortLevel, Exam, StudentJournalEntry, Submission } from '../types';
+import { inferExamGrade, normalizeGradeKey } from '../utils/examAssignment';
 import { downloadCsvRows } from '../utils/exportReports';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
 import { computeTopicStatsFromSubmissions } from '../utils/physicsTopics';
@@ -44,7 +55,10 @@ import {
   type StudentRewardState,
 } from '../utils/mysteryRewards';
 import {
+  computeCertificateBadges,
+  computeGradeKnowledgeProgress,
   computeStudentProgression,
+  type EvolutionTier,
   LAB_UPDATED_EVENT,
   loadCompletedWorksheetIds,
   loadMasteredFormIds,
@@ -62,10 +76,15 @@ import {
 import type { ClassRoster } from '../types';
 import { MathText } from './MathText';
 import { StudentRewardBagPanel } from './StudentRewardBagPanel';
+import {
+  UnlockCelebrationModal,
+  type UnlockCelebrationItem,
+} from './UnlockCelebrationModal';
 
 interface StudentProgressViewProps {
   studentName: string;
   className: string;
+  gradeHint?: '10' | '11' | '12' | null;
   studentCode?: string;
   studentKey?: string;
   entries: StudentJournalEntry[];
@@ -82,6 +101,10 @@ interface StudentProgressViewProps {
   onOpenPendingBox?: (box: PendingMysteryBox) => void;
   onToggleDoubleXpArmed?: (armed: boolean) => void;
   onEquipFrame?: (frameId: string | null) => void;
+  onPinShowcase?: (patch: {
+    pinnedTitleId?: string | null;
+    pinnedCertBadgeId?: string | null;
+  }) => void;
   onRefresh: () => void;
   onGoToExamRoom: () => void;
   onGoToTheory?: () => void;
@@ -135,9 +158,134 @@ function formatDayMonth(iso: string): string {
   });
 }
 
+function getEvolutionTierStyle(tier: EvolutionTier, isSupreme?: boolean) {
+  if (isSupreme) {
+    return {
+      pill: 'bg-gradient-to-r from-amber-300 via-yellow-300 to-orange-300 border-amber-500 text-amber-950',
+      frame: 'border-amber-400 ring-2 ring-amber-400/70 shadow-[0_10px_24px_-10px_rgba(245,158,11,0.55)]',
+      shortLabel: 'Tối thượng · 100%',
+    };
+  }
+  if (tier === 'gold') {
+    return {
+      pill: 'bg-gradient-to-r from-yellow-300 via-amber-300 to-amber-400 border-amber-500 text-amber-950',
+      frame: 'border-amber-400 ring-2 ring-amber-400/60 shadow-[0_10px_22px_-10px_rgba(245,158,11,0.5)]',
+      shortLabel: 'Vàng · 100%',
+    };
+  }
+  if (tier === 'silver') {
+    return {
+      pill: 'bg-gradient-to-r from-slate-200 via-white to-slate-300 border-slate-400 text-slate-800',
+      frame: 'border-slate-300 ring-2 ring-slate-300/80 shadow-[0_8px_18px_-10px_rgba(100,116,139,0.45)]',
+      shortLabel: 'Bạc · 80%',
+    };
+  }
+  if (tier === 'bronze') {
+    return {
+      pill: 'bg-gradient-to-r from-orange-200 via-amber-200 to-orange-300 border-orange-400 text-orange-950',
+      frame: 'border-orange-400 ring-2 ring-orange-400/60 shadow-[0_8px_18px_-10px_rgba(234,88,12,0.4)]',
+      shortLabel: 'Đồng · 60%',
+    };
+  }
+  return {
+    pill: 'bg-slate-100 border-slate-300 text-slate-600',
+    frame: 'border-slate-200 opacity-85',
+    shortLabel: 'Chưa đạt 60%',
+  };
+}
+
+function getHonorBadgeVisualStyle(badgeId: string, unlocked: boolean): {
+  gradientClass: string;
+  textClass: string;
+  subTextClass: string;
+  emoji: string;
+  forceWhiteLock?: boolean;
+} {
+  switch (badgeId) {
+    case 'streak_3_days':
+      return {
+        gradientClass:
+          'bg-gradient-to-br from-amber-400 via-yellow-400 to-orange-400 border border-amber-500/80',
+        textClass: 'text-amber-950',
+        subTextClass: 'text-amber-900',
+        emoji: '🔥',
+      };
+    case 'conquered_20_questions':
+      return {
+        gradientClass:
+          'bg-gradient-to-br from-sky-400 via-blue-500 to-blue-600 border border-blue-600/80',
+        textClass: 'text-white',
+        subTextClass: 'text-sky-100',
+        emoji: '🎯',
+      };
+    case 'theory_scholar':
+      return {
+        gradientClass:
+          'bg-gradient-to-br from-fuchsia-500 via-purple-500 to-indigo-600 border border-purple-600/80',
+        textClass: 'text-white',
+        subTextClass: 'text-purple-100',
+        emoji: '📘',
+      };
+    case 'chapter_master':
+      return {
+        gradientClass: unlocked
+          ? 'bg-gradient-to-br from-emerald-500 via-teal-500 to-emerald-600 border border-emerald-600/80'
+          : 'bg-gradient-to-br from-slate-500 to-slate-600 border border-slate-600/80',
+        textClass: 'text-white',
+        subTextClass: 'text-slate-100',
+        emoji: '🏆',
+        forceWhiteLock: !unlocked,
+      };
+    case 'lab_experimenter':
+      return {
+        gradientClass: unlocked
+          ? 'bg-gradient-to-br from-cyan-500 via-teal-500 to-emerald-600 border border-teal-600/80'
+          : 'bg-gradient-to-br from-slate-500 to-slate-600 border border-slate-600/80',
+        textClass: 'text-white',
+        subTextClass: 'text-slate-100',
+        emoji: '🔬',
+        forceWhiteLock: !unlocked,
+      };
+    case 'score_9_plus':
+      return {
+        gradientClass:
+          'bg-gradient-to-br from-yellow-300 via-amber-400 to-yellow-500 border border-amber-500/80',
+        textClass: 'text-amber-950',
+        subTextClass: 'text-amber-900',
+        emoji: '⭐',
+      };
+    case 'serious_warrior':
+      return {
+        gradientClass:
+          'bg-gradient-to-br from-red-500 via-rose-600 to-red-700 border border-red-700/80',
+        textClass: 'text-white',
+        subTextClass: 'text-rose-100',
+        emoji: '🛡️',
+      };
+    case 'teacher_praise':
+      return {
+        gradientClass:
+          'bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-500 border border-amber-500/80',
+        textClass: 'text-amber-950',
+        subTextClass: 'text-amber-900',
+        emoji: '🎅',
+      };
+    case 'all_rounder_500':
+    default:
+      return {
+        gradientClass:
+          'bg-gradient-to-br from-yellow-300 via-amber-400 to-orange-400 border border-amber-500/80',
+        textClass: 'text-amber-950',
+        subTextClass: 'text-amber-900',
+        emoji: '⚡',
+      };
+  }
+}
+
 export function StudentProgressView({
   studentName,
   className,
+  gradeHint = null,
   studentCode,
   studentKey = 'guest',
   entries,
@@ -154,6 +302,7 @@ export function StudentProgressView({
   onOpenPendingBox,
   onToggleDoubleXpArmed,
   onEquipFrame,
+  onPinShowcase,
   onRefresh,
   onGoToExamRoom,
   onGoToTheory,
@@ -162,6 +311,7 @@ export function StudentProgressView({
   onOpenGuidePrivacy,
   onRetakeExam,
 }: StudentProgressViewProps) {
+  const { effectiveTheme, themeMeta, examCountdown } = useAppTheme();
   const [expandedId, setExpandedId] = useState<string | null>(
     entries[0]?.submissionId ?? null
   );
@@ -178,6 +328,8 @@ export function StudentProgressView({
   );
   const [streakTick, setStreakTick] = useState(0);
   const [showRankRoadmap, setShowRankRoadmap] = useState(false);
+  const [showGradeTitlesRoadmap, setShowGradeTitlesRoadmap] = useState(false);
+  const [unlockQueue, setUnlockQueue] = useState<UnlockCelebrationItem[]>([]);
 
   useEffect(() => {
     const syncAll = () => {
@@ -573,129 +725,467 @@ export function StudentProgressView({
     [submissions, examsById]
   );
 
+  const studentGrade = useMemo<'10' | '11' | '12'>(() => {
+    if (gradeHint) return gradeHint;
+    const fromClass = normalizeGradeKey(className);
+    if (fromClass) return fromClass;
+    const urlParams =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const urlExamCode = urlParams?.get('exam') || urlParams?.get('examCode') || '';
+    if (urlExamCode) {
+      const matched = availableExams.find(
+        (e) => e.examCode.toLowerCase() === urlExamCode.toLowerCase()
+      );
+      const fromExam = (matched ? inferExamGrade(matched) : null) || normalizeGradeKey(urlExamCode);
+      if (fromExam) return fromExam;
+    }
+    for (const entry of entries) {
+      const g = normalizeGradeKey(entry.className) || normalizeGradeKey(entry.examTitle);
+      if (g) return g;
+    }
+    return '12';
+  }, [gradeHint, className, availableExams, entries]);
+
+  const gradeKnowledge = useMemo(
+    () =>
+      computeGradeKnowledgeProgress({
+        grade: studentGrade,
+        progression,
+        entries,
+        topicStats: topicReport.topics,
+        masteredIds,
+      }),
+    [studentGrade, progression, entries, topicReport.topics, masteredIds]
+  );
+
+  const certificateBadges = useMemo(
+    () =>
+      computeCertificateBadges({
+        progression,
+        entries,
+        submissions,
+        streakCount: weeklyKpi.effectiveStreakCount,
+      }),
+    [progression, entries, submissions, weeklyKpi.effectiveStreakCount]
+  );
+
+  const activePinnedTitle = useMemo(() => {
+    if (rewardState?.pinnedTitleId) {
+      const found = gradeKnowledge.titles.find(
+        (t) => t.id === rewardState.pinnedTitleId && t.tier !== 'locked'
+      );
+      if (found) return found;
+    }
+    return gradeKnowledge.currentTitle;
+  }, [rewardState?.pinnedTitleId, gradeKnowledge]);
+
+  const featuredCertBadge = useMemo(() => {
+    if (rewardState?.pinnedCertBadgeId) {
+      const found = certificateBadges.find(
+        (b) => b.id === rewardState.pinnedCertBadgeId && b.tier !== 'locked'
+      );
+      if (found) return found;
+    }
+    const tierRank: Record<EvolutionTier, number> = {
+      locked: 0,
+      bronze: 1,
+      silver: 2,
+      gold: 3,
+    };
+    const unlocked = [...certificateBadges]
+      .filter((b) => b.tier !== 'locked')
+      .sort((a, b) => tierRank[b.tier] - tierRank[a.tier] || b.pct - a.pct);
+    return unlocked[0] ?? null;
+  }, [rewardState?.pinnedCertBadgeId, certificateBadges]);
+
+  const topHonorBadge = useMemo(
+    () => progression.badges.find((b) => b.unlocked) ?? null,
+    [progression.badges]
+  );
+
+  // Unlock celebration detector with localStorage baseline guard
+  useEffect(() => {
+    if (loading) return;
+    if (entries.length === 0 && progression.totalXp === 0) return;
+    const tierRank = (t: EvolutionTier, isSup?: boolean) =>
+      isSup ? 4 : t === 'gold' ? 3 : t === 'silver' ? 2 : t === 'bronze' ? 1 : 0;
+
+    const storageKey = `diem10_unlock_seen_v1_${(studentKey || 'guest').replace(
+      /[^a-zA-Z0-9_-]/g,
+      '_'
+    )}_${studentGrade}`;
+
+    const currentSnapshot: {
+      titles: Record<string, number>;
+      certs: Record<string, number>;
+    } = {
+      titles: {},
+      certs: {},
+    };
+    gradeKnowledge.titles.forEach((t) => {
+      currentSnapshot.titles[t.id] = tierRank(t.tier, t.isSupreme);
+    });
+    certificateBadges.forEach((c) => {
+      currentSnapshot.certs[c.id] = tierRank(c.tier, false);
+    });
+
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) {
+        window.localStorage.setItem(storageKey, JSON.stringify(currentSnapshot));
+        return;
+      }
+      const prev = JSON.parse(raw) as {
+        titles?: Record<string, number>;
+        certs?: Record<string, number>;
+      };
+      const newItems: UnlockCelebrationItem[] = [];
+
+      gradeKnowledge.titles.forEach((t) => {
+        const curRank = currentSnapshot.titles[t.id] ?? 0;
+        const prevRank = prev.titles?.[t.id] ?? 0;
+        if (curRank > prevRank && t.tier !== 'locked') {
+          newItems.push({
+            key: `title_${t.id}_${curRank}`,
+            kind: 'title',
+            id: t.id,
+            title: t.displayTitle,
+            subtitle: `Danh hiệu Kiến thức Khối ${studentGrade} · ${t.focusDomain}`,
+            description: t.isSupreme
+              ? `Xuất sắc! Em đã chạm đỉnh Tối thượng Khối ${studentGrade}. Hãy ghim danh hiệu này lên Bảng thi đua lớp!`
+              : `Em đã đạt bậc ${t.tierLabel} cho danh hiệu "${t.displayTitle}". Tiếp tục luyện tập để tiến hóa lên bậc cao hơn nhé!`,
+            emoji: t.emoji,
+            tier: t.tier,
+            isSupreme: t.isSupreme,
+          });
+        }
+      });
+
+      certificateBadges.forEach((c) => {
+        const curRank = currentSnapshot.certs[c.id] ?? 0;
+        const prevRank = prev.certs?.[c.id] ?? 0;
+        if (curRank > prevRank && c.tier !== 'locked') {
+          newItems.push({
+            key: `cert_${c.id}_${curRank}`,
+            kind: 'certificate',
+            id: c.id,
+            title: c.title,
+            subtitle: `Huy hiệu Chứng nhận · ${c.domain}`,
+            description: `Chúc mừng em đã chứng nhận năng lực "${c.domain}" ở bậc ${c.tierLabel} (${c.progressLabel}).`,
+            emoji: c.emoji,
+            tier: c.tier,
+          });
+        }
+      });
+
+      if (newItems.length > 0) {
+        window.localStorage.setItem(storageKey, JSON.stringify(currentSnapshot));
+        setUnlockQueue((q) => {
+          const existingKeys = new Set(q.map((x) => x.key));
+          const merged = [...q];
+          newItems.forEach((it) => {
+            if (!existingKeys.has(it.key)) merged.push(it);
+          });
+          return merged;
+        });
+      }
+    } catch {
+      // Ignore storage failure
+    }
+  }, [
+    loading,
+    entries.length,
+    progression.totalXp,
+    studentKey,
+    studentGrade,
+    gradeKnowledge,
+    certificateBadges,
+  ]);
+
+  const activeUnlockModal = unlockQueue[0] ?? null;
+
   return (
     <div className="space-y-6">
-      {/* Header Banner aligned with outer cover Sky-Lavender palette */}
-      <section className="bg-gradient-to-br from-[#D8F3FF] via-[#E8EAFF] to-[#EAE0FF] border-2 border-white rounded-3xl p-6 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-5 shadow-[0_14px_34px_-14px_rgba(79,70,229,0.25)]">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-extrabold tracking-[0.08em] text-[#6D28D9] uppercase">
-              Hồ sơ tiến độ &amp; Danh hiệu học tập
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-xs font-bold ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass} ${progression.currentRank.badgeTextClass}`}
-            >
-              <Trophy className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                Cấp {progression.currentRank.level}: {progression.currentRank.title} ·{' '}
-                {progression.totalXp} XP
-              </span>
-            </span>
-            <span className={`px-2.5 py-0.5 rounded-full border text-xs font-bold ${statusToneStyle}`}>
-              {metrics.statusLabel}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            {equippedFrame ? (
-              <div
-                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl ${equippedFrame.containerClass}`}
+      <UnlockCelebrationModal
+        item={activeUnlockModal}
+        isPinned={
+          activeUnlockModal
+            ? activeUnlockModal.kind === 'title'
+              ? rewardState?.pinnedTitleId === activeUnlockModal.id
+              : rewardState?.pinnedCertBadgeId === activeUnlockModal.id
+            : false
+        }
+        onPin={() => {
+          if (!activeUnlockModal || !onPinShowcase) return;
+          if (activeUnlockModal.kind === 'title') {
+            onPinShowcase({ pinnedTitleId: activeUnlockModal.id });
+          } else {
+            onPinShowcase({ pinnedCertBadgeId: activeUnlockModal.id });
+          }
+        }}
+        onClose={() => setUnlockQueue((q) => q.slice(1))}
+      />
+
+      {/* 3-Tier Recognition Header Banner */}
+      <section className="relative overflow-hidden theme-student-hero christmas-card-frame border-2 border-white rounded-3xl p-5 sm:p-7 space-y-5 shadow-[0_14px_34px_-14px_rgba(79,70,229,0.25)]">
+        {effectiveTheme === 'christmas' && (
+          <>
+            <ChristmasPineGarlandCorner
+              side="left"
+              className="absolute -top-1 -left-2 w-24 h-14 opacity-90 z-10"
+            />
+            <ChristmasPineGarlandCorner
+              side="right"
+              className="absolute -top-1 -right-2 w-24 h-14 opacity-90 z-10"
+            />
+          </>
+        )}
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="text-[11px] font-extrabold tracking-[0.08em] uppercase"
+                style={{ color: 'var(--student-accent-primary)' }}
               >
-                <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
+                Hệ thống Ghi nhận 3 Tầng · Tiến độ &amp; Danh hiệu
+              </span>
+              <span className={`px-2.5 py-0.5 rounded-full border text-xs font-bold ${statusToneStyle}`}>
+                {metrics.statusLabel}
+              </span>
+              {effectiveTheme === 'exam' && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-teal-700 text-white text-xs font-bold tabular-nums">
+                  🎯 {examCountdown.label}: {examCountdown.statusText}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {equippedFrame ? (
+                <div
+                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl ${equippedFrame.containerClass}`}
+                >
+                  <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
+                    {studentName || 'Học sinh'}
+                  </h1>
+                  <span className={`text-[11px] font-extrabold ${equippedFrame.pillTextClass}`}>
+                    · {equippedFrame.shortTag}
+                  </span>
+                </div>
+              ) : (
+                <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
                   {studentName || 'Học sinh'}
                 </h1>
-                <span className={`text-[11px] font-extrabold ${equippedFrame.pillTextClass}`}>
-                  · {equippedFrame.shortTag}
+              )}
+              {privacyMasked && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 border border-indigo-200 text-[11px] font-bold text-[#4338CA]">
+                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                  <span>Đang bật che danh tính</span>
                 </span>
-              </div>
-            ) : (
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
-                {studentName || 'Học sinh'}
-              </h1>
-            )}
-            {privacyMasked && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 border border-indigo-200 text-[11px] font-bold text-[#4338CA]">
-                <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                <span>Đang bật che danh tính</span>
+              )}
+              {onOpenGuidePrivacy && (
+                <button
+                  type="button"
+                  onClick={onOpenGuidePrivacy}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-indigo-200 text-[11px] font-bold text-[#4338CA] hover:bg-white cursor-pointer"
+                >
+                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                  <span>Bảo mật &amp; Hướng dẫn</span>
+                </button>
+              )}
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#312E81]/85 flex flex-wrap items-center gap-2 font-medium">
+              <span className="px-2 py-0.5 rounded-md bg-white/85 border border-indigo-200 font-extrabold text-[#4338CA] text-xs">
+                Khối {studentGrade}
               </span>
-            )}
-            {onOpenGuidePrivacy && (
+              {className && <span>Lớp {className}</span>}
+              {studentCode && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-xs text-[#5B21B6] font-bold">
+                    Mã HS: {studentCode}
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span>{metrics.count} bài đã nộp</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {progression.masteredFormsCount}/{progression.totalFormsCount} dạng lí thuyết
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={onRefresh}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-indigo-200 bg-white text-xs font-bold text-[#312E81] hover:border-[#6D28D9] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#6D28D9] ${loading ? 'animate-spin' : ''}`} />
+              <span>Cập nhật</span>
+            </button>
+            {onGoToTheory && (
               <button
                 type="button"
-                onClick={onOpenGuidePrivacy}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 border border-indigo-200 text-[11px] font-bold text-[#4338CA] hover:bg-white cursor-pointer"
+                onClick={onGoToTheory}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-amber-200 bg-[#FEF3C7] text-xs font-bold text-[#9A3412] hover:bg-amber-200/70 cursor-pointer"
               >
-                <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                <span>Bảo mật &amp; Hướng dẫn</span>
+                <Layers className="w-3.5 h-3.5 text-[#D97706]" />
+                <span>Ôn lí thuyết (+25 XP)</span>
               </button>
             )}
-          </div>
-          <p className="text-xs sm:text-sm text-[#312E81]/85 flex flex-wrap items-center gap-2 font-medium">
-            {className && <span>Lớp {className}</span>}
-            {studentCode && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono text-xs text-[#5B21B6] font-bold">
-                  Mã HS: {studentCode}
-                </span>
-              </>
+            {onGoToLab && (
+              <button
+                type="button"
+                onClick={onGoToLab}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-indigo-200 bg-white text-xs font-bold text-[#4338CA] hover:bg-indigo-50 cursor-pointer"
+              >
+                <FlaskConical className="w-3.5 h-3.5 text-[#6D28D9]" />
+                <span>Thí nghiệm (+15 XP)</span>
+              </button>
             )}
-            <span aria-hidden="true">·</span>
-            <span>Ghi nhận {metrics.count} lần làm bài</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Đã nắm {progression.masteredFormsCount}/{progression.totalFormsCount} dạng lí thuyết
-            </span>
-          </p>
+            {onOpenWrongNotebook && (
+              <button
+                type="button"
+                onClick={() => onOpenWrongNotebook()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#FCA5A5] bg-[#FEF2F2] text-xs font-bold text-[#B91C1C] hover:bg-red-100/70 cursor-pointer tabular-nums"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[#DC2626]" />
+                <span>Sổ tay câu sai ({wrongQuestionsCount})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onGoToExamRoom}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs font-extrabold cursor-pointer shadow-sm"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Vào phòng thi / Làm đề mới</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            disabled={loading}
-            onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-indigo-200 bg-white text-xs font-bold text-[#312E81] hover:border-[#6D28D9] disabled:opacity-60 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#6D28D9] ${loading ? 'animate-spin' : ''}`} />
-            <span>Cập nhật</span>
-          </button>
-          {onGoToTheory && (
-            <button
-              type="button"
-              onClick={onGoToTheory}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-amber-200 bg-[#FEF3C7] text-xs font-bold text-[#9A3412] hover:bg-amber-200/70 cursor-pointer"
-            >
-              <Layers className="w-3.5 h-3.5 text-[#D97706]" />
-              <span>Ôn lí thuyết (+25 XP)</span>
-            </button>
-          )}
-          {onGoToLab && (
-            <button
-              type="button"
-              onClick={onGoToLab}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-indigo-200 bg-white text-xs font-bold text-[#4338CA] hover:bg-indigo-50 cursor-pointer"
-            >
-              <FlaskConical className="w-3.5 h-3.5 text-[#6D28D9]" />
-              <span>Thí nghiệm (+15 XP)</span>
-            </button>
-          )}
-          {onOpenWrongNotebook && (
-            <button
-              type="button"
-              onClick={() => onOpenWrongNotebook()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#FCA5A5] bg-[#FEF2F2] text-xs font-bold text-[#B91C1C] hover:bg-red-100/70 cursor-pointer tabular-nums"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-[#DC2626]" />
-              <span>Sổ tay câu sai ({wrongQuestionsCount})</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onGoToExamRoom}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs font-extrabold cursor-pointer shadow-sm"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Vào phòng thi / Làm đề mới</span>
-          </button>
+        {/* 3 Distinct Recognition Tiers */}
+        <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          {/* Tier 1: Account Level (3-year XP) */}
+          <div className="rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-100">
+                  Tầng 1 · Cấp độ Tài khoản (3 năm)
+                </div>
+                <div className="text-lg font-extrabold leading-snug">
+                  Cấp {progression.currentRank.level} · {progression.currentRank.title}
+                </div>
+              </div>
+              <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                <Trophy className="w-5 h-5 text-amber-300" />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs font-bold tabular-nums">
+                <span className="text-amber-200">
+                  {progression.totalXp.toLocaleString('vi-VN')} XP tích lũy
+                </span>
+                <span className="text-indigo-100">
+                  {progression.nextRank
+                    ? `Còn ${progression.xpNeededForNext} XP → Cấp ${progression.nextRank.level}`
+                    : 'Đỉnh cao'}
+                </span>
+              </div>
+              <div className="h-2 rounded-full bg-white/20 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 transition-all duration-500"
+                  style={{ width: `${Math.max(6, progression.levelProgressPct)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Tier 2: Current Grade Knowledge Title */}
+          {(() => {
+            const titleStyle = getEvolutionTierStyle(
+              activePinnedTitle.tier,
+              activePinnedTitle.isSupreme
+            );
+            return (
+              <div className="rounded-2xl bg-gradient-to-br from-amber-400 via-orange-400 to-red-500 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-50">
+                      Tầng 2 · Danh hiệu Kiến thức Khối {studentGrade}
+                    </div>
+                    <div className="text-lg font-extrabold leading-snug text-white">
+                      {activePinnedTitle.emoji} {activePinnedTitle.displayTitle}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold shrink-0 ${titleStyle.pill}`}
+                  >
+                    {titleStyle.shortLabel}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs font-bold tabular-nums text-amber-50">
+                    <span>{activePinnedTitle.focusDomain}</span>
+                    <span>
+                      {gradeKnowledge.unlockedCount}/10 danh hiệu · {activePinnedTitle.pct}%
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-black/15 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-white transition-all duration-500"
+                      style={{ width: `${Math.max(6, activePinnedTitle.pct)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Tier 3: Featured Special Badge + Frame */}
+          <div className="rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-700 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-100">
+                  Tầng 3 · Huy hiệu Đặc biệt Nổi bật
+                </div>
+                <div className="text-lg font-extrabold leading-snug">
+                  {featuredCertBadge
+                    ? `${featuredCertBadge.emoji} ${featuredCertBadge.title}`
+                    : topHonorBadge
+                      ? `${getHonorBadgeVisualStyle(topHonorBadge.id, true).emoji} ${topHonorBadge.title}`
+                      : '🏅 Chinh phục Chứng nhận đầu tiên'}
+                </div>
+              </div>
+              {featuredCertBadge && (
+                <span
+                  className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold shrink-0 ${
+                    getEvolutionTierStyle(featuredCertBadge.tier).pill
+                  }`}
+                >
+                  {getEvolutionTierStyle(featuredCertBadge.tier).shortLabel}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-50 font-semibold">
+              <span>
+                {featuredCertBadge
+                  ? `${featuredCertBadge.domain} · ${featuredCertBadge.progressLabel}`
+                  : topHonorBadge
+                    ? topHonorBadge.progressLabel
+                    : 'Đạt 60% ở bất kì chứng nhận nào để mở khóa'}
+              </span>
+              {equippedFrame && (
+                <span className="px-2 py-0.5 rounded-full bg-white/20 border border-white/30 text-[10px] font-extrabold text-white">
+                  Khung: {equippedFrame.shortTag}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -940,31 +1430,68 @@ export function StudentProgressView({
       </section>
 
       {/* Rank Progression & Honor Badges Showcase */}
-      <section className="bg-white border border-indigo-100 rounded-3xl p-6 space-y-5 shadow-[0_12px_28px_-14px_rgba(79,70,229,0.2)]">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-indigo-50">
+      <section className="relative overflow-hidden bg-white border border-indigo-100 christmas-card-frame rounded-3xl p-6 space-y-5 shadow-[0_12px_28px_-14px_rgba(79,70,229,0.2)]">
+        {effectiveTheme === 'christmas' && (
+          <>
+            <ChristmasPineGarlandCorner
+              side="left"
+              className="absolute -top-1 -left-2 w-24 h-14 opacity-90 z-10"
+            />
+            <ChristmasPineGarlandCorner
+              side="right"
+              className="absolute -top-1 -right-2 w-24 h-14 opacity-90 z-10"
+            />
+          </>
+        )}
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-indigo-50">
           <div className="flex items-start gap-3.5">
-            <div
-              className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass} ${progression.currentRank.badgeTextClass}`}
-            >
-              <Trophy className="w-6 h-6" />
-            </div>
+            {effectiveTheme === 'christmas' ? (
+              <div className="w-13 h-13 rounded-2xl border border-amber-200 bg-gradient-to-br from-[#FEF2F2] to-[#FFFBEB] flex items-center justify-center shrink-0 shadow-xs">
+                <Christmas3DShieldMedal className="w-11 h-11" />
+              </div>
+            ) : (
+              <div
+                className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass} ${progression.currentRank.badgeTextClass}`}
+              >
+                <Trophy className="w-6 h-6" />
+              </div>
+            )}
             <div className="space-y-1">
-              <div className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6D28D9]">
+              <div
+                className="text-[11px] font-extrabold uppercase tracking-[0.08em]"
+                style={{
+                  color:
+                    effectiveTheme === 'christmas' ? '#B45309' : '#6D28D9',
+                }}
+              >
                 Danh hiệu hiện tại · Cấp {progression.currentRank.level}
               </div>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
-                {progression.currentRank.title}
+              <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B] flex items-center gap-2">
+                <span>{progression.currentRank.title}</span>
               </h2>
               <p className="text-xs text-slate-600 leading-relaxed">
                 {progression.currentRank.tagline}
               </p>
             </div>
+            {effectiveTheme === 'christmas' && (
+              <Christmas3DChickSanta className="w-13 h-13 shrink-0 hidden sm:block ml-1" />
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <div className="px-4 py-2.5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 text-xs space-y-0.5 tabular-nums">
+            <div
+              className={`px-4 py-2.5 rounded-2xl border text-xs space-y-0.5 tabular-nums ${
+                effectiveTheme === 'christmas'
+                  ? 'bg-gradient-to-br from-[#F0F9FF] via-[#FFFDF9] to-[#FEF2F2] border-red-200/80'
+                  : 'bg-[#F5F7FF] border-indigo-100'
+              }`}
+            >
               <div className="text-[#4338CA] font-bold">Tổng kinh nghiệm tích lũy</div>
-              <div className="text-2xl font-extrabold text-[#FF5500]">
+              <div
+                className={`text-2xl font-extrabold ${
+                  effectiveTheme === 'christmas' ? 'text-[#DC2626]' : 'text-[#FF5500]'
+                }`}
+              >
                 {progression.totalXp.toLocaleString('vi-VN')} XP
               </div>
               <div className="text-[11px] text-slate-600">
@@ -976,8 +1503,15 @@ export function StudentProgressView({
             <button
               type="button"
               onClick={() => setShowRankRoadmap((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-indigo-200 bg-white text-xs font-bold text-[#5B21B6] hover:bg-indigo-50 cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full border text-xs font-bold cursor-pointer ${
+                effectiveTheme === 'christmas'
+                  ? 'border-amber-300 bg-gradient-to-r from-[#FFFBEB] to-[#FEF3C7] text-[#92400E] hover:brightness-98 shadow-2xs'
+                  : 'border-indigo-200 bg-white text-[#5B21B6] hover:bg-indigo-50'
+              }`}
             >
+              {effectiveTheme === 'christmas' && (
+                <Christmas3DCrown className="w-4 h-4 shrink-0" />
+              )}
               <span>{showRankRoadmap ? 'Ẩn lộ trình cấp bậc' : 'Lộ trình 8 danh hiệu'}</span>
               {showRankRoadmap ? (
                 <ChevronUp className="w-3.5 h-3.5" />
@@ -996,17 +1530,26 @@ export function StudentProgressView({
                 ? `Tiến tới Cấp ${progression.nextRank.level} — ${progression.nextRank.title}`
                 : 'Chúc mừng! Bạn đã chinh phục cấp độ huyền thoại.'}
             </span>
-            <span className="font-mono font-bold text-[#6D28D9] tabular-nums">
+            <span
+              className={`font-mono font-bold tabular-nums ${
+                effectiveTheme === 'christmas' ? 'text-[#B91C1C]' : 'text-[#6D28D9]'
+              }`}
+            >
               {progression.nextRank
                 ? `${progression.totalXp.toLocaleString('vi-VN')} / ${progression.nextRank.minXp.toLocaleString('vi-VN')} XP (còn ${progression.xpNeededForNext.toLocaleString('vi-VN')} XP để lên Cấp ${progression.nextRank.level})`
                 : `${progression.totalXp.toLocaleString('vi-VN')} XP · Đỉnh cao tối thượng`}
             </span>
           </div>
-          <div className="h-3 rounded-full bg-indigo-50 overflow-hidden border border-indigo-100">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#7C3AED] via-[#6D28D9] to-[#3B82F6] transition-all duration-500 shadow-sm"
-              style={{ width: `${progression.levelProgressPct}%` }}
-            />
+          <div className="relative flex items-center gap-1.5">
+            <div className="flex-1 h-3.5 rounded-full bg-indigo-50 overflow-hidden border border-indigo-100">
+              <div
+                className="h-full rounded-full theme-student-xp-bar transition-all duration-500 shadow-sm"
+                style={{ width: `${progression.levelProgressPct}%` }}
+              />
+            </div>
+            {effectiveTheme === 'christmas' && (
+              <Christmas3DStar className="w-6 h-6 shrink-0 -ml-3 drop-shadow-xs" />
+            )}
           </div>
           <div className="text-[11px] text-slate-600 leading-relaxed">
             Cách tính XP: Làm bài đạt từ <strong>5,0 điểm</strong> trở lên nhận{' '}
@@ -1021,7 +1564,10 @@ export function StudentProgressView({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#92400E]">
               <Sparkles className="w-4 h-4 text-amber-600" />
-              <span>🎄 Lộ trình Mở khóa Đặc quyền theo Cấp độ</span>
+              <span>
+                {effectiveTheme !== 'default' ? `${themeMeta.giftBoxEmoji} ` : ''}
+                Lộ trình Mở khóa Đặc quyền theo Cấp độ
+              </span>
             </div>
             <span className="text-xs font-bold text-slate-700">
               Cấp hiện tại: <strong className="text-[#6D28D9]">Cấp {progression.currentRank.level}</strong>
@@ -1115,8 +1661,219 @@ export function StudentProgressView({
           </div>
         )}
 
-        {/* Honor Badges */}
+        {/* Grade Knowledge Titles (10 Titles by Grade with Bronze/Silver/Gold Evolution) */}
         <div className="space-y-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#B45309]">
+              <Christmas3DCrown className="w-4.5 h-4.5 shrink-0" />
+              <span>
+                10 Danh hiệu Kiến thức Khối {studentGrade} ({gradeKnowledge.unlockedCount}/10 đã mở ·{' '}
+                {gradeKnowledge.goldCount} Vàng)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowGradeTitlesRoadmap((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-extrabold text-amber-950 cursor-pointer"
+            >
+              <span>{showGradeTitlesRoadmap ? 'Thu gọn danh sách' : 'Xem đủ 10 Danh hiệu & Ghim'}</span>
+              {showGradeTitlesRoadmap ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          <div
+            className={`grid gap-3 ${
+              showGradeTitlesRoadmap
+                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+            }`}
+          >
+            {(showGradeTitlesRoadmap
+              ? gradeKnowledge.titles
+              : gradeKnowledge.titles.slice(0, 5)
+            ).map((item) => {
+              const tStyle = getEvolutionTierStyle(item.tier, item.isSupreme);
+              const unlocked = item.tier !== 'locked';
+              const isPinned = rewardState?.pinnedTitleId === item.id;
+              return (
+                <div
+                  key={item.id}
+                  className={`relative rounded-xl border p-3.5 border-t-4 border-t-white/90 flex flex-col justify-between gap-2.5 transition-all ${
+                    item.isSupreme
+                      ? 'bg-gradient-to-br from-yellow-300 via-amber-400 to-orange-400 text-amber-950 shadow-md'
+                      : unlocked
+                        ? 'bg-gradient-to-br from-amber-50 via-white to-yellow-50 text-[#1E1B4B] shadow-sm'
+                        : 'bg-slate-100/90 text-slate-600'
+                  } ${tStyle.frame}`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-80">
+                        #{item.order} · Khối {item.grade}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap ${tStyle.pill}`}
+                      >
+                        {tStyle.shortLabel}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-2xl leading-none shrink-0" aria-hidden="true">
+                        {item.emoji}
+                      </span>
+                      <div className="font-extrabold text-xs leading-snug">
+                        {item.displayTitle}
+                      </div>
+                    </div>
+                    <p className="text-[11px] opacity-80 leading-snug">{item.focusDomain}</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-bold tabular-nums opacity-85">
+                        <span>Đồng 60% · Bạc 80% · Vàng 100%</span>
+                        <span>{item.pct}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-black/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            item.tier === 'gold'
+                              ? 'bg-amber-500'
+                              : item.tier === 'silver'
+                                ? 'bg-slate-500'
+                                : item.tier === 'bronze'
+                                  ? 'bg-orange-500'
+                                  : 'bg-indigo-400'
+                          }`}
+                          style={{ width: `${Math.max(4, item.pct)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {unlocked && onPinShowcase ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPinShowcase({ pinnedTitleId: isPinned ? null : item.id })
+                        }
+                        className={`w-full py-1 px-2 rounded-lg text-[10px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                          isPinned
+                            ? 'bg-[#DC2626] text-white'
+                            : 'bg-white/90 border border-amber-300 text-amber-950 hover:bg-amber-100'
+                        }`}
+                      >
+                        <Pin className="w-3 h-3" />
+                        <span>{isPinned ? 'Đang ghim trên BXH' : 'Ghim cạnh tên'}</span>
+                      </button>
+                    ) : (
+                      <div className="text-[10px] font-bold text-center opacity-75">
+                        Đạt 60% để mở bậc Đồng
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Certificate Badges Collection (6 Domains) */}
+        <div className="space-y-3 pt-2 border-t border-indigo-50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#5B21B6]">
+              <Award className="w-4 h-4 text-[#DC2626]" />
+              <span>
+                Bộ sưu tập Huy hiệu Chứng nhận ({certificateBadges.filter((b) => b.tier !== 'locked').length}/{certificateBadges.length} chứng nhận)
+              </span>
+            </div>
+            <span className="text-[11px] font-semibold text-slate-600">
+              Ghim 1 Danh hiệu + 1 Huy hiệu để tỏa sáng trên Bảng thi đua lớp
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {certificateBadges.map((cert) => {
+              const cStyle = getEvolutionTierStyle(cert.tier);
+              const unlocked = cert.tier !== 'locked';
+              const isPinned = rewardState?.pinnedCertBadgeId === cert.id;
+              return (
+                <div
+                  key={cert.id}
+                  className={`relative overflow-hidden rounded-xl p-4 border-t-4 border-t-white/90 text-white flex flex-col justify-between gap-3 transition-transform ${
+                    cert.gradientClass
+                  } ${cStyle.frame} ${unlocked ? 'hover:-translate-y-0.5' : 'opacity-80'}`}
+                >
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-11 h-11 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center text-2xl shrink-0">
+                        <span aria-hidden="true">{cert.emoji}</span>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-white/85">
+                          {cert.domain}
+                        </div>
+                        <div className="text-sm font-extrabold leading-snug text-white">
+                          {cert.title}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold shrink-0 whitespace-nowrap ${cStyle.pill}`}
+                    >
+                      {cStyle.shortLabel}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-white/90 leading-snug">{cert.description}</p>
+
+                  <div className="space-y-2">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold tabular-nums text-white/95">
+                        <span>{cert.progressLabel}</span>
+                        <span>{cert.pct}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-black/20 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-white transition-all duration-500"
+                          style={{ width: `${Math.max(4, cert.pct)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {unlocked && onPinShowcase ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPinShowcase({ pinnedCertBadgeId: isPinned ? null : cert.id })
+                        }
+                        className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                          isPinned
+                            ? 'bg-white text-[#DC2626] shadow-xs'
+                            : 'bg-black/20 hover:bg-black/30 text-white border border-white/30'
+                        }`}
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                        <span>{isPinned ? 'Đang ghim trên Bảng thi đua' : 'Ghim lên Bảng thi đua'}</span>
+                      </button>
+                    ) : (
+                      <div className="flex items-center justify-center gap-1.5 py-1 rounded-lg bg-black/15 text-[11px] font-bold text-white/90">
+                        <Lock className="w-3 h-3" />
+                        <span>Đạt 60% để nhận chứng nhận Đồng</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Honor Badges — Vibrant 5-Column Vertical Gradient Grid */}
+        <div className="space-y-3 pt-2 border-t border-indigo-50">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#5B21B6]">
               <Star className="w-4 h-4 text-[#FF7A00] fill-[#FF8A00]" />
@@ -1126,40 +1883,61 @@ export function StudentProgressView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {progression.badges.map((badge) => (
-              <div
-                key={badge.id}
-                className={`p-3.5 rounded-2xl border flex items-start gap-3 transition-colors ${
-                  badge.unlocked
-                    ? badge.toneClass
-                    : 'bg-slate-50/80 border-slate-200 text-slate-500'
-                }`}
-              >
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {progression.badges.map((badge) => {
+              const vStyle = getHonorBadgeVisualStyle(badge.id, badge.unlocked);
+              return (
                 <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                    badge.unlocked
-                      ? 'bg-white/90 border-black/10'
-                      : 'bg-white border-slate-200 text-slate-400'
+                  key={badge.id}
+                  title={badge.description}
+                  className={`relative overflow-hidden p-3.5 pt-4 border-t-4 border-t-white/90 rounded-xl shadow-md flex flex-col items-center justify-between text-center min-h-[178px] transition-transform ${
+                    vStyle.gradientClass
+                  } ${vStyle.textClass} ${
+                    badge.unlocked ? 'hover:-translate-y-1' : 'opacity-80'
                   }`}
                 >
-                  {badge.unlocked ? (
-                    <Award className="w-4.5 h-4.5" />
-                  ) : (
-                    <Lock className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-xs truncate">{badge.title}</span>
-                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white/80 border border-black/10 shrink-0 tabular-nums">
-                      {badge.progressLabel}
+                  {badge.unlocked && (
+                    <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-emerald-600 text-white border border-white/85 text-[9px] font-extrabold tracking-wide shadow-xs">
+                      ĐÃ ĐẠT
                     </span>
+                  )}
+
+                  <div className="mt-2 flex items-center justify-center">
+                    {vStyle.forceWhiteLock ? (
+                      <div className="w-13 h-13 rounded-2xl bg-white/15 border border-white/30 flex items-center justify-center shadow-inner">
+                        <Lock className="w-6 h-6 text-white" />
+                      </div>
+                    ) : effectiveTheme === 'christmas' && badge.unlocked ? (
+                      <div className="w-13 h-13 rounded-2xl bg-white/90 border border-white flex items-center justify-center shadow-sm">
+                        <Christmas3DBadgeIcon
+                          badgeId={badge.id}
+                          unlocked={badge.unlocked}
+                        />
+                      </div>
+                    ) : !badge.unlocked ? (
+                      <div className="w-13 h-13 rounded-2xl bg-black/15 border border-white/30 flex items-center justify-center">
+                        <Lock className="w-6 h-6 text-white" />
+                      </div>
+                    ) : (
+                      <div className="w-13 h-13 rounded-2xl bg-white/85 border border-white flex items-center justify-center text-2xl shadow-sm">
+                        <span aria-hidden="true">{vStyle.emoji}</span>
+                      </div>
+                    )}
                   </div>
-                  <p className="text-[11px] leading-snug opacity-90">{badge.description}</p>
+
+                  <div className="w-full space-y-1 mt-2">
+                    <div className="font-extrabold text-xs sm:text-[13px] leading-snug break-words">
+                      {badge.title}
+                    </div>
+                    <div
+                      className={`text-[11px] font-bold tabular-nums ${vStyle.subTextClass}`}
+                    >
+                      {badge.progressLabel}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>

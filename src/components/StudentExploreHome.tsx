@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import {
   GRADE_CURRICULUM_PACKS,
   type PhysicsGradeId,
@@ -48,6 +49,10 @@ import {
 import type { StudentProgressionSummary } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
 import type { StudentWeeklyKpiSummary } from '../utils/weeklyKpi';
+import {
+  Christmas3DGiftBox,
+  ChristmasPineGarlandCorner,
+} from './Christmas3DIcons';
 
 interface StudentExploreHomeProps {
   studentName: string;
@@ -97,6 +102,7 @@ export function StudentExploreHome({
   onGoToLab,
   onGoToProgress,
 }: StudentExploreHomeProps) {
+  const { effectiveTheme, themeMeta, examCountdown } = useAppTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [exploreMode, setExploreMode] = useState<ExploreMode>('sim');
   const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
@@ -344,10 +350,24 @@ export function StudentExploreHome({
             <button
               type="button"
               onClick={() => onOpenPendingBox(rewardState.pendingBoxes[0])}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer whitespace-nowrap"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer whitespace-nowrap ${
+                effectiveTheme === 'christmas'
+                  ? 'bg-gradient-to-r from-[#DC2626] to-[#15803D]'
+                  : effectiveTheme === 'tet'
+                    ? 'bg-gradient-to-r from-[#E11D48] to-[#F59E0B]'
+                    : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500]'
+              }`}
             >
-              <Gift className="w-3.5 h-3.5 shrink-0" />
-              <span>Mở quà bí ẩn ({rewardState.pendingBoxes.length})</span>
+              {effectiveTheme === 'christmas' ? (
+                <Christmas3DGiftBox className="w-4 h-4 shrink-0" />
+              ) : effectiveTheme === 'tet' ? (
+                <span className="text-sm leading-none">{themeMeta.giftBoxEmoji}</span>
+              ) : (
+                <Gift className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                Mở {themeMeta.giftBoxShortName} ({rewardState.pendingBoxes.length})
+              </span>
             </button>
           )}
           {(() => {
@@ -374,14 +394,34 @@ export function StudentExploreHome({
       </div>
 
       {/* Radiant Outer-Cover-Matched Hero Banner */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#D8F3FF] via-[#E8EAFF] to-[#EAE0FF] border-2 border-white shadow-[0_18px_42px_-16px_rgba(79,70,229,0.28)] grid grid-cols-1 lg:grid-cols-12 items-stretch">
+      <section className="relative overflow-hidden rounded-3xl theme-student-hero christmas-card-frame border-2 border-white shadow-[0_18px_42px_-16px_rgba(79,70,229,0.28)] grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        {effectiveTheme === 'christmas' && (
+          <ChristmasPineGarlandCorner
+            side="left"
+            className="absolute -top-1 -left-2 w-24 h-14 opacity-90 z-20"
+          />
+        )}
         <div className="lg:col-span-6 p-6 sm:p-8 flex flex-col justify-center space-y-3.5 z-10">
-          <div className="text-[11px] font-extrabold tracking-[0.08em] uppercase text-[#6D28D9]">
-            HỌC QUA TRẢI NGHIỆM · VẬT LÍ {effectiveGradeKey}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="text-[11px] font-extrabold tracking-[0.08em] uppercase"
+              style={{ color: 'var(--student-accent-primary)' }}
+            >
+              {effectiveTheme !== 'default' ? `${themeMeta.giftBoxEmoji} ` : ''}
+              HỌC QUA TRẢI NGHIỆM · VẬT LÍ {effectiveGradeKey}
+            </div>
+            {effectiveTheme === 'exam' && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-700 text-white text-[11px] font-extrabold shadow-2xs tabular-nums">
+                <Flame className="w-3.5 h-3.5 text-amber-300" />
+                <span>
+                  Đếm ngược {examCountdown.label}: {examCountdown.statusText} ({examCountdown.formattedDate})
+                </span>
+              </div>
+            )}
           </div>
           <h1 className="text-2xl sm:text-4xl font-extrabold leading-[1.15] text-balance">
             <span className="text-[#1E1B4B]">Chạm vào khoa học, </span>
-            <span className="text-[#FF5500]">hiểu sâu Vật lí!</span>
+            <span style={{ color: 'var(--student-accent-warm)' }}>hiểu sâu Vật lí!</span>
           </h1>
           <p className="text-xs sm:text-sm text-[#312E81]/85 max-w-lg leading-relaxed font-medium">
             Quan sát mô phỏng 3D trực quan · Thực hành PTN Ảo · Vận dụng làm bài kiểm tra tích lũy XP và nâng cấp danh hiệu mỗi ngày.
@@ -425,7 +465,7 @@ export function StudentExploreHome({
 
       {/* 4-Card Progress Strip (Streak / Conquered Questions / Rank & XP / Honor Badges) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="rounded-2xl bg-white border border-indigo-100 px-4 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5">
+        <div className="rounded-2xl bg-white border border-indigo-100 christmas-card-frame px-4 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5">
           <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FFEDD5] to-[#FED7AA] border border-orange-200 flex items-center justify-center shrink-0">
             <Flame className="w-6 h-6 text-[#FF5500] fill-[#FF8A00]" />
           </div>

@@ -15,11 +15,15 @@ import { OverviewView } from './components/OverviewView';
 import { ParentMessagesView } from './components/ParentMessagesView';
 import { PhysicsLabView } from './components/PhysicsLabView';
 import { ReferenceBankView } from './components/ReferenceBankView';
+import { SeasonalBackdropParticles } from './components/SeasonalBackdropParticles';
 import { Sidebar } from './components/Sidebar';
 import { StudentExamView } from './components/StudentExamView';
 import { SubmissionAnalyticsView } from './components/SubmissionAnalyticsView';
 import { SubmissionDetailView } from './components/SubmissionDetailView';
+import { TeacherQuickThemeSwitches } from './components/TeacherQuickThemeSwitches';
+import { TeacherThemeView } from './components/TeacherThemeView';
 import { TheoryReviewView } from './components/TheoryReviewView';
+import { AppThemeProvider } from './contexts/AppThemeContext';
 import { auth, buildGoogleProvider, testConnection } from './firebase';
 import {
   exportTeacherBackupJson,
@@ -100,8 +104,13 @@ function readInitialUrlHints(): {
   }
 }
 
-function AppShell() {
+interface AppShellProps {
+  onResolveThemeTeacherId: (teacherId: string | null) => void;
+}
+
+function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   const [initialHints] = useState(() => readInitialUrlHints());
+  const [studentThemeTeacherId, setStudentThemeTeacherId] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [sessionRole, setSessionRole] = useState<PortalRole | null>(() => readStoredRole());
   const [authReady, setAuthReady] = useState(false);
@@ -167,6 +176,21 @@ function AppShell() {
   useEffect(() => {
     routeRef.current = route;
   }, [route]);
+
+  useEffect(() => {
+    if (route === 'teacher' && user && sessionRole === 'teacher') {
+      onResolveThemeTeacherId(user.uid);
+      return;
+    }
+    if (route === 'student') {
+      onResolveThemeTeacherId(
+        studentThemeTeacherId ||
+          (user && sessionRole === 'teacher' ? user.uid : null)
+      );
+      return;
+    }
+    onResolveThemeTeacherId(user && sessionRole === 'teacher' ? user.uid : null);
+  }, [route, user, sessionRole, studentThemeTeacherId, onResolveThemeTeacherId]);
 
   useEffect(() => {
     testConnection();
@@ -505,6 +529,7 @@ function AppShell() {
         teacherClasses={classes}
         teacherReferenceMaterials={referenceMaterials}
         isTeacherPreview={isTeacherPreview}
+        onActiveTeacherIdChange={setStudentThemeTeacherId}
         onExit={() => {
           setStudentInitialPage('home');
           setRoute(isTeacherPreview ? 'teacher' : 'landing');
@@ -555,7 +580,7 @@ function AppShell() {
   const aiDiagnostics = aiKeyVersion >= 0 ? getAiKeyDiagnostics() : getAiKeyDiagnostics();
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#1E1B4B] flex flex-col lg:flex-row">
+    <div className="min-h-screen theme-app-bg text-[#1E1B4B] flex flex-col lg:flex-row transition-colors duration-200">
       <input
         ref={backupFileInputRef}
         type="file"
@@ -583,12 +608,14 @@ function AppShell() {
 
       <main className="flex-1 min-w-0 px-5 sm:px-8 lg:px-10 py-6">
         <div className="max-w-6xl mx-auto">
-          <div className="mb-5 flex flex-wrap items-center justify-end gap-2.5">
-            {migratingLegacy && legacyMigrationProgress && (
-              <span className="text-xs font-medium text-[#78350F] bg-[#FFFBEB] border border-[#FDE68A] px-3 py-1.5 rounded-xl">
-                {legacyMigrationProgress}
-              </span>
-            )}
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2.5">
+            <TeacherQuickThemeSwitches teacherId={user.uid} />
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              {migratingLegacy && legacyMigrationProgress && (
+                <span className="text-xs font-medium text-[#78350F] bg-[#FFFBEB] border border-[#FDE68A] px-3 py-1.5 rounded-xl">
+                  {legacyMigrationProgress}
+                </span>
+              )}
             <button
               type="button"
               onClick={() => setShowAiKeyModal(true)}
@@ -630,6 +657,7 @@ function AppShell() {
                   : 'Chuyển dữ liệu từ bản cũ sang diem10-ly'}
               </span>
             </button>
+            </div>
           </div>
 
           {backupNotice && (
@@ -787,6 +815,8 @@ function AppShell() {
               teacherId={user.uid}
               onOpenAiKeySettings={() => setShowAiKeyModal(true)}
             />
+          ) : activeTab === 'themes' ? (
+            <TeacherThemeView teacherId={user.uid} />
           ) : (
             <ParentMessagesView
               teacherId={user.uid}
@@ -823,9 +853,14 @@ function AppShell() {
 }
 
 export default function App() {
+  const [activeThemeTeacherId, setActiveThemeTeacherId] = useState<string | null>(null);
+
   return (
     <ErrorBoundary>
-      <AppShell />
+      <AppThemeProvider activeTeacherId={activeThemeTeacherId}>
+        <SeasonalBackdropParticles />
+        <AppShell onResolveThemeTeacherId={setActiveThemeTeacherId} />
+      </AppThemeProvider>
     </ErrorBoundary>
   );
 }
