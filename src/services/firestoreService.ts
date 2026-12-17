@@ -53,6 +53,7 @@ import {
   findMatchingEntryInRoster,
   isStrictFullNameMatch,
   mergeRosterEntriesPreservingLinks,
+  mergeRosterEntryGamificationFields,
   normalizeFullNameKey,
   normalizeStudentEmail,
   normalizeStudentNameTokenKey,
@@ -2931,6 +2932,34 @@ export async function bindGoogleStudentToClass(params: {
     };
   }
 
+  // 1.5. Automatically migrate orphan submissions belonging to user.uid or studentEmail to finalEntry.id
+  try {
+    const subsSnap = await getDocs(
+      query(collection(db, 'submissions'), where('teacherId', '==', roster.teacherId))
+    );
+    const batch = writeBatch(db);
+    let countMigrated = 0;
+    subsSnap.docs.forEach((d) => {
+      const sub = d.data() as Submission;
+      if (sub.studentUid === user.uid) {
+        if (sub.studentUid !== finalEntry!.id) {
+          batch.update(d.ref, {
+            studentUid: finalEntry!.id,
+            className: roster.className,
+            studentName: finalEntry!.fullName,
+            updatedAt: serverTimestamp(),
+          });
+          countMigrated++;
+        }
+      }
+    });
+    if (countMigrated > 0) {
+      await batch.commit();
+    }
+  } catch (migErr) {
+    console.warn('Could not migrate orphan submissions on bind:', migErr);
+  }
+
   // 2. Save permanent binding into users/{user.uid}
   await ensureStudentProfile(user);
   const safeStudentCode = normalizeStudentCode(finalEntry!.studentCode);
@@ -2958,6 +2987,35 @@ export async function bindGoogleStudentToClass(params: {
     roster: finalRoster,
     entry: finalEntry!,
   };
+}
+
+export async function unlinkStudentFromRoster(
+  _teacherId: string,
+  joinCode: string,
+  entryId: string
+): Promise<void> {
+  const normJoinCode = normalizeJoinCode(joinCode);
+  const rosterRef = doc(db, 'classRosters', normJoinCode);
+  try {
+    const snap = await getDoc(rosterRef);
+    if (!snap.exists()) return;
+    const roster = snap.data() as ClassRoster;
+    const entries = (roster.studentEntries || []).map((e) => {
+      if (e.id === entryId) {
+        const next = { ...e };
+        delete next.linkedUid;
+        delete next.linkedEmail;
+        return next;
+      }
+      return e;
+    });
+    await updateDoc(rosterRef, {
+      studentEntries: entries,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `classRosters/${normJoinCode}`);
+  }
 }
 
 export async function listPublishedExams(): Promise<Exam[]> {
@@ -4031,6 +4089,15 @@ export async function syncStudentActivityToRoster(params: {
   weeklyKey: string;
   weeklyBonusXp: number;
   totalBonusXp: number;
+  totalXpSnapshot?: number;
+  weeklyXpSnapshot?: number;
+  levelSnapshot?: number;
+  streakSnapshot?: number;
+  equippedFrameId?: string | null;
+  unlockedFrameIds?: string[];
+  unlockedBadgeIds?: string[];
+  doubleXpCards?: number;
+  voucherSummaries?: Array<{ code: string; title: string }>;
 }): Promise<void> {
   const joinCode = normalizeJoinCode(params.joinCode);
   if (joinCode.length < 3 || !params.studentName.trim()) return;
@@ -4066,14 +4133,86 @@ export async function syncStudentActivityToRoster(params: {
       Math.round(Math.max(Number(target.totalBonusXp || 0), params.totalBonusXp))
     );
 
-    const prevDatesStr = JSON.stringify(target.activeDates || []);
-    const nextDatesStr = JSON.stringify(mergedDates);
-    if (
-      prevDatesStr === nextDatesStr &&
-      target.weeklyKey === params.weeklyKey &&
-      Number(target.weeklyBonusXp || 0) === nextWeeklyBonus &&
-      Number(target.totalBonusXp || 0) === nextTotalBonus
-    ) {
+    const nextTotalXpSnapshot =
+      typeof params.totalXpSnapshot === 'number'
+        ? Math.max(0, Math.round(params.totalXpSnapshot))
+        : target.totalXpSnapshot;
+    const nextWeeklyXpSnapshot =
+      typeof params.weeklyXpSnapshot === 'number'
+        ? Math.max(0, Math.round(params.weeklyXpSnapshot))
+        : target.weeklyKey === params.weeklyKey
+          ? target.weeklyXpSnapshot
+          : undefined;
+    const nextLevelSnapshot =
+      typeof params.levelSnapshot === 'number'
+        ? Math.max(1, Math.round(params.levelSnapshot))
+        : target.levelSnapshot;
+    const nextStreakSnapshot =
+      typeof params.streakSnapshot === 'number'
+        ? Math.max(0, Math.round(params.streakSnapshot))
+        : target.streakSnapshot;
+
+    const nextEquippedFrameId =
+      params.equippedFrameId !== undefined
+        ? (params.equippedFrameId || '').trim() || undefined
+        : target.equippedFrameId;
+
+    const nextUnlockedFrameIds = Array.isArray(params.unlockedFrameIds)
+      ? Array.from(new Set(params.unlockedFrameIds.filter(Boolean))).slice(0, 10)
+      : target.unlockedFrameIds;
+
+    const nextUnlockedBadgeIds = Array.isArray(params.unlockedBadgeIds)
+      ? Array.from(new Set(params.unlockedBadgeIds.filter(Boolean))).slice(0, 15)
+      : target.unlockedBadgeIds;
+
+    const nextDoubleXpCards =
+      typeof params.doubleXpCards === 'number'
+        ? Math.max(0, Math.round(params.doubleXpCards))
+        : target.doubleXpCards;
+
+    const nextVoucherSummaries = Array.isArray(params.voucherSummaries)
+      ? params.voucherSummaries
+          .filter((v) => v && v.code)
+          .slice(0, 10)
+          .map((v) => ({
+            code: String(v.code).trim().slice(0, 32),
+            title: clampStr(v.title || 'Phiếu thưởng', 80),
+          }))
+      : target.voucherSummaries;
+
+    const prevDigest = JSON.stringify({
+      d: target.activeDates || [],
+      wk: target.weeklyKey || '',
+      wb: Number(target.weeklyBonusXp || 0),
+      tb: Number(target.totalBonusXp || 0),
+      tx: target.totalXpSnapshot ?? null,
+      wx: target.weeklyXpSnapshot ?? null,
+      lv: target.levelSnapshot ?? null,
+      st: target.streakSnapshot ?? null,
+      ef: target.equippedFrameId || '',
+      uf: target.unlockedFrameIds || [],
+      ub: target.unlockedBadgeIds || [],
+      dx: target.doubleXpCards ?? null,
+      vs: target.voucherSummaries || [],
+    });
+
+    const nextDigest = JSON.stringify({
+      d: mergedDates,
+      wk: params.weeklyKey,
+      wb: nextWeeklyBonus,
+      tb: nextTotalBonus,
+      tx: nextTotalXpSnapshot ?? null,
+      wx: nextWeeklyXpSnapshot ?? null,
+      lv: nextLevelSnapshot ?? null,
+      st: nextStreakSnapshot ?? null,
+      ef: nextEquippedFrameId || '',
+      uf: nextUnlockedFrameIds || [],
+      ub: nextUnlockedBadgeIds || [],
+      dx: nextDoubleXpCards ?? null,
+      vs: nextVoucherSummaries || [],
+    });
+
+    if (prevDigest === nextDigest) {
       return;
     }
 
@@ -4083,9 +4222,41 @@ export async function syncStudentActivityToRoster(params: {
       weeklyKey: params.weeklyKey,
       ...(nextWeeklyBonus > 0 ? { weeklyBonusXp: nextWeeklyBonus } : {}),
       ...(nextTotalBonus > 0 ? { totalBonusXp: nextTotalBonus } : {}),
+      ...(typeof nextTotalXpSnapshot === 'number' && nextTotalXpSnapshot > 0
+        ? { totalXpSnapshot: nextTotalXpSnapshot }
+        : {}),
+      ...(typeof nextWeeklyXpSnapshot === 'number' && nextWeeklyXpSnapshot > 0
+        ? { weeklyXpSnapshot: nextWeeklyXpSnapshot }
+        : {}),
+      ...(typeof nextLevelSnapshot === 'number' && nextLevelSnapshot > 0
+        ? { levelSnapshot: nextLevelSnapshot }
+        : {}),
+      ...(typeof nextStreakSnapshot === 'number' && nextStreakSnapshot > 0
+        ? { streakSnapshot: nextStreakSnapshot }
+        : {}),
+      ...(nextEquippedFrameId ? { equippedFrameId: nextEquippedFrameId } : {}),
+      ...(nextUnlockedFrameIds && nextUnlockedFrameIds.length > 0
+        ? { unlockedFrameIds: nextUnlockedFrameIds }
+        : {}),
+      ...(nextUnlockedBadgeIds && nextUnlockedBadgeIds.length > 0
+        ? { unlockedBadgeIds: nextUnlockedBadgeIds }
+        : {}),
+      ...(typeof nextDoubleXpCards === 'number' && nextDoubleXpCards > 0
+        ? { doubleXpCards: nextDoubleXpCards }
+        : {}),
+      ...(nextVoucherSummaries && nextVoucherSummaries.length > 0
+        ? { voucherSummaries: nextVoucherSummaries }
+        : {}),
     };
     if (nextWeeklyBonus === 0) delete nextEntry.weeklyBonusXp;
     if (nextTotalBonus === 0) delete nextEntry.totalBonusXp;
+    if (!nextTotalXpSnapshot) delete nextEntry.totalXpSnapshot;
+    if (!nextWeeklyXpSnapshot) delete nextEntry.weeklyXpSnapshot;
+    if (!nextEquippedFrameId) delete nextEntry.equippedFrameId;
+    if (!nextUnlockedFrameIds || nextUnlockedFrameIds.length === 0) delete nextEntry.unlockedFrameIds;
+    if (!nextUnlockedBadgeIds || nextUnlockedBadgeIds.length === 0) delete nextEntry.unlockedBadgeIds;
+    if (!nextDoubleXpCards) delete nextEntry.doubleXpCards;
+    if (!nextVoucherSummaries || nextVoucherSummaries.length === 0) delete nextEntry.voucherSummaries;
 
     entries[idx] = nextEntry;
     await updateDoc(rosterRef, {
@@ -4094,6 +4265,78 @@ export async function syncStudentActivityToRoster(params: {
     });
   } catch (err) {
     console.warn(`Could not sync student activity to roster ${joinCode}:`, err);
+  }
+}
+
+export async function syncTeacherClassSnapshotsToRoster(params: {
+  joinCode: string;
+  weeklyKey: string;
+  snapshots: Array<{
+    studentId: string;
+    studentCode: string;
+    studentName: string;
+    totalXp: number;
+    weeklyXp: number;
+    level: number;
+    streak: number;
+  }>;
+}): Promise<void> {
+  const joinCode = normalizeJoinCode(params.joinCode);
+  if (joinCode.length < 3 || params.snapshots.length === 0) return;
+  const rosterRef = doc(db, 'classRosters', joinCode);
+  try {
+    const snap = await getDoc(rosterRef);
+    if (!snap.exists()) return;
+    const freshData = snap.data() as ClassRoster;
+    const entries = Array.isArray(freshData.studentEntries)
+      ? [...freshData.studentEntries]
+      : [];
+    let changed = false;
+
+    for (const item of params.snapshots) {
+      const idx = rosterEntryMatchIndex(entries, {
+        entryId: item.studentId,
+        studentCode: item.studentCode,
+        studentName: item.studentName,
+      });
+      if (idx < 0) continue;
+      const cur = entries[idx];
+      const bestTotal = Math.max(cur.totalXpSnapshot ?? 0, Math.round(item.totalXp));
+      const sameWeek = cur.weeklyKey === params.weeklyKey;
+      const bestWeekly = sameWeek
+        ? Math.max(cur.weeklyXpSnapshot ?? 0, Math.round(item.weeklyXp))
+        : Math.round(item.weeklyXp);
+      const bestLevel = Math.max(cur.levelSnapshot ?? 1, Math.round(item.level));
+      const bestStreak = Math.max(cur.streakSnapshot ?? 0, Math.round(item.streak));
+
+      if (
+        (cur.totalXpSnapshot ?? 0) !== bestTotal ||
+        !sameWeek ||
+        (cur.weeklyXpSnapshot ?? 0) !== bestWeekly ||
+        (cur.levelSnapshot ?? 1) !== bestLevel ||
+        (cur.streakSnapshot ?? 0) !== bestStreak
+      ) {
+        const nextEntry: ClassRosterEntry = {
+          ...cur,
+          weeklyKey: params.weeklyKey,
+          ...(bestTotal > 0 ? { totalXpSnapshot: bestTotal } : {}),
+          ...(bestWeekly > 0 ? { weeklyXpSnapshot: bestWeekly } : {}),
+          ...(bestLevel > 1 ? { levelSnapshot: bestLevel } : {}),
+          ...(bestStreak > 0 ? { streakSnapshot: bestStreak } : {}),
+        };
+        entries[idx] = nextEntry;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      await updateDoc(rosterRef, {
+        studentEntries: entries,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    console.warn(`Could not sync teacher XP snapshots to roster ${joinCode}:`, err);
   }
 }
 
@@ -4953,6 +5196,7 @@ export async function mergeDuplicateStudentsInClass(params: {
       ...(resolvedWeeklyKey ? { weeklyKey: resolvedWeeklyKey } : {}),
       ...(resolvedWeeklyBonusXp > 0 ? { weeklyBonusXp: resolvedWeeklyBonusXp } : {}),
       ...(resolvedTotalBonusXp > 0 ? { totalBonusXp: resolvedTotalBonusXp } : {}),
+      ...mergeRosterEntryGamificationFields(g.rosterEntries, resolvedWeeklyKey || undefined),
     });
 
     primaryRecordsForSubs.push({
@@ -5436,6 +5680,10 @@ export async function mergeStudentIntoExisting(
   });
 
   // 6. Rebuild classRosters studentEntries (remove source entries, upsert merged target entry)
+  const gamificationMergeSource = [
+    ...(targetRosterEntry ? [targetRosterEntry] : []),
+    ...sourceRosterEntries,
+  ];
   const mergedTargetEntry: ClassRosterEntry = {
     id: targetRosterEntry?.id || canonicalId,
     fullName: canonicalName,
@@ -5451,6 +5699,7 @@ export async function mergeStudentIntoExisting(
     ...(resolvedWeeklyKey ? { weeklyKey: resolvedWeeklyKey } : {}),
     ...(resolvedWeeklyBonusXp > 0 ? { weeklyBonusXp: resolvedWeeklyBonusXp } : {}),
     ...(resolvedTotalBonusXp > 0 ? { totalBonusXp: resolvedTotalBonusXp } : {}),
+    ...mergeRosterEntryGamificationFields(gamificationMergeSource, resolvedWeeklyKey || undefined),
   };
 
   let replacedTargetInRoster = false;

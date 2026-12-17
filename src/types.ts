@@ -221,6 +221,15 @@ export interface ClassRosterEntry {
   weeklyKey?: string;
   weeklyBonusXp?: number;
   totalBonusXp?: number;
+  totalXpSnapshot?: number;
+  weeklyXpSnapshot?: number;
+  levelSnapshot?: number;
+  streakSnapshot?: number;
+  equippedFrameId?: string;
+  unlockedFrameIds?: string[];
+  unlockedBadgeIds?: string[];
+  doubleXpCards?: number;
+  voucherSummaries?: Array<{ code: string; title: string }>;
 }
 
 export interface ClassRoster {

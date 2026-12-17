@@ -555,7 +555,7 @@ function AppShell() {
   const aiDiagnostics = aiKeyVersion >= 0 ? getAiKeyDiagnostics() : getAiKeyDiagnostics();
 
   return (
-    <div className="min-h-screen bg-[#F6F8F7] text-[#0D221D] flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#1E1B4B] flex flex-col lg:flex-row">
       <input
         ref={backupFileInputRef}
         type="file"
@@ -703,6 +703,7 @@ function AppShell() {
               submissions={submissions}
               exams={exams}
               onOpenSubmission={handleOpenSubmission}
+              onOpenAiKeySettings={() => setShowAiKeyModal(true)}
               openCreateModalSignal={openClassModalSignal}
               onConsumeCreateSignal={() => setOpenClassModalSignal(0)}
             />

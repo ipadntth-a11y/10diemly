@@ -751,7 +751,7 @@ export function StudentProgressView({
               {progression.totalXp.toLocaleString('vi-VN')} XP
             </div>
             <div className="text-[11px] text-slate-600 tabular-nums">
-              Cấp {progression.currentRank.level}/8 · {progression.currentRank.title}
+              Cấp {progression.currentRank.level} · {progression.currentRank.title}
             </div>
           </div>
 
@@ -950,7 +950,7 @@ export function StudentProgressView({
             </div>
             <div className="space-y-1">
               <div className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6D28D9]">
-                Danh hiệu hiện tại · Cấp {progression.currentRank.level}/{STUDENT_RANK_TIERS.length}
+                Danh hiệu hiện tại · Cấp {progression.currentRank.level}
               </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
                 {progression.currentRank.title}
@@ -994,7 +994,7 @@ export function StudentProgressView({
             <span className="font-bold text-[#1E1B4B]">
               {progression.nextRank
                 ? `Tiến tới Cấp ${progression.nextRank.level} — ${progression.nextRank.title}`
-                : 'Chúc mừng! Bạn đã chinh phục danh hiệu cao quý nhất (Cấp 8).'}
+                : 'Chúc mừng! Bạn đã chinh phục cấp độ huyền thoại.'}
             </span>
             <span className="font-mono font-bold text-[#6D28D9] tabular-nums">
               {progression.nextRank
@@ -1002,9 +1002,9 @@ export function StudentProgressView({
                 : `${progression.totalXp.toLocaleString('vi-VN')} XP · Đỉnh cao tối thượng`}
             </span>
           </div>
-          <div className="h-3 rounded-full bg-indigo-50 overflow-hidden">
+          <div className="h-3 rounded-full bg-indigo-50 overflow-hidden border border-indigo-100">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#FF8A00] via-[#F59E0B] to-[#6D28D9] transition-all duration-500"
+              className="h-full rounded-full bg-gradient-to-r from-[#7C3AED] via-[#6D28D9] to-[#3B82F6] transition-all duration-500 shadow-sm"
               style={{ width: `${progression.levelProgressPct}%` }}
             />
           </div>
@@ -1013,6 +1013,76 @@ export function StudentProgressView({
             <strong>+5 XP/câu đúng</strong> (làm lại đề đã đạt ≥ 8,0 nhận <strong>20% XP</strong>) ·{' '}
             <strong>+25 XP</strong> mỗi dạng lí thuyết (<strong>+50 XP</strong>/chương) ·{' '}
             <strong>+15 XP</strong> mỗi câu thực hành.
+          </div>
+        </div>
+
+        {/* Unlock Roadmap (Lộ trình Mở khóa Đặc quyền theo Cấp độ) */}
+        <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-50 via-white to-emerald-50 p-4 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#92400E]">
+              <Sparkles className="w-4 h-4 text-amber-600" />
+              <span>🎄 Lộ trình Mở khóa Đặc quyền theo Cấp độ</span>
+            </div>
+            <span className="text-xs font-bold text-slate-700">
+              Cấp hiện tại: <strong className="text-[#6D28D9]">Cấp {progression.currentRank.level}</strong>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              {
+                levelReq: 2,
+                title: 'Khung viền Avatar',
+                desc: 'Mở khóa khung Đồng, Bạc, Vàng & Giáng sinh hiển thị trên bảng xếp hạng',
+                unlocked: progression.currentRank.level >= 2,
+              },
+              {
+                levelReq: 5,
+                title: 'Thẻ Bảo vệ Streak',
+                desc: 'Tự động giữ chuỗi 1 ngày nếu bạn lỡ quên đăng nhập',
+                unlocked: progression.currentRank.level >= 5,
+              },
+              {
+                levelReq: 8,
+                title: 'Thẻ Gợi ý AI',
+                desc: 'Mở khóa gợi ý thông minh từ AI khi luyện tập nâng cao',
+                unlocked: progression.currentRank.level >= 8,
+              },
+              {
+                levelReq: 10,
+                title: 'Cửa hàng Đặc quyền',
+                desc: 'Đổi vật phẩm/XP thành phiếu thưởng (Miễn trả bài, Điểm cộng...) để GV duyệt',
+                unlocked: progression.currentRank.level >= 10,
+              },
+            ].map((perk) => {
+              const reached = progression.currentRank.level >= perk.levelReq;
+              return (
+                <div
+                  key={perk.levelReq}
+                  className={`p-3 rounded-xl border text-xs space-y-1 transition-all ${
+                    reached
+                      ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950 shadow-2xs'
+                      : 'bg-white/70 border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 font-extrabold">
+                    <span className={reached ? 'text-emerald-800' : 'text-slate-700'}>
+                      Cấp {perk.levelReq}+ · {perk.title}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        reached
+                          ? 'bg-emerald-200 text-emerald-900'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {reached ? 'Đã mở khóa 🎄' : 'Chưa đạt'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug opacity-90">{perk.desc}</p>
+                </div>
+              );
+            })}
           </div>
         </div>
 

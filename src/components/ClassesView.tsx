@@ -12,6 +12,7 @@ import {
   Search,
   Trash2,
   Upload,
+  UserRound,
   Users,
   X,
 } from 'lucide-react';
@@ -30,7 +31,9 @@ import {
   seedDemoDataForTeacher,
   subscribeClassStudents,
   subscribeTeacherClassRosters,
+  syncTeacherClassSnapshotsToRoster,
   teacherUpdateStudentPinInRoster,
+  unlinkStudentFromRoster,
   updateClassroom,
   updateStudentRecord,
 } from '../services/firestoreService';
@@ -46,11 +49,13 @@ import {
   buildCanonicalClassReportRows,
   computeClassScoreStats,
   computeStudentPerformanceInClass,
+  resolveClassForSubmission,
 } from '../utils/classStats';
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
 import { downloadExcelWorkbook } from '../utils/exportReports';
-import { compareStudentsByCode, formatScore } from '../utils/formatters';
+import { compareStudentsByCode } from '../utils/formatters';
 import { findMatchingEntryInRoster } from '../utils/googleStudentMatch';
+import { getRankForXp } from '../utils/studentGamification';
 import { isValidFourDigitPin, normalizeFourDigitPin } from '../utils/studentPin';
 import {
   computeClassStudentsKpiRows,
@@ -65,6 +70,7 @@ import {
   type MergeSourceCandidate,
   type MergeTargetCandidate,
 } from './MergeStudentModal';
+import { TeacherStudentDetailModal } from './TeacherStudentDetailModal';
 
 interface ClassesViewProps {
   teacherId: string;
@@ -72,6 +78,7 @@ interface ClassesViewProps {
   submissions?: Submission[];
   exams?: Exam[];
   onOpenSubmission?: (submissionId: string) => void;
+  onOpenAiKeySettings?: () => void;
   openCreateModalSignal?: number;
   onConsumeCreateSignal?: () => void;
 }
@@ -82,13 +89,14 @@ export function ClassesView({
   submissions = [],
   exams = [],
   onOpenSubmission,
+  onOpenAiKeySettings,
   openCreateModalSignal = 0,
   onConsumeCreateSignal,
 }: ClassesViewProps) {
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [classStatsExamId, setClassStatsExamId] = useState<string>('all');
-  const [scoreDisplayMode, setScoreDisplayMode] = useState<'both' | 'avg' | 'per_exam'>('both');
-  const [expandedStudentIds, setExpandedStudentIds] = useState<Record<string, boolean>>({});
+  const [detailStudent, setDetailStudent] = useState<StudentRecord | null>(null);
+  const lastTeacherSnapshotSyncRef = useRef<string>('');
   const pendingClassIdRef = useRef<string | null>(null);
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -268,6 +276,7 @@ export function ClassesView({
 
   useEffect(() => {
     setConfirmMergeDuplicates(false);
+    setDetailStudent(null);
   }, [selectedClassId]);
 
   useEffect(() => {
@@ -277,6 +286,14 @@ export function ClassesView({
       String(normalizeAttendanceBonusScore(activeClass.attendanceBonusScore))
     );
   }, [activeClass]);
+
+  const activeClassSubmissions = useMemo(() => {
+    if (!activeClass) return [];
+    return submissions.filter((sub) => {
+      const resolved = resolveClassForSubmission(sub, [activeClass]);
+      return resolved?.id === activeClass.id;
+    });
+  }, [activeClass, submissions]);
 
   const classKpiRows = useMemo(() => {
     if (!activeClass) return [];
@@ -296,6 +313,68 @@ export function ClassesView({
     });
     return map;
   }, [classKpiRows]);
+
+  // Backfill computed XP, level, and streak snapshots onto classRoster for classmates
+  // who have not yet opened the Student portal so the Class Leaderboard stays complete.
+  useEffect(() => {
+    if (!activeClass || !activeRoster || classKpiRows.length === 0) return;
+    const weekKey = getCurrentWeekWindow().weekKey;
+    const rosterEntries = activeRoster.studentEntries || [];
+    if (rosterEntries.length === 0) return;
+
+    const snapshots = classKpiRows.map((row) => {
+      const rank = getRankForXp(row.totalXp).currentRank;
+      return {
+        studentId: row.studentId,
+        studentCode: row.studentCode,
+        studentName: row.studentName,
+        totalXp: row.totalXp,
+        weeklyXp: row.weeklyXp,
+        level: rank.level,
+        streak: row.effectiveStreakCount,
+      };
+    });
+
+    const needsSync = snapshots.some((snap) => {
+      const entry = findMatchingEntryInRoster(activeRoster, {
+        rosterEntryId: snap.studentId,
+        studentCode: snap.studentCode,
+        studentName: snap.studentName,
+      });
+      if (!entry) return false;
+      const bestTotal = Math.max(entry.totalXpSnapshot ?? 0, Math.round(snap.totalXp));
+      const sameWeek = entry.weeklyKey === weekKey;
+      const bestWeekly = sameWeek
+        ? Math.max(entry.weeklyXpSnapshot ?? 0, Math.round(snap.weeklyXp))
+        : Math.round(snap.weeklyXp);
+      const bestLevel = Math.max(entry.levelSnapshot ?? 1, Math.round(snap.level));
+      const bestStreak = Math.max(entry.streakSnapshot ?? 0, Math.round(snap.streak));
+      return (
+        (entry.totalXpSnapshot ?? 0) !== bestTotal ||
+        !sameWeek ||
+        (entry.weeklyXpSnapshot ?? 0) !== bestWeekly ||
+        (entry.levelSnapshot ?? 1) !== bestLevel ||
+        (entry.streakSnapshot ?? 0) !== bestStreak
+      );
+    });
+
+    if (!needsSync) return;
+    const digest = `${activeRoster.joinCode}_${weekKey}_${snapshots
+      .map((s) => `${s.studentId}:${s.totalXp}:${s.weeklyXp}:${s.level}:${s.streak}`)
+      .join('|')}`;
+    if (lastTeacherSnapshotSyncRef.current === digest) return;
+
+    const timer = window.setTimeout(() => {
+      lastTeacherSnapshotSyncRef.current = digest;
+      void syncTeacherClassSnapshotsToRoster({
+        joinCode: activeRoster.joinCode,
+        weeklyKey: weekKey,
+        snapshots,
+      });
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [activeClass, activeRoster, classKpiRows]);
 
   const classCanonicalReportRows = useMemo(() => {
     if (!activeClass) return [];
@@ -1370,32 +1449,9 @@ export function ClassesView({
                     Thống kê điểm lớp {activeClass.name}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div
-                      className="inline-flex p-0.5 rounded-lg bg-[#E6EEEA] text-[11px] font-medium"
-                      role="group"
-                      aria-label="Kiểu hiển thị kết quả làm bài"
-                    >
-                      {(
-                        [
-                          { id: 'both', label: 'TB & Từng đề' },
-                          { id: 'avg', label: 'Chỉ Điểm TB' },
-                          { id: 'per_exam', label: 'Theo từng đề' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setScoreDisplayMode(opt.id)}
-                          className={`px-2.5 py-1 rounded-md whitespace-nowrap cursor-pointer transition-colors ${
-                            scoreDisplayMode === opt.id
-                              ? 'bg-white text-[#0F4C3F] font-semibold shadow-xs'
-                              : 'text-[#4A615A] hover:text-[#0D221D]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                    <span className="text-[11px] font-medium text-[#4A615A] bg-white border border-[#DAE5E0] rounded-lg px-2.5 py-1">
+                      Nhấp vào tên học sinh để mở hồ sơ chi tiết, biểu đồ tiến bộ &amp; báo cáo phụ huynh
+                    </span>
 
                     {exams.length > 0 && (
                       <select
@@ -1584,40 +1640,36 @@ export function ClassesView({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#EBF1EE] text-xs font-semibold text-[#597169] uppercase tracking-wider">
-                    <th className="py-3 pr-4">STT</th>
+                    <th className="py-3 pr-3 w-10">STT</th>
                     <th className="py-3 pr-4">
-                      <button
-                        type="button"
-                        onClick={() => setStudentSortBy('name')}
-                        className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer hover:text-[#0F4C3F] ${
-                          studentSortBy === 'name' ? 'text-[#0F4C3F]' : ''
-                        }`}
-                        title="Sắp xếp theo họ và tên"
-                      >
-                        <span>Họ và tên</span>
-                        {studentSortBy === 'name' && <span aria-hidden="true">↑</span>}
-                      </button>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setStudentSortBy('name')}
+                          className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer hover:text-[#0F4C3F] ${
+                            studentSortBy === 'name' ? 'text-[#0F4C3F]' : ''
+                          }`}
+                          title="Sắp xếp theo họ và tên"
+                        >
+                          <span>Họ và tên</span>
+                          {studentSortBy === 'name' && <span aria-hidden="true">↑</span>}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStudentSortBy('code')}
+                          className={`inline-flex items-center gap-1 text-[11px] uppercase tracking-wider cursor-pointer hover:text-[#0F4C3F] ${
+                            studentSortBy === 'code' ? 'text-[#0F4C3F]' : 'text-[#8DA29B]'
+                          }`}
+                          title="Sắp xếp theo mã học sinh"
+                        >
+                          <span>(Mã HS{studentSortBy === 'code' ? ' ↑' : ''})</span>
+                        </button>
+                      </div>
                     </th>
-                    <th className="py-3 pr-4">
-                      <button
-                        type="button"
-                        onClick={() => setStudentSortBy('code')}
-                        className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer hover:text-[#0F4C3F] ${
-                          studentSortBy === 'code' ? 'text-[#0F4C3F]' : ''
-                        }`}
-                        title="Sắp xếp theo mã học sinh"
-                      >
-                        <span>Mã HS</span>
-                        {studentSortBy === 'code' && <span aria-hidden="true">↑</span>}
-                      </button>
-                    </th>
-                    <th className="py-3 pr-4">Kết quả làm bài</th>
-                    <th className="py-3 pr-4 whitespace-nowrap">XP Tuần</th>
-                    <th className="py-3 pr-4 whitespace-nowrap">Trạng thái KPI</th>
-                    <th className="py-3 pr-4 whitespace-nowrap">Chuyên cần</th>
-                    <th className="py-3 pr-4">Phụ huynh</th>
-                    <th className="py-3 pr-4">SĐT phụ huynh</th>
-                    <th className="py-3 text-right">Thao tác</th>
+                    <th className="py-3 pr-4 whitespace-nowrap">Kết quả làm bài</th>
+                    <th className="py-3 pr-4 whitespace-nowrap">XP Tuần &amp; KPI</th>
+                    <th className="py-3 pr-4 whitespace-nowrap">Liên hệ PH</th>
+                    <th className="py-3 text-right whitespace-nowrap">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EDF3F0] text-sm">
@@ -1635,18 +1687,6 @@ export function ClassesView({
                         activeClass,
                         examFilteredSubs
                       );
-                      const isExpanded = Boolean(expandedStudentIds[stu.id]);
-                      const examIdCounts = new Map<string, number>();
-                      perf.attempts.forEach((a) => {
-                        examIdCounts.set(a.examId, (examIdCounts.get(a.examId) || 0) + 1);
-                      });
-                      const examAttemptOrdinal = new Map<string, number>();
-                      const maxVisible = scoreDisplayMode === 'per_exam' ? 5 : 3;
-                      const visibleAttempts = isExpanded
-                        ? perf.attempts
-                        : perf.attempts.slice(0, maxVisible);
-                      const hiddenCount = perf.attempts.length - visibleAttempts.length;
-
                       const latestSub = perf.latestSubmissionId
                         ? subsById.get(perf.latestSubmissionId)
                         : undefined;
@@ -1669,343 +1709,239 @@ export function ClassesView({
                           })
                         : null;
 
+                      const kpiRow = classKpiByStudentId.get(stu.id);
+                      const wXp = kpiRow?.weeklyXp ?? 0;
+                      const wTarget =
+                        kpiRow?.weeklyTarget ??
+                        normalizeClassWeeklyTarget(activeClass.weeklyXpTarget);
+                      const bonus = kpiRow?.convertedAttendanceScore ?? 0;
+                      const statusLabel = kpiRow?.kpiStatusLabel ?? 'Chưa đạt';
+                      const statusTone =
+                        kpiRow?.kpiStatus === 'exceeded'
+                          ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                          : kpiRow?.kpiStatus === 'achieved'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : kpiRow?.kpiStatus === 'close'
+                              ? 'bg-amber-50 border-amber-200 text-[#9A3412]'
+                              : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]';
+
+                      const linkedEmail =
+                        matchedRosterEntry?.linkedEmail || matchedRosterEntry?.linkedUid;
+
                       return (
-                        <tr key={stu.id} className="hover:bg-[#F8FAF9] transition-colors align-top">
-                          <td className="py-3 pr-4 text-[#597169] tabular-nums">{idx + 1}</td>
-                          <td className="py-3 pr-4 font-medium text-[#0D221D]">
-                            <div>{stu.fullName}</div>
-                            {stu.email && (
-                              <div className="text-[11px] font-normal text-[#597169] truncate max-w-[220px]">
-                                {stu.email}
-                              </div>
-                            )}
-                            {matchedRosterEntry?.pinResetRequestedAt ? (
+                        <tr
+                          key={stu.id}
+                          className="hover:bg-[#F8FAF9] transition-colors align-middle"
+                        >
+                          <td className="py-2.5 pr-3 text-[#597169] tabular-nums text-xs">
+                            {idx + 1}
+                          </td>
+
+                          <td className="py-2.5 pr-4">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (!activeRoster) return;
-                                  setPinActionError(null);
-                                  setTeacherNewPinInput('');
-                                  setPinModalTarget({
-                                    joinCode: activeRoster.joinCode,
-                                    className: activeClass.name,
-                                    entryId: matchedRosterEntry.id,
-                                    studentName: stu.fullName,
-                                    studentCode: stu.studentCode || '',
-                                    hasPin: Boolean(matchedRosterEntry.pinHash),
-                                    resetRequestedAt: matchedRosterEntry.pinResetRequestedAt,
-                                  });
-                                }}
-                                className="mt-0.5 text-[11px] font-semibold text-[#B45309] hover:underline cursor-pointer text-left"
+                                onClick={() => setDetailStudent(stu)}
+                                className="font-semibold text-[#0D221D] hover:text-[#0F4C3F] hover:underline cursor-pointer text-left"
+                                title="Bấm để xem hồ sơ chi tiết học sinh"
                               >
-                                Quên mã PIN — bấm để đặt lại
+                                {stu.fullName}
                               </button>
-                            ) : matchedRosterEntry?.pinHash ? (
-                              <div className="mt-0.5 text-[11px] font-normal text-[#0F6D4F]">
-                                Đã đặt mã PIN 4 số
-                              </div>
-                            ) : null}
+                              {stu.studentCode && (
+                                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[#F1F5F3] text-[#4A615A]">
+                                  {stu.studentCode}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
+                              {linkedEmail ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-emerald-700 font-medium truncate max-w-[230px]"
+                                  title={`Đã liên kết Google: ${linkedEmail}`}
+                                >
+                                  Google: {linkedEmail}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Chưa liên kết Google</span>
+                              )}
+
+                              {matchedRosterEntry?.pinResetRequestedAt ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!activeRoster) return;
+                                    setPinActionError(null);
+                                    setTeacherNewPinInput('');
+                                    setPinModalTarget({
+                                      joinCode: activeRoster.joinCode,
+                                      className: activeClass.name,
+                                      entryId: matchedRosterEntry.id,
+                                      studentName: stu.fullName,
+                                      studentCode: stu.studentCode || '',
+                                      hasPin: Boolean(matchedRosterEntry.pinHash),
+                                      resetRequestedAt: matchedRosterEntry.pinResetRequestedAt,
+                                    });
+                                  }}
+                                  className="font-semibold text-[#B45309] hover:underline cursor-pointer"
+                                >
+                                  Đặt lại PIN
+                                </button>
+                              ) : matchedRosterEntry?.pinHash ? (
+                                <span className="text-[#0F6D4F]">PIN 4 số</span>
+                              ) : null}
+                            </div>
                           </td>
-                          <td className="py-3 pr-4 font-mono text-xs text-[#4A615A]">
-                            {stu.studentCode || '—'}
-                          </td>
-                          <td className="py-3 pr-4 text-xs tabular-nums min-w-[230px]">
+
+                          <td className="py-2.5 pr-4 text-xs tabular-nums whitespace-nowrap">
                             {perf.submissionCount > 0 && perf.avgScore10 !== null ? (
-                              <div className="space-y-1.5">
-                                {scoreDisplayMode !== 'per_exam' && (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span
-                                      className={`px-2 py-0.5 rounded-md font-semibold border ${scoreToneClass(
-                                        perf.avgScore10
-                                      )}`}
-                                    >
-                                      {perf.submissionCount > 1
-                                        ? `Điểm TB: ${perf.avgScore10.toFixed(2)}/10`
-                                        : classStatsExamId !== 'all'
-                                          ? `Điểm đề: ${perf.avgScore10.toFixed(2)}/10`
-                                          : `Điểm: ${perf.avgScore10.toFixed(2)}/10`}
-                                    </span>
-
-                                    {latestEffort && latestEffort.level !== 'serious' && (
-                                      <span
-                                        title={latestEffort.reasons.join(' • ')}
-                                        className={`px-2 py-0.5 rounded-md border font-semibold ${
-                                          latestEffort.level === 'perfunctory'
-                                            ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
-                                            : 'bg-[#FDF8EB] border-[#EAD8A6] text-[#8A630D]'
-                                        }`}
-                                      >
-                                        {latestEffort.level === 'perfunctory' ? 'Đối phó' : 'Lưu ý'}
-                                      </span>
-                                    )}
-
-                                    <span className="text-[#597169]">
-                                      ({perf.submissionCount} bài)
-                                    </span>
-
-                                    {scoreDisplayMode === 'avg' &&
-                                      onOpenSubmission &&
-                                      perf.latestSubmissionId && (
-                                        <button
-                                          type="button"
-                                          onClick={() => onOpenSubmission(perf.latestSubmissionId!)}
-                                          className="text-[#0F4C3F] font-semibold hover:underline cursor-pointer"
-                                        >
-                                          Xem gần nhất
-                                        </button>
-                                      )}
-                                  </div>
-                                )}
-
-                                {scoreDisplayMode !== 'avg' && (
-                                  <div className="space-y-1">
-                                    {visibleAttempts.map((att) => {
-                                      const exObj = examsById.get(att.examId);
-                                      const totalSameExam = examIdCounts.get(att.examId) || 1;
-                                      const prevOrd = examAttemptOrdinal.get(att.examId) || 0;
-                                      const curOrd = prevOrd + 1;
-                                      examAttemptOrdinal.set(att.examId, curOrd);
-
-                                      const subObj = subsById.get(att.submissionId);
-                                      const eff = subObj
-                                        ? analyzeSubmissionEffort(subObj, exObj)
-                                        : null;
-                                      const examLabel =
-                                        att.examTitle?.trim() || exObj?.title || 'Đề kiểm tra';
-                                      const duplicateSuffix =
-                                        totalSameExam > 1 ? ` (lần ${totalSameExam - curOrd + 1})` : '';
-                                      const showRaw =
-                                        att.maxScore > 0 && Math.abs(att.maxScore - 10) > 0.01;
-
-                                      return (
-                                        <div
-                                          key={att.submissionId}
-                                          className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-[#F8FAF9] border border-[#E6EEEA]"
-                                        >
-                                          <button
-                                            type="button"
-                                            disabled={!onOpenSubmission}
-                                            onClick={() => onOpenSubmission?.(att.submissionId)}
-                                            title={`${examLabel}${duplicateSuffix}${
-                                              exObj?.examCode ? ` · Mã ${exObj.examCode}` : ''
-                                            } — Bấm để xem chi tiết bài làm`}
-                                            className="text-left text-[#3A524A] hover:text-[#0F4C3F] hover:underline truncate max-w-[180px] cursor-pointer disabled:cursor-default"
-                                          >
-                                            {examLabel}
-                                            {duplicateSuffix}
-                                          </button>
-
-                                          <div className="flex items-center gap-1.5 shrink-0">
-                                            {eff && eff.level !== 'serious' && (
-                                              <span
-                                                title={eff.reasons.join(' • ')}
-                                                className={`text-[10px] font-semibold ${
-                                                  eff.level === 'perfunctory'
-                                                    ? 'text-[#B91C1C]'
-                                                    : 'text-[#8A630D]'
-                                                }`}
-                                              >
-                                                {eff.level === 'perfunctory' ? 'Đối phó' : 'Lưu ý'}
-                                              </span>
-                                            )}
-                                            <button
-                                              type="button"
-                                              disabled={!onOpenSubmission}
-                                              onClick={() => onOpenSubmission?.(att.submissionId)}
-                                              className={`font-mono font-semibold cursor-pointer disabled:cursor-default ${
-                                                att.score10 >= 6.5
-                                                  ? 'text-[#0F4C3F]'
-                                                  : att.score10 >= 5
-                                                    ? 'text-[#8A630D]'
-                                                    : 'text-[#B91C1C]'
-                                              }`}
-                                            >
-                                              {att.score10.toFixed(2)}/10
-                                            </button>
-                                            {showRaw && (
-                                              <span className="text-[10px] text-[#6E857D]">
-                                                ({formatScore(att.rawScore)}/{formatScore(att.maxScore)})
-                                              </span>
-                                            )}
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-
-                                    {hiddenCount > 0 && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setExpandedStudentIds((prev) => ({
-                                            ...prev,
-                                            [stu.id]: true,
-                                          }))
-                                        }
-                                        className="text-[11px] font-semibold text-[#0F4C3F] hover:underline cursor-pointer"
-                                      >
-                                        + Xem thêm {hiddenCount} bài nữa
-                                      </button>
-                                    )}
-                                    {isExpanded && perf.attempts.length > maxVisible && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setExpandedStudentIds((prev) => ({
-                                            ...prev,
-                                            [stu.id]: false,
-                                          }))
-                                        }
-                                        className="text-[11px] text-[#597169] hover:underline cursor-pointer"
-                                      >
-                                        Thu gọn
-                                      </button>
-                                    )}
-                                  </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`px-2 py-0.5 rounded-md font-semibold border ${scoreToneClass(
+                                    perf.avgScore10
+                                  )}`}
+                                >
+                                  {perf.submissionCount > 1
+                                    ? `TB ${perf.avgScore10.toFixed(2)}/10`
+                                    : `${perf.avgScore10.toFixed(2)}/10`}
+                                </span>
+                                <span className="text-[#597169]">({perf.submissionCount} bài)</span>
+                                {latestEffort && latestEffort.level !== 'serious' && (
+                                  <span
+                                    title={latestEffort.reasons.join(' • ')}
+                                    className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                                      latestEffort.level === 'perfunctory'
+                                        ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                                        : 'bg-[#FDF8EB] border-[#EAD8A6] text-[#8A630D]'
+                                    }`}
+                                  >
+                                    {latestEffort.level === 'perfunctory' ? 'Đối phó' : 'Lưu ý'}
+                                  </span>
                                 )}
                               </div>
                             ) : (
                               <span className="text-[#8DA29B]">Chưa nộp bài</span>
                             )}
                           </td>
-                          {(() => {
-                            const kpiRow = classKpiByStudentId.get(stu.id);
-                            const wXp = kpiRow?.weeklyXp ?? 0;
-                            const wTarget =
-                              kpiRow?.weeklyTarget ??
-                              normalizeClassWeeklyTarget(activeClass.weeklyXpTarget);
-                            const bonus = kpiRow?.convertedAttendanceScore ?? 0;
-                            const statusLabel = kpiRow?.kpiStatusLabel ?? 'Chưa đạt';
-                            const statusTone =
-                              kpiRow?.kpiStatus === 'exceeded'
-                                ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
-                                : kpiRow?.kpiStatus === 'achieved'
-                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                  : kpiRow?.kpiStatus === 'close'
-                                    ? 'bg-amber-50 border-amber-200 text-[#9A3412]'
-                                    : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]';
 
-                            return (
-                              <>
-                                <td className="py-3 pr-4 text-xs tabular-nums whitespace-nowrap">
-                                  <div className="font-mono font-bold text-[#0D221D]">
-                                    {wXp.toLocaleString('vi-VN')} / {wTarget.toLocaleString('vi-VN')} XP
-                                  </div>
-                                  <div className="text-[11px] text-[#597169]">
-                                    Tổng {(kpiRow?.totalXp ?? 0).toLocaleString('vi-VN')} XP
-                                  </div>
-                                </td>
-                                <td className="py-3 pr-4 text-xs whitespace-nowrap">
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <span
-                                      className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${statusTone}`}
-                                    >
-                                      {statusLabel}
-                                    </span>
-                                    {kpiRow?.needsMakeup && (
-                                      <span className="px-2 py-0.5 rounded-md bg-[#FEF2F2] border border-[#FCA5A5] text-[10px] font-bold text-[#B91C1C]">
-                                        Cần làm bài bù
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-[11px] text-[#597169] mt-0.5 tabular-nums">
-                                    Streak: {kpiRow?.effectiveStreakCount ?? 0} ngày
-                                  </div>
-                                </td>
-                                <td className="py-3 pr-4 text-xs whitespace-nowrap tabular-nums">
-                                  {kpiRow?.attendanceAchieved ? (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-bold text-emerald-800">
-                                      +{bonus}đ · Đạt
-                                    </span>
-                                  ) : (
-                                    <span className="text-[#8DA29B] font-medium">0đ</span>
-                                  )}
-                                </td>
-                              </>
-                            );
-                          })()}
-                      <td className="py-3 pr-4 text-[#3A524A]">
-                        {stu.parentName || '—'}
-                      </td>
-                      <td className="py-3 pr-4 font-mono text-xs tabular-nums">
-                        {stu.parentPhone ? (
-                          <span className="text-[#0D221D]">{stu.parentPhone}</span>
-                        ) : (
-                          <span className="text-[#8DA29B]">chưa có SĐT</span>
-                        )}
-                      </td>
-                      <td className="py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          {activeRoster && matchedRosterEntry && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPinActionError(null);
-                                setTeacherNewPinInput('');
-                                setPinModalTarget({
-                                  joinCode: activeRoster.joinCode,
-                                  className: activeClass.name,
-                                  entryId: matchedRosterEntry.id,
-                                  studentName: stu.fullName,
-                                  studentCode: stu.studentCode || '',
-                                  hasPin: Boolean(matchedRosterEntry.pinHash),
-                                  resetRequestedAt: matchedRosterEntry.pinResetRequestedAt,
-                                });
-                              }}
-                              title="Quản lý / Đặt lại mã PIN 4 số"
-                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                matchedRosterEntry.pinResetRequestedAt
-                                  ? 'text-[#B45309] bg-[#FDF8EB] hover:bg-[#F9EED2]'
-                                  : 'text-[#4A615A] hover:text-[#0F4C3F] hover:bg-[#EFF7F3]'
-                              }`}
-                            >
-                              <KeyRound className="w-4 h-4" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMergeSingleError(null);
-                              setMergeModalSource({
-                                studentId: stu.id,
-                                fullName: stu.fullName,
-                                studentCode: stu.studentCode,
-                                email: stu.email,
-                                submissionCount: perf.submissionCount,
-                                submissionIds: perf.attempts.map((a) => a.submissionId),
-                              });
-                            }}
-                            title="Gộp học sinh này vào một học sinh có sẵn trong lớp"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
-                          >
-                            <GitMerge className="w-3.5 h-3.5 text-[#8A630D]" />
-                            <span>Gộp</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditError(null);
-                              setEditingStudent(stu);
-                              setEditName(stu.fullName);
-                              setEditCode(stu.studentCode);
-                              setEditPhone(stu.parentPhone);
-                              setEditParentName(stu.parentName);
-                              setEditEmail(stu.email || '');
-                            }}
-                            title="Sửa thông tin"
-                            className="p-1.5 rounded-lg text-[#4A615A] hover:text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteStudent(stu)}
-                            title="Xoá học sinh"
-                            className="p-1.5 rounded-lg text-[#4A615A] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
+                          <td className="py-2.5 pr-4 text-xs tabular-nums whitespace-nowrap">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-bold text-[#0D221D]">
+                                {wXp.toLocaleString('vi-VN')}/{wTarget.toLocaleString('vi-VN')} XP
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${statusTone}`}
+                              >
+                                {statusLabel}
+                              </span>
+                              {kpiRow?.needsMakeup && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#FEF2F2] border border-[#FCA5A5] text-[10px] font-bold text-[#B91C1C]">
+                                  Làm bù
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#597169] mt-0.5">
+                              Streak {kpiRow?.effectiveStreakCount ?? 0} ngày ·{' '}
+                              {kpiRow?.attendanceAchieved ? (
+                                <span className="font-semibold text-emerald-700">
+                                  +{bonus}đ chuyên cần
+                                </span>
+                              ) : (
+                                <span>0đ chuyên cần</span>
+                              )}
+                            </div>
+                          </td>
+
+                          <td className="py-2.5 pr-4 text-xs">
+                            <div className="text-[#3A524A] truncate max-w-[160px]">
+                              {stu.parentName || '—'}
+                            </div>
+                            <div className="font-mono text-[11px] tabular-nums text-[#597169]">
+                              {stu.parentPhone || 'chưa có SĐT'}
+                            </div>
+                          </td>
+
+                          <td className="py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setDetailStudent(stu)}
+                                title="Xem hồ sơ chi tiết học sinh"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFF7F3] border border-[#C5DDD3] text-xs font-semibold text-[#0F4C3F] hover:bg-[#E1F1E9] transition-colors cursor-pointer"
+                              >
+                                <UserRound className="w-3.5 h-3.5" />
+                                <span>Hồ sơ</span>
+                              </button>
+                              {activeRoster && matchedRosterEntry && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPinActionError(null);
+                                    setTeacherNewPinInput('');
+                                    setPinModalTarget({
+                                      joinCode: activeRoster.joinCode,
+                                      className: activeClass.name,
+                                      entryId: matchedRosterEntry.id,
+                                      studentName: stu.fullName,
+                                      studentCode: stu.studentCode || '',
+                                      hasPin: Boolean(matchedRosterEntry.pinHash),
+                                      resetRequestedAt: matchedRosterEntry.pinResetRequestedAt,
+                                    });
+                                  }}
+                                  title="Quản lý / Đặt lại mã PIN 4 số"
+                                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                    matchedRosterEntry.pinResetRequestedAt
+                                      ? 'text-[#B45309] bg-[#FDF8EB] hover:bg-[#F9EED2]'
+                                      : 'text-[#4A615A] hover:text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                                  }`}
+                                >
+                                  <KeyRound className="w-4 h-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMergeSingleError(null);
+                                  setMergeModalSource({
+                                    studentId: stu.id,
+                                    fullName: stu.fullName,
+                                    studentCode: stu.studentCode,
+                                    email: stu.email,
+                                    submissionCount: perf.submissionCount,
+                                    submissionIds: perf.attempts.map((a) => a.submissionId),
+                                  });
+                                }}
+                                title="Gộp học sinh này vào một học sinh có sẵn trong lớp"
+                                className="p-1.5 rounded-lg text-[#8A630D] hover:bg-[#FDF8EB] transition-colors cursor-pointer"
+                              >
+                                <GitMerge className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditError(null);
+                                  setEditingStudent(stu);
+                                  setEditName(stu.fullName);
+                                  setEditCode(stu.studentCode);
+                                  setEditPhone(stu.parentPhone);
+                                  setEditParentName(stu.parentName);
+                                  setEditEmail(stu.email || '');
+                                }}
+                                title="Sửa thông tin"
+                                className="p-1.5 rounded-lg text-[#4A615A] hover:text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteStudent(stu)}
+                                title="Xoá học sinh"
+                                className="p-1.5 rounded-lg text-[#4A615A] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
                         </tr>
                       );
                     });
@@ -2606,6 +2542,35 @@ export function ClassesView({
           error={mergeSingleError}
           onClose={() => !mergingSingleStudent && setMergeModalSource(null)}
           onConfirm={handleConfirmSingleStudentMerge}
+        />
+      )}
+
+      {activeClass && detailStudent && (
+        <TeacherStudentDetailModal
+          student={detailStudent}
+          classroom={activeClass}
+          rosterEntry={
+            activeRoster
+              ? findMatchingEntryInRoster(activeRoster, {
+                  rosterEntryId: detailStudent.id,
+                  studentCode: detailStudent.studentCode,
+                  studentName: detailStudent.fullName,
+                })
+              : null
+          }
+          kpiRow={classKpiByStudentId.get(detailStudent.id) || null}
+          allClassSubmissions={activeClassSubmissions}
+          exams={exams}
+          onClose={() => setDetailStudent(null)}
+          onOpenSubmission={onOpenSubmission}
+          onOpenAiKeySettings={onOpenAiKeySettings}
+          onUnlinkGoogle={async (entry) => {
+            if (!activeRoster) return;
+            await unlinkStudentFromRoster(teacherId, activeRoster.joinCode, entry.id);
+            setPageNotice(
+              `Đã hủy liên kết tài khoản Google cho em ${detailStudent.fullName}. Học sinh có thể chọn lại ở lần đăng nhập kế tiếp.`
+            );
+          }}
         />
       )}
     </div>

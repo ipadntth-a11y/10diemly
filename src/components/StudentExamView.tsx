@@ -29,6 +29,7 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
+  Trophy,
   Users,
   XCircle,
   Zap,
@@ -124,6 +125,7 @@ import {
 } from './RemedialPracticePanel';
 import { RetryWrongQuestionsPanel } from './RetryWrongQuestionsPanel';
 import { PhysicsLabView } from './PhysicsLabView';
+import { ClassLeaderboardView } from './ClassLeaderboardView';
 import { StudentExploreHome } from './StudentExploreHome';
 import { StudentGuideAndPrivacyView } from './StudentGuideAndPrivacyView';
 import { StudentPracticeView } from './StudentPracticeView';
@@ -207,7 +209,15 @@ interface StudentExamViewProps {
   initialExamCode?: string;
   initialStudentCode?: string;
   initialClassCode?: string;
-  initialStudentPage?: 'home' | 'exam' | 'wrong_bank' | 'theory' | 'lab' | 'progress' | 'guide';
+  initialStudentPage?:
+    | 'home'
+    | 'exam'
+    | 'wrong_bank'
+    | 'theory'
+    | 'lab'
+    | 'progress'
+    | 'leaderboard'
+    | 'guide';
   initialTheoryGrade?: PhysicsGradeId;
   teacherExams?: Exam[];
   teacherClasses?: Classroom[];
@@ -477,6 +487,7 @@ export function StudentExamView({
     | 'theory'
     | 'lab'
     | 'progress'
+    | 'leaderboard'
     | 'guide'
   >(initialStudentPage);
   const [theoryGradeIntent, setTheoryGradeIntent] = useState<PhysicsGradeId>(initialTheoryGrade);
@@ -1035,7 +1046,7 @@ export function StudentExamView({
     activeMysteryBox,
   ]);
 
-  // Record today's login activity & sync Streak + weekly bonus XP to classRoster for teacher visibility
+  // Record today's login activity & sync Streak + weekly bonus XP + gamification snapshot to classRoster
   useEffect(() => {
     if (isTeacherPreview) return;
     const cleanName = studentName.trim();
@@ -1052,6 +1063,14 @@ export function StudentExamView({
         }
       });
       const activeDates = Array.from(dateSet).sort().slice(-14);
+      const unlockedBadgeIds = studentProgression.badges
+        .filter((b) => b.unlocked)
+        .map((b) => b.id);
+      const voucherSummaries = rewardState.vouchers.slice(0, 10).map((v) => ({
+        code: v.code,
+        title: v.title,
+      }));
+
       void syncStudentActivityToRoster({
         joinCode: loadedRoster.joinCode,
         entryId: matchedRosterEntry?.id,
@@ -1061,6 +1080,15 @@ export function StudentExamView({
         weeklyKey: bonusXpTracker.weekKey,
         weeklyBonusXp: bonusXpTracker.weeklyBonusXp,
         totalBonusXp: bonusXpTracker.totalBonusXp,
+        totalXpSnapshot: studentProgression.totalXp,
+        weeklyXpSnapshot: weeklyKpiSummary.weeklyXp,
+        levelSnapshot: studentProgression.currentRank.level,
+        streakSnapshot: weeklyKpiSummary.effectiveStreakCount,
+        equippedFrameId: rewardState.equippedFrameId || null,
+        unlockedFrameIds: rewardState.unlockedFrameIds,
+        unlockedBadgeIds,
+        doubleXpCards: rewardState.doubleXpCards,
+        voucherSummaries,
       });
     }, 1500);
 
@@ -1075,6 +1103,15 @@ export function StudentExamView({
     bonusXpTracker.weekKey,
     bonusXpTracker.weeklyBonusXp,
     bonusXpTracker.totalBonusXp,
+    studentProgression.totalXp,
+    studentProgression.currentRank.level,
+    studentProgression.badges,
+    weeklyKpiSummary.weeklyXp,
+    weeklyKpiSummary.effectiveStreakCount,
+    rewardState.equippedFrameId,
+    rewardState.unlockedFrameIds,
+    rewardState.doubleXpCards,
+    rewardState.vouchers,
     streakRefreshTick,
   ]);
 
@@ -3127,6 +3164,7 @@ export function StudentExamView({
       | 'exam'
       | 'review_submissions'
       | 'progress'
+      | 'leaderboard'
       | 'guide';
     label: string;
     icon: typeof Home;
@@ -3139,6 +3177,7 @@ export function StudentExamView({
     { id: 'exam', label: 'Phòng thi', icon: BookOpen },
     { id: 'review_submissions', label: 'Xem lại bài đã nộp', icon: Lock },
     { id: 'progress', label: 'Tiến độ & Danh hiệu', icon: Crown },
+    { id: 'leaderboard', label: 'Bảng thi đua lớp', icon: Trophy },
     { id: 'guide', label: 'Hướng dẫn & Bảo mật', icon: HelpCircle },
   ];
 
@@ -3154,7 +3193,7 @@ export function StudentExamView({
     studentNavItems.find((n) => n.id === studentPage) || studentNavItems[0];
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#F4F7FF] via-[#F7F5FF] to-[#F4F8FF] text-[#1E1B4B] flex flex-col md:flex-row">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#1E1B4B] flex flex-col md:flex-row">
       {/* Vibrant Labeled Sidebar Matching 10diemly Outer Cover (Desktop, outside timed exam) */}
       {phase !== 'taking' && (
         <aside
@@ -3252,7 +3291,7 @@ export function StudentExamView({
                     {maskedStudentName}
                   </div>
                   <div className="text-[11px] font-semibold text-[#5B21B6] truncate tabular-nums">
-                    Cấp {studentProgression.currentRank.level}/8 ·{' '}
+                    Cấp {studentProgression.currentRank.level} ·{' '}
                     {studentProgression.totalXp.toLocaleString('vi-VN')} XP
                   </div>
                 </div>
@@ -3444,7 +3483,7 @@ export function StudentExamView({
                   <Crown className="w-3.5 h-3.5 text-[#F59E0B]" />
                   <span>
                     {studentProgression.totalXp.toLocaleString('vi-VN')} XP · Cấp{' '}
-                    {studentProgression.currentRank.level}/8
+                    {studentProgression.currentRank.level}
                     {studentProgression.nextRank
                       ? ` · còn ${studentProgression.xpNeededForNext.toLocaleString('vi-VN')} XP`
                       : ''}
@@ -3966,6 +4005,30 @@ export function StudentExamView({
               if (found) {
                 setSelectedExam(found);
               }
+              setStudentPage('exam');
+              setPhase('setup');
+            }}
+          />
+        ) : phase !== 'taking' && studentPage === 'leaderboard' ? (
+          <ClassLeaderboardView
+            activeClassRoster={loadedRoster}
+            currentStudentName={studentName.trim() || user?.displayName || ''}
+            currentStudentCode={resolvedStudentCode}
+            currentEntryId={matchedRosterEntry?.id}
+            currentTotalXp={studentProgression.totalXp}
+            currentWeeklyXp={weeklyKpiSummary.weeklyXp}
+            currentLevel={studentProgression.currentRank.level}
+            currentStreak={weeklyKpiSummary.effectiveStreakCount}
+            currentEquippedFrameId={rewardState.equippedFrameId}
+            privacyMasked={privacySettings.maskIdentityOnScreen}
+            loading={journalLoading}
+            onRefresh={() => {
+              if (loadedRoster?.joinCode) {
+                void lookupClassByCode(loadedRoster.joinCode);
+              }
+              void refreshStudentJournal();
+            }}
+            onGoToExamRoom={() => {
               setStudentPage('exam');
               setPhase('setup');
             }}

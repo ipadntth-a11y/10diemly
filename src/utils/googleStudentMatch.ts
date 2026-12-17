@@ -114,6 +114,78 @@ export function pickCanonicalRosterEntry(entries: ClassRosterEntry[]): ClassRost
   return best;
 }
 
+export function mergeRosterEntryGamificationFields(
+  items: ClassRosterEntry[],
+  weeklyKeyHint?: string
+): Partial<ClassRosterEntry> {
+  let totalXpSnapshot = 0;
+  let weeklyXpSnapshot = 0;
+  let levelSnapshot = 0;
+  let streakSnapshot = 0;
+  let equippedFrameId = '';
+  const unlockedFrameIds = new Set<string>();
+  const unlockedBadgeIds = new Set<string>();
+  let doubleXpCards = 0;
+  const voucherMap = new Map<string, { code: string; title: string }>();
+
+  for (const item of items) {
+    if (typeof item.totalXpSnapshot === 'number' && item.totalXpSnapshot > totalXpSnapshot) {
+      totalXpSnapshot = Math.round(item.totalXpSnapshot);
+    }
+    if (typeof item.levelSnapshot === 'number' && item.levelSnapshot > levelSnapshot) {
+      levelSnapshot = Math.round(item.levelSnapshot);
+    }
+    if (typeof item.streakSnapshot === 'number' && item.streakSnapshot > streakSnapshot) {
+      streakSnapshot = Math.round(item.streakSnapshot);
+    }
+    const itemWeek = item.weeklyKey || '';
+    if (
+      typeof item.weeklyXpSnapshot === 'number' &&
+      (!weeklyKeyHint || !itemWeek || itemWeek === weeklyKeyHint)
+    ) {
+      weeklyXpSnapshot = Math.max(weeklyXpSnapshot, Math.round(item.weeklyXpSnapshot));
+    }
+    if (!equippedFrameId && typeof item.equippedFrameId === 'string' && item.equippedFrameId.trim()) {
+      equippedFrameId = item.equippedFrameId.trim();
+    }
+    if (Array.isArray(item.unlockedFrameIds)) {
+      item.unlockedFrameIds.forEach((f) => {
+        if (typeof f === 'string' && f.trim()) unlockedFrameIds.add(f.trim());
+      });
+    }
+    if (Array.isArray(item.unlockedBadgeIds)) {
+      item.unlockedBadgeIds.forEach((b) => {
+        if (typeof b === 'string' && b.trim()) unlockedBadgeIds.add(b.trim());
+      });
+    }
+    if (typeof item.doubleXpCards === 'number' && item.doubleXpCards > doubleXpCards) {
+      doubleXpCards = Math.round(item.doubleXpCards);
+    }
+    if (Array.isArray(item.voucherSummaries)) {
+      item.voucherSummaries.forEach((v) => {
+        if (v && typeof v.code === 'string' && v.code.trim()) {
+          voucherMap.set(v.code.trim(), {
+            code: v.code.trim().slice(0, 32),
+            title: clampStr(v.title || 'Phiếu thưởng', 80),
+          });
+        }
+      });
+    }
+  }
+
+  return {
+    ...(totalXpSnapshot > 0 ? { totalXpSnapshot } : {}),
+    ...(weeklyXpSnapshot > 0 ? { weeklyXpSnapshot } : {}),
+    ...(levelSnapshot > 0 ? { levelSnapshot } : {}),
+    ...(streakSnapshot > 0 ? { streakSnapshot } : {}),
+    ...(equippedFrameId ? { equippedFrameId } : {}),
+    ...(unlockedFrameIds.size > 0 ? { unlockedFrameIds: Array.from(unlockedFrameIds).slice(0, 10) } : {}),
+    ...(unlockedBadgeIds.size > 0 ? { unlockedBadgeIds: Array.from(unlockedBadgeIds).slice(0, 15) } : {}),
+    ...(doubleXpCards > 0 ? { doubleXpCards } : {}),
+    ...(voucherMap.size > 0 ? { voucherSummaries: Array.from(voucherMap.values()).slice(0, 10) } : {}),
+  };
+}
+
 export function deduplicateRosterEntriesByName(
   entries: ClassRosterEntry[]
 ): ClassRosterEntry[] {
@@ -177,6 +249,7 @@ export function deduplicateRosterEntriesByName(
       }
     }
     const mergedActiveDates = Array.from(activeDatesSet).sort().slice(-14);
+    const gamificationExtra = mergeRosterEntryGamificationFields(group, resolvedWeeklyKey || undefined);
 
     merged.push({
       id: primary.id,
@@ -191,6 +264,7 @@ export function deduplicateRosterEntriesByName(
       ...(resolvedWeeklyKey ? { weeklyKey: resolvedWeeklyKey } : {}),
       ...(resolvedWeeklyBonusXp > 0 ? { weeklyBonusXp: resolvedWeeklyBonusXp } : {}),
       ...(resolvedTotalBonusXp > 0 ? { totalBonusXp: resolvedTotalBonusXp } : {}),
+      ...gamificationExtra,
     });
   });
 
@@ -389,6 +463,12 @@ export function mergeRosterEntriesPreservingLinks(
         }
       });
 
+      const gamificationSource = prev ? [prev, ...sameNamePrev] : sameNamePrev;
+      const gamificationExtra = mergeRosterEntryGamificationFields(
+        gamificationSource,
+        resolvedWeeklyKey || undefined
+      );
+
       return {
         id: s.id,
         fullName: clampStr(s.fullName, 120) || 'Học sinh',
@@ -402,6 +482,7 @@ export function mergeRosterEntriesPreservingLinks(
         ...(resolvedWeeklyKey ? { weeklyKey: resolvedWeeklyKey } : {}),
         ...(resolvedWeeklyBonusXp > 0 ? { weeklyBonusXp: resolvedWeeklyBonusXp } : {}),
         ...(resolvedTotalBonusXp > 0 ? { totalBonusXp: resolvedTotalBonusXp } : {}),
+        ...gamificationExtra,
       };
     });
 
@@ -496,6 +577,7 @@ export function applyStudentBindingToEntries(
       ...(entry.weeklyKey ? { weeklyKey: entry.weeklyKey } : {}),
       ...(typeof entry.weeklyBonusXp === 'number' && entry.weeklyBonusXp > 0 ? { weeklyBonusXp: entry.weeklyBonusXp } : {}),
       ...(typeof entry.totalBonusXp === 'number' && entry.totalBonusXp > 0 ? { totalBonusXp: entry.totalBonusXp } : {}),
+      ...mergeRosterEntryGamificationFields([entry], entry.weeklyKey),
     };
     return next;
   });
@@ -506,7 +588,7 @@ export function applyStudentBindingToEntries(
       id: target.id,
       fullName: target.fullName,
       studentCode: target.studentCode || '',
-      ...(emailNorm ? { email: emailNorm } : {}),
+      ...(emailNorm ? { email: emailNorm, linkedEmail: emailNorm } : {}),
       ...(uid ? { linkedUid: uid } : {}),
       ...(target.pinHash ? { pinHash: target.pinHash } : {}),
       ...(target.pinUpdatedAt ? { pinUpdatedAt: target.pinUpdatedAt } : {}),
@@ -515,6 +597,7 @@ export function applyStudentBindingToEntries(
       ...(target.weeklyKey ? { weeklyKey: target.weeklyKey } : {}),
       ...(typeof target.weeklyBonusXp === 'number' && target.weeklyBonusXp > 0 ? { weeklyBonusXp: target.weeklyBonusXp } : {}),
       ...(typeof target.totalBonusXp === 'number' && target.totalBonusXp > 0 ? { totalBonusXp: target.totalBonusXp } : {}),
+      ...mergeRosterEntryGamificationFields([target], target.weeklyKey),
     };
     cleanedEntries[targetIdx] = boundEntry;
     return {
@@ -529,7 +612,7 @@ export function applyStudentBindingToEntries(
     id: params.selectedEntry?.id || params.newEntryId,
     fullName: finalName,
     studentCode: normalizeCodeAscii(params.selectedEntry?.studentCode || ''),
-    ...(emailNorm ? { email: emailNorm } : {}),
+    ...(emailNorm ? { email: emailNorm, linkedEmail: emailNorm } : {}),
     ...(uid ? { linkedUid: uid } : {}),
   };
 

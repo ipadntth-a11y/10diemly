@@ -79,33 +79,41 @@ export function StudentRewardBagPanel({
 
       {/* Pending Mystery Boxes */}
       {rewardState.pendingBoxes.length > 0 && (
-        <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-[#FFFBEB] via-[#FEF3C7] to-[#EDE9FE]/60 p-4 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#B45309]">
-            <Sparkles className="w-4 h-4 text-[#FF5500]" />
-            <span>
-              Bạn đang có {rewardState.pendingBoxes.length} Hộp quà bí ẩn chờ mở!
+        <div className="rounded-2xl border-2 border-amber-400 bg-gradient-to-br from-[#FFFBEB] via-[#FEF08A] to-[#FDE047] p-5 space-y-3.5 shadow-[0_8px_30px_rgba(245,158,11,0.35)]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#92400E]">
+              <Sparkles className="w-4.5 h-4.5 text-[#D97706] animate-pulse" />
+              <span>Hộp quà bí ẩn (Sẵn sàng mở! 🎁)</span>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-amber-600 text-white font-mono text-xs font-extrabold tabular-nums">
+              {rewardState.pendingBoxes.length} hộp chờ
             </span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {rewardState.pendingBoxes.map((box) => (
               <div
                 key={box.id}
-                className="rounded-xl bg-white/95 border border-amber-200 p-3 flex items-center justify-between gap-3"
+                className="rounded-2xl bg-white/95 border-2 border-amber-300 p-3.5 flex items-center justify-between gap-3 shadow-xs hover:shadow-md transition-all"
               >
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
-                    {box.title}
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                    🎁
                   </div>
-                  <div className="text-[11px] text-slate-600 truncate">
-                    {box.subtitle}
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
+                      {box.title}
+                    </div>
+                    <div className="text-[11px] text-[#78350F] truncate font-semibold">
+                      {box.subtitle}
+                    </div>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onOpenPendingBox(box)}
-                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs font-extrabold shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-transform active:scale-95"
                 >
-                  Mở quà
+                  Mở ngay ✨
                 </button>
               </div>
             ))}

@@ -465,6 +465,15 @@ export function getPriorBestScoreForExam(
   return best;
 }
 
+export function getXpForLevel(level: number): number {
+  if (level <= 1) return 0;
+  let total = 0;
+  for (let k = 2; k <= level; k++) {
+    total += 100 + (k - 2) * 50;
+  }
+  return total;
+}
+
 export function getRankForXp(totalXp: number): {
   currentRank: RankTier;
   nextRank: RankTier | null;
@@ -472,30 +481,137 @@ export function getRankForXp(totalXp: number): {
   xpNeededForNext: number;
   levelProgressPct: number;
 } {
-  let idx = 0;
-  for (let i = 0; i < STUDENT_RANK_TIERS.length; i++) {
-    if (totalXp >= STUDENT_RANK_TIERS[i].minXp) {
-      idx = i;
+  let level = 1;
+  while (true) {
+    const nextXp = getXpForLevel(level + 1);
+    if (totalXp >= nextXp) {
+      level += 1;
+    } else {
+      break;
     }
   }
-  const currentRank = STUDENT_RANK_TIERS[idx];
-  const nextRank =
-    idx + 1 < STUDENT_RANK_TIERS.length ? STUDENT_RANK_TIERS[idx + 1] : null;
 
-  if (!nextRank) {
-    return {
-      currentRank,
-      nextRank: null,
-      xpIntoLevel: totalXp - currentRank.minXp,
-      xpNeededForNext: 0,
-      levelProgressPct: 100,
-    };
+  const currentLevelStartXp = getXpForLevel(level);
+  const nextLevelStartXp = getXpForLevel(level + 1);
+  const span = nextLevelStartXp - currentLevelStartXp;
+  const xpIntoLevel = totalXp - currentLevelStartXp;
+  const xpNeededForNext = Math.max(0, nextLevelStartXp - totalXp);
+  const levelProgressPct =
+    span > 0 ? Math.min(100, Math.max(4, Math.round((xpIntoLevel / span) * 100))) : 100;
+
+  const baseTiers = [
+    {
+      title: 'Tân Binh Vật Lí',
+      tagline: 'Khởi đầu hành trình khám phá quy luật tự nhiên suốt năm học',
+      badgeBgClass: 'bg-slate-100',
+      badgeBorderClass: 'border-slate-300',
+      badgeTextClass: 'text-slate-800',
+      barColorClass: 'bg-slate-600',
+      accentHex: '#475569',
+    },
+    {
+      title: 'Học Giả Nhiệt Học',
+      tagline: 'Nắm vững nền tảng lí thuyết & quy đổi chuẩn SI',
+      badgeBgClass: 'bg-orange-50',
+      badgeBorderClass: 'border-orange-300',
+      badgeTextClass: 'text-orange-900',
+      barColorClass: 'bg-orange-600',
+      accentHex: '#EA580C',
+    },
+    {
+      title: 'Kĩ Sư Khí Động',
+      tagline: 'Thành thạo định luật chất khí & rèn luyện đều đặn mỗi tuần',
+      badgeBgClass: 'bg-sky-50',
+      badgeBorderClass: 'border-sky-300',
+      badgeTextClass: 'text-sky-900',
+      barColorClass: 'bg-sky-600',
+      accentHex: '#0284C7',
+    },
+    {
+      title: 'Bậc Thầy Điện Từ',
+      tagline: 'Tư duy sắc bén qua nhiều bài kiểm tra đạt điểm từ khá trở lên',
+      badgeBgClass: 'bg-indigo-50',
+      badgeBorderClass: 'border-indigo-300',
+      badgeTextClass: 'text-indigo-900',
+      barColorClass: 'bg-indigo-600',
+      accentHex: '#4F46E5',
+    },
+    {
+      title: 'Nhà Vật Lí Hạt Nhân',
+      tagline: 'Bản lĩnh toàn diện từ lí thuyết đến vận dụng giải đề thực chiến',
+      badgeBgClass: 'bg-violet-50',
+      badgeBorderClass: 'border-violet-300',
+      badgeTextClass: 'text-violet-900',
+      barColorClass: 'bg-violet-600',
+      accentHex: '#7C3AED',
+    },
+    {
+      title: 'Chuyên Gia Quang Sóng',
+      tagline: 'Kiên trì bền bỉ xuyên suốt học kì với phong độ ổn định',
+      badgeBgClass: 'bg-teal-50',
+      badgeBorderClass: 'border-teal-300',
+      badgeTextClass: 'text-teal-950',
+      barColorClass: 'bg-teal-600',
+      accentHex: '#0D9488',
+    },
+    {
+      title: 'Học Bá Điểm 10',
+      tagline: 'Tinh hoa Vật lí THPT, dẫn đầu tinh thần tự học toàn diện',
+      badgeBgClass: 'bg-amber-50',
+      badgeBorderClass: 'border-amber-400',
+      badgeTextClass: 'text-amber-950',
+      barColorClass: 'bg-amber-500',
+      accentHex: '#D97706',
+    },
+    {
+      title: 'Kì Tài Vật Lí',
+      tagline: 'Đỉnh cao tri thức trọn năm học — Huyền thoại phòng thi',
+      badgeBgClass: 'bg-emerald-50',
+      badgeBorderClass: 'border-emerald-500',
+      badgeTextClass: 'text-emerald-950',
+      barColorClass: 'bg-emerald-600',
+      accentHex: '#059669',
+    },
+  ];
+
+  const tierIdx = Math.min(7, Math.floor((level - 1) / 3));
+  const tier = baseTiers[tierIdx] || baseTiers[7];
+  let title = tier.title;
+  if (level > 24) {
+    const stars = level - 24;
+    title = `Huyền Thoại Vật Lí ${'⭐'.repeat(Math.min(5, stars))}`;
   }
 
-  const span = nextRank.minXp - currentRank.minXp;
-  const xpIntoLevel = totalXp - currentRank.minXp;
-  const xpNeededForNext = Math.max(0, nextRank.minXp - totalXp);
-  const levelProgressPct = Math.min(100, Math.max(4, Math.round((xpIntoLevel / span) * 100)));
+  const currentRank: RankTier = {
+    level,
+    title,
+    minXp: currentLevelStartXp,
+    tagline: tier.tagline,
+    badgeBgClass: tier.badgeBgClass,
+    badgeBorderClass: tier.badgeBorderClass,
+    badgeTextClass: tier.badgeTextClass,
+    barColorClass: tier.barColorClass,
+    accentHex: tier.accentHex,
+  };
+
+  const nextLevel = level + 1;
+  const nextLevelXp = getXpForLevel(nextLevel);
+  const nextTierIdx = Math.min(7, Math.floor((nextLevel - 1) / 3));
+  const nextTier = baseTiers[nextTierIdx] || baseTiers[7];
+  const nextTitle =
+    nextLevel > 24 ? `Huyền Thoại Vật Lí ⭐` : nextTier.title;
+
+  const nextRank: RankTier = {
+    level: nextLevel,
+    title: nextTitle,
+    minXp: nextLevelXp,
+    tagline: nextTier.tagline,
+    badgeBgClass: nextTier.badgeBgClass,
+    badgeBorderClass: nextTier.badgeBorderClass,
+    badgeTextClass: nextTier.badgeTextClass,
+    barColorClass: nextTier.barColorClass,
+    accentHex: nextTier.accentHex,
+  };
 
   return {
     currentRank,
