@@ -55,6 +55,7 @@ import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
 import { downloadExcelWorkbook } from '../utils/exportReports';
 import { compareStudentsByCode } from '../utils/formatters';
 import { findMatchingEntryInRoster } from '../utils/googleStudentMatch';
+import { inferClassGrade } from '../utils/examAssignment';
 import { getRankForXp } from '../utils/studentGamification';
 import { isValidFourDigitPin, normalizeFourDigitPin } from '../utils/studentPin';
 import {
@@ -322,8 +323,9 @@ export function ClassesView({
     const rosterEntries = activeRoster.studentEntries || [];
     if (rosterEntries.length === 0) return;
 
+    const classGrade = inferClassGrade(activeClass);
     const snapshots = classKpiRows.map((row) => {
-      const rank = getRankForXp(row.totalXp).currentRank;
+      const rank = getRankForXp(row.totalXp, classGrade).currentRank;
       return {
         studentId: row.studentId,
         studentCode: row.studentCode,

@@ -35,12 +35,17 @@ import {
 import { analyzeSubmissionEffort } from '../utils/effortAnalysis';
 import { formatScore } from '../utils/formatters';
 import { analyzeStudentLongitudinalProgress } from '../utils/longitudinalAnalytics';
+import { inferClassGrade, normalizeGradeKey } from '../utils/examAssignment';
 import { getNameFrameMeta, SPECIAL_NAME_FRAMES } from '../utils/mysteryRewards';
 import {
   computeStudentProgression,
   getRankForXp,
 } from '../utils/studentGamification';
-import type { ClassStudentKpiRow } from '../utils/weeklyKpi';
+import {
+  normalizeAttendanceBonusScore,
+  resolveKpiTier,
+  type ClassStudentKpiRow,
+} from '../utils/weeklyKpi';
 import { LongitudinalStudentPanel } from './LongitudinalStudentPanel';
 
 interface TeacherStudentDetailModalProps {
@@ -226,11 +231,35 @@ export function TeacherStudentDetailModal({
       studentSubmissions
     );
 
+    const studentGrade =
+      inferClassGrade(classroom) ||
+      normalizeGradeKey(classroom.name) ||
+      normalizeGradeKey(student.studentCode) ||
+      undefined;
+
     const totalXp = Math.max(
-      kpiRow?.totalXp ?? computedProg.totalXp,
-      rosterEntry?.totalXpSnapshot ?? 0
+      0,
+      Math.round(Number(kpiRow?.totalXp ?? computedProg.totalXp)),
+      Math.round(Number(rosterEntry?.totalXpSnapshot ?? 0))
     );
-    const rankInfo = getRankForXp(totalXp);
+    const rankInfo = getRankForXp(totalXp, studentGrade);
+
+    const resolvedWeeklyXp = Math.max(
+      0,
+      Math.round(Number(kpiRow?.weeklyXp ?? 0)),
+      Math.round(Number(rosterEntry?.weeklyXpSnapshot ?? 0))
+    );
+    const resolvedWeeklyTarget = Math.max(
+      1,
+      Math.round(Number(kpiRow?.weeklyTarget ?? classroom.weeklyXpTarget ?? 100))
+    );
+    const resolvedAttendanceBonus = normalizeAttendanceBonusScore(
+      kpiRow?.attendanceBonusScore ?? classroom.attendanceBonusScore
+    );
+    const isKpiMet = Number(resolvedWeeklyXp) >= Number(resolvedWeeklyTarget);
+    const resolvedNeedsMakeup = !isKpiMet && Boolean(kpiRow?.needsMakeup);
+    const resolvedConvertedScore = isKpiMet ? resolvedAttendanceBonus : 0;
+    const resolvedTier = resolveKpiTier(resolvedWeeklyXp, resolvedWeeklyTarget);
 
     const syncedBadgeSet = new Set(rosterEntry?.unlockedBadgeIds || []);
     const mergedBadges = computedProg.badges.map((b) => ({
@@ -240,13 +269,13 @@ export function TeacherStudentDetailModal({
 
     return {
       totalXp,
-      weeklyXp: Math.max(kpiRow?.weeklyXp ?? 0, rosterEntry?.weeklyXpSnapshot ?? 0),
-      weeklyTarget: kpiRow?.weeklyTarget ?? classroom.weeklyXpTarget ?? 100,
+      weeklyXp: resolvedWeeklyXp,
+      weeklyTarget: resolvedWeeklyTarget,
       streakCount,
-      convertedAttendanceScore: kpiRow?.convertedAttendanceScore ?? 0,
-      attendanceAchieved: kpiRow?.attendanceAchieved ?? false,
-      needsMakeup: kpiRow?.needsMakeup ?? false,
-      kpiStatusLabel: kpiRow?.kpiStatusLabel ?? 'Chưa đạt',
+      convertedAttendanceScore: resolvedConvertedScore,
+      attendanceAchieved: isKpiMet,
+      needsMakeup: resolvedNeedsMakeup,
+      kpiStatusLabel: resolvedTier.label,
       rankInfo,
       badges: mergedBadges,
       unlockedBadgesCount: mergedBadges.filter((b) => b.unlocked).length,
@@ -255,7 +284,7 @@ export function TeacherStudentDetailModal({
       equippedFrame: getNameFrameMeta(rosterEntry?.equippedFrameId),
       vouchers: rosterEntry?.voucherSummaries ?? [],
     };
-  }, [studentSubmissions, examsById, classroom, kpiRow, rosterEntry]);
+  }, [studentSubmissions, examsById, classroom, student.studentCode, kpiRow, rosterEntry]);
 
   const gradedSubs = studentSubmissions.filter(
     (s) => !String(s.aiAnalysis || '').startsWith('[OFFLINE_CHECK_NO_SCORE]')

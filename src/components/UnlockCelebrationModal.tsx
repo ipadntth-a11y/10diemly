@@ -1,5 +1,11 @@
 import { Pin, Sparkles, X } from 'lucide-react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import type { EvolutionTier } from '../utils/studentGamification';
+import {
+  ChristmasBadgeArtwork,
+  getCertificateBadgeArtworkId,
+  getKnowledgeTitleArtworkId,
+} from './ChristmasBadgeArtwork';
 
 export interface UnlockCelebrationItem {
   key: string;
@@ -59,8 +65,13 @@ export function UnlockCelebrationModal({
   onPin,
   onClose,
 }: UnlockCelebrationModalProps) {
+  const { effectiveTheme } = useAppTheme();
   if (!item) return null;
   const showcase = getTierShowcase(item.tier, item.isSupreme);
+  const artworkId =
+    item.kind === 'title'
+      ? getKnowledgeTitleArtworkId(item.id)
+      : getCertificateBadgeArtworkId(item.id);
 
   return (
     <div
@@ -95,9 +106,21 @@ export function UnlockCelebrationModal({
             </span>
           </div>
 
-          <div className="w-20 h-20 mx-auto rounded-3xl bg-white/95 border-2 border-white shadow-lg flex items-center justify-center text-4xl mb-3">
-            <span aria-hidden="true">{item.emoji}</span>
-          </div>
+          {effectiveTheme === 'christmas' ? (
+            <div className="mx-auto mb-3 flex justify-center">
+              <ChristmasBadgeArtwork
+                artworkId={artworkId}
+                alt={item.title}
+                className="w-40"
+                rounded="2xl"
+                fadeEdge="bottom"
+              />
+            </div>
+          ) : (
+            <div className="w-20 h-20 mx-auto rounded-3xl bg-white/95 border-2 border-white shadow-lg flex items-center justify-center text-4xl mb-3">
+              <span aria-hidden="true">{item.emoji}</span>
+            </div>
+          )}
 
           <div
             className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider mb-1.5 border ${showcase.pillClass}`}

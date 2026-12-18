@@ -252,22 +252,26 @@ export function computeConsecutiveStreakFromIsoDates(
 }
 
 function resolveProgressBarTone(weeklyXp: number, weeklyTarget: number): 'green' | 'orange' | 'red' {
-  if (weeklyXp >= weeklyTarget) return 'green';
-  if (weeklyXp >= weeklyTarget * 0.6) return 'orange';
+  const xp = Number(weeklyXp) || 0;
+  const target = Number(weeklyTarget) || 1;
+  if (xp >= target) return 'green';
+  if (xp >= target * 0.6) return 'orange';
   return 'red';
 }
 
-function resolveKpiTier(
+export function resolveKpiTier(
   weeklyXp: number,
   weeklyTarget: number
 ): { status: KpiTierStatus; label: string } {
-  if (weeklyXp >= Math.max(weeklyTarget + 50, Math.round(weeklyTarget * 1.25))) {
+  const xp = Number(weeklyXp) || 0;
+  const target = Number(weeklyTarget) || 1;
+  if (xp >= Math.max(target + 50, Math.round(target * 1.25))) {
     return { status: 'exceeded', label: 'Vượt mức' };
   }
-  if (weeklyXp >= weeklyTarget) {
+  if (xp >= target) {
     return { status: 'achieved', label: 'Đạt' };
   }
-  if (weeklyXp >= weeklyTarget * 0.6) {
+  if (xp >= target * 0.6) {
     return { status: 'close', label: 'Sắp đạt' };
   }
   return { status: 'behind', label: 'Chưa đạt' };
@@ -604,7 +608,21 @@ export function computeClassStudentsKpiRows(params: {
     });
 
     // If student practiced Theory/Lab synced via totalBonusXp, reflect in totalXp
-    const totalXp = progression.examXp + rosterTotalBonus;
+    const totalXp = Math.max(
+      Number(progression.examXp) + Number(rosterTotalBonus),
+      Math.round(Number(rosterEntry?.totalXpSnapshot || 0))
+    );
+
+    // Also include current-week client weeklyXpSnapshot so teacher table & modal never lag behind student XP
+    const rosterWeeklySnapshot =
+      rosterEntry?.weeklyKey === curWeek.weekKey
+        ? Math.max(0, Math.round(Number(rosterEntry.weeklyXpSnapshot || 0)))
+        : 0;
+    const resolvedWeeklyXp = Math.max(Number(kpi.weeklyXp), Number(rosterWeeklySnapshot));
+    const isKpiMet = Number(resolvedWeeklyXp) >= Number(weeklyTarget);
+    const resolvedNeedsMakeup = !isKpiMet && Boolean(kpi.prevWeekMissed);
+    const resolvedAttendanceScore = isKpiMet ? attendanceBonusScore : 0;
+    const resolvedTier = resolveKpiTier(resolvedWeeklyXp, weeklyTarget);
 
     // Also evaluate previous week fallback if roster entry tracked prevWeek
     void prevWeek;
@@ -616,15 +634,15 @@ export function computeClassStudentsKpiRows(params: {
       classId: params.classroom.id,
       className: params.classroom.name,
       totalXp,
-      weeklyXp: kpi.weeklyXp,
+      weeklyXp: resolvedWeeklyXp,
       prevWeekXp: kpi.prevWeekXp,
       weeklyTarget,
       attendanceBonusScore,
-      convertedAttendanceScore: kpi.convertedAttendanceScore,
-      kpiStatus: kpi.kpiStatus,
-      kpiStatusLabel: kpi.kpiStatusLabel,
-      attendanceAchieved: kpi.attendanceAchieved,
-      needsMakeup: kpi.needsMakeup,
+      convertedAttendanceScore: resolvedAttendanceScore,
+      kpiStatus: resolvedTier.status,
+      kpiStatusLabel: resolvedTier.label,
+      attendanceAchieved: isKpiMet,
+      needsMakeup: resolvedNeedsMakeup,
       effectiveStreakCount: kpi.effectiveStreakCount,
       rawStreakCount: kpi.rawStreakCount,
       submissionCount: row.submissionCount,

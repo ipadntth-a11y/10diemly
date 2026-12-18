@@ -5,10 +5,11 @@ import type {
   OpenedBoxOutcome,
   PendingMysteryBox,
 } from '../utils/mysteryRewards';
+import { ChristmasPineGarlandCorner } from './Christmas3DIcons';
 import {
-  Christmas3DGiftBox,
-  ChristmasPineGarlandCorner,
-} from './Christmas3DIcons';
+  ChristmasBadgeArtwork,
+  ChristmasFullBleedRewardCard,
+} from './ChristmasBadgeArtwork';
 
 interface MysteryBoxModalProps {
   pendingBox: PendingMysteryBox | null;
@@ -120,64 +121,75 @@ export function MysteryBoxModal({
               </p>
             </div>
 
-            <div className="py-3 flex justify-center">
+            <div className="py-2 flex justify-center">
               <button
                 type="button"
                 onClick={handleClickOpen}
                 disabled={stage === 'opening'}
                 aria-label={`Bấm để mở ${themeMeta.giftBoxName}`}
-                className={`group relative w-36 h-36 rounded-3xl p-1 transition-transform duration-300 cursor-pointer ${
+                className={`group relative overflow-hidden rounded-3xl transition-transform duration-300 cursor-pointer ${
                   effectiveTheme === 'christmas'
-                    ? 'bg-gradient-to-br from-[#DC2626] via-[#F59E0B] to-[#15803D] shadow-[0_18px_36px_-10px_rgba(220,38,38,0.55)]'
+                    ? 'w-full max-w-[280px] border-2 border-amber-300 shadow-[0_18px_36px_-10px_rgba(220,38,38,0.55)]'
                     : effectiveTheme === 'tet'
-                      ? 'bg-gradient-to-br from-[#E11D48] via-[#F97316] to-[#F59E0B] shadow-[0_18px_36px_-10px_rgba(225,29,72,0.55)]'
-                      : 'bg-gradient-to-br from-[#FF8A00] via-[#F59E0B] to-[#6D28D9] shadow-[0_18px_36px_-10px_rgba(245,158,11,0.65)]'
+                      ? 'w-36 h-36 p-1 bg-gradient-to-br from-[#E11D48] via-[#F97316] to-[#F59E0B] shadow-[0_18px_36px_-10px_rgba(225,29,72,0.55)]'
+                      : 'w-36 h-36 p-1 bg-gradient-to-br from-[#FF8A00] via-[#F59E0B] to-[#6D28D9] shadow-[0_18px_36px_-10px_rgba(245,158,11,0.65)]'
                 } ${
                   stage === 'opening'
-                    ? 'scale-110 rotate-6'
-                    : 'hover:scale-105 active:scale-95'
+                    ? 'scale-105 rotate-2'
+                    : 'hover:scale-102 active:scale-98'
                 }`}
               >
-                <div
-                  className={`w-full h-full rounded-[22px] flex flex-col items-center justify-center gap-2 border border-white/80 ${
-                    effectiveTheme === 'christmas'
-                      ? 'bg-gradient-to-br from-[#FEF2F2] via-[#FFFBEB] to-[#ECFDF5]'
-                      : effectiveTheme === 'tet'
+                {effectiveTheme === 'christmas' ? (
+                  <div className="relative bg-gradient-to-b from-[#ef4444] to-[#991b1b]">
+                    <ChristmasBadgeArtwork
+                      artworkId={
+                        pendingBox.triggerType === 'level_up'
+                          ? 'gift_master_box'
+                          : 'gift_mystery_box'
+                      }
+                      className={`w-full transition-transform duration-300 ${
+                        stage === 'opening' ? 'scale-105' : 'group-hover:scale-102'
+                      }`}
+                      fadeEdge="bottom"
+                    />
+                    <div className="relative z-10 -mt-3 pb-3 px-4 text-center">
+                      <span className="inline-block px-4 py-1 rounded-full bg-amber-300 text-[#451A03] text-[11px] font-extrabold uppercase tracking-wider shadow-xs">
+                        {stage === 'opening' ? 'Đang mở quà...' : 'Chạm để mở ✨'}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={`w-full h-full rounded-[22px] flex flex-col items-center justify-center gap-2 border border-white/80 ${
+                      effectiveTheme === 'tet'
                         ? 'bg-gradient-to-br from-[#FFF1F2] via-[#FFFBEB] to-[#FEF3C7]'
                         : 'bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#EDE9FE]'
-                  }`}
-                >
-                  {effectiveTheme === 'christmas' ? (
-                    <Christmas3DGiftBox
-                      className={`w-16 h-16 transition-transform duration-300 ${
-                        stage === 'opening'
-                          ? 'scale-125 -rotate-12'
-                          : 'group-hover:-translate-y-1'
-                      }`}
-                    />
-                  ) : effectiveTheme === 'tet' ? (
-                    <span
-                      className={`text-5xl leading-none transition-transform duration-300 ${
-                        stage === 'opening'
-                          ? 'scale-125 -rotate-12'
-                          : 'group-hover:-translate-y-1'
-                      }`}
-                    >
-                      {themeMeta.giftBoxEmoji}
+                    }`}
+                  >
+                    {effectiveTheme === 'tet' ? (
+                      <span
+                        className={`text-5xl leading-none transition-transform duration-300 ${
+                          stage === 'opening'
+                            ? 'scale-125 -rotate-12'
+                            : 'group-hover:-translate-y-1'
+                        }`}
+                      >
+                        {themeMeta.giftBoxEmoji}
+                      </span>
+                    ) : (
+                      <Gift
+                        className={`w-14 h-14 text-[#FF5500] transition-transform duration-300 ${
+                          stage === 'opening'
+                            ? 'scale-125 -rotate-12'
+                            : 'group-hover:-translate-y-1'
+                        }`}
+                      />
+                    )}
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#5B21B6]">
+                      {stage === 'opening' ? 'Đang mở quà...' : 'Chạm để mở'}
                     </span>
-                  ) : (
-                    <Gift
-                      className={`w-14 h-14 text-[#FF5500] transition-transform duration-300 ${
-                        stage === 'opening'
-                          ? 'scale-125 -rotate-12'
-                          : 'group-hover:-translate-y-1'
-                      }`}
-                    />
-                  )}
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#5B21B6]">
-                    {stage === 'opening' ? 'Đang mở quà...' : 'Chạm để mở'}
-                  </span>
-                </div>
+                  </div>
+                )}
               </button>
             </div>
 
@@ -214,37 +226,73 @@ export function MysteryBoxModal({
               <p className="text-xs text-slate-500">{outcome.milestoneTitle}</p>
             </div>
 
-            <div className="rounded-2xl border-2 border-indigo-200 bg-white p-5 space-y-3 shadow-xs">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#EDE9FE] border border-amber-300 flex items-center justify-center">
-                {outcome.rewardType === 'double_xp_card' ? (
-                  <Zap className="w-7 h-7 text-[#FF5500] fill-[#FF8A00]" />
-                ) : outcome.rewardType === 'name_frame' ? (
-                  <Crown className="w-7 h-7 text-[#6D28D9]" />
-                ) : (
-                  <Ticket className="w-7 h-7 text-[#059669]" />
+            {effectiveTheme === 'christmas' ? (
+              <ChristmasFullBleedRewardCard
+                artworkId={
+                  outcome.rewardType === 'double_xp_card'
+                    ? 'gift_double_xp'
+                    : outcome.rewardType === 'name_frame'
+                      ? 'gift_avatar_frame'
+                      : 'gift_voucher_bonus'
+                }
+                topRightPill={
+                  <span className="px-2.5 py-0.5 rounded-full bg-slate-950/85 border border-white/30 text-[10px] font-extrabold text-amber-300">
+                    Phần thưởng mới ★
+                  </span>
+                }
+              >
+                <div className="space-y-1">
+                  <div className="text-base font-extrabold">{outcome.rewardTitle}</div>
+                  <p className="text-xs opacity-90 leading-relaxed">
+                    {outcome.rewardDescription}
+                  </p>
+                </div>
+                {outcome.voucher && (
+                  <div className="inline-block mx-auto px-3 py-1 rounded-lg bg-white/90 font-mono text-xs font-extrabold text-emerald-900">
+                    Mã phiếu: {outcome.voucher.code}
+                  </div>
+                )}
+                {outcome.frameMeta && (
+                  <div
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold ${outcome.frameMeta.containerClass} ${outcome.frameMeta.pillTextClass}`}
+                  >
+                    Xem trước khung tên · {outcome.frameMeta.shortTag}
+                  </div>
+                )}
+              </ChristmasFullBleedRewardCard>
+            ) : (
+              <div className="rounded-2xl border-2 border-indigo-200 bg-white p-5 space-y-3 shadow-xs">
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#EDE9FE] border border-amber-300 flex items-center justify-center">
+                  {outcome.rewardType === 'double_xp_card' ? (
+                    <Zap className="w-7 h-7 text-[#FF5500] fill-[#FF8A00]" />
+                  ) : outcome.rewardType === 'name_frame' ? (
+                    <Crown className="w-7 h-7 text-[#6D28D9]" />
+                  ) : (
+                    <Ticket className="w-7 h-7 text-[#059669]" />
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <div className="text-base font-extrabold text-[#1E1B4B]">
+                    {outcome.rewardTitle}
+                  </div>
+                  <p className="text-xs text-[#475569] leading-relaxed">
+                    {outcome.rewardDescription}
+                  </p>
+                </div>
+                {outcome.voucher && (
+                  <div className="inline-block px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-mono text-xs font-extrabold text-emerald-800">
+                    Mã phiếu: {outcome.voucher.code}
+                  </div>
+                )}
+                {outcome.frameMeta && (
+                  <div
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold ${outcome.frameMeta.containerClass} ${outcome.frameMeta.pillTextClass}`}
+                  >
+                    Xem trước khung tên · {outcome.frameMeta.shortTag}
+                  </div>
                 )}
               </div>
-              <div className="space-y-1">
-                <div className="text-base font-extrabold text-[#1E1B4B]">
-                  {outcome.rewardTitle}
-                </div>
-                <p className="text-xs text-[#475569] leading-relaxed">
-                  {outcome.rewardDescription}
-                </p>
-              </div>
-              {outcome.voucher && (
-                <div className="inline-block px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-mono text-xs font-extrabold text-emerald-800">
-                  Mã phiếu: {outcome.voucher.code}
-                </div>
-              )}
-              {outcome.frameMeta && (
-                <div
-                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold ${outcome.frameMeta.containerClass} ${outcome.frameMeta.pillTextClass}`}
-                >
-                  Xem trước khung tên · {outcome.frameMeta.shortTag}
-                </div>
-              )}
-            </div>
+            )}
 
             <div className="flex flex-col sm:flex-row gap-2.5">
               {outcome.frameMeta && onEquipFrame && (

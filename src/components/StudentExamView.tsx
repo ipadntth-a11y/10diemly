@@ -6,6 +6,8 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Crown,
   Eye,
@@ -18,6 +20,7 @@ import {
   Home,
   KeyRound,
   Layers,
+  LayoutGrid,
   Lightbulb,
   Loader2,
   Lock,
@@ -33,6 +36,7 @@ import {
   TrendingUp,
   Trophy,
   Users,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -435,6 +439,54 @@ export function StudentExamView({
 
   // Exam-taking state
   const [phase, setPhase] = useState<'setup' | 'taking' | 'result'>('setup');
+  const [examFontSize, setExamFontSize] = useState<'sm' | 'md' | 'lg'>(() => {
+    try {
+      const saved = window.localStorage.getItem('diem10_exam_font_size_v1');
+      if (saved === 'sm' || saved === 'md' || saved === 'lg') return saved;
+    } catch {
+      // ignore storage read error
+    }
+    return 'md';
+  });
+  const handleChangeExamFontSize = useCallback((nextSize: 'sm' | 'md' | 'lg') => {
+    setExamFontSize(nextSize);
+    try {
+      window.localStorage.setItem('diem10_exam_font_size_v1', nextSize);
+    } catch {
+      // ignore storage write error
+    }
+  }, []);
+  const examTypography = useMemo(() => {
+    if (examFontSize === 'sm') {
+      return {
+        prompt: 'text-[15px] sm:text-base md:text-[17px] leading-relaxed',
+        option: 'text-[14px] sm:text-sm md:text-base leading-relaxed',
+        tfStatement: 'text-[14px] sm:text-sm md:text-base leading-relaxed',
+        input: 'text-[15px] sm:text-sm md:text-base',
+        hint: 'text-xs md:text-sm leading-relaxed',
+        letterBadge: 'w-6 h-6 text-xs',
+      };
+    }
+    if (examFontSize === 'lg') {
+      return {
+        prompt: 'text-[18px] sm:text-xl md:text-2xl leading-relaxed',
+        option: 'text-[17px] sm:text-lg md:text-xl leading-relaxed',
+        tfStatement: 'text-[17px] sm:text-lg md:text-xl leading-relaxed',
+        input: 'text-[17px] sm:text-lg md:text-xl',
+        hint: 'text-[15px] sm:text-base leading-relaxed',
+        letterBadge: 'w-8 h-8 text-base',
+      };
+    }
+    return {
+      prompt: 'text-[16px] sm:text-lg md:text-xl leading-relaxed',
+      option: 'text-[15px] sm:text-base md:text-lg leading-relaxed',
+      tfStatement: 'text-[15px] sm:text-base md:text-lg leading-relaxed',
+      input: 'text-[16px] sm:text-base md:text-lg',
+      hint: 'text-sm md:text-base leading-relaxed',
+      letterBadge: 'w-7 h-7 text-sm',
+    };
+  }, [examFontSize]);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(50 * 60);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -857,6 +909,58 @@ export function StudentExamView({
     [rewardState.doubleXpSubmissionIds]
   );
 
+  const resolvedStudentGrade = useMemo<'10' | '11' | '12'>(() => {
+    if (loadedRoster) {
+      const g = inferRosterGrade(loadedRoster, teacherClasses);
+      if (g) return g;
+    }
+    if (verifiedStudent) {
+      const matched = teacherClasses.find(
+        (c) =>
+          (verifiedStudent.classId && c.id === verifiedStudent.classId) ||
+          c.name.trim().toLowerCase() === verifiedStudent.className.trim().toLowerCase()
+      );
+      const g =
+        (matched ? inferClassGrade(matched) : null) ||
+        normalizeGradeKey(verifiedStudent.className);
+      if (g) return g;
+    }
+    const fromClass = normalizeGradeKey(className);
+    if (fromClass) return fromClass;
+    if (selectedExam) {
+      const g = inferExamGrade(selectedExam, teacherClasses);
+      if (g) return g;
+    }
+    const urlExamParam =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('exam') || ''
+        : '';
+    const examCodeHint = initialExamCode || urlExamParam;
+    if (examCodeHint) {
+      const matchedExam = availableExams.find(
+        (e) => e.examCode.toLowerCase() === examCodeHint.toLowerCase()
+      );
+      const g =
+        (matchedExam ? inferExamGrade(matchedExam, teacherClasses) : null) ||
+        normalizeGradeKey(examCodeHint);
+      if (g) return g;
+    }
+    for (const entry of journalEntries) {
+      const g = normalizeGradeKey(entry.className) || normalizeGradeKey(entry.examTitle);
+      if (g) return g;
+    }
+    return '12';
+  }, [
+    loadedRoster,
+    teacherClasses,
+    verifiedStudent,
+    className,
+    selectedExam,
+    initialExamCode,
+    availableExams,
+    journalEntries,
+  ]);
+
   const baseStudentProgression = useMemo(
     () =>
       computeStudentProgression(
@@ -867,7 +971,8 @@ export function StudentExamView({
         dailyStreak.streakCount,
         studentSubmissions,
         doubleXpSubmissionIdSet,
-        completedWorksheetIds
+        completedWorksheetIds,
+        resolvedStudentGrade
       ),
     [
       journalEntries,
@@ -878,6 +983,7 @@ export function StudentExamView({
       studentSubmissions,
       doubleXpSubmissionIdSet,
       completedWorksheetIds,
+      resolvedStudentGrade,
     ]
   );
 
@@ -930,7 +1036,8 @@ export function StudentExamView({
         weeklyKpiSummary.effectiveStreakCount,
         studentSubmissions,
         doubleXpSubmissionIdSet,
-        completedWorksheetIds
+        completedWorksheetIds,
+        resolvedStudentGrade
       ),
     [
       journalEntries,
@@ -941,6 +1048,7 @@ export function StudentExamView({
       studentSubmissions,
       doubleXpSubmissionIdSet,
       completedWorksheetIds,
+      resolvedStudentGrade,
     ]
   );
 
@@ -1091,57 +1199,6 @@ export function StudentExamView({
     activeMysteryBox,
   ]);
 
-  const resolvedStudentGrade = useMemo<'10' | '11' | '12'>(() => {
-    if (loadedRoster) {
-      const g = inferRosterGrade(loadedRoster, teacherClasses);
-      if (g) return g;
-    }
-    if (verifiedStudent) {
-      const matched = teacherClasses.find(
-        (c) =>
-          (verifiedStudent.classId && c.id === verifiedStudent.classId) ||
-          c.name.trim().toLowerCase() === verifiedStudent.className.trim().toLowerCase()
-      );
-      const g =
-        (matched ? inferClassGrade(matched) : null) ||
-        normalizeGradeKey(verifiedStudent.className);
-      if (g) return g;
-    }
-    const fromClass = normalizeGradeKey(className);
-    if (fromClass) return fromClass;
-    if (selectedExam) {
-      const g = inferExamGrade(selectedExam, teacherClasses);
-      if (g) return g;
-    }
-    const urlExamParam =
-      typeof window !== 'undefined'
-        ? new URLSearchParams(window.location.search).get('exam') || ''
-        : '';
-    const examCodeHint = initialExamCode || urlExamParam;
-    if (examCodeHint) {
-      const matchedExam = availableExams.find(
-        (e) => e.examCode.toLowerCase() === examCodeHint.toLowerCase()
-      );
-      const g =
-        (matchedExam ? inferExamGrade(matchedExam, teacherClasses) : null) ||
-        normalizeGradeKey(examCodeHint);
-      if (g) return g;
-    }
-    for (const entry of journalEntries) {
-      const g = normalizeGradeKey(entry.className) || normalizeGradeKey(entry.examTitle);
-      if (g) return g;
-    }
-    return '12';
-  }, [
-    loadedRoster,
-    teacherClasses,
-    verifiedStudent,
-    className,
-    selectedExam,
-    initialExamCode,
-    availableExams,
-    journalEntries,
-  ]);
 
   const studentTopicStats = useMemo(
     () => computeTopicStatsFromSubmissions(studentSubmissions, examsByIdMap).topics,
@@ -2138,6 +2195,7 @@ export function StudentExamView({
     setShowViolationModal(false);
     setNeedsPhotoReturnFullscreen(false);
     setViolationBanner(false);
+    setMobilePaletteOpen(false);
     setCurrentIdx(0);
     setMcqSelections({});
     setTfSelections({});
@@ -3371,12 +3429,16 @@ export function StudentExamView({
     studentNavItems.find((n) => n.id === studentPage) || studentNavItems[0];
 
   return (
-    <div className="min-h-screen theme-app-bg text-[#1E1B4B] flex flex-col md:flex-row transition-colors duration-200">
+    <div
+      className={`min-h-screen w-full max-w-full overflow-x-hidden lg:overflow-x-clip theme-app-bg text-[#1E1B4B] flex flex-col md:flex-row transition-colors duration-200 ${
+        phase === 'taking' ? 'exam-taking-root' : ''
+      }`}
+    >
       {/* Vibrant Labeled Sidebar Matching 10diemly Outer Cover (Desktop, outside timed exam) */}
       {phase !== 'taking' && (
         <aside
           aria-label="Thanh điều hướng Học sinh"
-          className="relative overflow-x-clip hidden md:flex flex-col justify-between w-64 theme-student-sidebar backdrop-blur-md border-r py-5 px-4 shrink-0 sticky top-0 h-screen z-30 shadow-[4px_0_24px_rgba(15,23,42,0.05)]"
+          className="relative overflow-x-clip hidden md:flex flex-col justify-between w-[276px] theme-student-sidebar backdrop-blur-md border-r py-5 px-3.5 shrink-0 sticky top-0 h-screen z-30 shadow-[4px_0_24px_rgba(15,23,42,0.05)] overflow-y-auto"
         >
           {effectiveTheme === 'christmas' && (
             <>
@@ -3421,44 +3483,65 @@ export function StudentExamView({
               {studentNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = studentPage === item.id;
+                const useChristmasActiveFrame = isActive && effectiveTheme === 'christmas';
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setStudentPage(item.id)}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
-                      isActive
-                        ? `theme-student-nav-active ${effectiveTheme === 'christmas' ? 'christmas-nav-pill-active' : ''}`
-                        : 'text-[#312E81] theme-student-nav-idle hover:text-[#1E1B4B]'
+                    className={`relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      useChristmasActiveFrame
+                        ? 'overflow-visible bg-transparent text-white min-h-[42px]'
+                        : isActive
+                          ? 'theme-student-nav-active'
+                          : 'text-[#312E81] theme-student-nav-idle hover:text-[#1E1B4B]'
                     }`}
                   >
-                    {effectiveTheme === 'christmas' ? (
-                      <Christmas3DNavIcon
-                        iconId={item.id}
-                        active={isActive}
-                        className="w-4 h-4 shrink-0"
-                      />
-                    ) : (
-                      <Icon
-                        className="w-4 h-4 shrink-0"
-                        style={{
-                          color: isActive
-                            ? 'var(--student-nav-active-icon)'
-                            : 'var(--student-nav-icon)',
-                        }}
-                        strokeWidth={2.2}
+                    {useChristmasActiveFrame && (
+                      <img
+                        src="/assets/aistudio/frames/nav_active_pill.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none drop-shadow-[0_4px_10px_rgba(185,28,28,0.28)]"
                       />
                     )}
-                    <span className="truncate flex-1 text-left">{item.label}</span>
-                    {item.id === 'wrong_bank' && wrongNotebookItems.length > 0 && (
+                    <span className="relative z-10 flex items-center gap-3 w-full pr-1.5">
+                      {effectiveTheme === 'christmas' ? (
+                        <Christmas3DNavIcon
+                          iconId={item.id}
+                          active={isActive}
+                          className="w-4 h-4 shrink-0"
+                        />
+                      ) : (
+                        <Icon
+                          className="w-4 h-4 shrink-0"
+                          style={{
+                            color: isActive
+                              ? 'var(--student-nav-active-icon)'
+                              : 'var(--student-nav-icon)',
+                          }}
+                          strokeWidth={2.2}
+                        />
+                      )}
                       <span
-                        className={`text-[11px] font-extrabold tabular-nums shrink-0 ${
-                          isActive ? 'text-amber-200' : 'text-[#B91C1C]'
+                        className={`truncate flex-1 text-left ${
+                          useChristmasActiveFrame
+                            ? 'drop-shadow-[0_1px_1px_rgba(127,29,29,0.55)]'
+                            : ''
                         }`}
                       >
-                        {wrongNotebookItems.length}
+                        {item.label}
                       </span>
-                    )}
+                      {item.id === 'wrong_bank' && wrongNotebookItems.length > 0 && (
+                        <span
+                          className={`text-[11px] font-extrabold tabular-nums shrink-0 ${
+                            isActive ? 'text-amber-200' : 'text-[#B91C1C]'
+                          }`}
+                        >
+                          {wrongNotebookItems.length}
+                        </span>
+                      )}
+                    </span>
                   </button>
                 );
               })}
@@ -3492,67 +3575,207 @@ export function StudentExamView({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => setStudentPage('progress')}
-              className={`w-full text-left rounded-2xl p-3 transition-colors cursor-pointer ${
-                equippedNameFrame
-                  ? equippedNameFrame.containerClass
-                  : 'bg-gradient-to-br from-[#D8F3FF]/85 via-[#E8EAFF]/90 to-[#FEF3C7]/75 border border-indigo-200/70 hover:border-indigo-300'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <span
-                  className={`relative w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 ${
-                    equippedNameFrame ? equippedNameFrame.avatarRingClass : ''
+            {effectiveTheme === 'christmas' ? (
+              <div className="relative overflow-visible pt-2">
+                <img
+                  src="/assets/aistudio/frames/card_corner_left.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute -top-2 -left-2 w-24 h-auto z-20"
+                />
+                <img
+                  src="/assets/aistudio/frames/card_corner_right.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute -top-2 -right-2 w-24 h-auto z-20"
+                />
+                <button
+                  type="button"
+                  onClick={() => setStudentPage('progress')}
+                  className={`relative w-full text-left rounded-2xl px-3 pt-4 pb-3 bg-gradient-to-br from-[#FFFDF9] via-[#FFF9F0] to-[#FEF3E2] border-2 border-amber-400/80 shadow-[0_10px_24px_-10px_rgba(180,83,9,0.28)] hover:border-amber-500 transition-all cursor-pointer ${
+                    equippedNameFrame ? 'ring-1 ring-amber-300/60' : ''
                   }`}
                 >
-                  {effectiveTheme === 'christmas' && (
-                    <ChristmasSantaHatOverlay className="absolute -top-2.5 -left-1 w-6 h-5 -rotate-12 pointer-events-none" />
-                  )}
-                  {studentInitials}
-                </span>
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
-                    {maskedStudentName}
+                  {/* Top Row: Custom Christmas Avatar Wreath + Level Pill Frame & Name / Rank Pill */}
+                  <div className="flex items-start gap-2.5 pt-1">
+                    <div className="relative w-[70px] h-[72px] shrink-0">
+                      <img
+                        src="/assets/aistudio/frames/profile_avatar_frame.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="w-full h-full object-contain pointer-events-none select-none"
+                      />
+                      <span
+                        className="absolute -translate-x-1/2 -translate-y-1/2 text-lg font-extrabold text-white drop-shadow-[0_1px_2px_rgba(124,45,18,0.45)] pointer-events-none select-none"
+                        style={{ top: '52.5%', left: '50.2%' }}
+                      >
+                        {studentInitials}
+                      </span>
+                      <span
+                        className="absolute -translate-x-1/2 -translate-y-1/2 text-[8.5px] font-extrabold tracking-tight text-[#5C3A06] uppercase whitespace-nowrap leading-none pointer-events-none select-none"
+                        style={{ top: '88.5%', left: '49%' }}
+                      >
+                        Cấp {studentProgression.currentRank.level}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 flex-1 pt-0.5 space-y-1">
+                      <div className="text-[13px] font-extrabold text-[#1E1B4B] truncate leading-tight">
+                        {maskedStudentName}
+                      </div>
+                      <div className="text-[11px] font-bold text-[#B91C1C] tabular-nums truncate">
+                        Cấp {studentProgression.currentRank.level} ·{' '}
+                        {studentProgression.totalXp.toLocaleString('vi-VN')} XP ⭐
+                      </div>
+
+                      {/* Bronze Level/Rank Frame */}
+                      <div className="relative w-full h-[33px]">
+                        <img
+                          src="/assets/aistudio/frames/profile_title_pill.png"
+                          alt=""
+                          aria-hidden="true"
+                          className="w-full h-full object-fill pointer-events-none select-none"
+                        />
+                        <span className="absolute inset-0 pl-[23%] pr-[8%] flex items-center justify-center text-[10px] font-extrabold text-[#451A03] truncate">
+                          {studentProgression.currentRank.title}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-[11px] font-semibold text-[#5B21B6] truncate tabular-nums">
-                    Cấp {studentProgression.currentRank.level} ·{' '}
-                    {studentProgression.totalXp.toLocaleString('vi-VN')} XP
+
+                  {/* Streak Pill Frame + KPI Status */}
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <div className="relative w-[132px] h-[46px] shrink-0">
+                      <img
+                        src="/assets/aistudio/frames/profile_streak_pill.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="w-full h-full object-fill pointer-events-none select-none"
+                      />
+                      <span className="absolute top-[11%] left-[53%] right-[18%] flex items-center justify-center text-[6.5px] font-extrabold tracking-wider text-amber-100 uppercase leading-none select-none">
+                        STREAK
+                      </span>
+                      <span className="absolute top-[38%] bottom-[13%] left-[8%] right-[14%] flex items-center justify-center text-[10px] font-extrabold text-white drop-shadow-[0_1px_1px_rgba(127,29,29,0.5)] whitespace-nowrap tabular-nums">
+                        Chuỗi {weeklyKpiSummary.effectiveStreakCount} ngày 🔥
+                      </span>
+                    </div>
+
+                    <div className="flex-1 min-w-0 text-right text-[10px] font-extrabold tabular-nums">
+                      {weeklyKpiSummary.needsMakeup ? (
+                        <span className="text-[#DC2626]">Cần làm bài bù</span>
+                      ) : weeklyKpiSummary.attendanceAchieved ? (
+                        <span className="text-emerald-700">
+                          Đạt KPI (+{weeklyKpiSummary.convertedAttendanceScore}đ)
+                        </span>
+                      ) : (
+                        <span className="text-amber-800">
+                          Mục tiêu {weeklyKpiSummary.weeklyTarget} XP
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Divider with Snowflake & Candy-Cane XP Progress Bar */}
+                  <div className="relative mt-2.5 pt-2.5 border-t border-amber-200/80 space-y-1.5">
+                    <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 bg-[#FFFDF9] text-amber-400">
+                      <Snowflake className="w-3 h-3" />
+                    </span>
+                    <div className="flex items-center justify-between gap-1.5 text-[10px] font-bold tabular-nums">
+                      <span
+                        className={
+                          weeklyKpiSummary.attendanceAchieved
+                            ? 'text-emerald-700'
+                            : weeklyKpiSummary.needsMakeup
+                              ? 'text-[#DC2626]'
+                              : 'text-slate-700'
+                        }
+                      >
+                        Tuần: {weeklyKpiSummary.weeklyXp}/{weeklyKpiSummary.weeklyTarget} XP
+                      </span>
+                      {studentProgression.nextRank ? (
+                        <span className="text-amber-800 truncate">
+                          Còn {studentProgression.xpNeededForNext.toLocaleString('vi-VN')} XP lên Cấp{' '}
+                          {studentProgression.nextRank.level} 🚀
+                        </span>
+                      ) : (
+                        <span className="text-amber-800 font-extrabold">Đỉnh cao</span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex-1 h-2.5 rounded-full bg-[#FFFDF9] border border-amber-300/80 overflow-hidden p-[1px]">
+                        <div
+                          className="h-full rounded-full theme-student-xp-bar transition-all duration-500"
+                          style={{
+                            width: `${Math.max(6, Math.min(100, weeklyKpiSummary.progressPct))}%`,
+                          }}
+                        />
+                      </div>
+                      <Gift className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    </div>
+                  </div>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStudentPage('progress')}
+                className={`w-full text-left rounded-2xl p-3 transition-colors cursor-pointer ${
+                  equippedNameFrame
+                    ? equippedNameFrame.containerClass
+                    : 'bg-gradient-to-br from-[#D8F3FF]/85 via-[#E8EAFF]/90 to-[#FEF3C7]/75 border border-indigo-200/70 hover:border-indigo-300'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`relative w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 ${
+                      equippedNameFrame ? equippedNameFrame.avatarRingClass : ''
+                    }`}
+                  >
+                    {studentInitials}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
+                      {maskedStudentName}
+                    </div>
+                    <div className="text-[11px] font-semibold text-[#5B21B6] truncate tabular-nums">
+                      Cấp {studentProgression.currentRank.level} ·{' '}
+                      {studentProgression.totalXp.toLocaleString('vi-VN')} XP
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div className="mt-2 pt-2 border-t border-indigo-200/60 flex items-center justify-between text-[11px] font-bold text-[#4338CA] tabular-nums">
-                <span className="truncate">{studentProgression.currentRank.title}</span>
-                <span className="shrink-0">
-                  Chuỗi {weeklyKpiSummary.effectiveStreakCount} ngày
-                </span>
-              </div>
-              <div className="mt-1 flex items-center justify-between gap-2 text-[10px] font-bold tabular-nums">
-                <span
-                  className={
-                    weeklyKpiSummary.attendanceAchieved
-                      ? 'text-emerald-700'
-                      : weeklyKpiSummary.needsMakeup
-                        ? 'text-[#DC2626]'
-                        : 'text-slate-600'
-                  }
-                >
-                  Tuần: {weeklyKpiSummary.weeklyXp}/{weeklyKpiSummary.weeklyTarget} XP
-                </span>
-                {weeklyKpiSummary.needsMakeup ? (
-                  <span className="text-[#DC2626] font-extrabold">Cần làm bài bù</span>
-                ) : weeklyKpiSummary.attendanceAchieved ? (
-                  <span className="text-emerald-700">+{weeklyKpiSummary.convertedAttendanceScore}đ</span>
-                ) : null}
-              </div>
-              {studentProgression.nextRank && (
-                <div className="mt-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
-                  Còn {studentProgression.xpNeededForNext.toLocaleString('vi-VN')} XP lên Cấp{' '}
-                  {studentProgression.nextRank.level}
+                <div className="mt-2 pt-2 border-t border-indigo-200/60 flex items-center justify-between text-[11px] font-bold text-[#4338CA] tabular-nums">
+                  <span className="truncate">{studentProgression.currentRank.title}</span>
+                  <span className="shrink-0">
+                    Chuỗi {weeklyKpiSummary.effectiveStreakCount} ngày
+                  </span>
                 </div>
-              )}
-            </button>
+                <div className="mt-1 flex items-center justify-between gap-2 text-[10px] font-bold tabular-nums">
+                  <span
+                    className={
+                      weeklyKpiSummary.attendanceAchieved
+                        ? 'text-emerald-700'
+                        : weeklyKpiSummary.needsMakeup
+                          ? 'text-[#DC2626]'
+                          : 'text-slate-600'
+                    }
+                  >
+                    Tuần: {weeklyKpiSummary.weeklyXp}/{weeklyKpiSummary.weeklyTarget} XP
+                  </span>
+                  {weeklyKpiSummary.needsMakeup ? (
+                    <span className="text-[#DC2626] font-extrabold">Cần làm bài bù</span>
+                  ) : weeklyKpiSummary.attendanceAchieved ? (
+                    <span className="text-emerald-700">+{weeklyKpiSummary.convertedAttendanceScore}đ</span>
+                  ) : null}
+                </div>
+                {studentProgression.nextRank && (
+                  <div className="mt-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
+                    Còn {studentProgression.xpNeededForNext.toLocaleString('vi-VN')} XP lên Cấp{' '}
+                    {studentProgression.nextRank.level}
+                  </div>
+                )}
+              </button>
+            )}
 
             <button
               type="button"
@@ -3571,31 +3794,63 @@ export function StudentExamView({
         </aside>
       )}
 
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 max-w-full flex flex-col">
         {/* Top Bar: Full Exam Timer Header (when taking) OR Bright Header Bar (when browsing) */}
         {phase === 'taking' ? (
-          <header className="bg-gradient-to-r from-[#312E81] via-[#3730A3] to-[#4338CA] text-white border-b border-indigo-400/30 px-4 sm:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30 shadow-xs w-full">
-            <div className="flex items-center gap-3 min-w-0">
+          <header className="bg-gradient-to-r from-[#312E81] via-[#3730A3] to-[#4338CA] text-white border-b border-indigo-400/30 px-2.5 sm:px-4 md:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30 shadow-xs w-full max-w-full">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 max-w-full">
               <button
                 type="button"
                 onClick={async () => {
                   await exitFullscreenSafe();
                   onExit();
                 }}
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-amber-200 hover:text-white whitespace-nowrap cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-amber-200 hover:text-white cursor-pointer transition-colors min-w-0"
               >
-                <ArrowLeft className="w-4 h-4 text-amber-300" />
-                <span>
-                  {isTeacherPreview ? 'Quay lại giao diện Giáo viên' : 'Về cổng đăng nhập'}
+                <ArrowLeft className="w-4 h-4 text-amber-300 shrink-0" />
+                <span className="truncate">
+                  {isTeacherPreview ? 'Quay lại Giáo viên' : 'Về cổng đăng nhập'}
                 </span>
               </button>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-3 min-w-0 max-w-full">
+              <div
+                role="group"
+                aria-label="Chỉnh cỡ chữ làm bài"
+                className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg bg-[#1E1B4B]/55 border border-white/25 text-xs"
+              >
+                <span className="text-indigo-100 font-semibold hidden sm:inline mr-0.5">
+                  Cỡ chữ:
+                </span>
+                {(
+                  [
+                    { id: 'sm', label: 'Nhỏ', short: 'A-' },
+                    { id: 'md', label: 'Vừa', short: 'A' },
+                    { id: 'lg', label: 'Lớn', short: 'A+' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleChangeExamFontSize(opt.id)}
+                    title={`Cỡ chữ ${opt.label} (${opt.short})`}
+                    className={`px-2 py-0.5 rounded-md font-bold transition-colors cursor-pointer ${
+                      examFontSize === opt.id
+                        ? 'bg-amber-400 text-[#1E1B4B] shadow-2xs'
+                        : 'text-white/90 hover:bg-white/15'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
               {isPracticeMode ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-300/45 text-emerald-100 text-xs font-bold whitespace-nowrap">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Chế độ Luyện tập · Mục tiêu &gt; 80%</span>
+                <span className="inline-flex items-center gap-1 px-2 sm:px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-300/45 text-emerald-100 text-[11px] sm:text-xs font-bold whitespace-nowrap">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="sm:hidden">Luyện tập · &gt;80%</span>
+                  <span className="hidden sm:inline">Chế độ Luyện tập · Mục tiêu &gt; 80%</span>
                 </span>
               ) : (
                 <>
@@ -3603,23 +3858,24 @@ export function StudentExamView({
                     <button
                       type="button"
                       onClick={enterFullscreen}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 border border-amber-300/40 text-amber-100 text-xs font-semibold hover:bg-white/25 whitespace-nowrap cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg bg-white/15 border border-amber-300/40 text-amber-100 text-[11px] sm:text-xs font-semibold hover:bg-white/25 whitespace-nowrap cursor-pointer"
                     >
-                      <Maximize2 className="w-3.5 h-3.5 text-amber-300" />
-                      <span>Bật toàn màn hình</span>
+                      <Maximize2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span className="sm:hidden">Toàn màn hình</span>
+                      <span className="hidden sm:inline">Bật toàn màn hình</span>
                     </button>
                   )}
                   <span
-                    className={`text-xs font-semibold tabular-nums ${
+                    className={`text-[11px] sm:text-xs font-semibold tabular-nums whitespace-nowrap ${
                       violationCount > 0 ? 'text-amber-300' : 'text-indigo-100'
                     }`}
                   >
-                    Thoát: {violationCount}/{MAX_ALLOWED_EXITS} lần
+                    Thoát: {violationCount}/{MAX_ALLOWED_EXITS}
                   </span>
                 </>
               )}
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#1E1B4B]/70 border border-amber-300/45 font-mono text-sm font-semibold text-amber-200 tabular-nums">
-                <Clock className="w-3.5 h-3.5 text-amber-300" />
+              <div className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1 rounded-lg bg-[#1E1B4B]/70 border border-amber-300/45 font-mono text-xs sm:text-sm font-semibold text-amber-200 tabular-nums shrink-0">
+                <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span>{formatDurationMMSS(remainingSeconds)}</span>
               </div>
             </div>
@@ -3787,7 +4043,13 @@ export function StudentExamView({
           </>
         )}
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8">
+      <main
+        className={
+          phase === 'taking'
+            ? 'flex-1 w-full max-w-full lg:max-w-[96vw] mx-auto px-2.5 sm:px-4 md:px-6 py-3 sm:py-5 pb-24 lg:pb-6 overflow-x-hidden lg:overflow-x-clip'
+            : 'flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 sm:py-8'
+        }
+      >
         {phase !== 'taking' && user && !isTeacherPreview && googleBindState === 'checking' && (
           <div className="mb-5 px-4 py-3 rounded-xl bg-white border border-indigo-200 flex items-center gap-2.5 text-xs font-semibold text-[#4338CA] shadow-2xs">
             <Loader2 className="w-4 h-4 animate-spin text-[#6D28D9] shrink-0" />
@@ -5390,12 +5652,12 @@ export function StudentExamView({
 
         {/* PHASE 2: TAKING EXAM */}
         {phase === 'taking' && selectedExam && (
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5 w-full max-w-full">
             {violationBanner && (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-[#92400E]">
-                <div className="flex items-center gap-2">
+              <div className="p-3 sm:p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-[#92400E] max-w-full">
+                <div className="flex items-center gap-2 min-w-0">
                   <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0" />
-                  <span>
+                  <span className="break-words [overflow-wrap:anywhere]">
                     Hệ thống đã ghi nhận bạn thoát toàn màn hình / rời cửa sổ làm bài (
                     <strong className="tabular-nums">
                       {violationCount}/{MAX_ALLOWED_EXITS} lần
@@ -5425,10 +5687,10 @@ export function StudentExamView({
             )}
 
             {needsPhotoReturnFullscreen && !isFullscreen && !showViolationModal && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
-                <div className="flex items-center gap-2">
+              <div className="p-3 sm:p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900 max-w-full">
+                <div className="flex items-center gap-2 min-w-0">
                   <Camera className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>
+                  <span className="break-words [overflow-wrap:anywhere]">
                     Đã hoàn tất bước chụp ảnh câu tự luận (được miễn ghi nhận vi phạm).
                     Vui lòng bật lại toàn màn hình để tiếp tục làm bài.
                   </span>
@@ -5445,14 +5707,14 @@ export function StudentExamView({
             )}
 
             {submissionErrorMsg && (
-              <div className="p-4 rounded-2xl bg-[#FEF2F2] border-2 border-[#FCA5A5] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#7F1D1D] shadow-xs">
-                <div className="flex items-start gap-2.5">
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-[#FEF2F2] border-2 border-[#FCA5A5] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#7F1D1D] shadow-xs max-w-full">
+                <div className="flex items-start gap-2.5 min-w-0">
                   <AlertTriangle className="w-5 h-5 text-[#B91C1C] shrink-0 mt-0.5" />
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <div className="text-sm font-extrabold text-[#991B1B]">
                       Chưa thể hoàn tất nộp bài lên hệ thống Firebase
                     </div>
-                    <p className="leading-relaxed">
+                    <p className="leading-relaxed break-words [overflow-wrap:anywhere]">
                       <strong>Nguyên nhân:</strong> {submissionErrorMsg}
                     </p>
                     <p className="text-[11px] text-[#991B1B] font-medium">
@@ -5478,9 +5740,9 @@ export function StudentExamView({
               </div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_270px] xl:grid-cols-[minmax(0,1fr)_300px] gap-4 lg:gap-5 items-start w-full max-w-full">
               {/* Active Question Card */}
-              <div className="lg:col-span-8 bg-white border border-indigo-100 rounded-2xl p-6 space-y-6 shadow-[0_8px_24px_rgba(79,70,229,0.06)]">
+              <div className="bg-white border border-indigo-100 rounded-2xl p-3.5 sm:p-5 lg:p-7 space-y-5 sm:space-y-6 min-w-0 w-full max-w-full shadow-[0_8px_24px_rgba(79,70,229,0.06)]">
                 {(() => {
                   const visibleGroup = getVisibleQuestionGroup(
                     selectedExam.questions,
@@ -5504,19 +5766,19 @@ export function StudentExamView({
                     return (
                       <>
                         {isMultiEssayScreen && (
-                          <div className="p-3 rounded-xl bg-[#EEF2FF] border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs text-[#1E1B4B]">
+                          <div className="p-3 rounded-xl bg-[#EEF2FF] border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs text-[#1E1B4B] max-w-full">
                             <span className="font-bold text-[#4F46E5]">
                               Phần Tự luận · Hiển thị {visibleGroup.length} câu liền lúc (Câu{' '}
                               {visibleGroup.map((v) => v.q.index).join(' & Câu ')})
                             </span>
-                            <span className="text-[#475569]">
+                            <span className="text-[#475569] break-words [overflow-wrap:anywhere]">
                               Làm cả 2 câu ra giấy rồi chụp / tải lên{' '}
                               <strong className="text-[#4F46E5]">1 ảnh chung</strong> ở bên dưới.
                             </span>
                           </div>
                         )}
 
-                        <div className={isMultiEssayScreen ? 'space-y-5' : 'space-y-6'}>
+                        <div className={isMultiEssayScreen ? 'space-y-4 sm:space-y-5' : 'space-y-5 sm:space-y-6'}>
                           {visibleGroup.map(({ q: itemQ }) => {
                             const itemFlagged = flaggedIds.has(itemQ.id);
                             return (
@@ -5524,12 +5786,12 @@ export function StudentExamView({
                                 key={itemQ.id}
                                 className={
                                   isMultiEssayScreen
-                                    ? 'p-4 sm:p-5 rounded-2xl border border-indigo-100 bg-[#FAFBFD] space-y-4'
-                                    : 'space-y-5'
+                                    ? 'p-3 sm:p-5 rounded-2xl border border-indigo-100 bg-[#FAFBFD] space-y-4 min-w-0 max-w-full'
+                                    : 'space-y-4 sm:space-y-5 min-w-0 max-w-full'
                                 }
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-indigo-100">
-                                  <div className="text-xs font-semibold text-[#475569]">
+                                  <div className="text-sm font-semibold text-[#475569]">
                                     <span className="font-bold text-[#4F46E5]">
                                       Câu {itemQ.index}/{selectedExam.questions.length}
                                     </span>{' '}
@@ -5538,7 +5800,7 @@ export function StudentExamView({
                                       {itemQ.maxScore} điểm
                                     </span>
                                   </div>
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     {isPracticeMode && (
                                       <button
                                         type="button"
@@ -5586,13 +5848,13 @@ export function StudentExamView({
 
                                 <MathText
                                   text={itemQ.prompt}
-                                  className="text-base text-[#1E1B4B] leading-relaxed whitespace-pre-line"
+                                  className={`exam-question-media ${examTypography.prompt} text-[#1E1B4B] break-words [overflow-wrap:anywhere] whitespace-pre-line max-w-full min-w-0`}
                                 />
 
                                 {isPracticeMode &&
                                   expandedHintIds.has(itemQ.id) &&
                                   (hintErrors[itemQ.id] || practiceHints[itemQ.id]) && (
-                                    <div className="p-3.5 rounded-xl bg-sky-50/90 border border-sky-200 text-xs text-[#0F172A] space-y-2">
+                                    <div className={`p-3 sm:p-3.5 rounded-xl bg-sky-50/90 border border-sky-200 ${examTypography.hint} text-[#0F172A] space-y-2 break-words [overflow-wrap:anywhere] max-w-full`}>
                                       {hintErrors[itemQ.id] ? (
                                         <div className="text-[#B91C1C] font-semibold">
                                           {hintErrors[itemQ.id]}
@@ -5601,7 +5863,7 @@ export function StudentExamView({
                                         <>
                                           <div className="flex items-center justify-between gap-2 text-[#0369A1] font-extrabold uppercase tracking-wider text-[11px]">
                                             <span className="inline-flex items-center gap-1.5">
-                                              <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B]" />
+                                              <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
                                               Gợi ý hướng giải (không tiết lộ đáp án)
                                             </span>
                                           </div>
@@ -5633,18 +5895,18 @@ export function StudentExamView({
                                   )}
 
                                 {itemQ.imageUrls && itemQ.imageUrls.length > 0 && (
-                                  <div className="flex flex-wrap gap-3">
+                                  <div className="exam-question-media flex flex-wrap gap-3 max-w-full">
                                     {itemQ.imageUrls.map((imgUrl, imgIdx) => (
                                       <button
                                         key={imgIdx}
                                         type="button"
                                         onClick={() => setZoomImgUrl(imgUrl)}
-                                        className="group relative rounded-xl border border-indigo-200 bg-[#F5F7FF] p-2 hover:border-[#4F46E5] transition-colors cursor-zoom-in"
+                                        className="group relative max-w-full rounded-xl border border-indigo-200 bg-[#F5F7FF] p-2 hover:border-[#4F46E5] transition-colors cursor-zoom-in"
                                       >
                                         <img
                                           src={imgUrl}
                                           alt={`Hình minh hoạ câu ${itemQ.index}`}
-                                          className="max-h-64 max-w-full rounded-lg object-contain bg-white"
+                                          className="max-h-64 max-w-full h-auto object-contain mx-auto rounded-lg bg-white block"
                                         />
                                         <span className="block text-[11px] text-[#475569] mt-1 group-hover:text-[#4F46E5]">
                                           Bấm để phóng to hình
@@ -5703,10 +5965,10 @@ export function StudentExamView({
                                         ? `Nhập đáp số, công thức hoặc lời giải câu ${itemQ.index} (ví dụ: F = m.a = 10 N). Không cần chụp ảnh nếu đã gõ đủ ý...`
                                         : 'Nhập trực tiếp đáp số, công thức hoặc lời giải ngắn gọn (ví dụ: v = 20 m/s, hỗ trợ $công thức$). Không bắt buộc chụp ảnh nếu bạn đã gõ đủ câu trả lời...'
                                     }
-                                    className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                                    className={`w-full px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-white ${examTypography.input} text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]`}
                                   />
                                   {containsLatexFormula(shortAnswers[itemQ.id]) && (
-                                    <div className="mt-2 p-2.5 rounded-lg bg-white border border-indigo-100 text-xs text-[#1E1B4B]">
+                                    <div className={`mt-2 p-2.5 rounded-lg bg-white border border-indigo-100 ${examTypography.hint} text-[#1E1B4B]`}>
                                       <div className="text-[10px] font-bold uppercase tracking-wider text-[#5B21B6] mb-1">
                                         Xem trước công thức đã nhập
                                       </div>
@@ -5875,7 +6137,7 @@ export function StudentExamView({
                   return (
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-indigo-100">
-                        <div className="text-xs font-semibold text-[#475569]">
+                        <div className="text-sm font-semibold text-[#475569]">
                           <span className="font-bold text-[#4F46E5]">
                             Câu {q.index}/{selectedExam.questions.length}
                           </span>{' '}
@@ -5932,13 +6194,13 @@ export function StudentExamView({
 
                       <MathText
                         text={q.prompt}
-                        className="text-base text-[#1E1B4B] leading-relaxed whitespace-pre-line"
+                        className={`exam-question-media ${examTypography.prompt} text-[#1E1B4B] break-words [overflow-wrap:anywhere] whitespace-pre-line max-w-full min-w-0`}
                       />
 
                       {isPracticeMode &&
                         expandedHintIds.has(q.id) &&
                         (hintErrors[q.id] || practiceHints[q.id]) && (
-                          <div className="p-3.5 rounded-xl bg-sky-50/90 border border-sky-200 text-xs text-[#0F172A] space-y-2">
+                          <div className={`p-3 sm:p-3.5 rounded-xl bg-sky-50/90 border border-sky-200 ${examTypography.hint} text-[#0F172A] space-y-2 break-words [overflow-wrap:anywhere] max-w-full`}>
                             {hintErrors[q.id] ? (
                               <div className="text-[#B91C1C] font-semibold">
                                 {hintErrors[q.id]}
@@ -5947,7 +6209,7 @@ export function StudentExamView({
                               <>
                                 <div className="flex items-center justify-between gap-2 text-[#0369A1] font-extrabold uppercase tracking-wider text-[11px]">
                                   <span className="inline-flex items-center gap-1.5">
-                                    <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B]" />
+                                    <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
                                     Gợi ý hướng giải (không tiết lộ đáp án)
                                   </span>
                                 </div>
@@ -5987,18 +6249,18 @@ export function StudentExamView({
                         )}
 
                       {q.imageUrls && q.imageUrls.length > 0 && (
-                        <div className="flex flex-wrap gap-3">
+                        <div className="exam-question-media flex flex-wrap gap-3 max-w-full">
                           {q.imageUrls.map((imgUrl, imgIdx) => (
                             <button
                               key={imgIdx}
                               type="button"
                               onClick={() => setZoomImgUrl(imgUrl)}
-                              className="group relative rounded-xl border border-indigo-200 bg-[#F5F7FF] p-2 hover:border-[#4F46E5] transition-colors cursor-zoom-in"
+                              className="group relative max-w-full rounded-xl border border-indigo-200 bg-[#F5F7FF] p-2 hover:border-[#4F46E5] transition-colors cursor-zoom-in"
                             >
                               <img
                                 src={imgUrl}
                                 alt={`Hình minh hoạ câu ${q.index}`}
-                                className="max-h-64 max-w-full rounded-lg object-contain bg-white"
+                                className="max-h-64 max-w-full h-auto object-contain mx-auto rounded-lg bg-white block"
                               />
                               <span className="block text-[11px] text-[#475569] mt-1 group-hover:text-[#4F46E5]">
                                 Bấm để phóng to hình
@@ -6009,7 +6271,7 @@ export function StudentExamView({
                       )}
 
                       {q.type === 'mcq' && q.options && (
-                        <div className="grid grid-cols-1 gap-3">
+                        <div className="grid grid-cols-1 gap-2.5 sm:gap-3 w-full max-w-full">
                           {q.options.map((opt, optIdx) => {
                             const selected = mcqSelections[q.id] === optIdx;
                             return (
@@ -6022,14 +6284,14 @@ export function StudentExamView({
                                     [q.id]: optIdx,
                                   }))
                                 }
-                                className={`w-full text-left px-4 py-3.5 rounded-xl border flex items-center gap-3 text-sm transition-colors cursor-pointer ${
+                                className={`w-full max-w-full min-w-0 text-left min-h-[48px] py-3 px-3.5 sm:px-5 rounded-xl border flex items-start sm:items-center gap-3 sm:gap-3.5 whitespace-normal break-words [overflow-wrap:anywhere] ${examTypography.option} transition-colors cursor-pointer ${
                                   selected
                                     ? 'border-[#6D28D9] bg-[#EDE9FE] text-[#1E1B4B] font-semibold ring-1 ring-[#6D28D9]/35'
                                     : 'border-indigo-100 bg-white text-[#334155] hover:bg-[#F5F7FF]'
                                 }`}
                               >
                                 <span
-                                  className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
+                                  className={`${examTypography.letterBadge} rounded-full font-bold flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 ${
                                     selected
                                       ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white'
                                       : 'bg-[#EEF2FF] text-[#4338CA]'
@@ -6037,7 +6299,11 @@ export function StudentExamView({
                                 >
                                   {OPTION_LETTERS[optIdx]}
                                 </span>
-                                <MathText text={opt} inline className="flex-1" />
+                                <MathText
+                                  text={opt}
+                                  inline
+                                  className="exam-question-media flex-1 min-w-0 break-words [overflow-wrap:anywhere] whitespace-normal"
+                                />
                               </button>
                             );
                           })}
@@ -6045,7 +6311,7 @@ export function StudentExamView({
                       )}
 
                       {q.type === 'true_false' && q.statements && (
-                        <div className="divide-y divide-indigo-100 border border-indigo-100 rounded-xl overflow-hidden">
+                        <div className="divide-y divide-indigo-100 border border-indigo-100 rounded-xl overflow-hidden w-full max-w-full">
                           {q.statements.map((st, sIdx) => {
                             const currentPicks = tfSelections[q.id] || [
                               null,
@@ -6057,15 +6323,19 @@ export function StudentExamView({
                             return (
                               <div
                                 key={sIdx}
-                                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white"
+                                className="p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-white min-w-0"
                               >
-                                <div className="text-sm text-[#1E1B4B]">
-                                  <span className="font-bold mr-1.5 text-[#4F46E5]">
+                                <div className={`${examTypography.tfStatement} text-[#1E1B4B] min-w-0 flex-1 break-words [overflow-wrap:anywhere] whitespace-normal`}>
+                                  <span className="font-bold mr-2 text-[#4F46E5]">
                                     {TF_LETTERS[sIdx]})
                                   </span>
-                                  <MathText text={st.text} inline />
+                                  <MathText
+                                    text={st.text}
+                                    inline
+                                    className="exam-question-media break-words [overflow-wrap:anywhere] whitespace-normal"
+                                  />
                                 </div>
-                                <div className="flex items-center gap-2 shrink-0">
+                                <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
                                   {[
                                     { bool: true, label: 'Đúng' },
                                     { bool: false, label: 'Sai' },
@@ -6081,7 +6351,7 @@ export function StudentExamView({
                                           [q.id]: nextArr,
                                         }));
                                       }}
-                                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                                      className={`min-h-[44px] flex-1 sm:flex-none px-4 py-2 rounded-lg text-sm font-bold border transition-colors cursor-pointer ${
                                         val === btn.bool
                                           ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white border-[#5B21B6]'
                                           : 'bg-[#F5F7FF] text-[#334155] border-indigo-200 hover:bg-[#EDE9FE]'
@@ -6102,11 +6372,11 @@ export function StudentExamView({
                         const currentVal = shortAnswers[q.id] || '';
 
                         return (
-                          <div className="p-5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 space-y-3">
+                          <div className="p-3.5 sm:p-5 rounded-2xl bg-[#F5F7FF] border border-indigo-100 space-y-3 min-w-0 max-w-full">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <label
                                 htmlFor={`short-answer-input-${q.id}`}
-                                className="text-xs font-bold text-[#1E1B4B] uppercase tracking-wider"
+                                className="text-xs font-bold text-[#1E1B4B] uppercase tracking-wider break-words [overflow-wrap:anywhere]"
                               >
                                 {isFillBlankMode
                                   ? 'Điền từ / biểu thức vào chỗ trống'
@@ -6129,7 +6399,7 @@ export function StudentExamView({
                             </div>
 
                             {/* Mobile-friendly quick-insert math & physics symbols */}
-                            <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-white border border-indigo-100">
+                            <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-white border border-indigo-100 max-w-full">
                               <span className="text-[11px] font-semibold text-[#5B21B6] mr-1">
                                 Chèn nhanh:
                               </span>
@@ -6175,18 +6445,18 @@ export function StudentExamView({
                                   ? 'Nhập từ, giá trị hoặc công thức cần điền...'
                                   : 'Ví dụ: -2,5 hoặc 2\\sqrt{3} hoặc \\frac{3}{2} hoặc 10\\pi...'
                               }
-                              className="w-full px-4 py-3 rounded-xl border-2 border-[#C7D2FE] bg-white text-base font-medium text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5] focus:ring-2 focus:ring-indigo-300/40"
+                              className={`w-full max-w-full min-w-0 px-3.5 sm:px-4 py-3 rounded-xl border-2 border-[#C7D2FE] bg-white ${examTypography.input} font-medium text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5] focus:ring-2 focus:ring-indigo-300/40`}
                             />
 
                             {containsLatexFormula(currentVal) ? (
-                              <div className="p-2.5 rounded-xl bg-white border border-indigo-100 text-xs text-[#1E1B4B]">
+                              <div className={`p-2.5 rounded-xl bg-white border border-indigo-100 ${examTypography.hint} text-[#1E1B4B] max-w-full overflow-x-auto`}>
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#5B21B6] mr-2">
                                   Xem trước công thức:
                                 </span>
                                 <MathText text={currentVal} inline className="font-semibold" />
                               </div>
                             ) : (
-                              <div className="text-xs text-[#334155]">
+                              <div className="text-xs text-[#334155] break-words [overflow-wrap:anywhere]">
                                 Đáp số đã nhập:{' '}
                                 <strong className="font-mono text-sm text-[#4F46E5]">
                                   {currentVal.trim() || '(chưa điền)'}
@@ -6197,12 +6467,12 @@ export function StudentExamView({
                         );
                       })()}
 
-                      <div className="flex items-center justify-between pt-4 border-t border-indigo-100">
+                      <div className="flex items-center justify-between gap-2 pt-4 border-t border-indigo-100">
                         <button
                           type="button"
                           disabled={currentIdx === 0}
                           onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
-                          className="px-4 py-2 rounded-xl border border-indigo-200 text-sm font-semibold text-[#4338CA] hover:bg-[#F5F7FF] disabled:opacity-40 cursor-pointer"
+                          className="min-h-[44px] px-4 py-2 rounded-xl border border-indigo-200 text-sm font-semibold text-[#4338CA] hover:bg-[#F5F7FF] disabled:opacity-40 cursor-pointer"
                         >
                           Câu trước
                         </button>
@@ -6214,7 +6484,7 @@ export function StudentExamView({
                               Math.min(selectedExam.questions.length - 1, i + 1)
                             )
                           }
-                          className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-sm font-bold hover:opacity-95 disabled:opacity-40 cursor-pointer shadow-2xs"
+                          className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-sm font-bold hover:opacity-95 disabled:opacity-40 cursor-pointer shadow-2xs"
                         >
                           Câu tiếp theo
                         </button>
@@ -6224,8 +6494,8 @@ export function StudentExamView({
                 })()}
               </div>
 
-              {/* Question Palette Sidebar */}
-              <aside className="lg:col-span-4 bg-white border border-indigo-100 rounded-2xl p-5 space-y-5 lg:sticky lg:top-20 shadow-[0_8px_24px_rgba(79,70,229,0.06)]">
+              {/* Question Palette Sidebar (Desktop >= lg) */}
+              <aside className="hidden lg:block bg-white border border-indigo-100 rounded-2xl p-4 sm:p-5 space-y-5 lg:sticky lg:top-20 shadow-[0_8px_24px_rgba(79,70,229,0.06)]">
                 <div>
                   <div className="text-sm font-extrabold text-[#1E1B4B]">
                     {privacySettings.maskIdentityOnScreen ? maskedStudentName : studentName}
@@ -6324,6 +6594,170 @@ export function StudentExamView({
                 </button>
               </aside>
             </div>
+
+            {/* Mobile Fixed Bottom Action Bar + Question Drawer (< lg) */}
+            {(() => {
+              const visibleSet = new Set(
+                getVisibleQuestionGroup(selectedExam.questions, currentIdx).map((v) => v.idx)
+              );
+              const questionStates = selectedExam.questions.map((q, idx) => {
+                const pairPrimaryId =
+                  q.type === 'essay'
+                    ? getEssayPairInfo(selectedExam.questions, q.id).primaryQuestionId
+                    : q.id;
+                const isAnswered =
+                  q.type === 'mcq'
+                    ? mcqSelections[q.id] !== undefined
+                    : q.type === 'true_false'
+                      ? (tfSelections[q.id] || []).some((v) => v !== null)
+                      : (shortAnswers[q.id] || '').trim().length > 0 ||
+                        Boolean(shortAnswerImages[q.id]) ||
+                        Boolean(q.type === 'essay' && shortAnswerImages[pairPrimaryId]);
+                return {
+                  q,
+                  idx,
+                  isAnswered,
+                  isCurrent: visibleSet.has(idx),
+                  isFlagged: flaggedIds.has(q.id),
+                };
+              });
+              const answeredCount = questionStates.filter((s) => s.isAnswered).length;
+              const activeQNum = selectedExam.questions[currentIdx]?.index ?? currentIdx + 1;
+
+              return (
+                <>
+                  {mobilePaletteOpen && (
+                    <div
+                      className="lg:hidden fixed inset-0 z-40 bg-[#1E1B4B]/55 backdrop-blur-xs flex flex-col justify-end"
+                      onClick={() => setMobilePaletteOpen(false)}
+                    >
+                      <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Bảng chọn câu hỏi"
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full max-w-full bg-white rounded-t-3xl border-t border-indigo-200 p-4 pb-5 space-y-4 shadow-2xl max-h-[80vh] overflow-y-auto"
+                      >
+                        <div className="flex items-start justify-between gap-3 pb-3 border-b border-indigo-100">
+                          <div className="min-w-0">
+                            <div className="text-sm font-extrabold text-[#1E1B4B] truncate">
+                              Bảng câu hỏi · {answeredCount}/{selectedExam.questions.length} đã làm
+                            </div>
+                            <div className="text-xs text-[#475569] truncate mt-0.5">
+                              {privacySettings.maskIdentityOnScreen ? maskedStudentName : studentName} · Lớp {className || '—'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setMobilePaletteOpen(false)}
+                            aria-label="Đóng bảng câu hỏi"
+                            className="p-2 rounded-xl bg-[#F5F7FF] text-[#4338CA] hover:bg-[#EDE9FE] shrink-0 cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
+                          {questionStates.map(({ q, idx, isAnswered, isCurrent, isFlagged }) => (
+                            <button
+                              key={q.id}
+                              type="button"
+                              onClick={() => {
+                                setCurrentIdx(idx);
+                                setMobilePaletteOpen(false);
+                              }}
+                              className={`h-11 rounded-xl text-sm font-bold tabular-nums border transition-colors cursor-pointer ${
+                                isCurrent
+                                  ? 'border-[#5B21B6] ring-2 ring-amber-300/60 bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white'
+                                  : isFlagged
+                                    ? 'border-amber-300 bg-amber-50 text-[#B45309]'
+                                    : isAnswered
+                                      ? 'border-indigo-200 bg-[#EDE9FE] text-[#5B21B6]'
+                                      : 'border-indigo-100 bg-[#F5F7FF] text-[#475569]'
+                              }`}
+                            >
+                              {q.index}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-[#475569] pt-1">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] inline-block" />
+                            Đang xem
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-[#EDE9FE] border border-indigo-200 inline-block" />
+                            Đã trả lời
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-3 h-3 rounded bg-amber-50 border border-amber-300 inline-block" />
+                            Xem lại sau
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={submitting || retryingPendingSubmit}
+                          onClick={() => {
+                            setMobilePaletteOpen(false);
+                            handleSubmitExam();
+                          }}
+                          className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] text-white text-sm font-extrabold transition-all disabled:opacity-60 cursor-pointer shadow-[0_6px_18px_rgba(255,107,0,0.28)]"
+                        >
+                          <Send className="w-4 h-4 text-amber-100" />
+                          <span>
+                            {submitting
+                              ? submittingNote || 'Đang lưu lên Firebase...'
+                              : retryingPendingSubmit
+                                ? 'Đang gửi lại bài làm...'
+                                : 'Nộp bài ngay'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-indigo-200 px-2.5 py-2 shadow-[0_-6px_20px_rgba(30,27,75,0.10)] w-full max-w-full">
+                    <div className="flex items-center gap-2 w-full max-w-full">
+                      <button
+                        type="button"
+                        onClick={() => setMobilePaletteOpen((v) => !v)}
+                        className="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-[#EEF2FF] border border-indigo-200 text-[#1E1B4B] flex items-center justify-between gap-2 text-xs sm:text-sm font-bold cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                          <LayoutGrid className="w-4 h-4 text-[#4F46E5] shrink-0" />
+                          <span className="truncate tabular-nums">
+                            Câu {activeQNum}/{selectedExam.questions.length} · Đã làm {answeredCount}/{selectedExam.questions.length}
+                          </span>
+                        </span>
+                        {mobilePaletteOpen ? (
+                          <ChevronDown className="w-4 h-4 text-[#4338CA] shrink-0" />
+                        ) : (
+                          <ChevronUp className="w-4 h-4 text-[#4338CA] shrink-0" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={submitting || retryingPendingSubmit}
+                        onClick={() => handleSubmitExam()}
+                        className="shrink-0 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] text-white text-xs sm:text-sm font-extrabold disabled:opacity-60 cursor-pointer shadow-[0_4px_12px_rgba(255,107,0,0.28)]"
+                      >
+                        <Send className="w-3.5 h-3.5 text-amber-100 shrink-0" />
+                        <span>
+                          {submitting
+                            ? 'Đang nộp...'
+                            : retryingPendingSubmit
+                              ? 'Gửi lại...'
+                              : 'Nộp bài'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         )}
 

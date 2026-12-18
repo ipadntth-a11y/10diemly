@@ -438,7 +438,7 @@ function MathSegmentsInlineOrBlock({
           return (
             <span
               key={idx}
-              className="math-display-block block my-2 overflow-x-auto max-w-full"
+              className="math-display-block block w-full max-w-full overflow-x-auto overflow-y-hidden my-2"
               dangerouslySetInnerHTML={{ __html: html }}
             />
           );
@@ -446,7 +446,7 @@ function MathSegmentsInlineOrBlock({
         return (
           <span
             key={idx}
-            className="math-inline-node"
+            className="math-inline-node max-w-full"
             dangerouslySetInnerHTML={{ __html: html }}
           />
         );
@@ -467,12 +467,12 @@ export function MathText({ text, className = '', inline = false }: MathTextProps
   const Wrapper = inline ? 'span' : 'div';
 
   return (
-    <Wrapper className={`math-text-root ${className}`}>
+    <Wrapper className={`math-text-root max-w-full min-w-0 break-words [overflow-wrap:anywhere] ${className}`}>
       {blockPieces.map((piece, pIdx) => {
         if (piece.kind === 'table') {
           const { headers, rows } = piece.table;
           return (
-            <div key={pIdx} className="my-2 overflow-x-auto max-w-full">
+            <div key={pIdx} className="math-table-wrap my-2 overflow-x-auto max-w-full w-full">
               <table className="min-w-full border-collapse border border-[#CEDCD6] text-xs bg-white rounded-lg">
                 <thead>
                   <tr className="bg-[#EFF7F3]">

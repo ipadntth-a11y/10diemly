@@ -324,16 +324,52 @@
   }
 }
 
+.math-text-root {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .math-text-root .katex {
   font-size: 1.04em;
   line-height: 1.35;
 }
 
+.math-text-root .katex-display,
+.math-text-root .MathJax_Display,
+.exam-taking-root .katex-display,
+.exam-taking-root .MathJax_Display,
 .math-display-block .katex-display {
-  margin: 0.35rem 0;
+  display: block;
+  max-width: 100%;
+  margin: 0.4rem 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px;
+}
+
+.exam-taking-root .katex .base {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: baseline;
+}
+
+.math-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.exam-question-media img,
+.exam-question-media svg {
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 @media print {

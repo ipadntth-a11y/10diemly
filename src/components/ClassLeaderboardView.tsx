@@ -14,6 +14,7 @@ import { useMemo, useState } from 'react';
 import type { ClassRoster, ClassRosterEntry } from '../types';
 import { findMatchingEntryInRoster, isStrictFullNameMatch } from '../utils/googleStudentMatch';
 import { getNameFrameMeta } from '../utils/mysteryRewards';
+import { normalizeGradeKey } from '../utils/examAssignment';
 import { getRankForXp, type RankTier } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
 import { getCurrentWeekWindow, toLocalIsoDateStr } from '../utils/weeklyKpi';
@@ -190,7 +191,8 @@ export function ClassLeaderboardView({
         ? currentStreak
         : Math.max(entry.streakSnapshot ?? 0, computeStreakFromActiveDates(entry.activeDates));
 
-      const rankFromXp = getRankForXp(entryTotalXp).currentRank;
+      const rosterGrade = normalizeGradeKey(activeClassRoster.className);
+      const rankFromXp = getRankForXp(entryTotalXp, rosterGrade).currentRank;
       const resolvedLevel = isSelf
         ? Math.max(currentLevel, rankFromXp.level)
         : Math.max(entry.levelSnapshot ?? 1, rankFromXp.level);

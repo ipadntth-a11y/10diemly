@@ -474,7 +474,10 @@ export function getXpForLevel(level: number): number {
   return total;
 }
 
-export function getRankForXp(totalXp: number): {
+export function getRankForXp(
+  totalXp: number,
+  grade?: '10' | '11' | '12' | null
+): {
   currentRank: RankTier;
   nextRank: RankTier | null;
   xpIntoLevel: number;
@@ -574,13 +577,64 @@ export function getRankForXp(totalXp: number): {
     },
   ];
 
+  const gradeTitleOverrides: Record<'10' | '11' | '12', { titles: string[]; supreme: string }> = {
+    '10': {
+      titles: [
+        'Mầm Non Vật Lí',
+        'Thợ Săn Chuyển Động',
+        'Kẻ Chinh Phục Gia Tốc',
+        'Hiệp Sĩ Newton',
+        'Vệ Binh Lực Học',
+        'Kỵ Sĩ Công Suất',
+        'Chúa Tể Động Lượng',
+        'Bậc Thầy Cơ Học',
+      ],
+      supreme: 'Thống Lĩnh Cơ Học',
+    },
+    '11': {
+      titles: [
+        'Tân Binh Dao Động',
+        'Người Canh Giữ Chu Kì',
+        'Nhạc Trưởng Điều Hòa',
+        'Kỵ Sĩ Sóng Xanh',
+        'Phù Thủy Giao Thoa',
+        'Thợ Săn Điện Tích',
+        'Người Điều Khiển Dòng Điện',
+        'Pháp Sư Sóng Điện',
+      ],
+      supreme: 'Thống Lĩnh Sóng Điện',
+    },
+    '12': {
+      titles: [
+        'Nhà Thám Hiểm Nhiệt Năng',
+        'Kỵ Sĩ Nhiệt Lượng',
+        'Pháp Sư Chuyển Thể',
+        'Người Thuần Hóa Phân Tử',
+        'Thợ Săn Từ Trường',
+        'Vệ Binh Điện Từ',
+        'Người Giải Mã Hạt Nhân',
+        'Bậc Thầy Vật Lí Hiện Đại',
+      ],
+      supreme: 'Thống Lĩnh Vật Lí Hiện Đại',
+    },
+  };
+
+  const resolveTierTitle = (idx: number, lvl: number): string => {
+    const gradeMeta = grade ? gradeTitleOverrides[grade] : null;
+    if (lvl > 24) {
+      const stars = lvl - 24;
+      const baseSupreme = gradeMeta ? gradeMeta.supreme : 'Huyền Thoại Vật Lí';
+      return `${baseSupreme} ${'⭐'.repeat(Math.min(5, stars))}`;
+    }
+    if (gradeMeta) {
+      return gradeMeta.titles[idx] || gradeMeta.titles[7];
+    }
+    return (baseTiers[idx] || baseTiers[7]).title;
+  };
+
   const tierIdx = Math.min(7, Math.floor((level - 1) / 3));
   const tier = baseTiers[tierIdx] || baseTiers[7];
-  let title = tier.title;
-  if (level > 24) {
-    const stars = level - 24;
-    title = `Huyền Thoại Vật Lí ${'⭐'.repeat(Math.min(5, stars))}`;
-  }
+  const title = resolveTierTitle(tierIdx, level);
 
   const currentRank: RankTier = {
     level,
@@ -598,8 +652,7 @@ export function getRankForXp(totalXp: number): {
   const nextLevelXp = getXpForLevel(nextLevel);
   const nextTierIdx = Math.min(7, Math.floor((nextLevel - 1) / 3));
   const nextTier = baseTiers[nextTierIdx] || baseTiers[7];
-  const nextTitle =
-    nextLevel > 24 ? `Huyền Thoại Vật Lí ⭐` : nextTier.title;
+  const nextTitle = resolveTierTitle(nextTierIdx, nextLevel);
 
   const nextRank: RankTier = {
     level: nextLevel,
@@ -651,7 +704,8 @@ export function computeStudentProgression(
   streakCount = 0,
   submissions?: Submission[],
   doubleXpSubmissionIds?: Set<string>,
-  completedWorksheetIds?: Set<string>
+  completedWorksheetIds?: Set<string>,
+  grade?: '10' | '11' | '12' | null
 ): StudentProgressionSummary {
   const theoryStats = calculateTheoryXp(masteredIds);
   const resolvedLabIds = solvedLabIds ?? loadSolvedLabIds();
@@ -720,7 +774,7 @@ export function computeStudentProgression(
   }
 
   const totalXp = theoryStats.theoryXp + labXp + examXp;
-  const rankInfo = getRankForXp(totalXp);
+  const rankInfo = getRankForXp(totalXp, grade);
 
   const badges: StudentHonorBadge[] = [
     {

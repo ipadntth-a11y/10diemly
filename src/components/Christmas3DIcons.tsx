@@ -1,4 +1,8 @@
 import type { SVGProps } from 'react';
+import {
+  ChristmasBadgeArtwork,
+  getHonorBadgeArtworkId,
+} from './ChristmasBadgeArtwork';
 
 export function ChristmasPineGarlandCorner({
   side = 'left',
@@ -395,69 +399,89 @@ export function Christmas3DBadgeIcon({
   badgeId: string;
   unlocked: boolean;
 }) {
-  if (!unlocked) {
-    return (
-      <svg viewBox="0 0 36 36" aria-hidden="true" className="w-6 h-6">
-        <path d="M12,16 V12 C12,8.5 14.7,6 18,6 C21.3,6 24,8.5 24,12 V16" stroke="#94A3B8" strokeWidth="3" fill="none" strokeLinecap="round" />
-        <rect x="8" y="15" width="20" height="15" rx="4" fill="#CBD5E1" stroke="#94A3B8" strokeWidth="1.2" />
-        <circle cx="18" cy="22" r="2.2" fill="#64748B" />
-      </svg>
-    );
-  }
-
-  switch (badgeId) {
-    case 'streak_3':
-      return (
-        <svg viewBox="0 0 36 36" aria-hidden="true" className="w-6 h-6">
-          <path d="M18,4 C23,10 28,15 28,22 C28,28 23.5,32 18,32 C12.5,32 8,28 8,22 C8,16 12,12 14,9 C14.5,13 17,13 18,4 Z" fill="#F97316" />
-          <path d="M18,14 C21,18 23,21 23,24.5 C23,27.8 20.8,30 18,30 C15.2,30 13,27.8 13,24.5 C13,21 15.5,18 18,14 Z" fill="#FDE047" />
-        </svg>
-      );
-    case 'master_20':
-      return (
-        <svg viewBox="0 0 36 36" aria-hidden="true" className="w-6 h-6">
-          <circle cx="18" cy="18" r="13" fill="#DC2626" />
-          <circle cx="18" cy="18" r="9" fill="#FFFFFF" />
-          <circle cx="18" cy="18" r="5" fill="#2563EB" />
-          <circle cx="18" cy="18" r="2" fill="#FACC15" />
-        </svg>
-      );
-    case 'theory_5':
-    case 'chapter_master':
-      return (
-        <svg viewBox="0 0 36 36" aria-hidden="true" className="w-6 h-6">
-          <rect x="7" y="6" width="22" height="24" rx="4" fill="#7C3AED" />
-          <rect x="11" y="9" width="15" height="18" rx="2" fill="#FEF9C3" />
-          <path d="M14,14 H23 M14,18 H23 M14,22 H20" stroke="#6D28D9" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      );
-    case 'lab_3':
-      return (
-        <svg viewBox="0 0 36 36" aria-hidden="true" className="w-6 h-6">
-          <path d="M14,6 H22 V13 L28,26 C29,28.5 27,31 24,31 H12 C9,31 7,28.5 8,26 L14,13 Z" fill="#BAE6FD" stroke="#0284C7" strokeWidth="1.4" />
-          <path d="M10.5,23 H25.5 L27,27 C27.4,28.5 26,30 24,30 H12 C10,30 8.6,28.5 9,27 Z" fill="#10B981" />
-        </svg>
-      );
-    case 'score_9':
-      return <Christmas3DStar className="w-6 h-6" />;
-    case 'serious_3':
-      return <Christmas3DShieldMedal className="w-6 h-6" />;
-    case 'teacher_praise':
-      return (
-        <svg viewBox="0 0 36 36" aria-hidden="true" className="w-6 h-6">
-          <circle cx="18" cy="21" r="9.5" fill="#FDE68A" />
-          <path d="M10,16 C12,7 22,5 28,11 C29,14 25,15 23,14 C20,13 18,16 14,16 Z" fill="#DC2626" />
-          <rect x="9" y="14" width="18" height="4.5" rx="2.2" fill="#FFFFFF" />
-          <circle cx="15" cy="21" r="1.4" fill="#1E1B4B" />
-          <circle cx="21" cy="21" r="1.4" fill="#1E1B4B" />
-          <path d="M14,25.5 Q18,28 22,25.5" stroke="#DC2626" strokeWidth="1.6" strokeLinecap="round" fill="none" />
-        </svg>
-      );
-    default:
-      return (
-        <svg viewBox="0 0 36 36" aria-hidden="true" className="w-6 h-6">
-          <path d="M20,4 L9,20 H17 L15,32 L27,16 H19 Z" fill="#FACC15" stroke="#D97706" strokeWidth="1.3" strokeLinejoin="round" />
-        </svg>
-      );
-  }
+  return (
+    <ChristmasBadgeArtwork
+      artworkId={getHonorBadgeArtworkId(badgeId)}
+      className="w-12"
+      rounded="xl"
+      locked={!unlocked}
+      showLockBadge={!unlocked}
+    />
+  );
 }
+
+export function ChristmasCardSnowCap({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 120 24"
+      fill="none"
+      aria-hidden="true"
+      className={`pointer-events-none select-none drop-shadow-sm ${className}`}
+    >
+      <path
+        d="M4,6 C14,2 26,3 38,5 C52,7 64,2 80,4 C94,6 108,2 116,7 C118,9 116,14 110,14 C102,14 96,19 88,16 C80,13 73,20 64,15 C55,10 47,18 37,14 C27,10 20,17 11,13 C5,10 2,8 4,6 Z"
+        fill="#FFFFFF"
+        stroke="#E0F2FE"
+        strokeWidth="1.5"
+      />
+      <path
+        d="M12,7 C24,5 36,6 48,7 C62,8 78,5 94,6 C102,7 109,6 112,8"
+        stroke="#FFFFFF"
+        strokeWidth="2"
+        strokeLinecap="round"
+        opacity="0.9"
+      />
+    </svg>
+  );
+}
+
+export function ChristmasCardHollyCorner({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 40 40"
+      fill="none"
+      aria-hidden="true"
+      className={`pointer-events-none select-none drop-shadow-sm ${className}`}
+    >
+      {/* Pine / holly leaves */}
+      <path
+        d="M16,16 C8,10 4,14 6,22 C11,21 15,20 16,16 Z"
+        fill="#15803D"
+        stroke="#14532D"
+        strokeWidth="1"
+      />
+      <path
+        d="M17,15 C14,6 20,3 27,8 C24,13 21,16 17,15 Z"
+        fill="#16A34A"
+        stroke="#14532D"
+        strokeWidth="1"
+      />
+      <path
+        d="M19,17 C27,13 33,18 31,25 C25,24 21,21 19,17 Z"
+        fill="#15803D"
+        stroke="#14532D"
+        strokeWidth="1"
+      />
+      {/* Thin red ribbon bow */}
+      <path
+        d="M16,17 C11,14 9,18 14,20 Z M18,17 C23,14 25,18 20,20 Z"
+        fill="#EF4444"
+        stroke="#991B1B"
+        strokeWidth="0.9"
+      />
+      <path
+        d="M16,19 L12,28 M18,19 L22,27"
+        stroke="#DC2626"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      {/* Glossy red berries */}
+      <circle cx="15.5" cy="18.5" r="2.7" fill="#DC2626" stroke="#991B1B" strokeWidth="0.7" />
+      <circle cx="19.5" cy="19.5" r="2.4" fill="#DC2626" stroke="#991B1B" strokeWidth="0.7" />
+      <circle cx="17.5" cy="15.5" r="2.3" fill="#EF4444" stroke="#991B1B" strokeWidth="0.7" />
+      <circle cx="14.7" cy="17.6" r="0.8" fill="#FFFFFF" opacity="0.8" />
+      <circle cx="16.8" cy="14.7" r="0.7" fill="#FFFFFF" opacity="0.8" />
+    </svg>
+  );
+}
+

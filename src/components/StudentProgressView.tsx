@@ -28,13 +28,22 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { useAppTheme } from '../contexts/AppThemeContext';
 import {
-  Christmas3DBadgeIcon,
   Christmas3DChickSanta,
   Christmas3DCrown,
-  Christmas3DShieldMedal,
   Christmas3DStar,
+  ChristmasCardHollyCorner,
+  ChristmasCardSnowCap,
   ChristmasPineGarlandCorner,
 } from './Christmas3DIcons';
+import {
+  ARTWORK_SPECS,
+  ChristmasBadgeArtwork,
+  ChristmasCertificateIcon,
+  ChristmasFullBleedRewardCard,
+  getCertificateBadgeArtworkId,
+  getHonorBadgeArtworkId,
+  getKnowledgeTitleArtworkId,
+} from './ChristmasBadgeArtwork';
 import {
   analyzeStudentProgressWithAi,
   type AnalyzeStudentProgressOutput,
@@ -1071,8 +1080,17 @@ export function StudentProgressView({
         {/* 3 Distinct Recognition Tiers */}
         <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-3.5">
           {/* Tier 1: Account Level (3-year XP) */}
-          <div className="rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
-            <div className="flex items-start justify-between gap-2">
+          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+            {effectiveTheme === 'christmas' && (
+              <div className="absolute inset-y-0 right-0 pointer-events-none opacity-95">
+                <ChristmasBadgeArtwork
+                  artworkId="santa_chick_medal"
+                  className="h-full"
+                  fadeEdge="left"
+                />
+              </div>
+            )}
+            <div className={`relative z-10 flex items-start justify-between gap-2 ${effectiveTheme === 'christmas' ? 'pr-24' : ''}`}>
               <div className="space-y-0.5">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-100">
                   Tầng 1 · Cấp độ Tài khoản (3 năm)
@@ -1081,11 +1099,13 @@ export function StudentProgressView({
                   Cấp {progression.currentRank.level} · {progression.currentRank.title}
                 </div>
               </div>
-              <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                <Trophy className="w-5 h-5 text-amber-300" />
-              </div>
+              {effectiveTheme !== 'christmas' && (
+                <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                  <Trophy className="w-5 h-5 text-amber-300" />
+                </div>
+              )}
             </div>
-            <div className="space-y-1">
+            <div className="relative z-10 space-y-1">
               <div className="flex items-center justify-between text-xs font-bold tabular-nums">
                 <span className="text-amber-200">
                   {progression.totalXp.toLocaleString('vi-VN')} XP tích lũy
@@ -1112,14 +1132,25 @@ export function StudentProgressView({
               activePinnedTitle.isSupreme
             );
             return (
-              <div className="rounded-2xl bg-gradient-to-br from-amber-400 via-orange-400 to-red-500 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
-                <div className="flex items-start justify-between gap-2">
+              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-amber-400 via-orange-400 to-red-500 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+                {effectiveTheme === 'christmas' && (
+                  <div className="absolute inset-y-0 right-0 pointer-events-none opacity-90">
+                    <ChristmasBadgeArtwork
+                      artworkId={getKnowledgeTitleArtworkId(activePinnedTitle.id)}
+                      className="h-full"
+                      fadeEdge="left"
+                    />
+                  </div>
+                )}
+                <div className={`relative z-10 flex items-start justify-between gap-2 ${effectiveTheme === 'christmas' ? 'pr-20' : ''}`}>
                   <div className="space-y-0.5 min-w-0">
                     <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-50">
                       Tầng 2 · Danh hiệu Kiến thức Khối {studentGrade}
                     </div>
                     <div className="text-lg font-extrabold leading-snug text-white">
-                      {activePinnedTitle.emoji} {activePinnedTitle.displayTitle}
+                      {effectiveTheme === 'christmas'
+                        ? activePinnedTitle.displayTitle
+                        : `${activePinnedTitle.emoji} ${activePinnedTitle.displayTitle}`}
                     </div>
                   </div>
                   <span
@@ -1128,7 +1159,7 @@ export function StudentProgressView({
                     {titleStyle.shortLabel}
                   </span>
                 </div>
-                <div className="space-y-1">
+                <div className="relative z-10 space-y-1">
                   <div className="flex items-center justify-between text-xs font-bold tabular-nums text-amber-50">
                     <span>{activePinnedTitle.focusDomain}</span>
                     <span>
@@ -1147,18 +1178,39 @@ export function StudentProgressView({
           })()}
 
           {/* Tier 3: Featured Special Badge + Frame */}
-          <div className="rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-700 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
-            <div className="flex items-start justify-between gap-2">
+          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-700 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+            {effectiveTheme === 'christmas' && (
+              <div className="absolute inset-y-0 right-0 pointer-events-none opacity-90">
+                <ChristmasBadgeArtwork
+                  artworkId={
+                    featuredCertBadge
+                      ? getCertificateBadgeArtworkId(featuredCertBadge.id)
+                      : topHonorBadge
+                        ? getHonorBadgeArtworkId(topHonorBadge.id)
+                        : 'honor_score_9'
+                  }
+                  className="h-full"
+                  fadeEdge="left"
+                />
+              </div>
+            )}
+            <div className={`relative z-10 flex items-start justify-between gap-2 ${effectiveTheme === 'christmas' ? 'pr-20' : ''}`}>
               <div className="space-y-0.5 min-w-0">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-100">
                   Tầng 3 · Huy hiệu Đặc biệt Nổi bật
                 </div>
                 <div className="text-lg font-extrabold leading-snug">
                   {featuredCertBadge
-                    ? `${featuredCertBadge.emoji} ${featuredCertBadge.title}`
+                    ? effectiveTheme === 'christmas'
+                      ? featuredCertBadge.title
+                      : `${featuredCertBadge.emoji} ${featuredCertBadge.title}`
                     : topHonorBadge
-                      ? `${getHonorBadgeVisualStyle(topHonorBadge.id, true).emoji} ${topHonorBadge.title}`
-                      : '🏅 Chinh phục Chứng nhận đầu tiên'}
+                      ? effectiveTheme === 'christmas'
+                        ? topHonorBadge.title
+                        : `${getHonorBadgeVisualStyle(topHonorBadge.id, true).emoji} ${topHonorBadge.title}`
+                      : effectiveTheme === 'christmas'
+                        ? 'Chinh phục Chứng nhận đầu tiên'
+                        : '🏅 Chinh phục Chứng nhận đầu tiên'}
                 </div>
               </div>
               {featuredCertBadge && (
@@ -1171,7 +1223,7 @@ export function StudentProgressView({
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-50 font-semibold">
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-50 font-semibold">
               <span>
                 {featuredCertBadge
                   ? `${featuredCertBadge.domain} · ${featuredCertBadge.progressLabel}`
@@ -1446,8 +1498,25 @@ export function StudentProgressView({
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-indigo-50">
           <div className="flex items-start gap-3.5">
             {effectiveTheme === 'christmas' ? (
-              <div className="w-13 h-13 rounded-2xl border border-amber-200 bg-gradient-to-br from-[#FEF2F2] to-[#FFFBEB] flex items-center justify-center shrink-0 shadow-xs">
-                <Christmas3DShieldMedal className="w-11 h-11" />
+              <div className="relative w-[76px] h-[78px] shrink-0">
+                <img
+                  src="/assets/aistudio/frames/profile_avatar_frame.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="w-full h-full object-contain pointer-events-none select-none"
+                />
+                <span
+                  className="absolute -translate-x-1/2 -translate-y-1/2 text-lg font-extrabold text-white drop-shadow-[0_1px_2px_rgba(124,45,18,0.45)] pointer-events-none select-none"
+                  style={{ top: '52.5%', left: '50.2%' }}
+                >
+                  {(studentName || 'H').trim().split(/\s+/).slice(-1)[0]?.[0]?.toUpperCase() || 'H'}
+                </span>
+                <span
+                  className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-extrabold tracking-tight text-[#5C3A06] uppercase whitespace-nowrap leading-none pointer-events-none select-none"
+                  style={{ top: '88.5%', left: '49%' }}
+                >
+                  Cấp {progression.currentRank.level}
+                </span>
               </div>
             ) : (
               <div
@@ -1466,9 +1535,23 @@ export function StudentProgressView({
               >
                 Danh hiệu hiện tại · Cấp {progression.currentRank.level}
               </div>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B] flex items-center gap-2">
-                <span>{progression.currentRank.title}</span>
-              </h2>
+              {effectiveTheme === 'christmas' ? (
+                <div className="relative inline-flex w-[212px] h-[49px] max-w-full my-0.5">
+                  <img
+                    src="/assets/aistudio/frames/profile_title_pill.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="w-full h-full object-fill pointer-events-none select-none"
+                  />
+                  <h2 className="absolute inset-0 pl-[23%] pr-[8%] flex items-center justify-center text-xs sm:text-[13px] font-extrabold text-[#451A03] truncate">
+                    {progression.currentRank.title}
+                  </h2>
+                </div>
+              ) : (
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B] flex items-center gap-2">
+                  <span>{progression.currentRank.title}</span>
+                </h2>
+              )}
               <p className="text-xs text-slate-600 leading-relaxed">
                 {progression.currentRank.tagline}
               </p>
@@ -1580,52 +1663,96 @@ export function StudentProgressView({
                 levelReq: 2,
                 title: 'Khung viền Avatar',
                 desc: 'Mở khóa khung Đồng, Bạc, Vàng & Giáng sinh hiển thị trên bảng xếp hạng',
+                artworkId: 'gift_avatar_frame' as const,
                 unlocked: progression.currentRank.level >= 2,
               },
               {
                 levelReq: 5,
                 title: 'Thẻ Bảo vệ Streak',
                 desc: 'Tự động giữ chuỗi 1 ngày nếu bạn lỡ quên đăng nhập',
+                artworkId: 'gift_streak_shield' as const,
                 unlocked: progression.currentRank.level >= 5,
               },
               {
                 levelReq: 8,
                 title: 'Thẻ Gợi ý AI',
                 desc: 'Mở khóa gợi ý thông minh từ AI khi luyện tập nâng cao',
+                artworkId: 'gift_ai_hint' as const,
                 unlocked: progression.currentRank.level >= 8,
               },
               {
                 levelReq: 10,
                 title: 'Cửa hàng Đặc quyền',
                 desc: 'Đổi vật phẩm/XP thành phiếu thưởng (Miễn trả bài, Điểm cộng...) để GV duyệt',
+                artworkId: 'gift_voucher_bonus' as const,
                 unlocked: progression.currentRank.level >= 10,
               },
             ].map((perk) => {
               const reached = progression.currentRank.level >= perk.levelReq;
+              if (effectiveTheme === 'christmas') {
+                return (
+                  <ChristmasFullBleedRewardCard
+                    key={perk.levelReq}
+                    artworkId={perk.artworkId}
+                    locked={!reached}
+                    topRightPill={
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold shadow-xs ${
+                          reached
+                            ? 'bg-emerald-600 text-white border-white/70'
+                            : 'bg-slate-900/85 text-slate-100 border-white/30'
+                        }`}
+                      >
+                        {reached ? 'Đã mở khóa 🎄' : `Cấp ${perk.levelReq}+`}
+                      </span>
+                    }
+                  >
+                    <div className="space-y-0.5">
+                      <div className="text-xs sm:text-sm font-extrabold leading-snug">
+                        Cấp {perk.levelReq}+ · {perk.title}
+                      </div>
+                      <p className="text-[11px] opacity-90 leading-snug line-clamp-2">
+                        {perk.desc}
+                      </p>
+                    </div>
+                    <div
+                      className={`w-full py-1.5 px-3 rounded-xl text-[11px] font-extrabold ${
+                        reached
+                          ? 'bg-gradient-to-r from-[#FEF08A] via-[#FDE047] to-[#FACC15] text-[#451A03] shadow-xs'
+                          : 'bg-slate-950/55 border border-white/25 text-white'
+                      }`}
+                    >
+                      {reached ? 'Đã kích hoạt đặc quyền ✓' : `Đạt Cấp ${perk.levelReq} để mở`}
+                    </div>
+                  </ChristmasFullBleedRewardCard>
+                );
+              }
               return (
                 <div
                   key={perk.levelReq}
-                  className={`p-3 rounded-xl border text-xs space-y-1 transition-all ${
+                  className={`p-3 rounded-xl border text-xs flex flex-col gap-2.5 transition-all ${
                     reached
                       ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950 shadow-2xs'
                       : 'bg-white/70 border-slate-200 text-slate-500'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 font-extrabold">
-                    <span className={reached ? 'text-emerald-800' : 'text-slate-700'}>
-                      Cấp {perk.levelReq}+ · {perk.title}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                        reached
-                          ? 'bg-emerald-200 text-emerald-900'
-                          : 'bg-slate-100 text-slate-500'
-                      }`}
-                    >
-                      {reached ? 'Đã mở khóa 🎄' : 'Chưa đạt'}
-                    </span>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2 font-extrabold">
+                      <span className={reached ? 'text-emerald-800' : 'text-slate-700'}>
+                        Cấp {perk.levelReq}+ · {perk.title}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                          reached
+                            ? 'bg-emerald-200 text-emerald-900'
+                            : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {reached ? 'Đã mở khóa' : 'Chưa đạt'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-snug opacity-90">{perk.desc}</p>
                   </div>
-                  <p className="text-[11px] leading-snug opacity-90">{perk.desc}</p>
                 </div>
               );
             })}
@@ -1699,6 +1826,107 @@ export function StudentProgressView({
               const tStyle = getEvolutionTierStyle(item.tier, item.isSupreme);
               const unlocked = item.tier !== 'locked';
               const isPinned = rewardState?.pinnedTitleId === item.id;
+              const titleArtId = getKnowledgeTitleArtworkId(item.id);
+              const titleSpec = ARTWORK_SPECS[titleArtId];
+
+              if (effectiveTheme === 'christmas') {
+                return (
+                  <div
+                    key={item.id}
+                    className={`relative overflow-hidden rounded-2xl border-2 flex flex-col justify-between min-h-[235px] transition-all ${
+                      titleSpec.darkText
+                        ? 'text-[#1E1B4B] border-amber-300'
+                        : 'text-white border-white/80'
+                    } ${unlocked ? 'shadow-md hover:-translate-y-0.5' : 'opacity-90 border-slate-300'}`}
+                    style={{
+                      background: titleSpec.bgGradient,
+                    }}
+                  >
+                    {/* Full-bleed edge-to-edge card artwork */}
+                    <div className="relative w-full">
+                      <ChristmasBadgeArtwork
+                        artworkId={titleArtId}
+                        className="w-full"
+                        fadeEdge="bottom"
+                        locked={!unlocked}
+                        showLockBadge={!unlocked}
+                      />
+                      <div className="absolute top-2 left-2 right-2 z-20 flex items-center justify-between gap-1">
+                        <span className="px-2 py-0.5 rounded-full bg-slate-950/75 text-white text-[10px] font-extrabold tracking-wide">
+                          #{item.order} · K{item.grade}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap ${tStyle.pill}`}
+                        >
+                          {tStyle.shortLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`relative z-10 -mt-7 px-3 pb-3 pt-4 flex-1 flex flex-col justify-between gap-2 ${
+                        titleSpec.darkText
+                          ? 'bg-gradient-to-t from-[#fbf3e0] via-[#fbf3e0]/95 to-transparent'
+                          : 'bg-gradient-to-t from-black/65 via-black/35 to-transparent'
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="font-extrabold text-xs leading-snug drop-shadow-2xs">
+                          {item.displayTitle}
+                        </div>
+                        <p className="text-[11px] opacity-85 leading-snug line-clamp-1">
+                          {item.focusDomain}
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[10px] font-bold tabular-nums opacity-90">
+                            <span>60% · 80% · 100%</span>
+                            <span>{item.pct}%</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-black/20 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                item.tier === 'gold'
+                                  ? 'bg-amber-300'
+                                  : item.tier === 'silver'
+                                    ? 'bg-slate-200'
+                                    : item.tier === 'bronze'
+                                      ? 'bg-orange-300'
+                                      : 'bg-white/80'
+                              }`}
+                              style={{ width: `${Math.max(4, item.pct)}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {unlocked && onPinShowcase ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onPinShowcase({ pinnedTitleId: isPinned ? null : item.id })
+                            }
+                            className={`w-full py-1 px-2 rounded-lg text-[10px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                              isPinned
+                                ? 'bg-[#DC2626] text-white shadow-xs'
+                                : 'bg-white/95 text-[#451A03] hover:bg-amber-100 shadow-xs'
+                            }`}
+                          >
+                            <Pin className="w-3 h-3" />
+                            <span>{isPinned ? 'Đang ghim trên BXH' : 'Ghim cạnh tên'}</span>
+                          </button>
+                        ) : (
+                          <div className="text-[10px] font-bold text-center opacity-85">
+                            Đạt 60% để mở bậc Đồng
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
               return (
                 <div
                   key={item.id}
@@ -1721,7 +1949,7 @@ export function StudentProgressView({
                         {tStyle.shortLabel}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2.5">
                       <span className="text-2xl leading-none shrink-0" aria-hidden="true">
                         {item.emoji}
                       </span>
@@ -1795,76 +2023,114 @@ export function StudentProgressView({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {certificateBadges.map((cert) => {
               const cStyle = getEvolutionTierStyle(cert.tier);
               const unlocked = cert.tier !== 'locked';
               const isPinned = rewardState?.pinnedCertBadgeId === cert.id;
+              const christmasGradientMap: Record<string, string> = {
+                cert_graph: 'bg-gradient-to-br from-sky-500 to-indigo-600',
+                cert_calc: 'bg-gradient-to-br from-amber-500 to-orange-600',
+                cert_lab: 'bg-gradient-to-br from-teal-500 to-emerald-600',
+                cert_diligence: 'bg-gradient-to-br from-rose-500 to-pink-600',
+                cert_theory: 'bg-gradient-to-br from-purple-500 to-indigo-600',
+                cert_exam: 'bg-gradient-to-br from-yellow-500 to-amber-600',
+              };
+              const cardGradientClass =
+                effectiveTheme === 'christmas'
+                  ? christmasGradientMap[cert.id] || cert.gradientClass
+                  : cert.gradientClass;
               return (
-                <div
-                  key={cert.id}
-                  className={`relative overflow-hidden rounded-xl p-4 border-t-4 border-t-white/90 text-white flex flex-col justify-between gap-3 transition-transform ${
-                    cert.gradientClass
-                  } ${cStyle.frame} ${unlocked ? 'hover:-translate-y-0.5' : 'opacity-80'}`}
-                >
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center text-2xl shrink-0">
-                        <span aria-hidden="true">{cert.emoji}</span>
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-white/85">
-                          {cert.domain}
+                <div key={cert.id} className="relative overflow-visible">
+                  {effectiveTheme === 'christmas' && (
+                    <>
+                      <ChristmasCardHollyCorner className="absolute -top-2 -left-2 w-7 h-7 -rotate-6 z-20" />
+                      <ChristmasCardSnowCap className="absolute -top-1.5 right-3 w-16 h-4 z-20" />
+                    </>
+                  )}
+                  <div
+                    className={`relative overflow-hidden rounded-2xl p-4 text-white flex flex-col justify-between gap-3 transition-transform h-full shadow-md ${cardGradientClass} ${
+                      effectiveTheme === 'christmas'
+                        ? 'border border-white/25'
+                        : `border-t-4 border-t-white/90 ${cStyle.frame}`
+                    } ${unlocked ? 'hover:-translate-y-0.5' : 'opacity-95'}`}
+                  >
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        {effectiveTheme === 'christmas' ? (
+                          <ChristmasCertificateIcon
+                            certId={cert.id}
+                            alt={cert.title}
+                            className="w-14 h-14"
+                            locked={!unlocked}
+                          />
+                        ) : (
+                          <div className="relative w-12 h-12 rounded-full bg-white/20 ring-2 ring-white/50 shadow-lg flex items-center justify-center text-2xl shrink-0">
+                            <span aria-hidden="true">{cert.emoji}</span>
+                            {!unlocked && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 rounded-full bg-slate-900/90 border border-white flex items-center justify-center"
+                              >
+                                <Lock className="w-2.5 h-2.5 text-white" />
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-white/90 whitespace-nowrap truncate">
+                            {cert.domain}
+                          </div>
+                          <div className="text-sm font-extrabold leading-snug text-white drop-shadow-2xs">
+                            {cert.title}
+                          </div>
                         </div>
-                        <div className="text-sm font-extrabold leading-snug text-white">
-                          {cert.title}
-                        </div>
                       </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold shrink-0 whitespace-nowrap ${cStyle.pill}`}
-                    >
-                      {cStyle.shortLabel}
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] text-white/90 leading-snug">{cert.description}</p>
-
-                  <div className="space-y-2">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] font-bold tabular-nums text-white/95">
-                        <span>{cert.progressLabel}</span>
-                        <span>{cert.pct}%</span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-black/20 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-white transition-all duration-500"
-                          style={{ width: `${Math.max(4, cert.pct)}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {unlocked && onPinShowcase ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onPinShowcase({ pinnedCertBadgeId: isPinned ? null : cert.id })
-                        }
-                        className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                          isPinned
-                            ? 'bg-white text-[#DC2626] shadow-xs'
-                            : 'bg-black/20 hover:bg-black/30 text-white border border-white/30'
-                        }`}
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold shrink-0 whitespace-nowrap ${cStyle.pill}`}
                       >
-                        <Pin className="w-3.5 h-3.5" />
-                        <span>{isPinned ? 'Đang ghim trên Bảng thi đua' : 'Ghim lên Bảng thi đua'}</span>
-                      </button>
-                    ) : (
-                      <div className="flex items-center justify-center gap-1.5 py-1 rounded-lg bg-black/15 text-[11px] font-bold text-white/90">
-                        <Lock className="w-3 h-3" />
-                        <span>Đạt 60% để nhận chứng nhận Đồng</span>
+                        {cStyle.shortLabel}
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-white/95 leading-snug">{cert.description}</p>
+
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-bold tabular-nums text-white/95">
+                          <span>{cert.progressLabel}</span>
+                          <span>{cert.pct}%</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-black/20 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-white transition-all duration-500"
+                            style={{ width: `${Math.max(4, cert.pct)}%` }}
+                          />
+                        </div>
                       </div>
-                    )}
+
+                      {unlocked && onPinShowcase ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPinShowcase({ pinnedCertBadgeId: isPinned ? null : cert.id })
+                          }
+                          className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-xs ${
+                            isPinned
+                              ? 'bg-white text-[#DC2626]'
+                              : 'bg-white/20 hover:bg-white/30 text-white border border-white/55'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                          <span>{isPinned ? 'Đang ghim trên Bảng thi đua' : 'Ghim lên Bảng thi đua'}</span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-white/15 border border-white/40 text-[11px] font-extrabold text-white shadow-xs">
+                          <Lock className="w-3 h-3 shrink-0" />
+                          <span>Đạt 60% để nhận chứng nhận Đồng</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -1883,9 +2149,75 @@ export function StudentProgressView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div
+            className={`grid gap-3 ${
+              effectiveTheme === 'christmas'
+                ? 'grid-cols-1 md:grid-cols-3'
+                : 'grid-cols-2 md:grid-cols-5'
+            }`}
+          >
             {progression.badges.map((badge) => {
               const vStyle = getHonorBadgeVisualStyle(badge.id, badge.unlocked);
+              const honorArtId = getHonorBadgeArtworkId(badge.id);
+              const honorSpec = ARTWORK_SPECS[honorArtId];
+
+              if (effectiveTheme === 'christmas') {
+                return (
+                  <div
+                    key={badge.id}
+                    title={badge.description}
+                    className="relative overflow-visible"
+                  >
+                    <ChristmasCardHollyCorner className="absolute -top-2 -left-2 w-7 h-7 -rotate-6 z-20" />
+                    <ChristmasCardSnowCap className="absolute -top-1.5 right-3 w-16 h-4 z-20" />
+                    <div
+                      className={`relative overflow-hidden rounded-2xl border-2 shadow-sm flex flex-col justify-between min-h-[150px] h-full transition-transform ${
+                        badge.unlocked
+                          ? 'border-amber-300/90 hover:-translate-y-0.5 shadow-md'
+                          : 'border-slate-200 opacity-90'
+                      }`}
+                      style={{ background: honorSpec.bgGradient }}
+                    >
+                      {/* Full-bleed left medallion + snow + bow + banner */}
+                      <div className="absolute inset-y-0 left-0 pointer-events-none">
+                        <ChristmasBadgeArtwork
+                          artworkId={honorArtId}
+                          className="h-full"
+                          fadeEdge="right"
+                          locked={!badge.unlocked}
+                        />
+                      </div>
+
+                      <div className="relative z-10 pl-[46%] p-3.5 flex-1 flex flex-col justify-between gap-2">
+                        <div className="flex items-start justify-between gap-1.5">
+                          <div className="font-extrabold text-xs sm:text-[13px] leading-snug text-[#1E1B4B]">
+                            {badge.title}
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold shrink-0 border ${
+                              badge.unlocked
+                                ? 'bg-emerald-600 text-white border-emerald-700'
+                                : 'bg-slate-200 text-slate-700 border-slate-300'
+                            }`}
+                          >
+                            {!badge.unlocked && <Lock className="w-2.5 h-2.5" />}
+                            <span>{badge.unlocked ? 'ĐÃ ĐẠT' : 'CHƯA ĐẠT'}</span>
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-slate-600 leading-snug line-clamp-2">
+                          {badge.description}
+                        </p>
+
+                        <div className="flex items-center justify-between text-[11px] font-extrabold tabular-nums text-[#9A3412]">
+                          <span>{badge.progressLabel}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
               return (
                 <div
                   key={badge.id}
@@ -1897,22 +2229,15 @@ export function StudentProgressView({
                   }`}
                 >
                   {badge.unlocked && (
-                    <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-emerald-600 text-white border border-white/85 text-[9px] font-extrabold tracking-wide shadow-xs">
+                    <span className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-full bg-emerald-600 text-white border border-white/85 text-[9px] font-extrabold tracking-wide shadow-xs">
                       ĐÃ ĐẠT
                     </span>
                   )}
 
-                  <div className="mt-2 flex items-center justify-center">
+                  <div className="mt-1 w-full flex items-center justify-center">
                     {vStyle.forceWhiteLock ? (
                       <div className="w-13 h-13 rounded-2xl bg-white/15 border border-white/30 flex items-center justify-center shadow-inner">
                         <Lock className="w-6 h-6 text-white" />
-                      </div>
-                    ) : effectiveTheme === 'christmas' && badge.unlocked ? (
-                      <div className="w-13 h-13 rounded-2xl bg-white/90 border border-white flex items-center justify-center shadow-sm">
-                        <Christmas3DBadgeIcon
-                          badgeId={badge.id}
-                          unlocked={badge.unlocked}
-                        />
                       </div>
                     ) : !badge.unlocked ? (
                       <div className="w-13 h-13 rounded-2xl bg-black/15 border border-white/30 flex items-center justify-center">
