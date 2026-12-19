@@ -27,6 +27,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isValidAvatarConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['skin', 'hair', 'outfit', 'eyes', 'accessory'])
+        && cfg.keys().hasOnly(['skin', 'hair', 'outfit', 'eyes', 'accessory', 'frameId'])
+        && cfg.skin is string && cfg.skin.size() >= 4 && cfg.skin.size() <= 16
+        && cfg.hair is string && cfg.hair.size() >= 1 && cfg.hair.size() <= 40
+        && cfg.outfit is string && cfg.outfit.size() >= 1 && cfg.outfit.size() <= 40
+        && cfg.eyes is string && cfg.eyes.size() >= 1 && cfg.eyes.size() <= 40
+        && cfg.accessory is string && cfg.accessory.size() >= 1 && cfg.accessory.size() <= 40
+        && (!('frameId' in cfg) || (cfg.frameId is string && cfg.frameId.size() <= 64));
+    }
+
     // Validation Blueprints
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'seeded', 'createdAt', 'updatedAt'])
@@ -34,7 +46,7 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'role', 'seeded',
           'boundClassJoinCode', 'boundClassId', 'boundClassName', 'boundTeacherId',
           'boundStudentName', 'boundStudentCode', 'boundRosterEntryId',
-          'gamificationJson', 'aiGeminiKey', 'aiGroqKey',
+          'gamificationJson', 'awardedLabIds', 'avatarConfig', 'aiGeminiKey', 'aiGroqKey',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -51,6 +63,8 @@ service cloud.firestore {
         && (!('boundStudentCode' in data) || (data.boundStudentCode is string && data.boundStudentCode.size() <= 40))
         && (!('boundRosterEntryId' in data) || isValidId(data.boundRosterEntryId))
         && (!('gamificationJson' in data) || (data.gamificationJson is string && data.gamificationJson.size() <= 16000))
+        && (!('awardedLabIds' in data) || (data.awardedLabIds is list && data.awardedLabIds.size() <= 200 && (data.awardedLabIds.size() == 0 || data.awardedLabIds[0] is string)))
+        && (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig))
         && (!('aiGeminiKey' in data) || (data.aiGeminiKey is string && data.aiGeminiKey.size() <= 1500))
         && (!('aiGroqKey' in data) || (data.aiGroqKey is string && data.aiGroqKey.size() <= 1500))
         && data.createdAt is timestamp
@@ -318,7 +332,10 @@ service cloud.firestore {
 
     // /users/{userId}
     match /users/{userId} {
-      allow get: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+      allow get: if isVerified() && isValidId(userId) && (
+        request.auth.uid == userId
+        || (existing().role == 'student' && existing().boundTeacherId == request.auth.uid)
+      );
       allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
         && isValidUserProfile(incoming())
         && incoming().uid == userId
@@ -333,7 +350,7 @@ service cloud.firestore {
           'displayName', 'role', 'seeded',
           'boundClassJoinCode', 'boundClassId', 'boundClassName', 'boundTeacherId',
           'boundStudentName', 'boundStudentCode', 'boundRosterEntryId',
-          'gamificationJson', 'aiGeminiKey', 'aiGroqKey',
+          'gamificationJson', 'awardedLabIds', 'avatarConfig', 'aiGeminiKey', 'aiGroqKey',
           'updatedAt'
         ]);
     }

@@ -313,7 +313,7 @@ export function StudentRewardBagPanel({
               return isChristmas ? (
                 <ChristmasFullBleedRewardCard
                   key={frame.id}
-                  artworkId="gift_avatar_frame"
+                  artworkId={frame.artworkId}
                   locked={!owned}
                   topRightPill={
                     <span

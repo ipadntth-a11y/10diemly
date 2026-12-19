@@ -12,27 +12,62 @@ import {
   GraduationCap,
   Layers,
   Loader2,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
   Trash2,
   TrendingUp,
   Trophy,
   Upload,
+  X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   deleteSubmission,
   extractFriendlyFirestoreError,
+  fetchStudentUserProfileForTeacher,
+  teacherRecalculateClassRosterXp,
 } from '../services/firestoreService';
-import type { ClassRoster, Classroom, Exam, Submission } from '../types';
-import { resolveClassForSubmission } from '../utils/classStats';
+import type { ClassRoster, Classroom, Exam, Submission, UserProfile } from '../types';
+import { buildCanonicalClassReportRows, resolveClassForSubmission } from '../utils/classStats';
 import { summarizeCohortEffort } from '../utils/effortAnalysis';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
+import { findMatchingEntryInRoster } from '../utils/googleStudentMatch';
+import { inferClassGrade } from '../utils/examAssignment';
+import { getRankForXp, recalculateStudentTrueXp } from '../utils/studentGamification';
 import {
   computeTeacherRecognitionSummary,
   formatZaloPraiseMessage,
+  getCurrentWeekWindow,
+  submissionToLiteEntry,
 } from '../utils/weeklyKpi';
 import { ClassStatsSection } from './ClassStatsSection';
+
+interface XpRecalcPreviewRow {
+  studentId: string;
+  entryId: string;
+  fullName: string;
+  studentCode: string;
+  oldTotalXp: number;
+  oldWeeklyXp: number;
+  newTotalXp: number;
+  newWeeklyXp: number;
+  virtualXpDeducted: number;
+  xpDelta: number;
+  xpLamBai: number;
+  xpLiThuyet: number;
+  xpThucHanh: number;
+  oldLevel: number;
+  newLevel: number;
+  newRankTitle: string;
+  cleanTheoryIds: string[];
+  cleanChapterIds: string[];
+  cleanLabIds: string[];
+  cleanSolvedLabIds: string[];
+  weeklyBonusXp: number;
+  totalBonusXp: number;
+  changed: boolean;
+}
 
 interface OverviewViewProps {
   teacherId: string;
@@ -74,6 +109,299 @@ export function OverviewView({
   const [statsClassFilter, setStatsClassFilter] = useState<string>('all');
   const [recognitionClassId, setRecognitionClassId] = useState<string>('all');
   const [copiedPraise, setCopiedPraise] = useState(false);
+
+  // Teacher tool: Recalculate whole class true XP (remove virtual XP) from Overview
+  const [xpRecalcModalOpen, setXpRecalcModalOpen] = useState(false);
+  const [selectedRecalcClassId, setSelectedRecalcClassId] = useState<string>(classes[0]?.id || '');
+  const [computingXpRecalc, setComputingXpRecalc] = useState(false);
+  const [applyingXpRecalc, setApplyingXpRecalc] = useState(false);
+  const [xpRecalcPreviewRows, setXpRecalcPreviewRows] = useState<XpRecalcPreviewRow[] | null>(null);
+  const [xpRecalcOnlyChanged, setXpRecalcOnlyChanged] = useState(false);
+  const [recalcNotice, setRecalcNotice] = useState<string | null>(null);
+  const [recalcError, setRecalcError] = useState<string | null>(null);
+
+  const activeRecalcClass = classes.find((c) => c.id === selectedRecalcClassId) || classes[0] || null;
+  const activeRecalcRoster = useMemo(() => {
+    if (!activeRecalcClass) return null;
+    return rosters.find(
+      (r) =>
+        r.classId === activeRecalcClass.id ||
+        r.joinCode.trim().toUpperCase() === activeRecalcClass.joinCode.trim().toUpperCase()
+    ) || null;
+  }, [activeRecalcClass, rosters]);
+
+  const handleComputeXpRecalc = async (classIdParam?: string) => {
+    const targetClassId = classIdParam || selectedRecalcClassId || classes[0]?.id;
+    const targetClass = classes.find((c) => c.id === targetClassId) || classes[0];
+    if (!targetClass) return;
+
+    setSelectedRecalcClassId(targetClass.id);
+    const targetRoster = rosters.find(
+      (r) =>
+        r.classId === targetClass.id ||
+        r.joinCode.trim().toUpperCase() === targetClass.joinCode.trim().toUpperCase()
+    ) || null;
+
+    if (!targetRoster) {
+      setXpRecalcPreviewRows([]);
+      setRecalcError('Lớp này chưa có dữ liệu sổ lớp (ClassRoster).');
+      return;
+    }
+
+    setComputingXpRecalc(true);
+    setRecalcError(null);
+    setRecalcNotice(null);
+    try {
+      const curWeek = getCurrentWeekWindow();
+      const classGrade = inferClassGrade(targetClass);
+      const examsById = new Map(exams.map((e) => [e.id, e]));
+      const subsById = new Map(submissions.map((s) => [s.id, s]));
+      const reportRows = buildCanonicalClassReportRows(
+        targetClass,
+        targetRoster,
+        [],
+        submissions
+      );
+
+      const linkedUids = Array.from(
+        new Set(
+          reportRows
+            .map((row) =>
+              findMatchingEntryInRoster(targetRoster, {
+                rosterEntryId: row.student.id,
+                studentCode: row.student.studentCode,
+                studentName: row.student.fullName,
+              })?.linkedUid?.trim()
+            )
+            .filter((uid): uid is string => Boolean(uid))
+        )
+      );
+
+      const profileByUid = new Map<string, UserProfile>();
+      if (linkedUids.length > 0) {
+        const fetched = await Promise.all(
+          linkedUids.map(async (uid) => ({
+            uid,
+            profile: await fetchStudentUserProfileForTeacher(uid),
+          }))
+        );
+        fetched.forEach(({ uid, profile }) => {
+          if (profile) profileByUid.set(uid, profile);
+        });
+      }
+
+      const previewRows: XpRecalcPreviewRow[] = [];
+      for (const row of reportRows) {
+        const matchedEntry = findMatchingEntryInRoster(targetRoster, {
+          rosterEntryId: row.student.id,
+          studentCode: row.student.studentCode,
+          studentName: row.student.fullName,
+        });
+        if (!matchedEntry) continue;
+
+        const stuSubs = row.attempts
+          .map((a) => subsById.get(a.submissionId))
+          .filter((s): s is Submission => Boolean(s));
+        const entries = stuSubs.map((s) => submissionToLiteEntry(s, examsById.get(s.examId)));
+
+        const linkedProfile = matchedEntry.linkedUid
+          ? profileByUid.get(matchedEntry.linkedUid.trim())
+          : undefined;
+        let parsedJson: {
+          awardedTheoryIds?: unknown;
+          awardedChapterIds?: unknown;
+          awardedLabIds?: unknown;
+          doubleXpSubmissionIds?: unknown;
+        } | null = null;
+        if (linkedProfile?.gamificationJson) {
+          try {
+            parsedJson = JSON.parse(linkedProfile.gamificationJson) as {
+              awardedTheoryIds?: unknown;
+              awardedChapterIds?: unknown;
+              awardedLabIds?: unknown;
+              doubleXpSubmissionIds?: unknown;
+              theoryAwardedAtById?: unknown;
+              chapterAwardedAtById?: unknown;
+              labAwardedAtById?: unknown;
+            };
+          } catch {
+            parsedJson = null;
+          }
+        }
+
+        const toStringArr = (val: unknown): string[] =>
+          Array.isArray(val) ? val.filter((x): x is string => typeof x === 'string') : [];
+        const toNumMap = (val: unknown): Record<string, number> => {
+          if (!val || typeof val !== 'object' || Array.isArray(val)) return {};
+          const out: Record<string, number> = {};
+          for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+            if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+          }
+          return out;
+        };
+
+        const awardedTheoryIds = [
+          ...(matchedEntry.awardedTheoryIds || []),
+          ...toStringArr(parsedJson?.awardedTheoryIds),
+        ];
+        const awardedChapterIds = [
+          ...(matchedEntry.awardedChapterIds || []),
+          ...toStringArr(parsedJson?.awardedChapterIds),
+        ];
+        const awardedLabIds = [
+          ...(matchedEntry.awardedLabIds || []),
+          ...(linkedProfile?.awardedLabIds || []),
+          ...toStringArr(parsedJson?.awardedLabIds),
+        ];
+        const doubleXpSubmissionIds = toStringArr(parsedJson?.doubleXpSubmissionIds);
+
+        const extendedParsed = parsedJson as {
+          theoryAwardedAtById?: unknown;
+          chapterAwardedAtById?: unknown;
+          labAwardedAtById?: unknown;
+        } | null;
+
+        const recalc = recalculateStudentTrueXp({
+          entries,
+          submissions: stuSubs,
+          awardedTheoryIds,
+          awardedChapterIds,
+          awardedLabIds,
+          solvedLabIds: matchedEntry.solvedLabIds || [],
+          doubleXpSubmissionIds,
+          theoryAwardedAtById: toNumMap(extendedParsed?.theoryAwardedAtById),
+          chapterAwardedAtById: toNumMap(extendedParsed?.chapterAwardedAtById),
+          labAwardedAtById: toNumMap(extendedParsed?.labAwardedAtById),
+          grade: classGrade,
+          existingWeeklyKey: matchedEntry.weeklyKey,
+          existingWeeklyBonusXp: matchedEntry.weeklyBonusXp,
+          currentWeekKey: curWeek.weekKey,
+          currentWeekStartMs: curWeek.startMs,
+          currentWeekEndMs: curWeek.endMs,
+        });
+
+        const oldTotalXp = Math.max(
+          Math.round(Number(matchedEntry.totalXpSnapshot || 0)),
+          Math.round(Number(matchedEntry.totalBonusXp || 0))
+        );
+        const oldWeeklyXp =
+          matchedEntry.weeklyKey === curWeek.weekKey
+            ? Math.max(
+                Math.round(Number(matchedEntry.weeklyXpSnapshot || 0)),
+                Math.round(Number(matchedEntry.weeklyBonusXp || 0))
+              )
+            : 0;
+        const oldLevel = Math.max(
+          1,
+          Math.round(
+            Number(
+              matchedEntry.levelSnapshot ||
+                getRankForXp(oldTotalXp, classGrade).currentRank.level
+            )
+          )
+        );
+        const xpDelta = recalc.totalXp - oldTotalXp;
+        const virtualXpDeducted = Math.max(
+          0,
+          oldTotalXp - recalc.totalXp,
+          oldWeeklyXp - recalc.weeklyXp
+        );
+        const changed =
+          oldTotalXp !== recalc.totalXp ||
+          oldWeeklyXp !== recalc.weeklyXp ||
+          oldLevel !== recalc.level ||
+          (matchedEntry.awardedTheoryIds?.length || 0) !== recalc.cleanTheoryIds.length ||
+          (matchedEntry.awardedChapterIds?.length || 0) !== recalc.cleanChapterIds.length ||
+          (matchedEntry.awardedLabIds?.length || 0) !== recalc.cleanLabIds.length;
+
+        previewRows.push({
+          studentId: row.student.id,
+          entryId: matchedEntry.id,
+          fullName: row.student.fullName,
+          studentCode: row.student.studentCode,
+          oldTotalXp,
+          oldWeeklyXp,
+          newTotalXp: recalc.totalXp,
+          newWeeklyXp: recalc.weeklyXp,
+          virtualXpDeducted,
+          xpDelta,
+          xpLamBai: recalc.xpLamBai,
+          xpLiThuyet: recalc.xpLiThuyet,
+          xpThucHanh: recalc.xpThucHanh,
+          oldLevel,
+          newLevel: recalc.level,
+          newRankTitle: recalc.rankTitle,
+          cleanTheoryIds: recalc.cleanTheoryIds,
+          cleanChapterIds: recalc.cleanChapterIds,
+          cleanLabIds: recalc.cleanLabIds,
+          cleanSolvedLabIds: recalc.cleanSolvedLabIds,
+          weeklyBonusXp: recalc.weeklyBonusXp,
+          totalBonusXp: recalc.totalBonusXp,
+          changed,
+        });
+      }
+
+      previewRows.sort((a, b) => {
+        if (b.virtualXpDeducted !== a.virtualXpDeducted) {
+          return b.virtualXpDeducted - a.virtualXpDeducted;
+        }
+        if (Number(b.changed) !== Number(a.changed)) {
+          return Number(b.changed) - Number(a.changed);
+        }
+        return a.fullName.localeCompare(b.fullName, 'vi');
+      });
+
+      setXpRecalcOnlyChanged(previewRows.some((r) => r.changed));
+      setXpRecalcPreviewRows(previewRows);
+    } catch (err) {
+      setRecalcError(extractFriendlyFirestoreError(err));
+    } finally {
+      setComputingXpRecalc(false);
+    }
+  };
+
+  const handleConfirmApplyXpRecalc = async () => {
+    if (!activeRecalcClass || !activeRecalcRoster || !xpRecalcPreviewRows || applyingXpRecalc) return;
+    setApplyingXpRecalc(true);
+    setRecalcError(null);
+    setRecalcNotice(null);
+    try {
+      const curWeek = getCurrentWeekWindow();
+      const totalDeducted = xpRecalcPreviewRows.reduce(
+        (sum, r) => sum + r.virtualXpDeducted,
+        0
+      );
+      const changedCount = xpRecalcPreviewRows.filter((r) => r.changed).length;
+
+      const res = await teacherRecalculateClassRosterXp({
+        joinCode: activeRecalcRoster.joinCode,
+        weeklyKey: curWeek.weekKey,
+        updates: xpRecalcPreviewRows.map((r) => ({
+          entryId: r.entryId,
+          studentCode: r.studentCode,
+          studentName: r.fullName,
+          totalXp: r.newTotalXp,
+          weeklyXp: r.newWeeklyXp,
+          weeklyBonusXp: r.weeklyBonusXp,
+          totalBonusXp: r.totalBonusXp,
+          level: r.newLevel,
+          cleanTheoryIds: r.cleanTheoryIds,
+          cleanChapterIds: r.cleanChapterIds,
+          cleanLabIds: r.cleanLabIds,
+          cleanSolvedLabIds: r.cleanSolvedLabIds,
+        })),
+      });
+
+      setXpRecalcModalOpen(false);
+      setRecalcNotice(
+        `Đã chuẩn hoá XP thật cho ${res.updatedCount} học sinh Lớp ${activeRecalcClass.name} (${changedCount} hồ sơ cập nhật, loại bỏ ${totalDeducted.toLocaleString('vi-VN')} XP ảo; giữ nguyên chuỗi Streak và lịch sử bài thi).`
+      );
+    } catch (err) {
+      setRecalcError(extractFriendlyFirestoreError(err));
+    } finally {
+      setApplyingXpRecalc(false);
+    }
+  };
 
   const recognitionSummary = useMemo(
     () =>
@@ -162,35 +490,54 @@ export function OverviewView({
           </p>
         </div>
 
-        {(onExportBackup || onImportBackup) && (
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {onExportBackup && (
-              <button
-                type="button"
-                disabled={exportingBackup}
-                onClick={onExportBackup}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FDE68A] to-[#FBBF24] hover:brightness-95 border border-[#D97706]/40 text-xs sm:text-sm font-bold text-[#451A03] shadow-2xs transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
-              >
-                {exportingBackup ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                <span>{exportingBackup ? 'Đang sao lưu...' : '💾 Sao lưu (Export JSON)'}</span>
-              </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={computingXpRecalc}
+            onClick={() => {
+              if (classes.length > 0 && !selectedRecalcClassId) {
+                setSelectedRecalcClassId(classes[0].id);
+              }
+              setXpRecalcModalOpen(true);
+              void handleComputeXpRecalc(classes[0]?.id);
+            }}
+            title="Tính lại XP thật từ bài làm, lí thuyết và thực hành duy nhất để loại bỏ XP ảo"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-100 via-amber-100 to-orange-100 hover:brightness-95 border border-rose-300 text-xs sm:text-sm font-bold text-rose-950 shadow-2xs transition-all cursor-pointer whitespace-nowrap disabled:opacity-50"
+          >
+            {computingXpRecalc ? (
+              <Loader2 className="w-4 h-4 animate-spin text-rose-700" />
+            ) : (
+              <RotateCcw className="w-4 h-4 text-rose-600" />
             )}
-            {onImportBackup && (
-              <button
-                type="button"
-                onClick={onImportBackup}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#EFF7F3] border border-[#0F4C3F]/30 text-xs sm:text-sm font-bold text-[#0F4C3F] shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Upload className="w-4 h-4" />
-                <span>📤 Khôi phục (Import JSON)</span>
-              </button>
-            )}
-          </div>
-        )}
+            <span>Tính lại XP toàn lớp (Loại bỏ XP ảo)</span>
+          </button>
+
+          {onExportBackup && (
+            <button
+              type="button"
+              disabled={exportingBackup}
+              onClick={onExportBackup}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FDE68A] to-[#FBBF24] hover:brightness-95 border border-[#D97706]/40 text-xs sm:text-sm font-bold text-[#451A03] shadow-2xs transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {exportingBackup ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>{exportingBackup ? 'Đang sao lưu...' : '💾 Sao lưu (Export JSON)'}</span>
+            </button>
+          )}
+          {onImportBackup && (
+            <button
+              type="button"
+              onClick={onImportBackup}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#EFF7F3] border border-[#0F4C3F]/30 text-xs sm:text-sm font-bold text-[#0F4C3F] shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-4 h-4" />
+              <span>📤 Khôi phục (Import JSON)</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Prominent Teacher Recognition Board ("Bảng Vinh Danh & Ghi Nhận Thành Tích") */}
@@ -880,6 +1227,253 @@ export function OverviewView({
           </div>
         </aside>
       </div>
+
+      {xpRecalcModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#082B23]/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#DAE5E0] max-w-4xl w-full max-h-[88vh] flex flex-col shadow-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#EBF1EE] flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-semibold tracking-[0.08em] text-[#8A630D] uppercase">
+                  Công cụ chuẩn hoá dữ liệu Giáo viên
+                </div>
+                <h3 className="font-serif text-xl font-semibold text-[#0D221D] mt-0.5">
+                  Tính lại XP toàn lớp (Loại bỏ XP ảo)
+                  {activeRecalcClass ? ` — Lớp ${activeRecalcClass.name}` : ''}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={applyingXpRecalc}
+                onClick={() => setXpRecalcModalOpen(false)}
+                className="p-1.5 rounded-lg text-[#597169] hover:bg-[#EFF7F3] cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4 flex-1">
+              {classes.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <label htmlFor="overview-recalc-class" className="font-semibold text-[#3A524A]">
+                    Chọn lớp rà soát:
+                  </label>
+                  <select
+                    id="overview-recalc-class"
+                    value={activeRecalcClass?.id || ''}
+                    disabled={computingXpRecalc || applyingXpRecalc}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedRecalcClassId(nextId);
+                      void handleComputeXpRecalc(nextId);
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white font-semibold text-[#0D221D]"
+                  >
+                    {classes.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        Lớp {cls.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="p-3.5 rounded-xl bg-[#FDF8EB] border border-[#EAD8A6] text-xs text-[#664809] leading-relaxed">
+                Hệ thống tính lại từ gốc Firestore cả <strong>Tổng XP</strong> lẫn{' '}
+                <strong>XP Tuần</strong> (lọc đúng bài nộp, thử thách thí nghiệm và lí thuyết duy
+                nhất phát sinh trong tuần hiện tại), đồng thời khóa ràng buộc{' '}
+                <strong>XP Tuần ≤ Tổng XP</strong>. Chuỗi ngày Streak và lịch sử bài thi được giữ
+                nguyên 100%.
+              </div>
+
+              {recalcError && (
+                <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                  {recalcError}
+                </div>
+              )}
+
+              {computingXpRecalc ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-sm text-[#4A615A]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Đang rà soát dữ liệu thật của lớp...</span>
+                </div>
+              ) : !xpRecalcPreviewRows ? (
+                <div className="py-8 text-center text-sm text-[#597169]">
+                  Chưa có dữ liệu xem trước.
+                </div>
+              ) : (
+                (() => {
+                  const changedRows = xpRecalcPreviewRows.filter((r) => r.changed);
+                  const deductedRows = xpRecalcPreviewRows.filter((r) => r.virtualXpDeducted > 0);
+                  const totalVirtualRemoved = xpRecalcPreviewRows.reduce(
+                    (sum, r) => sum + r.virtualXpDeducted,
+                    0
+                  );
+                  const visibleRows = xpRecalcOnlyChanged ? changedRows : xpRecalcPreviewRows;
+
+                  return (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                        <div className="p-3 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0]">
+                          <div className="text-[#597169]">Tổng số học sinh rà soát</div>
+                          <div className="font-serif text-xl font-semibold text-[#0D221D] mt-0.5 tabular-nums">
+                            {xpRecalcPreviewRows.length} học sinh
+                          </div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#FEF2F2]/70 border border-[#FECACA]">
+                          <div className="text-[#991B1B]">Hồ sơ phát hiện XP ảo / lệch</div>
+                          <div className="font-serif text-xl font-semibold text-[#B91C1C] mt-0.5 tabular-nums">
+                            {deductedRows.length} bị trừ · {changedRows.length} thay đổi
+                          </div>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3]">
+                          <div className="text-[#0F4C3F]">Tổng XP ảo sẽ loại bỏ</div>
+                          <div className="font-serif text-xl font-semibold text-[#0F4C3F] mt-0.5 tabular-nums">
+                            -{totalVirtualRemoved.toLocaleString('vi-VN')} XP
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 bg-[#F8FAF9] p-1 rounded-xl border border-[#DAE5E0] text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setXpRecalcOnlyChanged(true)}
+                            className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                              xpRecalcOnlyChanged
+                                ? 'bg-[#0F4C3F] text-white'
+                                : 'text-[#4A615A] hover:text-[#0D221D]'
+                            }`}
+                          >
+                            Chỉ HS thay đổi ({changedRows.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setXpRecalcOnlyChanged(false)}
+                            className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                              !xpRecalcOnlyChanged
+                                ? 'bg-[#0F4C3F] text-white'
+                                : 'text-[#4A615A] hover:text-[#0D221D]'
+                            }`}
+                          >
+                            Tất cả HS ({xpRecalcPreviewRows.length})
+                          </button>
+                        </div>
+                      </div>
+
+                      {visibleRows.length === 0 ? (
+                        <div className="p-8 text-center rounded-xl border border-dashed border-[#DAE5E0] text-sm text-[#0F4C3F] font-medium">
+                          Toàn bộ XP Tổng và XP Tuần của lớp đã chuẩn khớp với dữ liệu thật.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto border border-[#E6EEEA] rounded-xl">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-[#F8FAF9] border-b border-[#E6EEEA] text-[11px] font-semibold uppercase tracking-wider text-[#597169]">
+                                <th className="py-2.5 px-3">Học sinh</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Tổng XP cũ → chuẩn</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">XP Tuần cũ → chuẩn</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Chênh lệch</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">Chi tiết XP chuẩn</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#EDF3F0]">
+                              {visibleRows.map((row) => (
+                                <tr
+                                  key={row.entryId || row.studentId}
+                                  className={row.virtualXpDeducted > 0 ? 'bg-[#FEF2F2]/40' : ''}
+                                >
+                                  <td className="py-2.5 px-3">
+                                    <div className="font-semibold text-[#0D221D]">{row.fullName}</div>
+                                    {row.studentCode && (
+                                      <div className="font-mono text-[11px] text-[#597169]">
+                                        {row.studentCode}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3 font-mono tabular-nums whitespace-nowrap">
+                                    <span className="text-[#597169]">
+                                      {row.oldTotalXp.toLocaleString('vi-VN')}
+                                    </span>
+                                    <span className="mx-1.5 text-[#8DA29B]">→</span>
+                                    <span className="font-bold text-[#0F4C3F]">
+                                      {row.newTotalXp.toLocaleString('vi-VN')} XP
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 font-mono tabular-nums whitespace-nowrap">
+                                    <span
+                                      className={
+                                        row.oldWeeklyXp > row.oldTotalXp
+                                          ? 'text-[#B91C1C] font-bold'
+                                          : 'text-[#597169]'
+                                      }
+                                    >
+                                      {row.oldWeeklyXp.toLocaleString('vi-VN')}
+                                    </span>
+                                    <span className="mx-1.5 text-[#8DA29B]">→</span>
+                                    <span className="font-bold text-[#4338CA]">
+                                      {row.newWeeklyXp.toLocaleString('vi-VN')} XP
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                                    {row.virtualXpDeducted > 0 ? (
+                                      <span className="inline-flex px-2 py-0.5 rounded-md bg-[#FEF2F2] border border-[#FECACA] font-bold text-[#B91C1C]">
+                                        -{row.virtualXpDeducted.toLocaleString('vi-VN')} XP ảo
+                                      </span>
+                                    ) : row.xpDelta > 0 ? (
+                                      <span className="inline-flex px-2 py-0.5 rounded-md bg-[#EFF7F3] border border-[#C5DDD3] font-bold text-[#0F4C3F]">
+                                        +{row.xpDelta.toLocaleString('vi-VN')} XP
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-medium">
+                                        Chuẩn khớp
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-[11px] text-[#3A524A] tabular-nums whitespace-nowrap">
+                                    Bài: <strong>{row.xpLamBai}</strong> · LT:{' '}
+                                    <strong>{row.xpLiThuyet}</strong> · TH:{' '}
+                                    <strong>{row.xpThucHanh}</strong>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#EBF1EE] bg-[#F8FAF9] flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={applyingXpRecalc}
+                onClick={() => setXpRecalcModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-[#CEDCD6] bg-white text-sm font-medium text-[#3A524A] hover:bg-[#EFF7F3] cursor-pointer disabled:opacity-60"
+              >
+                Huỷ
+              </button>
+              <button
+                type="button"
+                disabled={applyingXpRecalc || computingXpRecalc || !xpRecalcPreviewRows}
+                onClick={() => void handleConfirmApplyXpRecalc()}
+                className="px-4 py-2 rounded-xl bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                {applyingXpRecalc ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Đang cập nhật Firestore...</span>
+                  </>
+                ) : (
+                  <span>Xác nhận cập nhật</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

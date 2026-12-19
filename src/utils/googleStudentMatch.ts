@@ -123,6 +123,7 @@ export function mergeRosterEntryGamificationFields(
   let levelSnapshot = 0;
   let streakSnapshot = 0;
   let equippedFrameId = '';
+  let avatarConfig: ClassRosterEntry['avatarConfig'] | undefined;
   const unlockedFrameIds = new Set<string>();
   const unlockedBadgeIds = new Set<string>();
   let doubleXpCards = 0;
@@ -152,6 +153,9 @@ export function mergeRosterEntryGamificationFields(
     }
     if (!equippedFrameId && typeof item.equippedFrameId === 'string' && item.equippedFrameId.trim()) {
       equippedFrameId = item.equippedFrameId.trim();
+    }
+    if (!avatarConfig && item.avatarConfig && typeof item.avatarConfig === 'object') {
+      avatarConfig = item.avatarConfig;
     }
     if (Array.isArray(item.unlockedFrameIds)) {
       item.unlockedFrameIds.forEach((f) => {
@@ -193,6 +197,7 @@ export function mergeRosterEntryGamificationFields(
     ...(levelSnapshot > 0 ? { levelSnapshot } : {}),
     ...(streakSnapshot > 0 ? { streakSnapshot } : {}),
     ...(equippedFrameId ? { equippedFrameId } : {}),
+    ...(avatarConfig ? { avatarConfig } : {}),
     ...(unlockedFrameIds.size > 0 ? { unlockedFrameIds: Array.from(unlockedFrameIds).slice(0, 10) } : {}),
     ...(unlockedBadgeIds.size > 0 ? { unlockedBadgeIds: Array.from(unlockedBadgeIds).slice(0, 15) } : {}),
     ...(doubleXpCards > 0 ? { doubleXpCards } : {}),

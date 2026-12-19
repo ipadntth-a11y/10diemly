@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   deleteField,
@@ -277,6 +278,71 @@ export async function saveStudentGamificationToProfile(
     });
   } catch (err) {
     console.warn('Could not sync student gamification profile:', userPath, err);
+  }
+}
+
+export async function saveStudentAvatarConfigToProfile(
+  uid: string,
+  avatarConfig: {
+    skin: string;
+    hair: string;
+    outfit: string;
+    eyes: string;
+    accessory: string;
+    frameId?: string | null;
+  },
+  gamificationJson?: string
+): Promise<void> {
+  if (!uid) return;
+  const userPath = `users/${uid}`;
+  const cleanPayload = {
+    skin: clampStr(avatarConfig.skin || '#FAD4B8', 16),
+    hair: clampStr(avatarConfig.hair || 'hair_undercut', 40),
+    outfit: clampStr(avatarConfig.outfit || 'outfit_christmas_sweater', 40),
+    eyes: clampStr(avatarConfig.eyes || 'eyes_round', 40),
+    accessory: clampStr(avatarConfig.accessory || 'acc_none', 40),
+    frameId: clampStr(avatarConfig.frameId || '', 64),
+  };
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      avatarConfig: cleanPayload,
+      ...(gamificationJson ? { gamificationJson: gamificationJson.slice(0, 15800) } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, userPath);
+  }
+}
+
+export async function awardLabIdToUserProfile(
+  uid: string,
+  labId: string,
+  gamificationJson?: string
+): Promise<void> {
+  const cleanLabId = (labId || '').trim().slice(0, 128);
+  if (!uid || !cleanLabId) return;
+  const userPath = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      awardedLabIds: arrayUnion(cleanLabId),
+      ...(gamificationJson ? { gamificationJson: gamificationJson.slice(0, 15800) } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Could not append awardedLabId to user profile:', userPath, err);
+  }
+}
+
+export async function fetchStudentUserProfileForTeacher(
+  uid: string
+): Promise<UserProfile | null> {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid) return null;
+  try {
+    const snap = await getDoc(doc(db, 'users', cleanUid));
+    return snap.exists() ? (snap.data() as UserProfile) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -4096,6 +4162,14 @@ export async function syncStudentActivityToRoster(params: {
   levelSnapshot?: number;
   streakSnapshot?: number;
   equippedFrameId?: string | null;
+  avatarConfig?: {
+    skin: string;
+    hair: string;
+    outfit: string;
+    eyes: string;
+    accessory: string;
+    frameId?: string | null;
+  } | null;
   unlockedFrameIds?: string[];
   unlockedBadgeIds?: string[];
   doubleXpCards?: number;
@@ -4105,6 +4179,11 @@ export async function syncStudentActivityToRoster(params: {
   pinnedCertBadgeLabel?: string | null;
   pinnedCertBadgeTier?: 'bronze' | 'silver' | 'gold' | null;
   pinnedCertBadgeEmoji?: string | null;
+  awardedTheoryIds?: string[];
+  awardedChapterIds?: string[];
+  awardedLabIds?: string[];
+  solvedLabIds?: string[];
+  clientXpResetEpoch?: number;
 }): Promise<void> {
   const joinCode = normalizeJoinCode(params.joinCode);
   if (joinCode.length < 3 || !params.studentName.trim()) return;
@@ -4124,6 +4203,12 @@ export async function syncStudentActivityToRoster(params: {
     if (idx < 0) return;
     const target = entries[idx];
 
+    // If teacher recently re-baselined XP on Firestore and this student's client hasn't synced yet,
+    // ignore stale XP snapshots until the client completes alignment.
+    if (Number(target.xpResetEpoch || 0) > Number(params.clientXpResetEpoch || 0)) {
+      return;
+    }
+
     const dateSet = new Set<string>(Array.isArray(target.activeDates) ? target.activeDates : []);
     params.activeDates.forEach((d) => {
       if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
@@ -4132,24 +4217,34 @@ export async function syncStudentActivityToRoster(params: {
     });
     const mergedDates = Array.from(dateSet).sort().slice(-14);
 
-    const existingWeekBonus =
-      target.weeklyKey === params.weeklyKey ? Number(target.weeklyBonusXp || 0) : 0;
-    const nextWeeklyBonus = Math.max(0, Math.round(Math.max(existingWeekBonus, params.weeklyBonusXp)));
     const nextTotalBonus = Math.max(
       0,
       Math.round(Math.max(Number(target.totalBonusXp || 0), params.totalBonusXp))
     );
+    const existingWeekBonus =
+      target.weeklyKey === params.weeklyKey ? Number(target.weeklyBonusXp || 0) : 0;
+    const rawNextWeeklyBonus = Math.max(
+      0,
+      Math.round(Math.max(existingWeekBonus, params.weeklyBonusXp))
+    );
+    const nextWeeklyBonus = Math.min(rawNextWeeklyBonus, nextTotalBonus);
 
     const nextTotalXpSnapshot =
       typeof params.totalXpSnapshot === 'number'
         ? Math.max(0, Math.round(params.totalXpSnapshot))
         : target.totalXpSnapshot;
-    const nextWeeklyXpSnapshot =
+    const rawNextWeeklyXpSnapshot =
       typeof params.weeklyXpSnapshot === 'number'
         ? Math.max(0, Math.round(params.weeklyXpSnapshot))
         : target.weeklyKey === params.weeklyKey
           ? target.weeklyXpSnapshot
           : undefined;
+    const nextWeeklyXpSnapshot =
+      typeof rawNextWeeklyXpSnapshot === 'number'
+        ? typeof nextTotalXpSnapshot === 'number'
+          ? Math.min(Math.max(0, rawNextWeeklyXpSnapshot), nextTotalXpSnapshot)
+          : Math.max(0, rawNextWeeklyXpSnapshot)
+        : undefined;
     const nextLevelSnapshot =
       typeof params.levelSnapshot === 'number'
         ? Math.max(1, Math.round(params.levelSnapshot))
@@ -4163,6 +4258,22 @@ export async function syncStudentActivityToRoster(params: {
       params.equippedFrameId !== undefined
         ? (params.equippedFrameId || '').trim() || undefined
         : target.equippedFrameId;
+
+    const nextAvatarConfig =
+      params.avatarConfig !== undefined
+        ? params.avatarConfig
+          ? {
+              skin: clampStr(params.avatarConfig.skin || '#FAD4B8', 16),
+              hair: clampStr(params.avatarConfig.hair || 'hair_undercut', 40),
+              outfit: clampStr(params.avatarConfig.outfit || 'outfit_christmas_sweater', 40),
+              eyes: clampStr(params.avatarConfig.eyes || 'eyes_round', 40),
+              accessory: clampStr(params.avatarConfig.accessory || 'acc_none', 40),
+              ...(params.avatarConfig.frameId
+                ? { frameId: clampStr(params.avatarConfig.frameId, 64) }
+                : {}),
+            }
+          : undefined
+        : target.avatarConfig;
 
     const nextUnlockedFrameIds = Array.isArray(params.unlockedFrameIds)
       ? Array.from(new Set(params.unlockedFrameIds.filter(Boolean))).slice(0, 10)
@@ -4208,6 +4319,19 @@ export async function syncStudentActivityToRoster(params: {
         ? clampStr(params.pinnedCertBadgeEmoji || '', 8) || undefined
         : target.pinnedCertBadgeEmoji;
 
+    const nextAwardedTheoryIds = Array.isArray(params.awardedTheoryIds)
+      ? Array.from(new Set(params.awardedTheoryIds.filter(Boolean))).slice(0, 150)
+      : target.awardedTheoryIds;
+    const nextAwardedChapterIds = Array.isArray(params.awardedChapterIds)
+      ? Array.from(new Set(params.awardedChapterIds.filter(Boolean))).slice(0, 50)
+      : target.awardedChapterIds;
+    const nextAwardedLabIds = Array.isArray(params.awardedLabIds)
+      ? Array.from(new Set(params.awardedLabIds.filter(Boolean))).slice(0, 150)
+      : target.awardedLabIds;
+    const nextSolvedLabIds = Array.isArray(params.solvedLabIds)
+      ? Array.from(new Set(params.solvedLabIds.filter(Boolean))).slice(0, 100)
+      : target.solvedLabIds;
+
     const prevDigest = JSON.stringify({
       d: target.activeDates || [],
       wk: target.weeklyKey || '',
@@ -4218,6 +4342,7 @@ export async function syncStudentActivityToRoster(params: {
       lv: target.levelSnapshot ?? null,
       st: target.streakSnapshot ?? null,
       ef: target.equippedFrameId || '',
+      av: target.avatarConfig || null,
       uf: target.unlockedFrameIds || [],
       ub: target.unlockedBadgeIds || [],
       dx: target.doubleXpCards ?? null,
@@ -4227,6 +4352,10 @@ export async function syncStudentActivityToRoster(params: {
       pb: target.pinnedCertBadgeLabel || '',
       pbt: target.pinnedCertBadgeTier || '',
       pbe: target.pinnedCertBadgeEmoji || '',
+      at: target.awardedTheoryIds || [],
+      ac: target.awardedChapterIds || [],
+      al: target.awardedLabIds || [],
+      sl: target.solvedLabIds || [],
     });
 
     const nextDigest = JSON.stringify({
@@ -4239,6 +4368,7 @@ export async function syncStudentActivityToRoster(params: {
       lv: nextLevelSnapshot ?? null,
       st: nextStreakSnapshot ?? null,
       ef: nextEquippedFrameId || '',
+      av: nextAvatarConfig || null,
       uf: nextUnlockedFrameIds || [],
       ub: nextUnlockedBadgeIds || [],
       dx: nextDoubleXpCards ?? null,
@@ -4248,6 +4378,10 @@ export async function syncStudentActivityToRoster(params: {
       pb: nextPinnedCertBadgeLabel || '',
       pbt: nextPinnedCertBadgeTier || '',
       pbe: nextPinnedCertBadgeEmoji || '',
+      at: nextAwardedTheoryIds || [],
+      ac: nextAwardedChapterIds || [],
+      al: nextAwardedLabIds || [],
+      sl: nextSolvedLabIds || [],
     });
 
     if (prevDigest === nextDigest) {
@@ -4273,6 +4407,7 @@ export async function syncStudentActivityToRoster(params: {
         ? { streakSnapshot: nextStreakSnapshot }
         : {}),
       ...(nextEquippedFrameId ? { equippedFrameId: nextEquippedFrameId } : {}),
+      ...(nextAvatarConfig ? { avatarConfig: nextAvatarConfig } : {}),
       ...(nextUnlockedFrameIds && nextUnlockedFrameIds.length > 0
         ? { unlockedFrameIds: nextUnlockedFrameIds }
         : {}),
@@ -4296,6 +4431,18 @@ export async function syncStudentActivityToRoster(params: {
       ...(nextPinnedCertBadgeLabel && nextPinnedCertBadgeEmoji
         ? { pinnedCertBadgeEmoji: nextPinnedCertBadgeEmoji }
         : {}),
+      ...(nextAwardedTheoryIds && nextAwardedTheoryIds.length > 0
+        ? { awardedTheoryIds: nextAwardedTheoryIds }
+        : {}),
+      ...(nextAwardedChapterIds && nextAwardedChapterIds.length > 0
+        ? { awardedChapterIds: nextAwardedChapterIds }
+        : {}),
+      ...(nextAwardedLabIds && nextAwardedLabIds.length > 0
+        ? { awardedLabIds: nextAwardedLabIds }
+        : {}),
+      ...(nextSolvedLabIds && nextSolvedLabIds.length > 0
+        ? { solvedLabIds: nextSolvedLabIds }
+        : {}),
     };
     if (nextWeeklyBonus === 0) delete nextEntry.weeklyBonusXp;
     if (nextTotalBonus === 0) delete nextEntry.totalBonusXp;
@@ -4306,6 +4453,10 @@ export async function syncStudentActivityToRoster(params: {
     if (!nextUnlockedBadgeIds || nextUnlockedBadgeIds.length === 0) delete nextEntry.unlockedBadgeIds;
     if (!nextDoubleXpCards) delete nextEntry.doubleXpCards;
     if (!nextVoucherSummaries || nextVoucherSummaries.length === 0) delete nextEntry.voucherSummaries;
+    if (!nextAwardedTheoryIds || nextAwardedTheoryIds.length === 0) delete nextEntry.awardedTheoryIds;
+    if (!nextAwardedChapterIds || nextAwardedChapterIds.length === 0) delete nextEntry.awardedChapterIds;
+    if (!nextAwardedLabIds || nextAwardedLabIds.length === 0) delete nextEntry.awardedLabIds;
+    if (!nextSolvedLabIds || nextSolvedLabIds.length === 0) delete nextEntry.solvedLabIds;
     if (!nextPinnedTitleLabel) {
       delete nextEntry.pinnedTitleLabel;
       delete nextEntry.pinnedTitleTier;
@@ -4361,9 +4512,10 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
       const cur = entries[idx];
       const bestTotal = Math.max(cur.totalXpSnapshot ?? 0, Math.round(item.totalXp));
       const sameWeek = cur.weeklyKey === params.weeklyKey;
-      const bestWeekly = sameWeek
+      const rawBestWeekly = sameWeek
         ? Math.max(cur.weeklyXpSnapshot ?? 0, Math.round(item.weeklyXp))
         : Math.round(item.weeklyXp);
+      const bestWeekly = Math.min(Math.max(0, rawBestWeekly), bestTotal);
       const bestLevel = Math.max(cur.levelSnapshot ?? 1, Math.round(item.level));
       const bestStreak = Math.max(cur.streakSnapshot ?? 0, Math.round(item.streak));
 
@@ -4395,6 +4547,113 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
     }
   } catch (err) {
     console.warn(`Could not sync teacher XP snapshots to roster ${joinCode}:`, err);
+  }
+}
+
+export async function teacherRecalculateClassRosterXp(params: {
+  joinCode: string;
+  weeklyKey: string;
+  updates: Array<{
+    entryId: string;
+    studentCode: string;
+    studentName: string;
+    totalXp: number;
+    weeklyXp: number;
+    weeklyBonusXp: number;
+    totalBonusXp: number;
+    level: number;
+    cleanTheoryIds: string[];
+    cleanChapterIds: string[];
+    cleanLabIds: string[];
+    cleanSolvedLabIds: string[];
+  }>;
+}): Promise<{ updatedCount: number; resetEpoch: number }> {
+  const joinCode = normalizeJoinCode(params.joinCode);
+  if (joinCode.length < 3) {
+    return { updatedCount: 0, resetEpoch: 0 };
+  }
+  const rosterPath = `classRosters/${joinCode}`;
+  const rosterRef = doc(db, 'classRosters', joinCode);
+  const resetEpoch = Date.now();
+  try {
+    const snap = await getDoc(rosterRef);
+    if (!snap.exists()) {
+      return { updatedCount: 0, resetEpoch };
+    }
+    const freshData = snap.data() as ClassRoster;
+    const entries = Array.isArray(freshData.studentEntries)
+      ? [...freshData.studentEntries]
+      : [];
+    let updatedCount = 0;
+
+    for (const item of params.updates) {
+      const idx = rosterEntryMatchIndex(entries, {
+        entryId: item.entryId,
+        studentCode: item.studentCode,
+        studentName: item.studentName,
+      });
+      if (idx < 0) continue;
+      const cur = entries[idx];
+      const nextTotalXp = Math.max(0, Math.round(item.totalXp));
+      const nextTotalBonus = Math.min(Math.max(0, Math.round(item.totalBonusXp)), nextTotalXp);
+      const nextWeeklyBonus = Math.min(Math.max(0, Math.round(item.weeklyBonusXp)), nextTotalBonus);
+      const nextWeeklyXp = Math.min(Math.max(0, Math.round(item.weeklyXp)), nextTotalXp);
+      const nextLevel = Math.max(1, Math.round(item.level));
+
+      const nextEntry: ClassRosterEntry = {
+        ...cur,
+        weeklyKey: params.weeklyKey,
+        levelSnapshot: nextLevel,
+        xpResetEpoch: resetEpoch,
+      };
+
+      if (nextTotalXp > 0) nextEntry.totalXpSnapshot = nextTotalXp;
+      else delete nextEntry.totalXpSnapshot;
+
+      if (nextWeeklyXp > 0) nextEntry.weeklyXpSnapshot = nextWeeklyXp;
+      else delete nextEntry.weeklyXpSnapshot;
+
+      if (nextWeeklyBonus > 0) nextEntry.weeklyBonusXp = nextWeeklyBonus;
+      else delete nextEntry.weeklyBonusXp;
+
+      if (nextTotalBonus > 0) nextEntry.totalBonusXp = nextTotalBonus;
+      else delete nextEntry.totalBonusXp;
+
+      if (item.cleanTheoryIds.length > 0) {
+        nextEntry.awardedTheoryIds = item.cleanTheoryIds.slice(0, 150);
+      } else {
+        delete nextEntry.awardedTheoryIds;
+      }
+
+      if (item.cleanChapterIds.length > 0) {
+        nextEntry.awardedChapterIds = item.cleanChapterIds.slice(0, 50);
+      } else {
+        delete nextEntry.awardedChapterIds;
+      }
+
+      if (item.cleanLabIds.length > 0) {
+        nextEntry.awardedLabIds = item.cleanLabIds.slice(0, 150);
+      } else {
+        delete nextEntry.awardedLabIds;
+      }
+
+      if (item.cleanSolvedLabIds.length > 0) {
+        nextEntry.solvedLabIds = item.cleanSolvedLabIds.slice(0, 100);
+      } else {
+        delete nextEntry.solvedLabIds;
+      }
+
+      entries[idx] = nextEntry;
+      updatedCount += 1;
+    }
+
+    await updateDoc(rosterRef, {
+      studentEntries: entries,
+      updatedAt: serverTimestamp(),
+    });
+    return { updatedCount, resetEpoch };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, rosterPath);
   }
 }
 

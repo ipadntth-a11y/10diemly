@@ -39,7 +39,7 @@ import {
   type ExperimentCategoryId,
   type ExperimentQuestionItem,
 } from '../data/vatLi12ExperimentBank';
-import { normalizeShortNumeric } from '../services/firestoreService';
+import { awardLabIdToUserProfile, normalizeShortNumeric } from '../services/firestoreService';
 import {
   deleteVirtualLabDoc,
   subscribePublishedVirtualLabs,
@@ -64,12 +64,15 @@ import {
   type GradeKey,
 } from '../utils/examAssignment';
 import {
+  awardLabChallengeCompletion,
+  type StudentRewardState,
+} from '../utils/mysteryRewards';
+import {
   computeStudentProgression,
   LAB_UPDATED_EVENT,
   loadCompletedWorksheetIds,
   loadMasteredFormIds,
   loadSolvedLabIds,
-  saveCompletedWorksheetIds,
   saveSolvedLabIds,
   THEORY_UPDATED_EVENT,
   WORKSHEET_XP_REWARD,
@@ -81,6 +84,9 @@ import { PhysicsLabSimStage, type LabSimId } from './PhysicsLabSimulators';
 interface PhysicsLabViewProps {
   roleLabel?: 'teacher' | 'student';
   teacherId?: string;
+  userId?: string;
+  studentKey?: string;
+  awardedLabIds?: string[];
   studentClassName?: string;
   activeClassRoster?: ClassRoster | null;
   teacherClasses?: Classroom[];
@@ -88,6 +94,7 @@ interface PhysicsLabViewProps {
   initialLabTab?: 'sim' | 'virtual' | 'practice';
   onOpenProgress?: () => void;
   onOpenAiKeySettings?: () => void;
+  onLabChallengeCompleted?: (nextState: StudentRewardState, labId: string) => void;
 }
 
 function normalizeShortCompare(raw: string): string {
@@ -183,6 +190,9 @@ function ExperimentChartPreview({
 export function PhysicsLabView({
   roleLabel = 'teacher',
   teacherId,
+  userId,
+  studentKey = 'guest',
+  awardedLabIds = [],
   studentClassName = '',
   activeClassRoster = null,
   teacherClasses = [],
@@ -190,6 +200,7 @@ export function PhysicsLabView({
   initialLabTab = 'sim',
   onOpenProgress,
   onOpenAiKeySettings,
+  onLabChallengeCompleted,
 }: PhysicsLabViewProps) {
   const lockedStudentGrade = useMemo<GradeKey | null>(() => {
     if (roleLabel !== 'student') return null;
@@ -322,9 +333,7 @@ export function PhysicsLabView({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [iframeReloadTick, setIframeReloadTick] = useState(0);
   const [phetLang, setPhetLang] = useState<'vi' | 'en'>('vi');
-  const [interactedLabIds, setInteractedLabIds] = useState<Record<string, boolean>>({});
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
-  const isPointerOverStageRef = useRef(false);
 
   // Sync fullscreen state on Escape/browser exit
   useEffect(() => {
@@ -334,18 +343,6 @@ export function PhysicsLabView({
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
-
-  // Detect click inside cross-origin PhET iframe via window blur while hovering stage
-  useEffect(() => {
-    if (!activeLab) return;
-    const onWinBlur = () => {
-      if (isPointerOverStageRef.current) {
-        setInteractedLabIds((prev) => ({ ...prev, [activeLab.id]: true }));
-      }
-    };
-    window.addEventListener('blur', onWinBlur);
-    return () => window.removeEventListener('blur', onWinBlur);
-  }, [activeLab]);
 
   const toggleFullscreen = async () => {
     const el = stageContainerRef.current;
@@ -366,7 +363,6 @@ export function PhysicsLabView({
   const [wsTfDrafts, setWsTfDrafts] = useState<Record<string, (boolean | null)[]>>({});
   const [wsShortDrafts, setWsShortDrafts] = useState<Record<string, string>>({});
   const [wsSubmittedLabs, setWsSubmittedLabs] = useState<Record<string, boolean>>({});
-  const [wsInteractionWarning, setWsInteractionWarning] = useState<string | null>(null);
 
   // Gamification & XP tracking
   const [solvedLabIds, setSolvedLabIds] = useState<Set<string>>(() => loadSolvedLabIds());
@@ -379,8 +375,17 @@ export function PhysicsLabView({
   const [xpBanner, setXpBanner] = useState<{
     title: string;
     xpGained: number;
+    alreadyAwarded?: boolean;
     newRankTitle?: string;
   } | null>(null);
+
+  const effectiveCompletedLabIds = useMemo(() => {
+    const merged = new Set<string>(completedWorksheetIds);
+    awardedLabIds.forEach((id) => {
+      if (id) merged.add(id);
+    });
+    return merged;
+  }, [completedWorksheetIds, awardedLabIds]);
 
   useEffect(() => {
     const sync = () => {
@@ -408,9 +413,10 @@ export function PhysicsLabView({
         0,
         undefined,
         undefined,
-        completedWorksheetIds
+        effectiveCompletedLabIds,
+        lockedStudentGrade
       ),
-    [entries, masteredTheoryIds, solvedLabIds, completedWorksheetIds]
+    [entries, masteredTheoryIds, solvedLabIds, effectiveCompletedLabIds, lockedStudentGrade]
   );
 
   // Teacher Editor Modal & Delete Confirm
@@ -502,77 +508,93 @@ export function PhysicsLabView({
 
   const activeWorksheetSummary = useMemo(() => {
     if (!activeLab || !activeLab.questions.length) {
-      return { total: 0, correctScore: 0, pct: 0, passed: false };
+      return { total: 0, correctCount: 0, requiredCorrect: 0, pct: 0, passed: false };
     }
-    let sumRatio = 0;
+    const total = activeLab.questions.length;
+    let correctCount = 0;
     activeLab.questions.forEach((q) => {
-      sumRatio += evaluateWorksheetQuestion(q).ratio;
+      if (evaluateWorksheetQuestion(q).isFullyCorrect) {
+        correctCount += 1;
+      }
     });
-    const pct = Math.round((sumRatio / activeLab.questions.length) * 100);
+    const requiredCorrect =
+      total === 2 ? 2 : Math.max(1, Math.ceil((total * 2) / 3));
+    const pct = Math.round((correctCount / total) * 100);
     return {
-      total: activeLab.questions.length,
-      correctScore: Number(sumRatio.toFixed(2)),
+      total,
+      correctCount,
+      requiredCorrect,
       pct,
-      passed: pct >= 80,
+      passed: correctCount >= requiredCorrect,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeLab, wsMcqDrafts, wsTfDrafts, wsShortDrafts]);
 
   const handleSubmitWorksheet = () => {
-    if (!activeLab) return;
-    setWsInteractionWarning(null);
-    const hasInteracted = Boolean(interactedLabIds[activeLab.id]);
-    if (roleLabel === 'student' && !hasInteracted) {
-      setWsInteractionWarning(
-        'Hãy thao tác kéo thanh trượt hoặc thử thông số trên mô phỏng ở khung bên cạnh trước khi nộp phiếu thực hành.'
-      );
-      return;
-    }
-
+    if (!activeLab || activeLab.questions.length === 0) return;
     setWsSubmittedLabs((prev) => ({ ...prev, [activeLab.id]: true }));
     if (roleLabel !== 'student') return;
 
-    if (activeWorksheetSummary.passed && !completedWorksheetIds.has(activeLab.id)) {
-      const nextCompleted = new Set(completedWorksheetIds);
-      nextCompleted.add(activeLab.id);
-      const prevProg = computeStudentProgression(
-        entries,
-        masteredTheoryIds,
-        solvedLabIds,
-        undefined,
-        0,
-        undefined,
-        undefined,
-        completedWorksheetIds
-      );
-      const nextProg = computeStudentProgression(
-        entries,
-        masteredTheoryIds,
-        solvedLabIds,
-        undefined,
-        0,
-        undefined,
-        undefined,
-        nextCompleted
-      );
-      setCompletedWorksheetIds(nextCompleted);
-      saveCompletedWorksheetIds(nextCompleted);
-
-      const xpGained = Math.max(
-        activeLab.xpReward || WORKSHEET_XP_REWARD,
-        nextProg.totalXp - prevProg.totalXp
-      );
-      const newRankTitle =
-        nextProg.currentRank.level > prevProg.currentRank.level
-          ? nextProg.currentRank.title
-          : undefined;
-
-      setXpBanner({
-        title: activeLab.shortTitle || activeLab.title,
-        xpGained,
-        newRankTitle,
-      });
+    if (!activeWorksheetSummary.passed) {
+      return;
     }
+
+    const wasAlreadyCompleted = effectiveCompletedLabIds.has(activeLab.id);
+    const prevProg = computeStudentProgression(
+      entries,
+      masteredTheoryIds,
+      solvedLabIds,
+      undefined,
+      0,
+      undefined,
+      undefined,
+      effectiveCompletedLabIds,
+      lockedStudentGrade
+    );
+
+    const awardOutcome = awardLabChallengeCompletion({
+      studentKey,
+      labId: activeLab.id,
+      xpReward: activeLab.xpReward || WORKSHEET_XP_REWARD,
+    });
+
+    const nextCompleted = new Set(effectiveCompletedLabIds);
+    nextCompleted.add(activeLab.id);
+    setCompletedWorksheetIds(nextCompleted);
+
+    if (userId) {
+      void awardLabIdToUserProfile(
+        userId,
+        activeLab.id,
+        JSON.stringify(awardOutcome.state)
+      );
+    }
+    onLabChallengeCompleted?.(awardOutcome.state, activeLab.id);
+
+    const nextProg = computeStudentProgression(
+      entries,
+      masteredTheoryIds,
+      solvedLabIds,
+      undefined,
+      0,
+      undefined,
+      undefined,
+      nextCompleted,
+      lockedStudentGrade
+    );
+
+    const actualXpGained = wasAlreadyCompleted ? 0 : awardOutcome.xpGained;
+    const newRankTitle =
+      nextProg.currentRank.level > prevProg.currentRank.level
+        ? nextProg.currentRank.title
+        : undefined;
+
+    setXpBanner({
+      title: activeLab.shortTitle || activeLab.title,
+      xpGained: actualXpGained,
+      alreadyAwarded: wasAlreadyCompleted || !awardOutcome.awardedNow,
+      newRankTitle,
+    });
   };
 
   // Secondary Tab: 31 SGK Bank Questions state
@@ -649,8 +671,8 @@ export function PhysicsLabView({
   };
 
   const completedInGradeCount = useMemo(
-    () => flatGradeLabs.filter((x) => completedWorksheetIds.has(x.lab.id)).length,
-    [flatGradeLabs, completedWorksheetIds]
+    () => flatGradeLabs.filter((x) => effectiveCompletedLabIds.has(x.lab.id)).length,
+    [flatGradeLabs, effectiveCompletedLabIds]
   );
 
   return (
@@ -689,7 +711,7 @@ export function PhysicsLabView({
                   : 'font-serif font-semibold text-slate-900'
               }`}
             >
-              Thí Nghiệm Ảo PhET &amp; Phiếu Thực Hành
+              Thí Nghiệm Ảo PhET &amp; Thử Thách Thực Hành
             </h1>
             <p
               className={`text-sm max-w-3xl leading-relaxed ${
@@ -697,8 +719,8 @@ export function PhysicsLabView({
               }`}
             >
               {roleLabel === 'teacher'
-                ? 'Quản lý thí nghiệm PhET, mô phỏng 3D và HTML5 theo cây chương trình Khối → Chương → Bài học. Dán link PhET hoặc HTML5 mới và dùng AI tự sinh phiếu thực hành 3–5 câu quan sát số liệu.'
-                : `Tương tác trực tiếp thí nghiệm PhET / 3D và hoàn thành đúng từ 80% phiếu thực hành bên cạnh để tự động nhận +${WORKSHEET_XP_REWARD} XP vào điểm chuyên cần tuần!`}
+                ? 'Quản lý thí nghiệm PhET, mô phỏng 3D và HTML5 theo cây chương trình Khối → Chương → Bài học. Dán link PhET hoặc HTML5 mới và dùng AI tự sinh thử thách thực hành quan sát số liệu.'
+                : `Khám phá mô phỏng trực quan và vượt qua Thử thách thực hành đi kèm (đúng từ 2/3 số câu) để nhận +${WORKSHEET_XP_REWARD} XP duy nhất cho mỗi bài và mở khóa huy hiệu Nhà Thực Nghiệm!`}
             </p>
           </div>
 
@@ -858,13 +880,17 @@ export function PhysicsLabView({
             <Trophy className="w-6 h-6 text-amber-500 shrink-0" />
             <div>
               <div className="font-bold text-sm">
-                Đã hoàn thành thực hành: {xpBanner.title} (+{xpBanner.xpGained} XP)
+                {xpBanner.xpGained > 0
+                  ? `Đã hoàn thành thử thách: ${xpBanner.title} (+${xpBanner.xpGained} XP)`
+                  : `Đã chinh phục lại thử thách: ${xpBanner.title}`}
               </div>
               <div className="text-xs text-emerald-800">
                 {xpBanner.newRankTitle
                   ? `Chúc mừng thăng cấp danh hiệu mới: ${xpBanner.newRankTitle}! `
                   : ''}
-                XP đã được cộng vào Tổng XP &amp; KPI Tuần của em.
+                {xpBanner.xpGained > 0
+                  ? 'XP đã được cộng 1 lần duy nhất vào hồ sơ và mở khóa tiến độ huy hiệu Nhà Thực Nghiệm.'
+                  : 'Bài thí nghiệm này đã được ghi nhận và trao XP trước đó rồi.'}
               </div>
             </div>
           </div>
@@ -989,7 +1015,7 @@ export function PhysicsLabView({
                                     ) : (
                                       lesson.labs.map((lab) => {
                                         const selected = activeLab?.id === lab.id;
-                                        const done = completedWorksheetIds.has(lab.id);
+                                        const done = effectiveCompletedLabIds.has(lab.id);
                                         const SrcIcon = getSourceKindIcon(lab.sourceKind);
                                         const hasOverride =
                                           lab.isBuiltin &&
@@ -1015,9 +1041,8 @@ export function PhysicsLabView({
                                               type="button"
                                               onClick={() => {
                                                 setActiveLabId(lab.id);
-                                                setWsInteractionWarning(null);
                                               }}
-                                              className="w-full text-left cursor-pointer space-y-1"
+                                              className="w-full text-left cursor-pointer space-y-1.5"
                                             >
                                               <div className="flex items-start justify-between gap-1.5">
                                                 <div className="flex items-center gap-1.5 text-xs font-bold leading-snug min-w-0">
@@ -1029,18 +1054,30 @@ export function PhysicsLabView({
                                                 {done && (
                                                   <CheckCircle2
                                                     className="w-4 h-4 text-emerald-600 shrink-0"
-                                                    aria-label="Đã hoàn thành thực hành"
+                                                    aria-label="Đã chinh phục · Đã nhận XP"
                                                   />
                                                 )}
                                               </div>
-                                              <div className="text-[10px] text-slate-500 flex items-center justify-between gap-1">
+                                              <div className="text-[10px] text-slate-500 flex flex-wrap items-center justify-between gap-1">
                                                 <span>
                                                   {getSourceKindLabel(lab.sourceKind)} ·{' '}
                                                   {lab.questions.length} câu
                                                 </span>
-                                                <span className="font-bold text-amber-700 tabular-nums">
-                                                  +{lab.xpReward || 30} XP
-                                                </span>
+                                                {roleLabel === 'student' ? (
+                                                  done ? (
+                                                    <span className="font-bold text-emerald-700">
+                                                      Đã chinh phục · Đã nhận XP
+                                                    </span>
+                                                  ) : (
+                                                    <span className="font-bold text-amber-700 tabular-nums">
+                                                      Chưa làm thử thách (+{lab.xpReward || 30} XP)
+                                                    </span>
+                                                  )
+                                                ) : (
+                                                  <span className="font-bold text-amber-700 tabular-nums">
+                                                    +{lab.xpReward || 30} XP
+                                                  </span>
+                                                )}
                                               </div>
                                             </button>
 
@@ -1138,18 +1175,6 @@ export function PhysicsLabView({
                 {/* Simulation Frame (Top on Mobile, Left 7 cols on Desktop Split) */}
                 <div
                   ref={stageContainerRef}
-                  onMouseEnter={() => {
-                    isPointerOverStageRef.current = true;
-                  }}
-                  onMouseLeave={() => {
-                    isPointerOverStageRef.current = false;
-                  }}
-                  onPointerDown={() =>
-                    setInteractedLabIds((p) => ({ ...p, [activeLab.id]: true }))
-                  }
-                  onTouchStart={() =>
-                    setInteractedLabIds((p) => ({ ...p, [activeLab.id]: true }))
-                  }
                   className={`${
                     desktopLayout === 'split' ? 'lg:col-span-7' : ''
                   } bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs flex flex-col ${
@@ -1274,12 +1299,6 @@ export function PhysicsLabView({
                         srcDoc={resolvedHtmlContent}
                         sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock"
                         allow="fullscreen"
-                        onLoad={() =>
-                          setInteractedLabIds((p) => ({
-                            ...p,
-                            [activeLab.id]: p[activeLab.id] || false,
-                          }))
-                        }
                         className="w-full h-full border-0 bg-white"
                       />
                     ) : resolvedEmbedUrl ? (
@@ -1299,7 +1318,7 @@ export function PhysicsLabView({
                   </div>
                 </div>
 
-                {/* Practice Worksheet Panel (Bottom on Mobile, Right 5 cols on Desktop Split) */}
+                {/* Practice Challenge Panel (Bottom on Mobile, Right 5 cols on Desktop Split) */}
                 <div
                   className={`${
                     desktopLayout === 'split' ? 'lg:col-span-5' : ''
@@ -1308,40 +1327,28 @@ export function PhysicsLabView({
                   <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
                     <div>
                       <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                        Phiếu thực hành quan sát số liệu · Đạt ≥ 80% nhận +{activeLab.xpReward || 30} XP
+                        Thử thách thực hành · Đúng ≥ {activeWorksheetSummary.requiredCorrect}/{activeWorksheetSummary.total} câu nhận +{activeLab.xpReward || 30} XP
                       </div>
                       <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                        {activeLab.questions.length} câu hỏi kiểm chứng thí nghiệm
+                        Đọc số liệu &amp; kiểm chứng mô phỏng ({activeLab.questions.length} câu)
                       </h3>
                     </div>
 
-                    {completedWorksheetIds.has(activeLab.id) ? (
+                    {effectiveCompletedLabIds.has(activeLab.id) ? (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Đã hoàn thành thực hành</span>
+                        <span>Đã chinh phục · Đã nhận XP</span>
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setInteractedLabIds((p) => ({ ...p, [activeLab.id]: true }))
-                        }
-                        className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border cursor-pointer ${
-                          interactedLabIds[activeLab.id]
-                            ? 'bg-sky-50 border-sky-200 text-sky-800'
-                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                        }`}
-                      >
-                        {interactedLabIds[activeLab.id]
-                          ? 'Đã tương tác mô phỏng'
-                          : 'Bấm xác nhận đã kéo mô phỏng'}
-                      </button>
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold tabular-nums">
+                        Chưa làm thử thách (+{activeLab.xpReward || 30} XP)
+                      </span>
                     )}
                   </div>
 
-                  {wsInteractionWarning && (
-                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
-                      {wsInteractionWarning}
+                  {!effectiveCompletedLabIds.has(activeLab.id) && (
+                    <div className="px-3 py-2 rounded-xl bg-sky-50/80 border border-sky-200/80 text-xs text-sky-950 leading-relaxed">
+                      Hãy thay đổi thông số, quan sát kết quả trên mô phỏng rồi trả lời các câu hỏi dưới đây (không tự cộng XP khi chỉ mở mô phỏng).
                     </div>
                   )}
 
@@ -1530,9 +1537,26 @@ export function PhysicsLabView({
                               </div>
                             )}
 
-                            {submitted && q.explanation && (
-                              <div className="p-2.5 rounded-lg bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-slate-800">
-                                <MathText text={q.explanation} className="leading-relaxed" />
+                            {submitted && (q.explanation || !ev.isFullyCorrect) && (
+                              <div
+                                className={`p-2.5 rounded-lg border text-xs ${
+                                  ev.isFullyCorrect
+                                    ? 'bg-[#EFF7F3] border-[#C5DDD3] text-slate-800'
+                                    : 'bg-amber-50 border-amber-200 text-amber-950'
+                                }`}
+                              >
+                                <div className="font-bold mb-0.5">
+                                  {ev.isFullyCorrect
+                                    ? 'Giải thích:'
+                                    : 'Gợi ý quan sát lại trên mô phỏng:'}
+                                </div>
+                                <MathText
+                                  text={
+                                    q.explanation ||
+                                    'Hãy điều chỉnh lại đại lượng đầu vào trên mô phỏng, đọc kỹ giá trị hiển thị ở trạng thái ổn định rồi kiểm tra lại.'
+                                  }
+                                  className="leading-relaxed"
+                                />
                               </div>
                             )}
                           </div>
@@ -1541,41 +1565,59 @@ export function PhysicsLabView({
 
                       {/* Submit & Result Summary Bar */}
                       <div className="pt-2 space-y-2.5">
-                        <button
-                          type="button"
-                          onClick={handleSubmitWorksheet}
-                          className={`w-full py-2.5 px-4 rounded-xl text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer ${
-                            roleLabel === 'student'
-                              ? 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 shadow-xs'
-                              : 'bg-[#0F4C3F] hover:bg-[#0A362C]'
-                          }`}
-                        >
-                          <Sparkles className="w-4 h-4" />
-                          <span>
-                            {roleLabel === 'student'
-                              ? completedWorksheetIds.has(activeLab.id)
-                                ? 'Nộp lại phiếu thực hành'
-                                : `Nộp phiếu thực hành (≥ 80% nhận +${activeLab.xpReward || 30} XP)`
-                              : 'Chấm thử phiếu thực hành'}
-                          </span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleSubmitWorksheet}
+                            className={`flex-1 py-2.5 px-4 rounded-xl text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer ${
+                              roleLabel === 'student'
+                                ? 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 shadow-xs'
+                                : 'bg-[#0F4C3F] hover:bg-[#0A362C]'
+                            }`}
+                          >
+                            <Sparkles className="w-4 h-4" />
+                            <span>
+                              {roleLabel === 'student'
+                                ? effectiveCompletedLabIds.has(activeLab.id)
+                                  ? 'Kiểm tra kết quả (Đã nhận XP)'
+                                  : `Kiểm tra kết quả (+${activeLab.xpReward || 30} XP)`
+                                : 'Kiểm tra kết quả'}
+                            </span>
+                          </button>
+
+                          {wsSubmittedLabs[activeLab.id] && !activeWorksheetSummary.passed && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setWsSubmittedLabs((p) => ({
+                                  ...p,
+                                  [activeLab.id]: false,
+                                }))
+                              }
+                              className="px-4 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Thử lại (0 XP)</span>
+                            </button>
+                          )}
+                        </div>
 
                         {wsSubmittedLabs[activeLab.id] && (
                           <div
-                            className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                            className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
                               activeWorksheetSummary.passed
                                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                                 : 'bg-rose-50 border-rose-200 text-rose-900'
                             }`}
                           >
                             <span className="font-bold">
-                              Kết quả: {activeWorksheetSummary.correctScore}/
-                              {activeWorksheetSummary.total} câu ({activeWorksheetSummary.pct}%)
+                              Kết quả: {activeWorksheetSummary.correctCount}/
+                              {activeWorksheetSummary.total} câu đúng ({activeWorksheetSummary.pct}%)
                             </span>
                             <span className="font-bold">
                               {activeWorksheetSummary.passed
-                                ? 'Đạt chuẩn thực hành (≥ 80%)'
-                                : 'Chưa đạt 80% — kiểm tra lại mô phỏng'}
+                                ? 'Đã hoàn thành thử thách!'
+                                : `Cần đúng tối thiểu ${activeWorksheetSummary.requiredCorrect}/${activeWorksheetSummary.total} câu — hãy xem gợi ý mô phỏng & thử lại`}
                             </span>
                           </div>
                         )}

@@ -244,10 +244,13 @@ export function TeacherStudentDetailModal({
     );
     const rankInfo = getRankForXp(totalXp, studentGrade);
 
-    const resolvedWeeklyXp = Math.max(
-      0,
-      Math.round(Number(kpiRow?.weeklyXp ?? 0)),
-      Math.round(Number(rosterEntry?.weeklyXpSnapshot ?? 0))
+    const resolvedWeeklyXp = Math.min(
+      Math.max(
+        0,
+        Math.round(Number(kpiRow?.weeklyXp ?? 0)),
+        Math.round(Number(rosterEntry?.weeklyXpSnapshot ?? 0))
+      ),
+      totalXp
     );
     const resolvedWeeklyTarget = Math.max(
       1,

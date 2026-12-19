@@ -190,6 +190,15 @@ export interface UserProfile {
   boundStudentCode?: string;
   boundRosterEntryId?: string;
   gamificationJson?: string;
+  awardedLabIds?: string[];
+  avatarConfig?: {
+    skin: string;
+    hair: string;
+    outfit: string;
+    eyes: string;
+    accessory: string;
+    frameId?: string | null;
+  };
   aiGeminiKey?: string;
   aiGroqKey?: string;
   createdAt?: unknown;
@@ -226,6 +235,14 @@ export interface ClassRosterEntry {
   levelSnapshot?: number;
   streakSnapshot?: number;
   equippedFrameId?: string;
+  avatarConfig?: {
+    skin: string;
+    hair: string;
+    outfit: string;
+    eyes: string;
+    accessory: string;
+    frameId?: string | null;
+  };
   unlockedFrameIds?: string[];
   unlockedBadgeIds?: string[];
   doubleXpCards?: number;
@@ -235,6 +252,11 @@ export interface ClassRosterEntry {
   pinnedCertBadgeLabel?: string;
   pinnedCertBadgeTier?: 'bronze' | 'silver' | 'gold';
   pinnedCertBadgeEmoji?: string;
+  awardedTheoryIds?: string[];
+  awardedChapterIds?: string[];
+  awardedLabIds?: string[];
+  solvedLabIds?: string[];
+  xpResetEpoch?: number;
 }
 
 export interface ClassRoster {

@@ -3,9 +3,9 @@ import {
   BookOpen,
   Crown,
   Flame,
+  Lightbulb,
   Medal,
   RefreshCw,
-  Sparkles,
   Trophy,
   Users,
   Zap,
@@ -18,6 +18,16 @@ import { normalizeGradeKey } from '../utils/examAssignment';
 import { getRankForXp, type RankTier } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
 import { getCurrentWeekWindow, toLocalIsoDateStr } from '../utils/weeklyKpi';
+import { ChristmasSantaHatOverlay } from './Christmas3DIcons';
+import {
+  LeaderboardBackdropSparkles,
+  LeaderboardBannerSnowCap,
+  LeaderboardRosetteMedal,
+  LeaderboardSparkleGlints,
+  PodiumLaurelWreath,
+} from './LeaderboardFrames';
+import { StudentAvatarSvg } from './StudentAvatarSvg';
+import { sanitizeAvatarConfig, type StudentAvatarConfig } from '../utils/studentAvatar';
 
 type LeaderboardTab = 'weekly_xp' | 'total_xp' | 'streak';
 
@@ -31,6 +41,7 @@ interface ClassLeaderboardViewProps {
   currentLevel: number;
   currentStreak: number;
   currentEquippedFrameId: string | null;
+  currentAvatarConfig?: StudentAvatarConfig | null;
   currentPinnedTitleLabel?: string | null;
   currentPinnedTitleTier?: 'bronze' | 'silver' | 'gold' | null;
   currentPinnedCertBadgeLabel?: string | null;
@@ -55,6 +66,7 @@ interface LeaderboardStudentRow {
   rankInfo: RankTier;
   streak: number;
   equippedFrameId: string | null;
+  avatarConfig: StudentAvatarConfig | null;
   pinnedTitleLabel?: string | null;
   pinnedTitleTier?: 'bronze' | 'silver' | 'gold' | null;
   pinnedCertBadgeLabel?: string | null;
@@ -104,7 +116,7 @@ function getLevelAvatarBorder(level: number): {
 } {
   if (level >= 10) {
     return {
-      ringClass: 'ring-3 ring-[#F59E0B] ring-offset-2 ring-offset-amber-50',
+      ringClass: 'ring-4 ring-[#F59E0B] ring-offset-2 ring-offset-amber-50 shadow-[0_0_15px_rgba(245,158,11,0.5)]',
       label: 'Ánh kim Giáng sinh (Cấp 10+)',
     };
   }
@@ -142,6 +154,7 @@ export function ClassLeaderboardView({
   currentLevel,
   currentStreak,
   currentEquippedFrameId,
+  currentAvatarConfig = null,
   currentPinnedTitleLabel = null,
   currentPinnedTitleTier = null,
   currentPinnedCertBadgeLabel = null,
@@ -179,23 +192,36 @@ export function ClassLeaderboardView({
           isStrictFullNameMatch(entry.fullName, currentStudentName));
 
       const sameWeek = entry.weeklyKey === currentWeek.weekKey;
-      const entryTotalXp = isSelf
-        ? currentTotalXp
-        : Math.max(entry.totalXpSnapshot ?? 0, entry.totalBonusXp ?? 0);
-      const entryWeeklyXp = isSelf
-        ? currentWeeklyXp
+      const entryTotalXp = Math.max(
+        0,
+        isSelf
+          ? Math.round(Number(currentTotalXp || 0))
+          : Math.max(
+              Math.round(Number(entry.totalXpSnapshot ?? 0)),
+              Math.round(Number(entry.totalBonusXp ?? 0))
+            )
+      );
+      const rawEntryWeeklyXp = isSelf
+        ? Math.round(Number(currentWeeklyXp || 0))
         : sameWeek
-          ? Math.max(entry.weeklyXpSnapshot ?? 0, entry.weeklyBonusXp ?? 0)
+          ? Math.max(
+              Math.round(Number(entry.weeklyXpSnapshot ?? 0)),
+              Math.round(Number(entry.weeklyBonusXp ?? 0))
+            )
           : 0;
+      const entryWeeklyXp = Math.min(Math.max(0, rawEntryWeeklyXp), entryTotalXp);
       const entryStreak = isSelf
         ? currentStreak
         : Math.max(entry.streakSnapshot ?? 0, computeStreakFromActiveDates(entry.activeDates));
 
       const rosterGrade = normalizeGradeKey(activeClassRoster.className);
       const rankFromXp = getRankForXp(entryTotalXp, rosterGrade).currentRank;
-      const resolvedLevel = isSelf
-        ? Math.max(currentLevel, rankFromXp.level)
-        : Math.max(entry.levelSnapshot ?? 1, rankFromXp.level);
+      const resolvedLevel =
+        (entry.xpResetEpoch ?? 0) > 0
+          ? rankFromXp.level
+          : isSelf
+            ? Math.max(currentLevel, rankFromXp.level)
+            : Math.max(entry.levelSnapshot ?? 1, rankFromXp.level);
       const rankInfo: RankTier =
         resolvedLevel > rankFromXp.level
           ? { ...rankFromXp, level: resolvedLevel }
@@ -219,6 +245,9 @@ export function ClassLeaderboardView({
         rankInfo,
         streak: entryStreak,
         equippedFrameId: frameId,
+        avatarConfig: isSelf
+          ? sanitizeAvatarConfig(currentAvatarConfig)
+          : sanitizeAvatarConfig(entry.avatarConfig),
         pinnedTitleLabel: isSelf ? currentPinnedTitleLabel : entry.pinnedTitleLabel ?? null,
         pinnedTitleTier: isSelf ? currentPinnedTitleTier : entry.pinnedTitleTier ?? null,
         pinnedCertBadgeLabel: isSelf
@@ -260,6 +289,7 @@ export function ClassLeaderboardView({
     currentLevel,
     currentStreak,
     currentEquippedFrameId,
+    currentAvatarConfig,
     currentPinnedTitleLabel,
     currentPinnedTitleTier,
     currentPinnedCertBadgeLabel,
@@ -369,196 +399,258 @@ export function ClassLeaderboardView({
     );
   };
 
+  const restRows = rows.slice(3);
+
+  const renderPodiumMetricLine = (row: LeaderboardStudentRow) => {
+    if (activeTab === 'weekly_xp') {
+      return (
+        <div className="text-[12px] tabular-nums leading-snug">
+          <span className="font-black text-[#3B2814]">
+            {row.weeklyXp.toLocaleString('vi-VN')} XP tuần
+          </span>
+          <span className="mx-1 text-[#A49075]">·</span>
+          <span className="font-semibold text-[#6F5B42]">
+            Tổng {row.totalXp.toLocaleString('vi-VN')} XP
+          </span>
+        </div>
+      );
+    }
+    if (activeTab === 'total_xp') {
+      return (
+        <div className="text-[12px] tabular-nums leading-snug">
+          <span className="font-black text-[#3B2814]">
+            {row.totalXp.toLocaleString('vi-VN')} XP tổng
+          </span>
+          <span className="mx-1 text-[#A49075]">·</span>
+          <span className="font-semibold text-[#6F5B42]">
+            Tuần {row.weeklyXp.toLocaleString('vi-VN')}
+          </span>
+        </div>
+      );
+    }
+    return (
+      <div className="text-[12px] tabular-nums leading-snug">
+        <span className="font-black text-[#3B2814]">
+          Tổng {row.totalXp.toLocaleString('vi-VN')} XP
+        </span>
+        <span className="mx-1 text-[#A49075]">·</span>
+        <span className="font-semibold text-[#6F5B42]">
+          Tuần {row.weeklyXp.toLocaleString('vi-VN')}
+        </span>
+      </div>
+    );
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <section className="rounded-3xl bg-gradient-to-br from-[#FFFDF7] via-white to-[#EEF2FF] border-2 border-amber-200/80 p-5 sm:p-6 shadow-[0_14px_30px_-14px_rgba(79,70,229,0.2)] space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#B45309]">
-              <Sparkles className="w-3.5 h-3.5 text-[#F59E0B]" />
-              <span>Thi đua cùng lớp · Tuần {currentWeek.label}</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
-              Bảng thi đua Lớp {activeClassRoster.className}
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600">
-              Chỉ hiển thị XP, Cấp độ, Danh hiệu và Chuỗi chuyên cần — bảo mật tuyệt đối điểm kiểm tra cá nhân.
-            </p>
-          </div>
+    <div className="relative rounded-3xl bg-gradient-to-b from-[#FDFBF4] via-[#FBF7EE] to-[#F5EEDD] border border-[#EAE0CC] p-4 sm:p-6 space-y-5 shadow-[0_18px_38px_-18px_rgba(120,90,34,0.22)] overflow-hidden">
+      {/* Subtle bokeh backdrop sparkles */}
+      <LeaderboardBackdropSparkles className="absolute inset-x-0 top-0 w-full h-44 opacity-90" />
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-indigo-200 text-xs font-bold text-[#4338CA] tabular-nums">
-              <Users className="w-3.5 h-3.5" />
-              <span>{rows.length} thành viên</span>
+      {/* Top Title Row (matching clean minimalist header in reference) */}
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#3B2814] uppercase flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#FDE68A] via-[#F59E0B] to-[#B45309] text-white flex items-center justify-center shadow-[0_3px_8px_rgba(180,83,9,0.3)] shrink-0">
+              <Trophy className="w-4.5 h-4.5" />
             </span>
-            {onRefresh && (
-              <button
-                type="button"
-                disabled={loading}
-                onClick={onRefresh}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-indigo-200 text-xs font-bold text-[#4338CA] hover:bg-indigo-50 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                <span>Cập nhật</span>
-              </button>
-            )}
-          </div>
+            <span className="truncate">Bảng thi đua Lớp {activeClassRoster.className}</span>
+          </h1>
+          <p className="text-[11px] sm:text-xs font-semibold text-[#856F51] mt-0.5 pl-10">
+            Tuần {currentWeek.label} · Chỉ hiển thị XP, Cấp độ, Danh hiệu &amp; Chuyên cần
+          </p>
         </div>
 
-        {/* 3 Filter Tabs */}
-        <div
-          className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1"
-          role="tablist"
-          aria-label="Bộ lọc bảng xếp hạng lớp"
-        >
-          {(
-            [
-              {
-                id: 'weekly_xp' as const,
-                label: 'Top XP Tuần',
-                sub: 'Bứt phá tuần này',
-                icon: Zap,
-              },
-              {
-                id: 'total_xp' as const,
-                label: 'Top Cấp độ / Tổng XP',
-                sub: 'Tích lũy toàn hành trình',
-                icon: Crown,
-              },
-              {
-                id: 'streak' as const,
-                label: 'Top Chuyên cần (Streak)',
-                sub: 'Kiên trì mỗi ngày',
-                icon: Flame,
-              },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-3 px-4 py-3 rounded-2xl border text-left transition-all cursor-pointer ${
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF8] border border-[#E5D7BE] text-xs font-bold text-[#5C4527] tabular-nums shadow-[0_2px_6px_-2px_rgba(120,90,34,0.12)]">
+            <Users className="w-3.5 h-3.5 text-[#B4831B]" />
+            <span>{rows.length} thành viên</span>
+          </span>
+          {onRefresh && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={onRefresh}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF8] border border-[#E5D7BE] text-xs font-bold text-[#5C4527] hover:bg-[#FEF3C7]/70 cursor-pointer disabled:opacity-60 shadow-[0_2px_6px_-2px_rgba(120,90,34,0.12)] transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#B4831B] ${loading ? 'animate-spin' : ''}`} />
+              <span>Cập nhật</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Cream 3-Tab Pill Container */}
+      <div
+        className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-[#EFE5D1]/90 border border-[#DFCEB2] shadow-inner"
+        role="tablist"
+        aria-label="Bộ lọc bảng xếp hạng lớp"
+      >
+        {(
+          [
+            { id: 'weekly_xp' as const, label: 'Top XP Tuần', icon: Zap },
+            { id: 'total_xp' as const, label: 'Top Cấp độ / Tổng XP', icon: Crown },
+            { id: 'streak' as const, label: 'Top Chuyên cần (Streak)', icon: Flame },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer whitespace-nowrap ${
+                active
+                  ? 'bg-gradient-to-r from-[#5B72F8] via-[#7B57F5] to-[#984CF6] text-white shadow-[0_6px_14px_-4px_rgba(99,70,229,0.58)] ring-1 ring-white/30'
+                  : 'text-[#3B2814] hover:bg-white/45'
+              }`}
+            >
+              <Icon
+                className={`w-4 h-4 shrink-0 ${
                   active
-                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] border-transparent text-white shadow-sm'
-                    : 'bg-white border-indigo-100 text-[#1E1B4B] hover:border-indigo-300 hover:bg-[#F5F7FF]'
+                    ? 'text-[#FDE68A]'
+                    : tab.id === 'total_xp'
+                      ? 'text-[#C28A1B]'
+                      : tab.id === 'streak'
+                        ? 'text-[#EA580C]'
+                        : 'text-[#6D28D9]'
                 }`}
-              >
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    active ? 'bg-white/20 text-amber-200' : 'bg-indigo-50 text-[#6D28D9]'
-                  }`}
-                >
-                  <Icon className="w-4.5 h-4.5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold truncate">{tab.label}</div>
-                  <div
-                    className={`text-[11px] truncate ${
-                      active ? 'text-indigo-100' : 'text-slate-500'
-                    }`}
-                  >
-                    {tab.sub}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+              />
+              <span className="truncate">{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-      {/* Pinned Self-Rank Card */}
+      {/* Pinned Self-Rank Metallic Bronze-Gold Frame with Snow Caps */}
       {selfRow && (
         <section
           aria-label="Thứ hạng hiện tại của em"
-          className="rounded-3xl bg-gradient-to-r from-[#FFFBEB] via-[#FEF3C7]/75 to-[#E0E7FF]/80 border-2 border-[#F59E0B] p-4 sm:p-5 shadow-[0_12px_26px_-12px_rgba(245,158,11,0.45)]"
+          className="relative z-10 pt-3.5"
         >
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-lg flex items-center justify-center shrink-0 shadow-xs tabular-nums">
-                #{selfRankIndex + 1}
+          {/* Thick 3D Snow Caps hugging top-left & top-right corners */}
+          <LeaderboardBannerSnowCap
+            side="left"
+            className="absolute -top-0.5 -left-1.5 w-32 sm:w-44 h-auto z-20"
+          />
+          <LeaderboardBannerSnowCap
+            side="right"
+            className="absolute -top-0.5 -right-1.5 w-32 sm:w-44 h-auto z-20"
+          />
+
+          <div className="relative rounded-3xl border-[3px] border-[#DFB64E] bg-gradient-to-r from-[#C89B2D] via-[#BC8D26] to-[#9B701A] p-4 sm:p-6 shadow-[0_14px_26px_-10px_rgba(146,102,16,0.52),inset_0_2px_0_rgba(255,248,200,0.6),inset_0_-3px_8px_rgba(92,62,8,0.28)] overflow-hidden">
+            {/* Soft top sheen + golden sparkle glints */}
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/18 to-transparent" />
+            <LeaderboardSparkleGlints className="absolute top-0 right-0 w-44 sm:w-56 h-28 opacity-90" />
+
+            <div className="relative z-10 space-y-3">
+              {/* Top label row */}
+              <div className="flex flex-wrap items-center gap-2.5 pl-1">
+                <span className="text-sm sm:text-base font-black tracking-wide text-white uppercase drop-shadow-[0_1px_2px_rgba(92,56,6,0.5)]">
+                  Vị trí của em
+                </span>
+                <span className="inline-flex items-center px-3 py-0.5 rounded-full bg-[#FFF7DB] border border-[#E6C56B] text-xs font-extrabold text-[#5C3A06] shadow-xs tabular-nums">
+                  Hạng {selfRankIndex + 1}/{rows.length}
+                </span>
               </div>
 
-              {(() => {
-                const frameMeta = getNameFrameMeta(selfRow.equippedFrameId);
-                const levelBorder = getLevelAvatarBorder(selfRow.level);
-                return (
-                  <div
-                    className={`w-11 h-11 rounded-full bg-gradient-to-br from-[#7C3AED] to-[#4F46E5] text-white font-extrabold text-xs flex items-center justify-center shrink-0 ${
-                      frameMeta ? frameMeta.avatarRingClass : levelBorder.ringClass
-                    }`}
-                  >
-                    {selfRow.initials}
+              {/* Main 2-column content */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                {/* Left: Rosette Medal + Avatar + Identity */}
+                <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+                  <LeaderboardRosetteMedal
+                    rank={selfRankIndex + 1}
+                    className="w-14 h-16 sm:w-16 sm:h-[74px]"
+                  />
+
+                  <div className="relative shrink-0">
+                    {(() => {
+                      const frameMeta = getNameFrameMeta(selfRow.equippedFrameId);
+                      return (
+                        <div
+                          className={`w-16 h-16 sm:w-[76px] sm:h-[76px] rounded-full p-1 bg-gradient-to-b from-[#FFF3A8] via-[#EAB308] to-[#9A6C0E] shadow-[0_6px_14px_rgba(92,56,6,0.42)] relative ${
+                            frameMeta ? frameMeta.avatarRingClass : ''
+                          }`}
+                        >
+                          <div className="w-full h-full rounded-full overflow-hidden bg-gradient-to-br from-[#14532D] via-[#1E6B45] to-[#0F3D29] text-white font-black text-lg flex items-center justify-center">
+                            {selfRow.avatarConfig ? (
+                              <StudentAvatarSvg config={selfRow.avatarConfig} className="w-full h-full" />
+                            ) : (
+                              selfRow.initials
+                            )}
+                          </div>
+                          {selfRow.avatarConfig?.accessory !== 'acc_noel_hat' && (
+                            <div className="absolute -top-3.5 -right-2 w-8 h-8 pointer-events-none drop-shadow-md">
+                              <ChristmasSantaHatOverlay className="w-full h-full" />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
-                );
-              })()}
 
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#B45309]">
-                    Vị trí của em
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md bg-white/90 border border-amber-300 text-[11px] font-bold text-[#1E1B4B] tabular-nums">
-                    Hạng {selfRankIndex + 1}/{rows.length}
-                  </span>
-                </div>
-                <div className="text-base sm:text-lg font-extrabold text-[#1E1B4B] truncate">
-                  {selfRow.displayName}{' '}
-                  <span className="text-xs font-bold text-[#5B21B6]">
-                    · Cấp {selfRow.level} ({selfRow.rankInfo.title})
-                  </span>
-                </div>
-                {(selfRow.pinnedTitleLabel || selfRow.pinnedCertBadgeLabel) && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {selfRow.pinnedTitleLabel && (
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
-                          selfRow.pinnedTitleTier
-                        )}`}
-                      >
-                        🎓 {selfRow.pinnedTitleLabel}
-                      </span>
+                  <div className="min-w-0 space-y-1">
+                    <h3 className="text-lg sm:text-xl font-black text-white truncate drop-shadow-[0_1px_2px_rgba(92,56,6,0.42)]">
+                      {selfRow.displayName}
+                    </h3>
+                    <div className="text-xs font-bold text-[#FFF3C4] truncate">
+                      Cấp {selfRow.level} ({selfRow.rankInfo.title})
+                    </div>
+                    {(selfRow.pinnedTitleLabel || selfRow.pinnedCertBadgeLabel) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {selfRow.pinnedTitleLabel && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FFF7DB] border border-[#E6C56B] text-[10px] font-extrabold text-[#5C3A06] whitespace-nowrap shadow-xs">
+                            <Trophy className="w-3 h-3 text-[#C28A1B]" />
+                            <span>{selfRow.pinnedTitleLabel}</span>
+                          </span>
+                        )}
+                        {selfRow.pinnedCertBadgeLabel && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap shadow-xs ${getTierPillClass(
+                              selfRow.pinnedCertBadgeTier
+                            )}`}
+                          >
+                            <span>{selfRow.pinnedCertBadgeEmoji || '🏅'}</span>
+                            <span>{selfRow.pinnedCertBadgeLabel}</span>
+                          </span>
+                        )}
+                      </div>
                     )}
-                    {selfRow.pinnedCertBadgeLabel && (
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
-                          selfRow.pinnedCertBadgeTier
-                        )}`}
-                      >
-                        <span>{selfRow.pinnedCertBadgeEmoji || '🏅'}</span>
-                        <span>{selfRow.pinnedCertBadgeLabel}</span>
-                      </span>
-                    )}
+                    <p className="text-[11px] sm:text-xs font-semibold text-[#FFF7D6] leading-snug pt-0.5">
+                      {selfEncourageText}
+                    </p>
                   </div>
-                )}
-                <p className="text-xs font-semibold text-[#92400E] leading-relaxed">
-                  {selfEncourageText}
-                </p>
-              </div>
-            </div>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <div className="px-3.5 py-2 rounded-2xl bg-white/90 border border-amber-200 text-xs tabular-nums">
-                <div className="text-[10px] font-bold uppercase text-slate-500">XP Tuần</div>
-                <div className="text-base font-extrabold text-[#FF5500]">
-                  {selfRow.weeklyXp.toLocaleString('vi-VN')} XP
-                </div>
-              </div>
-              <div className="px-3.5 py-2 rounded-2xl bg-white/90 border border-indigo-200 text-xs tabular-nums">
-                <div className="text-[10px] font-bold uppercase text-slate-500">Tổng XP</div>
-                <div className="text-base font-extrabold text-[#5B21B6]">
-                  {selfRow.totalXp.toLocaleString('vi-VN')} XP
-                </div>
-              </div>
-              <div className="px-3.5 py-2 rounded-2xl bg-white/90 border border-orange-200 text-xs tabular-nums">
-                <div className="text-[10px] font-bold uppercase text-slate-500">Streak</div>
-                <div className="text-base font-extrabold text-[#EA580C]">
-                  {selfRow.streak} ngày
+                {/* Right: Clean 3-row hairline-separated metrics matching reference */}
+                <div className="lg:w-60 shrink-0 rounded-2xl lg:rounded-none bg-black/10 lg:bg-transparent px-4 py-2 lg:p-0 divide-y divide-white/25 tabular-nums text-xs sm:text-sm">
+                  <div className="flex items-center justify-between py-1.5 gap-4">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4]">
+                      XP Tuần:
+                    </span>
+                    <span className="font-black text-white drop-shadow-[0_1px_1px_rgba(92,56,6,0.35)]">
+                      {selfRow.weeklyXp.toLocaleString('vi-VN')} XP
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5 gap-4">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4]">
+                      Tổng XP:
+                    </span>
+                    <span className="font-black text-white drop-shadow-[0_1px_1px_rgba(92,56,6,0.35)]">
+                      {selfRow.totalXp.toLocaleString('vi-VN')} XP
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-1.5 gap-4">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4]">
+                      Chuỗi:
+                    </span>
+                    <span className="font-black text-white inline-flex items-center gap-1 drop-shadow-[0_1px_1px_rgba(92,56,6,0.35)]">
+                      <span>{selfRow.streak} ngày</span>
+                      <Flame className="w-4 h-4 text-[#FDBA74] fill-[#F97316]" />
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -566,81 +658,115 @@ export function ClassLeaderboardView({
         </section>
       )}
 
-      {/* Top 3 Podium */}
+      {/* Top 3 Metallic Beveled Podium Cards with Protruding Rank Tabs & Laurel Wreaths */}
       {topThree.length > 0 && (
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <section className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-5 pt-4">
           {topThree.map((row, idx) => {
-            const rankNum = idx + 1;
+            const rankNum = (idx + 1) as 1 | 2 | 3;
             const frameMeta = getNameFrameMeta(row.equippedFrameId);
             const levelBorder = getLevelAvatarBorder(row.level);
-            const podiumTheme =
+
+            const cardTheme =
               rankNum === 1
-                ? 'from-[#FFFBEB] via-[#FEF3C7]/85 to-white border-amber-400 shadow-[0_12px_26px_-14px_rgba(217,119,6,0.45)]'
+                ? {
+                    outer:
+                      'bg-gradient-to-b from-[#FFFDF1] via-[#FDF4D1] to-[#F7E5A3] border-[#E0B542] shadow-[0_14px_24px_-12px_rgba(180,130,20,0.45),inset_0_2px_0_rgba(255,255,255,0.85)]',
+                    tab: 'bg-gradient-to-b from-[#FFF2AD] via-[#F7D76B] to-[#E2AD2E] border-[#C9931B] text-[#5C3A06]',
+                    ring: 'from-[#FFF3A8] via-[#E5B031] to-[#A6720F]',
+                    medalColor: 'text-[#B45309]',
+                  }
                 : rankNum === 2
-                  ? 'from-slate-50 via-white to-indigo-50/50 border-slate-300'
-                  : 'from-orange-50/75 via-white to-amber-50/40 border-orange-300';
-            const medalBadge =
-              rankNum === 1
-                ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white'
-                : rankNum === 2
-                  ? 'bg-gradient-to-br from-slate-400 to-slate-600 text-white'
-                  : 'bg-gradient-to-br from-orange-400 to-amber-700 text-white';
+                  ? {
+                      outer:
+                        'bg-gradient-to-b from-[#FFFFFF] via-[#F2F5F8] to-[#E2E8F0] border-[#B4C0CE] shadow-[0_12px_22px_-12px_rgba(71,85,105,0.34),inset_0_2px_0_rgba(255,255,255,0.95)]',
+                      tab: 'bg-gradient-to-b from-[#F8FAFC] via-[#E2E8F0] to-[#CBD5E1] border-[#94A3B8] text-[#334155]',
+                      ring: 'from-[#FFFFFF] via-[#CBD5E1] to-[#64748B]',
+                      medalColor: 'text-[#475569]',
+                    }
+                  : {
+                      outer:
+                        'bg-gradient-to-b from-[#FFF9F2] via-[#F7E6D5] to-[#ECCFB2] border-[#C89468] shadow-[0_12px_22px_-12px_rgba(154,88,38,0.34),inset_0_2px_0_rgba(255,255,255,0.85)]',
+                      tab: 'bg-gradient-to-b from-[#FDE7D4] via-[#E9B990] to-[#CE8B58] border-[#A86839] text-[#4B250B]',
+                      ring: 'from-[#FDE6D0] via-[#CE8E5C] to-[#8C5126]',
+                      medalColor: 'text-[#9A4D1E]',
+                    };
 
             return (
-              <div
-                key={row.key}
-                className={`rounded-3xl bg-gradient-to-br ${podiumTheme} border-2 p-5 space-y-3 transition-transform ${
-                  row.isSelf ? 'ring-2 ring-[#7C3AED]/50' : ''
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold ${medalBadge}`}
-                  >
-                    {rankNum === 1 ? (
-                      <Crown className="w-3.5 h-3.5" />
-                    ) : (
-                      <Medal className="w-3.5 h-3.5" />
-                    )}
-                    <span>Hạng #{rankNum}</span>
-                  </span>
+              <div key={row.key} className="relative pt-3.5">
+                {/* Protruding Centered Rank Tab overlapping top border */}
+                <div
+                  className={`absolute top-0 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-4 py-1 rounded-full border text-xs font-black tracking-wide shadow-[0_4px_8px_-2px_rgba(0,0,0,0.16)] whitespace-nowrap ${cardTheme.tab}`}
+                >
+                  {rankNum === 1 ? (
+                    <Crown className={`w-3.5 h-3.5 ${cardTheme.medalColor}`} />
+                  ) : (
+                    <Medal className={`w-3.5 h-3.5 ${cardTheme.medalColor}`} />
+                  )}
+                  <span>Hạng #{rankNum}</span>
+                </div>
+
+                {/* Card Body */}
+                <div
+                  className={`relative h-full rounded-3xl border-[3px] px-4 pt-8 pb-5 flex flex-col items-center text-center justify-between gap-2.5 transition-transform hover:-translate-y-0.5 ${cardTheme.outer} ${
+                    row.isSelf ? 'ring-2 ring-[#7C3AED]/70 ring-offset-2 ring-offset-[#FBF7EE]' : ''
+                  }`}
+                >
                   {row.isSelf && (
-                    <span className="px-2 py-0.5 rounded-md bg-[#7C3AED] text-white text-[10px] font-extrabold uppercase">
+                    <span className="absolute top-3 right-3 px-2 py-0.5 rounded-full bg-[#7C3AED] text-white text-[10px] font-extrabold uppercase shadow-xs">
                       Em
                     </span>
                   )}
-                </div>
 
-                <div className="flex items-center gap-3">
-                  <div
-                    title={frameMeta ? frameMeta.name : levelBorder.label}
-                    className={`w-12 h-12 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#6D28D9] text-white font-extrabold text-sm flex items-center justify-center shrink-0 ${
-                      frameMeta ? frameMeta.avatarRingClass : levelBorder.ringClass
-                    }`}
-                  >
-                    {row.initials}
+                  {/* Laurel Wreath + Circular Avatar */}
+                  <div className="relative flex items-center justify-center w-32 h-[106px] shrink-0">
+                    <PodiumLaurelWreath
+                      tier={rankNum}
+                      className="absolute inset-0 w-full h-full"
+                    />
+                    <div
+                      title={frameMeta ? frameMeta.name : levelBorder.label}
+                      className={`relative z-10 w-[72px] h-[72px] rounded-full p-[3px] bg-gradient-to-b ${cardTheme.ring} shadow-[0_4px_10px_rgba(0,0,0,0.18)] ${
+                        frameMeta ? frameMeta.avatarRingClass : ''
+                      }`}
+                    >
+                      <div className="w-full h-full rounded-full overflow-hidden bg-[#FFF7ED] text-[#3B2814] font-black text-lg flex items-center justify-center">
+                        {row.avatarConfig ? (
+                          <StudentAvatarSvg config={row.avatarConfig} className="w-full h-full" />
+                        ) : (
+                          row.initials
+                        )}
+                      </div>
+                      {rankNum === 1 && row.avatarConfig?.accessory !== 'acc_noel_hat' && (
+                        <div className="absolute -top-3.5 -right-2 w-8 h-8 pointer-events-none drop-shadow-md">
+                          <ChristmasSantaHatOverlay className="w-full h-full" />
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-base font-extrabold text-[#1E1B4B] truncate">
+
+                  {/* Identity */}
+                  <div className="w-full space-y-1">
+                    <h4 className="text-base sm:text-[17px] font-black text-[#3B2814] truncate">
                       {row.displayName}
-                    </div>
-                    <div className="text-xs font-bold text-[#5B21B6] truncate">
+                    </h4>
+                    <p className="text-xs font-bold text-[#7A6245] truncate">
                       Cấp {row.level} · {row.rankInfo.title}
-                    </div>
+                    </p>
                     {(row.pinnedTitleLabel || row.pinnedCertBadgeLabel) && (
-                      <div className="flex flex-wrap items-center gap-1 mt-1">
+                      <div className="flex flex-wrap items-center justify-center gap-1 pt-0.5">
                         {row.pinnedTitleLabel && (
                           <span
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap shadow-2xs ${getTierPillClass(
                               row.pinnedTitleTier
                             )}`}
                           >
-                            🎓 {row.pinnedTitleLabel}
+                            <Trophy className="w-3 h-3 opacity-80" />
+                            <span>{row.pinnedTitleLabel}</span>
                           </span>
                         )}
                         {row.pinnedCertBadgeLabel && (
                           <span
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap shadow-2xs ${getTierPillClass(
                               row.pinnedCertBadgeTier
                             )}`}
                           >
@@ -651,14 +777,15 @@ export function ClassLeaderboardView({
                       </div>
                     )}
                   </div>
-                </div>
 
-                <div className="pt-2 border-t border-black/5 flex items-center justify-between text-xs tabular-nums">
-                  <span className="inline-flex items-center gap-1 font-bold text-[#EA580C]">
-                    <Flame className="w-3.5 h-3.5" />
-                    <span>{row.streak} ngày</span>
-                  </span>
-                  {renderMetricBadge(row)}
+                  {/* Stats Footer */}
+                  <div className="w-full pt-1.5 space-y-1">
+                    {renderPodiumMetricLine(row)}
+                    <div className="inline-flex items-center gap-1 text-xs font-extrabold text-[#C2410C] tabular-nums">
+                      <Flame className="w-3.5 h-3.5 text-[#F97316] fill-[#FDBA74]" />
+                      <span>{row.streak} ngày</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             );
@@ -666,122 +793,122 @@ export function ClassLeaderboardView({
         </section>
       )}
 
-      {/* Full Class Ranking List */}
-      <section className="bg-white border border-indigo-100 rounded-3xl p-5 sm:p-6 space-y-4 shadow-[0_12px_28px_-14px_rgba(79,70,229,0.16)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-indigo-50">
-          <div className="inline-flex items-center gap-2 text-sm font-extrabold text-[#1E1B4B]">
-            <Award className="w-4 h-4 text-[#FF7A00]" />
-            <span>Bảng xếp hạng toàn Lớp {activeClassRoster.className}</span>
+      {/* Remaining Class Ranking List (#4, #5, ...) — clean slim ivory cards */}
+      {rows.length === 0 ? (
+        <section className="relative z-10 rounded-2xl bg-[#FFFDF8] border border-[#EAE0CC] py-10 text-center text-sm font-medium text-[#7A6245]">
+          Lớp chưa có danh sách học sinh để xếp hạng.
+        </section>
+      ) : restRows.length > 0 ? (
+        <section className="relative z-10 space-y-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#6F5B42]">
+              <Award className="w-4 h-4 text-[#C28A1B]" />
+              <span>Hạng tiếp theo trong lớp</span>
+            </div>
+            <span className="text-[11px] font-medium text-[#8C775A]">
+              Viền Avatar mở khóa theo cấp (2+ Đồng · 5+ Bạc · 8+ Vàng · 10+ Ánh kim)
+            </span>
           </div>
-          <span className="text-xs text-slate-500">
-            Viền Avatar mở khóa theo cấp (Cấp 2+ Đồng · 5+ Bạc · 8+ Vàng · 10+ Ánh kim)
-          </span>
-        </div>
 
-        {rows.length === 0 ? (
-          <div className="py-10 text-center text-sm text-slate-500">
-            Lớp chưa có danh sách học sinh để xếp hạng.
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {rows.map((row, idx) => {
-              const rankNum = idx + 1;
+          <div className="space-y-2">
+            {restRows.map((row, idx) => {
+              const rankNum = idx + 4;
               const frameMeta = getNameFrameMeta(row.equippedFrameId);
               const levelBorder = getLevelAvatarBorder(row.level);
 
               return (
                 <div
                   key={row.key}
-                  className={`rounded-2xl p-3.5 sm:px-4 flex flex-wrap items-center justify-between gap-3 transition-colors ${
+                  className={`rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
                     row.isSelf
-                      ? 'bg-gradient-to-r from-[#EEF2FF] via-[#F5F3FF] to-[#FFFBEB] border-2 border-[#7C3AED]'
+                      ? 'bg-gradient-to-r from-[#FFFBEB] via-[#FEF3C7]/80 to-[#EEF2FF]/70 border-2 border-[#D99E1F] shadow-[0_6px_14px_-8px_rgba(180,130,20,0.4)]'
                       : frameMeta
                         ? frameMeta.containerClass
-                        : 'bg-[#F8FAFC] border border-slate-200/80 hover:border-indigo-200'
+                        : 'bg-[#FFFDF8]/95 border border-[#EDE2CE] hover:border-[#DEC9A2] shadow-[0_2px_6px_-2px_rgba(120,90,34,0.08)]'
                   }`}
                 >
-                  <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <div
-                      className={`w-9 h-9 rounded-xl font-extrabold text-xs flex items-center justify-center shrink-0 tabular-nums ${
-                        rankNum === 1
-                          ? 'bg-amber-400 text-amber-950'
-                          : rankNum === 2
-                            ? 'bg-slate-300 text-slate-900'
-                            : rankNum === 3
-                              ? 'bg-orange-300 text-orange-950'
-                              : 'bg-white border border-slate-200 text-slate-600'
-                      }`}
-                    >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <span className="w-9 text-sm font-black text-[#6F5B42] tabular-nums shrink-0">
                       #{rankNum}
-                    </div>
+                    </span>
 
                     <div
                       title={frameMeta ? frameMeta.name : levelBorder.label}
-                      className={`w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#4F46E5] text-white font-extrabold text-xs flex items-center justify-center shrink-0 ${
+                      className={`w-10 h-10 rounded-full bg-gradient-to-br from-[#F3E6CE] to-[#E3CFA9] text-[#4B361F] font-black text-xs flex items-center justify-center shrink-0 overflow-hidden ${
                         frameMeta ? frameMeta.avatarRingClass : levelBorder.ringClass
                       }`}
                     >
-                      {row.initials}
+                      {row.avatarConfig ? (
+                        <StudentAvatarSvg config={row.avatarConfig} className="w-full h-full" />
+                      ) : (
+                        row.initials
+                      )}
                     </div>
 
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-extrabold text-[#1E1B4B] truncate">
-                          {row.displayName}
+                    <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-sm font-black text-[#3B2814] truncate">
+                        {row.displayName}
+                      </span>
+                      {row.isSelf && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[#7C3AED] text-white text-[10px] font-extrabold">
+                          Em
                         </span>
-                        {row.isSelf && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#7C3AED] text-white text-[10px] font-bold">
-                            Em
-                          </span>
-                        )}
-                        {row.pinnedTitleLabel && (
-                          <span
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
-                              row.pinnedTitleTier
-                            )}`}
-                          >
-                            🎓 {row.pinnedTitleLabel}
-                          </span>
-                        )}
-                        {row.pinnedCertBadgeLabel && (
-                          <span
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
-                              row.pinnedCertBadgeTier
-                            )}`}
-                          >
-                            <span>{row.pinnedCertBadgeEmoji || '🏅'}</span>
-                            <span>{row.pinnedCertBadgeLabel}</span>
-                          </span>
-                        )}
-                        {frameMeta && (
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/80 border border-black/10 ${frameMeta.pillTextClass}`}
-                          >
-                            {frameMeta.shortTag}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      )}
+                      {row.pinnedTitleLabel && (
                         <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-bold ${row.rankInfo.badgeBgClass} ${row.rankInfo.badgeBorderClass} ${row.rankInfo.badgeTextClass}`}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                            row.pinnedTitleTier
+                          )}`}
                         >
-                          Cấp {row.level} · {row.rankInfo.title}
+                          <Trophy className="w-2.5 h-2.5 opacity-80" />
+                          <span>{row.pinnedTitleLabel}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1 font-bold text-[#EA580C] tabular-nums">
-                          <Flame className="w-3 h-3" />
-                          <span>Streak {row.streak} ngày</span>
+                      )}
+                      {row.pinnedCertBadgeLabel && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap ${getTierPillClass(
+                            row.pinnedCertBadgeTier
+                          )}`}
+                        >
+                          <span>{row.pinnedCertBadgeEmoji || '🏅'}</span>
+                          <span>{row.pinnedCertBadgeLabel}</span>
                         </span>
-                      </div>
+                      )}
+                      {frameMeta && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/85 border border-black/10 ${frameMeta.pillTextClass}`}
+                        >
+                          {frameMeta.shortTag}
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  <div className="shrink-0">{renderMetricBadge(row)}</div>
+                  {/* Right-aligned slim metrics matching reference (#4, #5...) */}
+                  <div className="flex items-center gap-4 sm:gap-6 shrink-0 tabular-nums text-xs sm:text-sm">
+                    <span className="font-bold text-[#6F5B42] whitespace-nowrap">
+                      Cấp {row.level}
+                    </span>
+                    <div className="w-28 text-right">{renderMetricBadge(row)}</div>
+                    <span className="w-16 text-right font-bold text-[#7A6245] whitespace-nowrap inline-flex items-center justify-end gap-1">
+                      <Flame className="w-3.5 h-3.5 text-[#F97316]" />
+                      <span>{row.streak} ngày</span>
+                    </span>
+                  </div>
                 </div>
               );
             })}
           </div>
-        )}
-      </section>
+        </section>
+      ) : null}
+
+      {/* Soft Beige Footer Tip Strip */}
+      <footer className="relative z-10 rounded-xl bg-[#F2E8D5]/80 border border-[#E4D6BC] px-4 py-2.5 flex items-center justify-center gap-2 text-center text-xs font-semibold text-[#5C4527]">
+        <Lightbulb className="w-4 h-4 text-[#C28A1B] shrink-0" />
+        <span>
+          Thăng hạng bằng cách tích lũy XP qua luyện tập, thí nghiệm và kiểm tra lí thuyết tuần này!
+        </span>
+      </footer>
     </div>
   );
 }

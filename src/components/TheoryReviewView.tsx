@@ -5,23 +5,31 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Circle,
+  ClipboardCheck,
   Compass,
   FileText,
   FlaskConical,
   GraduationCap,
+  HelpCircle,
   Layers,
   Maximize2,
+  RotateCcw,
   Search,
   Sparkles,
   Trophy,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import {
   GRADE_CURRICULUM_PACKS,
   type PhysicsGradeId,
 } from '../data/physicsTheoryCurriculum';
+import {
+  getMiniQuizPassThreshold,
+  getMiniQuizQuestionsForForm,
+  type TheoryMiniQuizQuestion,
+} from '../data/theoryMiniQuizBank';
 import {
   getChapterTheme,
   getTopicIllustration,
@@ -33,9 +41,12 @@ import type {
 } from '../data/vatLi12TheoryData';
 import type { ReferenceMaterial, StudentJournalEntry } from '../types';
 import {
+  awardTheoryQuizCompletion,
+  type StudentRewardState,
+} from '../utils/mysteryRewards';
+import {
   computeStudentProgression,
   loadMasteredFormIds,
-  saveMasteredFormIds,
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
 import { MathText } from './MathText';
@@ -48,6 +59,10 @@ interface TheoryReviewViewProps {
   entries?: StudentJournalEntry[];
   initialGrade?: PhysicsGradeId;
   onOpenProgress?: () => void;
+  studentKey?: string;
+  awardedTheoryIds?: string[];
+  awardedChapterIds?: string[];
+  onTheoryQuizCompleted?: (nextRewardState: StudentRewardState) => void;
 }
 
 function formMatchesQuery(form: TheoryForm, query: string): boolean {
@@ -103,6 +118,10 @@ export function TheoryReviewView({
   entries = [],
   initialGrade = '12',
   onOpenProgress,
+  studentKey = 'guest',
+  awardedTheoryIds = [],
+  awardedChapterIds = [],
+  onTheoryQuizCompleted,
 }: TheoryReviewViewProps) {
   const [activeGrade, setActiveGrade] = useState<PhysicsGradeId>(initialGrade);
   const [selectedChapterId, setSelectedChapterId] = useState<string>('all');
@@ -112,6 +131,7 @@ export function TheoryReviewView({
   );
   const [activeFormFilterId, setActiveFormFilterId] = useState<string | null>(null);
   const [masteredIds, setMasteredIds] = useState<Set<string>>(() => loadMasteredFormIds());
+  const [needsReviewIds, setNeedsReviewIds] = useState<Set<string>>(() => new Set());
   const [showRefSummaries, setShowRefSummaries] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [xpRewardBanner, setXpRewardBanner] = useState<{
@@ -119,6 +139,23 @@ export function TheoryReviewView({
     formTitle: string;
     newRankTitle?: string;
     chapterBonus?: boolean;
+  } | null>(null);
+  const [activeQuizModal, setActiveQuizModal] = useState<{
+    form: TheoryForm;
+    chapter: TheoryChapter;
+    questions: TheoryMiniQuizQuestion[];
+  } | null>(null);
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, number | boolean>>({});
+  const [quizResult, setQuizResult] = useState<{
+    submitted: boolean;
+    correctCount: number;
+    totalCount: number;
+    requiredCount: number;
+    passed: boolean;
+    xpGained: number;
+    alreadyAwarded: boolean;
+    chapterBonus: boolean;
+    newRankTitle?: string;
   } | null>(null);
   const [zoomedIllustration, setZoomedIllustration] = useState<{
     src: string;
@@ -148,25 +185,51 @@ export function TheoryReviewView({
     };
   }, []);
 
+  const awardedTheorySet = useMemo(
+    () => new Set(awardedTheoryIds),
+    [awardedTheoryIds]
+  );
+  const awardedChapterSet = useMemo(
+    () => new Set(awardedChapterIds),
+    [awardedChapterIds]
+  );
+  const completedIds = useMemo(
+    () => new Set([...masteredIds, ...awardedTheorySet]),
+    [masteredIds, awardedTheorySet]
+  );
+
   const activeGradeMeta = GRADE_CURRICULUM_PACKS[activeGrade];
   const gradeChapters = activeGradeMeta.chapters;
 
   const progression = useMemo(
-    () => computeStudentProgression(entries, masteredIds),
-    [entries, masteredIds]
+    () =>
+      computeStudentProgression(
+        entries,
+        completedIds,
+        undefined,
+        undefined,
+        0,
+        undefined,
+        undefined,
+        undefined,
+        activeGrade,
+        awardedTheorySet,
+        awardedChapterSet
+      ),
+    [entries, completedIds, activeGrade, awardedTheorySet, awardedChapterSet]
   );
 
   const gradeFormStats = useMemo(() => {
     const allIds = gradeChapters.flatMap((ch) =>
       ch.topics.flatMap((t) => t.forms.map((f) => f.id))
     );
-    const done = allIds.filter((id) => masteredIds.has(id)).length;
+    const done = allIds.filter((id) => completedIds.has(id)).length;
     return {
       total: allIds.length,
       done,
       pct: allIds.length > 0 ? Math.round((done / allIds.length) * 100) : 0,
     };
-  }, [gradeChapters, masteredIds]);
+  }, [gradeChapters, completedIds]);
 
   const handleSelectGrade = (grade: PhysicsGradeId) => {
     setActiveGrade(grade);
@@ -263,38 +326,152 @@ export function TheoryReviewView({
     return single ? [single] : activeEntry.topic.forms;
   }, [activeEntry, activeFormFilterId]);
 
-  const toggleMastered = (formId: string, formTitle: string) => {
-    const wasMastered = masteredIds.has(formId);
-    const next = new Set(masteredIds);
-    if (wasMastered) {
-      next.delete(formId);
-    } else {
-      next.add(formId);
-    }
-    const prevProg = computeStudentProgression(entries, masteredIds);
-    const nextProg = computeStudentProgression(entries, next);
-    setMasteredIds(next);
-    saveMasteredFormIds(next);
+  const openMiniQuiz = (form: TheoryForm, chapter: TheoryChapter) => {
+    const questions = getMiniQuizQuestionsForForm(form.id, chapter.id);
+    setQuizAnswers({});
+    setQuizResult(null);
+    setActiveQuizModal({ form, chapter, questions });
+  };
 
-    if (roleLabel === 'student') {
-      if (!wasMastered) {
-        const xpGained = Math.max(25, nextProg.totalXp - prevProg.totalXp);
-        const chapterBonus =
-          nextProg.completedChaptersCount > prevProg.completedChaptersCount;
-        const newRankTitle =
-          nextProg.currentRank.level > prevProg.currentRank.level
-            ? nextProg.currentRank.title
-            : undefined;
-        setXpRewardBanner({
-          xpGained,
-          formTitle,
-          newRankTitle,
-          chapterBonus,
-        });
-      } else {
-        setXpRewardBanner(null);
+  const handleRetryMiniQuiz = () => {
+    setQuizAnswers({});
+    setQuizResult(null);
+  };
+
+  const handleSubmitMiniQuiz = () => {
+    if (!activeQuizModal) return;
+    const { form, chapter, questions } = activeQuizModal;
+    let correctCount = 0;
+    questions.forEach((q) => {
+      const chosen = quizAnswers[q.id];
+      if (q.type === 'mcq' && chosen === q.correctOption) {
+        correctCount += 1;
+      } else if (q.type === 'true_false' && chosen === q.correctBool) {
+        correctCount += 1;
       }
+    });
+
+    const totalCount = questions.length;
+    const requiredCount = getMiniQuizPassThreshold(totalCount);
+    const passed = correctCount >= requiredCount;
+
+    if (!passed) {
+      setNeedsReviewIds((prev) => {
+        const next = new Set(prev);
+        next.add(form.id);
+        return next;
+      });
+      setQuizResult({
+        submitted: true,
+        correctCount,
+        totalCount,
+        requiredCount,
+        passed: false,
+        xpGained: 0,
+        alreadyAwarded: completedIds.has(form.id),
+        chapterBonus: false,
+      });
+      return;
     }
+
+    setNeedsReviewIds((prev) => {
+      if (!prev.has(form.id)) return prev;
+      const next = new Set(prev);
+      next.delete(form.id);
+      return next;
+    });
+
+    if (roleLabel !== 'student') {
+      setQuizResult({
+        submitted: true,
+        correctCount,
+        totalCount,
+        requiredCount,
+        passed: true,
+        xpGained: 0,
+        alreadyAwarded: true,
+        chapterBonus: false,
+      });
+      return;
+    }
+
+    const wasAlreadyCompleted = completedIds.has(form.id);
+    const prevProg = computeStudentProgression(
+      entries,
+      completedIds,
+      undefined,
+      undefined,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      activeGrade,
+      awardedTheorySet,
+      awardedChapterSet
+    );
+
+    const chapterFormIds = chapter.topics.flatMap((t) => t.forms.map((f) => f.id));
+    const awardOutcome = awardTheoryQuizCompletion({
+      studentKey,
+      theoryId: form.id,
+      chapterId: chapter.id,
+      chapterFormIds,
+    });
+
+    const nextMastered = loadMasteredFormIds();
+    setMasteredIds(nextMastered);
+
+    const nextAwardedTheory = new Set(awardOutcome.state.awardedTheoryIds);
+    const nextAwardedChapter = new Set(awardOutcome.state.awardedChapterIds);
+    const nextCompleted = new Set([...nextMastered, ...nextAwardedTheory]);
+
+    const nextProg = computeStudentProgression(
+      entries,
+      nextCompleted,
+      undefined,
+      undefined,
+      0,
+      undefined,
+      undefined,
+      undefined,
+      activeGrade,
+      nextAwardedTheory,
+      nextAwardedChapter
+    );
+
+    onTheoryQuizCompleted?.(awardOutcome.state);
+
+    const xpDelta = Math.max(0, nextProg.totalXp - prevProg.totalXp);
+    const actualXpGained = wasAlreadyCompleted ? 0 : xpDelta;
+    const chapterBonus =
+      !wasAlreadyCompleted &&
+      (awardOutcome.chapterAwardedNow ||
+        nextProg.completedChaptersCount > prevProg.completedChaptersCount);
+    const newRankTitle =
+      nextProg.currentRank.level > prevProg.currentRank.level
+        ? nextProg.currentRank.title
+        : undefined;
+
+    if (actualXpGained > 0) {
+      setXpRewardBanner({
+        xpGained: actualXpGained,
+        formTitle: form.title,
+        newRankTitle,
+        chapterBonus,
+      });
+    }
+
+    setQuizResult({
+      submitted: true,
+      correctCount,
+      totalCount,
+      requiredCount,
+      passed: true,
+      xpGained: actualXpGained,
+      alreadyAwarded: wasAlreadyCompleted || actualXpGained === 0,
+      chapterBonus,
+      newRankTitle,
+    });
   };
 
   // Optional pure-theory summaries from Teacher's Reference Bank (strictly knowledgeSummary only, NEVER questions)
@@ -327,7 +504,7 @@ export function TheoryReviewView({
             (s, c) =>
               s +
               c.topics.reduce(
-                (ts, t) => ts + t.forms.filter((f) => masteredIds.has(f.id)).length,
+                (ts, t) => ts + t.forms.filter((f) => completedIds.has(f.id)).length,
                 0
               ),
             0
@@ -412,7 +589,7 @@ export function TheoryReviewView({
             >
               {activeGradeMeta.description}{' '}
               {roleLabel === 'student'
-                ? 'Mỗi dạng nắm vững được cộng +25 XP (+50 XP khi trọn chương)!'
+                ? 'Vượt qua kiểm tra nhanh mỗi dạng lí thuyết để được cộng +25 XP (+50 XP khi trọn chương)!'
                 : 'Tài liệu trình chiếu & ôn tập lí thuyết thuần túy, phân màu theo từng Chương.'}
             </p>
           </div>
@@ -676,7 +853,7 @@ export function TheoryReviewView({
                       {chapter.topics.map((topic) => {
                         const isTopicSelected = activeEntry?.topic.id === topic.id;
                         const doneInTopic = topic.forms.filter((f) =>
-                          masteredIds.has(f.id)
+                          completedIds.has(f.id)
                         ).length;
 
                         return (
@@ -714,7 +891,7 @@ export function TheoryReviewView({
                             {isTopicSelected && (
                               <div className="pl-3 space-y-1 pt-0.5">
                                 {topic.forms.map((form) => {
-                                  const isFormDone = masteredIds.has(form.id);
+                                  const isFormDone = completedIds.has(form.id);
                                   const isFormFocused = activeFormFilterId === form.id;
                                   return (
                                     <button
@@ -865,7 +1042,12 @@ export function TheoryReviewView({
 
               {/* Forms List inside Topic */}
               {visibleForms.map((form) => {
-                const isMastered = masteredIds.has(form.id);
+                const isCompleted = completedIds.has(form.id);
+                const needsReview = !isCompleted && needsReviewIds.has(form.id);
+                const formQuizQuestions = getMiniQuizQuestionsForForm(
+                  form.id,
+                  activeEntry.chapter.id
+                );
                 return (
                   <article
                     key={form.id}
@@ -873,7 +1055,7 @@ export function TheoryReviewView({
                   >
                     {/* Form Header */}
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100">
-                      <div className="space-y-1">
+                      <div className="space-y-1 min-w-0">
                         <div className={`text-xs font-bold ${activeTheme.kickerColorClass}`}>
                           {form.code}
                         </div>
@@ -882,30 +1064,53 @@ export function TheoryReviewView({
                         </h3>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => toggleMastered(form.id, form.title)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                          isMastered
-                            ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
-                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-emerald-600 hover:text-emerald-700'
-                        }`}
-                      >
-                        {isMastered ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {isCompleted ? (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border bg-emerald-50 border-emerald-300 text-emerald-800 text-xs font-bold whitespace-nowrap">
+                              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                              <span>
+                                {roleLabel === 'student'
+                                  ? 'Đã hoàn thành · Đã nhận XP'
+                                  : 'Đã hoàn thành kiểm tra'}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openMiniQuiz(form, activeEntry.chapter)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                              <span>Ôn lại câu hỏi</span>
+                            </button>
+                          </>
                         ) : (
-                          <Circle className="w-4 h-4 shrink-0" />
+                          <>
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap ${
+                                needsReview
+                                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                                  : 'bg-slate-100 border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                              <span>{needsReview ? 'Cần ôn lại' : 'Chưa kiểm tra'}</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openMiniQuiz(form, activeEntry.chapter)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-xs font-bold shadow-xs hover:brightness-105 whitespace-nowrap cursor-pointer transition-all"
+                            >
+                              <ClipboardCheck className="w-4 h-4 shrink-0" />
+                              <span>
+                                {roleLabel === 'student'
+                                  ? `Kiểm tra nhanh (${formQuizQuestions.length} câu)`
+                                  : `Xem kiểm tra nhanh (${formQuizQuestions.length} câu)`}
+                              </span>
+                            </button>
+                          </>
                         )}
-                        <span>
-                          {isMastered
-                            ? roleLabel === 'student'
-                              ? 'Đã nắm (+25 XP)'
-                              : 'Đã nắm lí thuyết'
-                            : roleLabel === 'student'
-                              ? 'Đánh dấu đã nắm (+25 XP)'
-                              : 'Đánh dấu đã nắm'}
-                        </span>
-                      </button>
+                      </div>
                     </div>
 
                     {/* Dấu hiệu nhận dạng */}
@@ -1145,6 +1350,335 @@ export function TheoryReviewView({
             </div>
           )}
         </section>
+      )}
+
+      {/* Mini-Quiz Modal for Theory Verification */}
+      {activeQuizModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4"
+          onClick={() => setActiveQuizModal(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Kiểm tra nhanh ${activeQuizModal.form.title}`}
+            className="w-full max-w-2xl max-h-[92vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-gradient-to-r from-indigo-50/90 via-white to-violet-50/80 flex items-start justify-between gap-3 shrink-0">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {activeQuizModal.form.code} · {activeQuizModal.chapter.code}
+                  </span>
+                </div>
+                <h3 className="font-serif text-lg sm:text-xl font-semibold text-slate-900 break-words">
+                  Kiểm tra nhanh: {activeQuizModal.form.title}
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {completedIds.has(activeQuizModal.form.id) ? (
+                    <span>
+                      Bạn đã hoàn thành dạng lí thuyết này trước đó. Lượt ôn lại giúp củng cố kiến thức (không cộng trùng XP).
+                    </span>
+                  ) : (
+                    <span>
+                      Trả lời đúng tối thiểu{' '}
+                      <strong>
+                        {getMiniQuizPassThreshold(activeQuizModal.questions.length)}/
+                        {activeQuizModal.questions.length} câu
+                      </strong>{' '}
+                      để được công nhận Đã nắm vững
+                      {roleLabel === 'student' ? ' và nhận +25 XP' : ''}.
+                    </span>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveQuizModal(null)}
+                aria-label="Đóng hộp thoại kiểm tra nhanh"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 shrink-0 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Questions Body */}
+            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 bg-slate-50/50">
+              {activeQuizModal.questions.map((q, qIdx) => {
+                const chosen = quizAnswers[q.id];
+                const isSubmitted = Boolean(quizResult?.submitted);
+                const isRight =
+                  q.type === 'mcq' ? chosen === q.correctOption : chosen === q.correctBool;
+
+                return (
+                  <div
+                    key={q.id}
+                    className={`rounded-2xl border p-4 space-y-3 bg-white ${
+                      isSubmitted
+                        ? isRight
+                          ? 'border-emerald-300 bg-emerald-50/30'
+                          : 'border-rose-300 bg-rose-50/25'
+                        : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 text-[11px] font-bold tabular-nums">
+                          Câu {qIdx + 1}/{activeQuizModal.questions.length}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          {q.type === 'mcq' ? 'Trắc nghiệm' : 'Đúng / Sai'}
+                        </span>
+                      </div>
+                      {isSubmitted && (
+                        <span
+                          className={`inline-flex items-center gap-1 text-xs font-bold ${
+                            isRight ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {isRight ? (
+                            <>
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>Đúng</span>
+                            </>
+                          ) : (
+                            <>
+                              <XCircle className="w-4 h-4 shrink-0" />
+                              <span>Chưa đúng</span>
+                            </>
+                          )}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="text-sm font-semibold text-slate-900 leading-relaxed break-words [overflow-wrap:anywhere]">
+                      <MathText text={q.prompt} />
+                    </div>
+
+                    {q.type === 'mcq' ? (
+                      <div className="grid grid-cols-1 gap-2">
+                        {q.options.map((opt, optIdx) => {
+                          const letter = String.fromCharCode(65 + optIdx);
+                          const isSelected = chosen === optIdx;
+                          const isCorrectOpt = q.correctOption === optIdx;
+
+                          let btnClass =
+                            'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/40';
+                          if (!isSubmitted && isSelected) {
+                            btnClass =
+                              'border-indigo-600 bg-indigo-50 text-indigo-950 ring-1 ring-indigo-500/30';
+                          } else if (isSubmitted) {
+                            if (isCorrectOpt) {
+                              btnClass =
+                                'border-emerald-500 bg-emerald-50 text-emerald-950 font-semibold';
+                            } else if (isSelected && !isCorrectOpt) {
+                              btnClass = 'border-rose-400 bg-rose-50 text-rose-900';
+                            } else {
+                              btnClass = 'border-slate-200 bg-white text-slate-500 opacity-80';
+                            }
+                          }
+
+                          return (
+                            <button
+                              key={optIdx}
+                              type="button"
+                              disabled={isSubmitted}
+                              onClick={() =>
+                                setQuizAnswers((prev) => ({ ...prev, [q.id]: optIdx }))
+                              }
+                              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border text-left text-xs sm:text-sm flex items-start gap-2.5 transition-all whitespace-normal break-words [overflow-wrap:anywhere] ${
+                                isSubmitted ? 'cursor-default' : 'cursor-pointer'
+                              } ${btnClass}`}
+                            >
+                              <span
+                                className={`w-6 h-6 rounded-lg text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                                  isSubmitted && isCorrectOpt
+                                    ? 'bg-emerald-600 text-white'
+                                    : isSubmitted && isSelected && !isCorrectOpt
+                                      ? 'bg-rose-600 text-white'
+                                      : isSelected
+                                        ? 'bg-indigo-600 text-white'
+                                        : 'bg-white border border-slate-300 text-slate-700'
+                                }`}
+                              >
+                                {letter}
+                              </span>
+                              <span className="flex-1 min-w-0 leading-relaxed">
+                                <MathText text={opt} inline />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {([true, false] as const).map((boolVal) => {
+                          const isSelected = chosen === boolVal;
+                          const isCorrectBool = q.correctBool === boolVal;
+
+                          let btnClass =
+                            'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/40';
+                          if (!isSubmitted && isSelected) {
+                            btnClass =
+                              'border-indigo-600 bg-indigo-50 text-indigo-950 ring-1 ring-indigo-500/30';
+                          } else if (isSubmitted) {
+                            if (isCorrectBool) {
+                              btnClass =
+                                'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold';
+                            } else if (isSelected && !isCorrectBool) {
+                              btnClass = 'border-rose-400 bg-rose-50 text-rose-900';
+                            } else {
+                              btnClass = 'border-slate-200 bg-white text-slate-500 opacity-80';
+                            }
+                          }
+
+                          return (
+                            <button
+                              key={String(boolVal)}
+                              type="button"
+                              disabled={isSubmitted}
+                              onClick={() =>
+                                setQuizAnswers((prev) => ({ ...prev, [q.id]: boolVal }))
+                              }
+                              className={`min-h-[46px] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-all ${
+                                isSubmitted ? 'cursor-default' : 'cursor-pointer'
+                              } ${btnClass}`}
+                            >
+                              <span>{boolVal ? 'Đúng' : 'Sai'}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {isSubmitted && (
+                      <div
+                        className={`p-3 rounded-xl border text-xs leading-relaxed break-words ${
+                          isRight
+                            ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
+                            : 'bg-amber-50/90 border-amber-200 text-amber-950'
+                        }`}
+                      >
+                        <strong className="mr-1">
+                          {isRight ? 'Giải thích:' : 'Gợi ý ôn lại:'}
+                        </strong>
+                        <MathText text={q.explanation} inline />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-4 sm:px-6 py-4 border-t border-slate-200 bg-white space-y-3 shrink-0">
+              {quizResult?.submitted && (
+                <div
+                  className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2.5 ${
+                    quizResult.passed
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                      : 'bg-amber-50 border-amber-300 text-amber-950'
+                  }`}
+                >
+                  {quizResult.passed ? (
+                    <Trophy className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  )}
+                  <div className="space-y-0.5">
+                    <div className="font-bold">
+                      {quizResult.passed
+                        ? quizResult.xpGained > 0
+                          ? `Xuất sắc! Đúng ${quizResult.correctCount}/${quizResult.totalCount} câu — Nhận +${quizResult.xpGained} XP!`
+                          : roleLabel === 'student'
+                            ? `Hoàn thành ôn tập (${quizResult.correctCount}/${quizResult.totalCount} câu đúng)!`
+                            : `Đạt yêu cầu (${quizResult.correctCount}/${quizResult.totalCount} câu đúng)!`
+                        : `Chưa đạt (${quizResult.correctCount}/${quizResult.totalCount} câu đúng — cần tối thiểu ${quizResult.requiredCount}/${quizResult.totalCount} câu).`}
+                    </div>
+                    <div className="text-xs opacity-90">
+                      {quizResult.passed ? (
+                        quizResult.xpGained > 0 ? (
+                          <span>
+                            Dạng lí thuyết đã được ghi nhận "Đã nắm vững".
+                            {quizResult.chapterBonus ? ' Đã mở khóa +50 XP thưởng trọn chương!' : ''}
+                            {quizResult.newRankTitle
+                              ? ` Chúc mừng thăng cấp: ${quizResult.newRankTitle}!`
+                              : ''}
+                          </span>
+                        ) : roleLabel === 'student' ? (
+                          'Dạng này đã được công nhận và cộng XP trước đó (không cộng trùng XP).'
+                        ) : (
+                          'Chế độ xem trước của Giáo viên.'
+                        )
+                      ) : (
+                        'Bạn chưa được cộng XP (0 XP). Hãy đọc lại gợi ý ở trên và bấm Thử lại nhé!'
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                {!quizResult?.submitted ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveQuizModal(null)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Đóng
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeQuizModal.questions.some(
+                        (q) => quizAnswers[q.id] === undefined
+                      )}
+                      onClick={handleSubmitMiniQuiz}
+                      className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-xs font-bold shadow-xs hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      Kiểm tra kết quả (
+                      {
+                        activeQuizModal.questions.filter(
+                          (q) => quizAnswers[q.id] !== undefined
+                        ).length
+                      }
+                      /{activeQuizModal.questions.length})
+                    </button>
+                  </>
+                ) : quizResult.passed ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveQuizModal(null)}
+                    className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+                  >
+                    Hoàn tất
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveQuizModal(null)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Đóng để ôn lại
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRetryMiniQuiz}
+                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Thử lại</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Lightbox Modal for Zooming Topic Illustration */}

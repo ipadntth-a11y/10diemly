@@ -89,6 +89,8 @@ import {
   UnlockCelebrationModal,
   type UnlockCelebrationItem,
 } from './UnlockCelebrationModal';
+import { StudentAvatarBuilderModal, type AvatarConfig } from './StudentAvatarBuilderModal';
+import { StudentAvatarSvg } from './StudentAvatarSvg';
 
 interface StudentProgressViewProps {
   studentName: string;
@@ -114,6 +116,7 @@ interface StudentProgressViewProps {
     pinnedTitleId?: string | null;
     pinnedCertBadgeId?: string | null;
   }) => void;
+  onSaveAvatarConfig?: (config: AvatarConfig) => Promise<void> | void;
   onRefresh: () => void;
   onGoToExamRoom: () => void;
   onGoToTheory?: () => void;
@@ -312,6 +315,7 @@ export function StudentProgressView({
   onToggleDoubleXpArmed,
   onEquipFrame,
   onPinShowcase,
+  onSaveAvatarConfig,
   onRefresh,
   onGoToExamRoom,
   onGoToTheory,
@@ -339,6 +343,7 @@ export function StudentProgressView({
   const [showRankRoadmap, setShowRankRoadmap] = useState(false);
   const [showGradeTitlesRoadmap, setShowGradeTitlesRoadmap] = useState(false);
   const [unlockQueue, setUnlockQueue] = useState<UnlockCelebrationItem[]>([]);
+  const [isAvatarBuilderOpen, setIsAvatarBuilderOpen] = useState(false);
 
   useEffect(() => {
     const syncAll = () => {
@@ -386,6 +391,21 @@ export function StudentProgressView({
     [rewardState?.doubleXpSubmissionIds]
   );
 
+  const awardedTheorySet = useMemo(
+    () => new Set(rewardState?.awardedTheoryIds || []),
+    [rewardState?.awardedTheoryIds]
+  );
+
+  const awardedChapterSet = useMemo(
+    () => new Set(rewardState?.awardedChapterIds || []),
+    [rewardState?.awardedChapterIds]
+  );
+
+  const awardedLabSet = useMemo(
+    () => new Set(rewardState?.awardedLabIds || []),
+    [rewardState?.awardedLabIds]
+  );
+
   const baseProgression = useMemo(
     () =>
       computeStudentProgression(
@@ -396,7 +416,11 @@ export function StudentProgressView({
         streakSummary.streakCount,
         submissions,
         doubleXpSubSet,
-        completedWorksheetIds
+        completedWorksheetIds,
+        gradeHint,
+        awardedTheorySet,
+        awardedChapterSet,
+        awardedLabSet
       ),
     [
       entries,
@@ -406,6 +430,10 @@ export function StudentProgressView({
       submissions,
       doubleXpSubSet,
       completedWorksheetIds,
+      gradeHint,
+      awardedTheorySet,
+      awardedChapterSet,
+      awardedLabSet,
     ]
   );
 
@@ -446,7 +474,11 @@ export function StudentProgressView({
         weeklyKpi.effectiveStreakCount,
         submissions,
         doubleXpSubSet,
-        completedWorksheetIds
+        completedWorksheetIds,
+        gradeHint,
+        awardedTheorySet,
+        awardedChapterSet,
+        awardedLabSet
       ),
     [
       entries,
@@ -456,6 +488,10 @@ export function StudentProgressView({
       submissions,
       doubleXpSubSet,
       completedWorksheetIds,
+      gradeHint,
+      awardedTheorySet,
+      awardedChapterSet,
+      awardedLabSet,
     ]
   );
 
@@ -1498,21 +1534,43 @@ export function StudentProgressView({
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-indigo-50">
           <div className="flex items-start gap-3.5">
             {effectiveTheme === 'christmas' ? (
-              <div className="relative w-[76px] h-[78px] shrink-0">
+              <div
+                role="button"
+                tabIndex={0}
+                title="Bấm để tự tạo Avatar cá nhân ✨"
+                onClick={() => setIsAvatarBuilderOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsAvatarBuilderOpen(true);
+                  }
+                }}
+                className={`relative w-[76px] h-[78px] shrink-0 cursor-pointer hover:scale-105 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-full ${equippedFrame ? equippedFrame.avatarRingClass : ''}`}
+              >
+                {rewardState?.avatarConfig ? (
+                  <div
+                    className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden shadow-inner pointer-events-none select-none z-0 bg-[#FFF7ED]"
+                    style={{ top: '52.5%', left: '50.2%', width: '58%', height: '57%' }}
+                  >
+                    <StudentAvatarSvg config={rewardState.avatarConfig} className="w-full h-full" />
+                  </div>
+                ) : null}
                 <img
                   src="/assets/aistudio/frames/profile_avatar_frame.png"
                   alt=""
                   aria-hidden="true"
-                  className="w-full h-full object-contain pointer-events-none select-none"
+                  className="relative z-10 w-full h-full object-contain pointer-events-none select-none"
                 />
+                {!rewardState?.avatarConfig && (
+                  <span
+                    className="absolute z-20 -translate-x-1/2 -translate-y-1/2 text-lg font-extrabold text-white drop-shadow-[0_1px_2px_rgba(124,45,18,0.45)] pointer-events-none select-none"
+                    style={{ top: '52.5%', left: '50.2%' }}
+                  >
+                    {(studentName || 'H').trim().split(/\s+/).slice(-1)[0]?.[0]?.toUpperCase() || 'H'}
+                  </span>
+                )}
                 <span
-                  className="absolute -translate-x-1/2 -translate-y-1/2 text-lg font-extrabold text-white drop-shadow-[0_1px_2px_rgba(124,45,18,0.45)] pointer-events-none select-none"
-                  style={{ top: '52.5%', left: '50.2%' }}
-                >
-                  {(studentName || 'H').trim().split(/\s+/).slice(-1)[0]?.[0]?.toUpperCase() || 'H'}
-                </span>
-                <span
-                  className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] font-extrabold tracking-tight text-[#5C3A06] uppercase whitespace-nowrap leading-none pointer-events-none select-none"
+                  className="absolute z-20 -translate-x-1/2 -translate-y-1/2 text-[9px] font-extrabold tracking-tight text-[#5C3A06] uppercase whitespace-nowrap leading-none pointer-events-none select-none"
                   style={{ top: '88.5%', left: '49%' }}
                 >
                   Cấp {progression.currentRank.level}
@@ -1520,9 +1578,23 @@ export function StudentProgressView({
               </div>
             ) : (
               <div
-                className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass} ${progression.currentRank.badgeTextClass}`}
+                role="button"
+                tabIndex={0}
+                title="Bấm để tự tạo Avatar cá nhân ✨"
+                onClick={() => setIsAvatarBuilderOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsAvatarBuilderOpen(true);
+                  }
+                }}
+                className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 transition-transform overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${progression.currentRank.badgeBgClass} ${progression.currentRank.badgeBorderClass} ${progression.currentRank.badgeTextClass}`}
               >
-                <Trophy className="w-6 h-6" />
+                {rewardState?.avatarConfig ? (
+                  <StudentAvatarSvg config={rewardState.avatarConfig} className="w-full h-full" />
+                ) : (
+                  <Trophy className="w-6 h-6" />
+                )}
               </div>
             )}
             <div className="space-y-1">
@@ -3062,6 +3134,22 @@ export function StudentProgressView({
           </section>
         </>
       )}
+
+      <StudentAvatarBuilderModal
+        isOpen={isAvatarBuilderOpen}
+        onClose={() => setIsAvatarBuilderOpen(false)}
+        studentName={studentName}
+        level={progression.currentRank.level}
+        rankTitle={progression.currentRank.title}
+        initialConfig={rewardState?.avatarConfig}
+        equippedFrameId={rewardState?.equippedFrameId ?? null}
+        unlockedFrameIds={rewardState?.unlockedFrameIds}
+        onSave={async (config) => {
+          if (onSaveAvatarConfig) {
+            await onSaveAvatarConfig(config);
+          }
+        }}
+      />
     </div>
   );
 }

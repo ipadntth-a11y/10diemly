@@ -67,6 +67,24 @@
           "type": "string",
           "maxLength": 16000
         },
+        "awardedLabIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "avatarConfig": {
+          "type": "object",
+          "properties": {
+            "skin": { "type": "string", "maxLength": 16 },
+            "hair": { "type": "string", "maxLength": 40 },
+            "outfit": { "type": "string", "maxLength": 40 },
+            "eyes": { "type": "string", "maxLength": 40 },
+            "accessory": { "type": "string", "maxLength": 40 },
+            "frameId": { "type": "string", "maxLength": 64 }
+          }
+        },
         "aiGeminiKey": {
           "type": "string",
           "maxLength": 1500

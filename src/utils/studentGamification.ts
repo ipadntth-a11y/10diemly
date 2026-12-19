@@ -281,13 +281,22 @@ export function recordConqueredQuestions(keys: string[]): void {
   }
 }
 
-export function calculateTheoryXp(masteredIds: Set<string>): {
+export function calculateTheoryXp(
+  masteredIds: Set<string>,
+  awardedTheoryIds?: Set<string>,
+  awardedChapterIds?: Set<string>
+): {
   theoryXp: number;
   masteredFormsCount: number;
   totalFormsCount: number;
   completedChaptersCount: number;
   totalChaptersCount: number;
 } {
+  const effectiveMasteredIds = new Set<string>(masteredIds);
+  if (awardedTheoryIds) {
+    awardedTheoryIds.forEach((id) => effectiveMasteredIds.add(id));
+  }
+
   let totalFormsCount = 0;
   let masteredFormsCount = 0;
   let completedChaptersCount = 0;
@@ -295,9 +304,11 @@ export function calculateTheoryXp(masteredIds: Set<string>): {
   for (const ch of ALL_THEORY_CHAPTERS) {
     const chFormIds = ch.topics.flatMap((t) => t.forms.map((f) => f.id));
     totalFormsCount += chFormIds.length;
-    const chDone = chFormIds.filter((id) => masteredIds.has(id)).length;
+    const chDone = chFormIds.filter((id) => effectiveMasteredIds.has(id)).length;
     masteredFormsCount += chDone;
-    if (chFormIds.length > 0 && chDone === chFormIds.length) {
+    const chCompletedByForms = chFormIds.length > 0 && chDone === chFormIds.length;
+    const chCompletedByAward = Boolean(awardedChapterIds?.has(ch.id));
+    if (chCompletedByForms || chCompletedByAward) {
       completedChaptersCount += 1;
     }
   }
@@ -705,11 +716,21 @@ export function computeStudentProgression(
   submissions?: Submission[],
   doubleXpSubmissionIds?: Set<string>,
   completedWorksheetIds?: Set<string>,
-  grade?: '10' | '11' | '12' | null
+  grade?: '10' | '11' | '12' | null,
+  awardedTheoryIds?: Set<string>,
+  awardedChapterIds?: Set<string>,
+  awardedLabIds?: Set<string>
 ): StudentProgressionSummary {
-  const theoryStats = calculateTheoryXp(masteredIds);
+  const theoryStats = calculateTheoryXp(masteredIds, awardedTheoryIds, awardedChapterIds);
   const resolvedLabIds = solvedLabIds ?? loadSolvedLabIds();
-  const resolvedWorksheetIds = completedWorksheetIds ?? loadCompletedWorksheetIds();
+  const resolvedWorksheetIds = new Set<string>(
+    completedWorksheetIds ?? loadCompletedWorksheetIds()
+  );
+  if (awardedLabIds) {
+    awardedLabIds.forEach((id) => {
+      if (id) resolvedWorksheetIds.add(id);
+    });
+  }
   const solvedLabCount = resolvedLabIds.size;
   const completedWorksheetCount = resolvedWorksheetIds.size;
   const labXp = solvedLabCount * 15 + completedWorksheetCount * WORKSHEET_XP_REWARD;
@@ -796,7 +817,7 @@ export function computeStudentProgression(
     {
       id: 'theory_scholar',
       title: 'Chinh Phục Lí Thuyết',
-      description: 'Đánh dấu nắm vững từ 5 dạng lí thuyết trở lên (+25 XP/dạng).',
+      description: 'Vượt qua kiểm tra nhanh từ 5 dạng lí thuyết trở lên (+25 XP/dạng).',
       unlocked: theoryStats.masteredFormsCount >= 5,
       progressLabel: `${Math.min(theoryStats.masteredFormsCount, 5)}/5 dạng`,
       toneClass: 'bg-amber-50 border-amber-300 text-amber-950',
@@ -1205,7 +1226,7 @@ export function computeCertificateBadges(params: {
       id: 'cert_theory',
       domain: 'Lí thuyết trọng tâm',
       title: 'Học Giả Lí Thuyết Vững Vàng',
-      description: 'Đánh dấu nắm vững các dạng công thức trọng tâm và hoàn thành chương.',
+      description: 'Hoàn thành kiểm tra nhanh các dạng công thức trọng tâm và trọn chương.',
       emoji: '📘',
       pct: theoryPct,
       progressLabel: `${progression.masteredFormsCount} dạng · ${progression.completedChaptersCount} chương`,
@@ -1232,4 +1253,172 @@ export function computeCertificateBadges(params: {
     };
   });
 }
+
+export interface StudentTrueXpRecalculation {
+  xpLamBai: number;
+  xpLiThuyet: number;
+  xpThucHanh: number;
+  totalXp: number;
+  weeklyXp: number;
+  weeklyBonusXp: number;
+  totalBonusXp: number;
+  cleanTheoryIds: string[];
+  cleanChapterIds: string[];
+  cleanLabIds: string[];
+  cleanSolvedLabIds: string[];
+  level: number;
+  rankTitle: string;
+}
+
+export function recalculateStudentTrueXp(params: {
+  entries: StudentJournalEntry[];
+  submissions: Submission[];
+  awardedTheoryIds?: string[];
+  awardedChapterIds?: string[];
+  awardedLabIds?: string[];
+  solvedLabIds?: string[];
+  doubleXpSubmissionIds?: string[];
+  theoryAwardedAtById?: Record<string, number>;
+  chapterAwardedAtById?: Record<string, number>;
+  labAwardedAtById?: Record<string, number>;
+  solvedLabAwardedAtById?: Record<string, number>;
+  grade?: '10' | '11' | '12' | null;
+  existingWeeklyKey?: string;
+  existingWeeklyBonusXp?: number;
+  currentWeekKey: string;
+  currentWeekStartMs: number;
+  currentWeekEndMs: number;
+}): StudentTrueXpRecalculation {
+  const validFormIds = new Set<string>();
+  ALL_THEORY_CHAPTERS.forEach((ch) => {
+    ch.topics.forEach((t) => {
+      t.forms.forEach((f) => validFormIds.add(f.id));
+    });
+  });
+
+  const cleanTheorySet = new Set<string>();
+  (params.awardedTheoryIds || []).forEach((rawId) => {
+    const clean = String(rawId || '').trim();
+    if (clean && validFormIds.has(clean)) {
+      cleanTheorySet.add(clean);
+    }
+  });
+
+  const cleanChapterSet = new Set<string>();
+  ALL_THEORY_CHAPTERS.forEach((ch) => {
+    const chFormIds = ch.topics.flatMap((t) => t.forms.map((f) => f.id));
+    if (chFormIds.length > 0 && chFormIds.every((id) => cleanTheorySet.has(id))) {
+      cleanChapterSet.add(ch.id);
+    }
+  });
+
+  const cleanLabSet = new Set<string>();
+  (params.awardedLabIds || []).forEach((rawId) => {
+    const clean = String(rawId || '').trim();
+    if (clean) cleanLabSet.add(clean);
+  });
+
+  const cleanSolvedLabSet = new Set<string>();
+  (params.solvedLabIds || []).forEach((rawId) => {
+    const clean = String(rawId || '').trim();
+    if (clean) cleanSolvedLabSet.add(clean);
+  });
+
+  const doubleXpSet = new Set<string>(
+    (params.doubleXpSubmissionIds || []).map((x) => String(x || '').trim()).filter(Boolean)
+  );
+
+  const prog = computeStudentProgression(
+    params.entries,
+    cleanTheorySet,
+    cleanSolvedLabSet,
+    undefined,
+    0,
+    params.submissions,
+    doubleXpSet,
+    cleanLabSet,
+    params.grade,
+    cleanTheorySet,
+    cleanChapterSet,
+    cleanLabSet
+  );
+
+  const xpLamBai = prog.examXp;
+  const xpLiThuyet = cleanTheorySet.size * 25 + cleanChapterSet.size * 50;
+  const xpThucHanh = cleanLabSet.size * WORKSHEET_XP_REWARD + cleanSolvedLabSet.size * 15;
+  const totalXp = Math.max(0, Math.round(xpLamBai + xpLiThuyet + xpThucHanh));
+  const totalBonusXp = Math.max(0, Math.round(xpLiThuyet + xpThucHanh));
+
+  const isInCurrentWeek = (ms: number | undefined): boolean =>
+    typeof ms === 'number' &&
+    Number.isFinite(ms) &&
+    ms >= params.currentWeekStartMs &&
+    ms <= params.currentWeekEndMs;
+
+  let weeklyExamXp = 0;
+  params.entries.forEach((entry) => {
+    const ms = Date.parse(entry.submittedAtIso || '');
+    if (isInCurrentWeek(ms)) {
+      weeklyExamXp += prog.perEntryXp[entry.submissionId]?.xp || 0;
+    }
+  });
+  weeklyExamXp = Math.max(0, Math.round(weeklyExamXp));
+
+  // Recalculate weekly bonus XP strictly from unique items timestamped within the current week.
+  // Never carry over stale/inflated weeklyBonusXp from Firestore.
+  let weeklyTheoryCount = 0;
+  cleanTheorySet.forEach((id) => {
+    if (isInCurrentWeek(params.theoryAwardedAtById?.[id])) {
+      weeklyTheoryCount += 1;
+    }
+  });
+
+  let weeklyChapterCount = 0;
+  cleanChapterSet.forEach((id) => {
+    if (isInCurrentWeek(params.chapterAwardedAtById?.[id])) {
+      weeklyChapterCount += 1;
+    }
+  });
+
+  let weeklyLabCount = 0;
+  cleanLabSet.forEach((id) => {
+    if (isInCurrentWeek(params.labAwardedAtById?.[id])) {
+      weeklyLabCount += 1;
+    }
+  });
+
+  let weeklySolvedLabCount = 0;
+  cleanSolvedLabSet.forEach((id) => {
+    if (isInCurrentWeek(params.solvedLabAwardedAtById?.[id])) {
+      weeklySolvedLabCount += 1;
+    }
+  });
+
+  const rawWeeklyBonusXp =
+    weeklyTheoryCount * 25 +
+    weeklyChapterCount * 50 +
+    weeklyLabCount * WORKSHEET_XP_REWARD +
+    weeklySolvedLabCount * 15;
+  const weeklyBonusXp = Math.min(totalBonusXp, Math.max(0, Math.round(rawWeeklyBonusXp)));
+  const weeklyXp = Math.min(Math.max(0, Math.round(weeklyExamXp + weeklyBonusXp)), totalXp);
+
+  const rank = getRankForXp(totalXp, params.grade).currentRank;
+
+  return {
+    xpLamBai,
+    xpLiThuyet,
+    xpThucHanh,
+    totalXp,
+    weeklyXp,
+    weeklyBonusXp,
+    totalBonusXp,
+    cleanTheoryIds: Array.from(cleanTheorySet),
+    cleanChapterIds: Array.from(cleanChapterSet),
+    cleanLabIds: Array.from(cleanLabSet),
+    cleanSolvedLabIds: Array.from(cleanSolvedLabSet),
+    level: rank.level,
+    rankTitle: rank.title,
+  };
+}
+
 

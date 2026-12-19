@@ -48,6 +48,9 @@ import {
   ChristmasPineGarlandCorner,
   ChristmasSantaHatOverlay,
 } from './Christmas3DIcons';
+import { StudentAvatarBuilderModal, type AvatarConfig } from './StudentAvatarBuilderModal';
+import { StudentAvatarSvg } from './StudentAvatarSvg';
+import { sanitizeAvatarConfig, toFirestoreAvatarPayload } from '../utils/studentAvatar';
 import { signOut, type User } from 'firebase/auth';
 import { auth } from '../firebase';
 import { PHYSICS_12_QUESTIONS } from '../data/seedData';
@@ -64,6 +67,7 @@ import {
   normalizeStudentCode,
   resolveGoogleStudentClassMatch,
   saveFirstTimeStudentPinInRoster,
+  saveStudentAvatarConfigToProfile,
   saveStudentGamificationToProfile,
   submitStudentExam,
   syncStudentActivityToRoster,
@@ -174,6 +178,7 @@ import {
 } from '../utils/dailyStreak';
 import {
   computeStudentWeeklyKpi,
+  getCurrentWeekWindow,
   normalizeAttendanceBonusScore,
   normalizeClassWeeklyTarget,
   syncAndReadWeeklyBonusXp,
@@ -197,9 +202,11 @@ import {
   loadMasteredFormIds,
   loadSolvedLabIds,
   recordConqueredQuestions,
+  saveCompletedWorksheetIds,
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
 import {
+  applyTeacherXpRebaselineToClientState,
   consumeDoubleXpCardForSubmission,
   equipStudentNameFrame,
   evaluateRewardMilestones,
@@ -209,6 +216,8 @@ import {
   MYSTERY_REWARDS_UPDATED_EVENT,
   openPendingMysteryBox,
   pinStudentDisplayShowcase,
+  saveStudentAvatarPreference,
+  saveStudentRewardState,
   toggleDoubleXpArmed,
   type PendingMysteryBox,
   type StudentRewardState,
@@ -593,6 +602,7 @@ export function StudentExamView({
   );
   const [activeMysteryBox, setActiveMysteryBox] = useState<PendingMysteryBox | null>(null);
   const [journalHasHydratedOnce, setJournalHasHydratedOnce] = useState(false);
+  const [isAvatarBuilderOpen, setIsAvatarBuilderOpen] = useState(false);
 
   useEffect(() => {
     const resolvedTid =
@@ -909,6 +919,21 @@ export function StudentExamView({
     [rewardState.doubleXpSubmissionIds]
   );
 
+  const awardedTheoryIdSet = useMemo(
+    () => new Set(rewardState.awardedTheoryIds || []),
+    [rewardState.awardedTheoryIds]
+  );
+
+  const awardedChapterIdSet = useMemo(
+    () => new Set(rewardState.awardedChapterIds || []),
+    [rewardState.awardedChapterIds]
+  );
+
+  const awardedLabIdSet = useMemo(
+    () => new Set(rewardState.awardedLabIds || []),
+    [rewardState.awardedLabIds]
+  );
+
   const resolvedStudentGrade = useMemo<'10' | '11' | '12'>(() => {
     if (loadedRoster) {
       const g = inferRosterGrade(loadedRoster, teacherClasses);
@@ -972,7 +997,10 @@ export function StudentExamView({
         studentSubmissions,
         doubleXpSubmissionIdSet,
         completedWorksheetIds,
-        resolvedStudentGrade
+        resolvedStudentGrade,
+        awardedTheoryIdSet,
+        awardedChapterIdSet,
+        awardedLabIdSet
       ),
     [
       journalEntries,
@@ -984,6 +1012,9 @@ export function StudentExamView({
       doubleXpSubmissionIdSet,
       completedWorksheetIds,
       resolvedStudentGrade,
+      awardedTheoryIdSet,
+      awardedChapterIdSet,
+      awardedLabIdSet,
     ]
   );
 
@@ -1037,7 +1068,10 @@ export function StudentExamView({
         studentSubmissions,
         doubleXpSubmissionIdSet,
         completedWorksheetIds,
-        resolvedStudentGrade
+        resolvedStudentGrade,
+        awardedTheoryIdSet,
+        awardedChapterIdSet,
+        awardedLabIdSet
       ),
     [
       journalEntries,
@@ -1049,6 +1083,9 @@ export function StudentExamView({
       doubleXpSubmissionIdSet,
       completedWorksheetIds,
       resolvedStudentGrade,
+      awardedTheoryIdSet,
+      awardedChapterIdSet,
+      awardedLabIdSet,
     ]
   );
 
@@ -1159,9 +1196,40 @@ export function StudentExamView({
     let active = true;
     getUserProfile(user.uid)
       .then((profile) => {
-        if (!active || !profile?.gamificationJson) return;
-        const merged = mergeCloudRewardState(studentJournalKey, profile.gamificationJson);
-        setRewardState(merged);
+        if (!active || !profile) return;
+        let next = profile.gamificationJson
+          ? mergeCloudRewardState(studentJournalKey, profile.gamificationJson)
+          : loadStudentRewardState(studentJournalKey);
+        const rosterResetEpoch = Number(matchedRosterEntry?.xpResetEpoch || 0);
+        const stateResetEpoch = Number(next.xpResetEpoch || 0);
+        if (
+          rosterResetEpoch <= stateResetEpoch &&
+          Array.isArray(profile.awardedLabIds) &&
+          profile.awardedLabIds.length > 0
+        ) {
+          const mergedLabs = Array.from(
+            new Set([...(next.awardedLabIds || []), ...profile.awardedLabIds])
+          );
+          if (mergedLabs.length !== (next.awardedLabIds || []).length) {
+            next = saveStudentRewardState(studentJournalKey, {
+              ...next,
+              awardedLabIds: mergedLabs,
+            });
+            const nextCompleted = loadCompletedWorksheetIds();
+            mergedLabs.forEach((id) => nextCompleted.add(id));
+            saveCompletedWorksheetIds(nextCompleted);
+            setCompletedWorksheetIds(nextCompleted);
+          }
+        }
+        const cloudAvatar = sanitizeAvatarConfig(profile.avatarConfig);
+        if (cloudAvatar && !next.avatarConfig) {
+          next = saveStudentRewardState(studentJournalKey, {
+            ...next,
+            avatarConfig: cloudAvatar,
+            equippedFrameId: next.equippedFrameId ?? cloudAvatar.frameId ?? null,
+          });
+        }
+        setRewardState(next);
       })
       .catch(() => {
         // Ignore cloud reward read failure cleanly
@@ -1169,7 +1237,41 @@ export function StudentExamView({
     return () => {
       active = false;
     };
-  }, [user?.uid, isTeacherPreview, studentJournalKey]);
+  }, [user?.uid, isTeacherPreview, studentJournalKey, matchedRosterEntry?.xpResetEpoch]);
+
+  // Apply Teacher XP re-baseline if roster xpResetEpoch is newer than client's local epoch
+  useEffect(() => {
+    if (isTeacherPreview || !matchedRosterEntry?.xpResetEpoch) return;
+    const rosterEpoch = Number(matchedRosterEntry.xpResetEpoch || 0);
+    const localEpoch = Number(rewardState.xpResetEpoch || 0);
+    if (rosterEpoch <= localEpoch) return;
+
+    const aligned = applyTeacherXpRebaselineToClientState({
+      studentKey: studentJournalKey,
+      xpResetEpoch: rosterEpoch,
+      awardedTheoryIds: matchedRosterEntry.awardedTheoryIds || [],
+      awardedChapterIds: matchedRosterEntry.awardedChapterIds || [],
+      awardedLabIds: matchedRosterEntry.awardedLabIds || [],
+      solvedLabIds: matchedRosterEntry.solvedLabIds || [],
+      weeklyKey: matchedRosterEntry.weeklyKey || getCurrentWeekWindow().weekKey,
+      weeklyBonusXp: Number(matchedRosterEntry.weeklyBonusXp || 0),
+      totalBonusXp: Number(matchedRosterEntry.totalBonusXp || 0),
+      recalculatedLevel: Number(matchedRosterEntry.levelSnapshot || 1),
+    });
+    setRewardState(aligned);
+    setMasteredTheoryIds(loadMasteredFormIds());
+    setCompletedWorksheetIds(loadCompletedWorksheetIds());
+    setSolvedLabIds(loadSolvedLabIds());
+    if (user?.uid) {
+      void saveStudentGamificationToProfile(user.uid, JSON.stringify(aligned));
+    }
+  }, [
+    isTeacherPreview,
+    matchedRosterEntry,
+    rewardState.xpResetEpoch,
+    studentJournalKey,
+    user?.uid,
+  ]);
 
   useEffect(() => {
     if (phase === 'taking' || journalLoading || !journalHasHydratedOnce) return;
@@ -1306,6 +1408,7 @@ export function StudentExamView({
         levelSnapshot: studentProgression.currentRank.level,
         streakSnapshot: weeklyKpiSummary.effectiveStreakCount,
         equippedFrameId: rewardState.equippedFrameId || null,
+        avatarConfig: rewardState.avatarConfig || null,
         unlockedFrameIds: rewardState.unlockedFrameIds,
         unlockedBadgeIds,
         doubleXpCards: rewardState.doubleXpCards,
@@ -1315,6 +1418,11 @@ export function StudentExamView({
         pinnedCertBadgeLabel: pinnedShowcaseMeta.pinnedCertBadgeLabel,
         pinnedCertBadgeTier: pinnedShowcaseMeta.pinnedCertBadgeTier,
         pinnedCertBadgeEmoji: pinnedShowcaseMeta.pinnedCertBadgeEmoji,
+        awardedTheoryIds: Array.from(awardedTheoryIdSet),
+        awardedChapterIds: Array.from(awardedChapterIdSet),
+        awardedLabIds: Array.from(new Set([...Array.from(awardedLabIdSet), ...Array.from(completedWorksheetIds)])),
+        solvedLabIds: Array.from(solvedLabIds),
+        clientXpResetEpoch: rewardState.xpResetEpoch || 0,
       });
     }, 1500);
 
@@ -1335,9 +1443,16 @@ export function StudentExamView({
     weeklyKpiSummary.weeklyXp,
     weeklyKpiSummary.effectiveStreakCount,
     rewardState.equippedFrameId,
+    rewardState.avatarConfig,
     rewardState.unlockedFrameIds,
     rewardState.doubleXpCards,
     rewardState.vouchers,
+    rewardState.xpResetEpoch,
+    awardedTheoryIdSet,
+    awardedChapterIdSet,
+    awardedLabIdSet,
+    completedWorksheetIds,
+    solvedLabIds,
     pinnedShowcaseMeta,
     streakRefreshTick,
   ]);
@@ -1375,6 +1490,62 @@ export function StudentExamView({
       persistAndSyncRewards(next);
     },
     [studentJournalKey, persistAndSyncRewards]
+  );
+
+  const handleSaveAvatarConfig = useCallback(
+    async (config: AvatarConfig) => {
+      const cleanPayload = toFirestoreAvatarPayload(config);
+      const next = saveStudentAvatarPreference(studentJournalKey, config);
+      setRewardState(next);
+
+      if (user?.uid && !isTeacherPreview) {
+        await saveStudentAvatarConfigToProfile(
+          user.uid,
+          cleanPayload,
+          JSON.stringify(next)
+        );
+      }
+
+      if (loadedRoster && loadedRoster.teacherId !== 'sample_teacher' && !isTeacherPreview) {
+        const cleanName = studentName.trim();
+        const activeDates = Array.from(loadActiveStreakDates()).sort().slice(-14);
+        void syncStudentActivityToRoster({
+          joinCode: loadedRoster.joinCode,
+          entryId: matchedRosterEntry?.id,
+          studentCode: resolvedStudentCode || matchedRosterEntry?.studentCode,
+          studentName: matchedRosterEntry?.fullName || cleanName,
+          activeDates,
+          weeklyKey: bonusXpTracker.weekKey,
+          weeklyBonusXp: bonusXpTracker.weeklyBonusXp,
+          totalBonusXp: bonusXpTracker.totalBonusXp,
+          totalXpSnapshot: studentProgression.totalXp,
+          weeklyXpSnapshot: weeklyKpiSummary.weeklyXp,
+          levelSnapshot: studentProgression.currentRank.level,
+          streakSnapshot: weeklyKpiSummary.effectiveStreakCount,
+          equippedFrameId: next.equippedFrameId || null,
+          avatarConfig: cleanPayload,
+          unlockedFrameIds: next.unlockedFrameIds,
+          doubleXpCards: next.doubleXpCards,
+          clientXpResetEpoch: next.xpResetEpoch || 0,
+        });
+      }
+    },
+    [
+      studentJournalKey,
+      user?.uid,
+      isTeacherPreview,
+      loadedRoster,
+      matchedRosterEntry,
+      resolvedStudentCode,
+      studentName,
+      bonusXpTracker.weekKey,
+      bonusXpTracker.weeklyBonusXp,
+      bonusXpTracker.totalBonusXp,
+      studentProgression.totalXp,
+      studentProgression.currentRank.level,
+      weeklyKpiSummary.weeklyXp,
+      weeklyKpiSummary.effectiveStreakCount,
+    ]
   );
 
   const equippedNameFrame = useMemo(
@@ -3598,21 +3769,47 @@ export function StudentExamView({
                 >
                   {/* Top Row: Custom Christmas Avatar Wreath + Level Pill Frame & Name / Rank Pill */}
                   <div className="flex items-start gap-2.5 pt-1">
-                    <div className="relative w-[70px] h-[72px] shrink-0">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      title="Bấm để tự tạo Avatar cá nhân ✨"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsAvatarBuilderOpen(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsAvatarBuilderOpen(true);
+                        }
+                      }}
+                      className={`relative w-[70px] h-[72px] shrink-0 cursor-pointer hover:scale-105 transition-transform rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${equippedNameFrame ? equippedNameFrame.avatarRingClass : ''}`}
+                    >
+                      {rewardState.avatarConfig ? (
+                        <div
+                          className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden shadow-inner pointer-events-none select-none z-0 bg-[#FFF7ED]"
+                          style={{ top: '52.5%', left: '50.2%', width: '58%', height: '57%' }}
+                        >
+                          <StudentAvatarSvg config={rewardState.avatarConfig} className="w-full h-full" />
+                        </div>
+                      ) : null}
                       <img
                         src="/assets/aistudio/frames/profile_avatar_frame.png"
                         alt=""
                         aria-hidden="true"
-                        className="w-full h-full object-contain pointer-events-none select-none"
+                        className="relative z-10 w-full h-full object-contain pointer-events-none select-none"
                       />
+                      {!rewardState.avatarConfig && (
+                        <span
+                          className="absolute z-20 -translate-x-1/2 -translate-y-1/2 text-lg font-extrabold text-white drop-shadow-[0_1px_2px_rgba(124,45,18,0.45)] pointer-events-none select-none"
+                          style={{ top: '52.5%', left: '50.2%' }}
+                        >
+                          {studentInitials}
+                        </span>
+                      )}
                       <span
-                        className="absolute -translate-x-1/2 -translate-y-1/2 text-lg font-extrabold text-white drop-shadow-[0_1px_2px_rgba(124,45,18,0.45)] pointer-events-none select-none"
-                        style={{ top: '52.5%', left: '50.2%' }}
-                      >
-                        {studentInitials}
-                      </span>
-                      <span
-                        className="absolute -translate-x-1/2 -translate-y-1/2 text-[8.5px] font-extrabold tracking-tight text-[#5C3A06] uppercase whitespace-nowrap leading-none pointer-events-none select-none"
+                        className="absolute z-20 -translate-x-1/2 -translate-y-1/2 text-[8.5px] font-extrabold tracking-tight text-[#5C3A06] uppercase whitespace-nowrap leading-none pointer-events-none select-none"
                         style={{ top: '88.5%', left: '49%' }}
                       >
                         Cấp {studentProgression.currentRank.level}
@@ -3728,11 +3925,29 @@ export function StudentExamView({
               >
                 <div className="flex items-center gap-2.5">
                   <span
-                    className={`relative w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 ${
+                    role="button"
+                    tabIndex={0}
+                    title="Bấm để tự tạo Avatar cá nhân ✨"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsAvatarBuilderOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsAvatarBuilderOpen(true);
+                      }
+                    }}
+                    className={`relative w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                       equippedNameFrame ? equippedNameFrame.avatarRingClass : ''
                     }`}
                   >
-                    {studentInitials}
+                    {rewardState.avatarConfig ? (
+                      <StudentAvatarSvg config={rewardState.avatarConfig} className="w-full h-full" />
+                    ) : (
+                      studentInitials
+                    )}
                   </span>
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
@@ -4485,17 +4700,25 @@ export function StudentExamView({
             entries={journalEntries}
             initialGrade={theoryGradeIntent}
             onOpenProgress={() => setStudentPage('progress')}
+            studentKey={studentJournalKey}
+            awardedTheoryIds={rewardState.awardedTheoryIds}
+            awardedChapterIds={rewardState.awardedChapterIds}
+            onTheoryQuizCompleted={persistAndSyncRewards}
           />
         ) : phase !== 'taking' && studentPage === 'lab' ? (
           <PhysicsLabView
             roleLabel="student"
             teacherId={loadedRoster?.teacherId}
+            userId={!isTeacherPreview ? user?.uid : undefined}
+            studentKey={studentJournalKey}
+            awardedLabIds={rewardState.awardedLabIds}
             studentClassName={className.trim()}
             activeClassRoster={loadedRoster}
             teacherClasses={teacherClasses}
             entries={journalEntries}
             initialLabTab={labTabIntent}
             onOpenProgress={() => setStudentPage('progress')}
+            onLabChallengeCompleted={(nextState) => persistAndSyncRewards(nextState)}
           />
         ) : phase !== 'taking' && studentPage === 'progress' ? (
           <StudentProgressView
@@ -4519,6 +4742,7 @@ export function StudentExamView({
             onToggleDoubleXpArmed={handleToggleDoubleXpArmed}
             onEquipFrame={handleEquipFrame}
             onPinShowcase={handlePinShowcase}
+            onSaveAvatarConfig={handleSaveAvatarConfig}
             onRefresh={() => void refreshStudentJournal()}
             onGoToExamRoom={() => {
               setStudentPage('exam');
@@ -4564,6 +4788,7 @@ export function StudentExamView({
             currentLevel={studentProgression.currentRank.level}
             currentStreak={weeklyKpiSummary.effectiveStreakCount}
             currentEquippedFrameId={rewardState.equippedFrameId}
+            currentAvatarConfig={rewardState.avatarConfig || null}
             currentPinnedTitleLabel={pinnedShowcaseMeta.pinnedTitleLabel}
             currentPinnedTitleTier={pinnedShowcaseMeta.pinnedTitleTier}
             currentPinnedCertBadgeLabel={pinnedShowcaseMeta.pinnedCertBadgeLabel}
@@ -8359,6 +8584,18 @@ export function StudentExamView({
         onClose={() => {
           setActiveMysteryBox(null);
         }}
+      />
+
+      <StudentAvatarBuilderModal
+        isOpen={isAvatarBuilderOpen}
+        onClose={() => setIsAvatarBuilderOpen(false)}
+        studentName={maskedStudentName}
+        level={studentProgression.currentRank.level}
+        rankTitle={studentProgression.currentRank.title}
+        initialConfig={rewardState.avatarConfig}
+        equippedFrameId={rewardState.equippedFrameId ?? null}
+        unlockedFrameIds={rewardState.unlockedFrameIds}
+        onSave={handleSaveAvatarConfig}
       />
 
       {zoomImgUrl && (

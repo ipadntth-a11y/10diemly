@@ -287,6 +287,7 @@ export function computeStudentWeeklyKpi(params: {
   weeklyTarget?: number | null;
   attendanceBonusScore?: number | null;
   weeklyBonusXp?: number;
+  maxTotalXp?: number;
   extraActiveDates?: string[];
   rawStreakCount?: number;
   todayCompleted?: boolean;
@@ -330,8 +331,15 @@ export function computeStudentWeeklyKpi(params: {
     }
   }
 
-  const weeklyBonusXp = Math.max(0, Math.round(params.weeklyBonusXp || 0));
-  const weeklyXp = weeklyExamXp + weeklyBonusXp;
+  const effectiveMaxTotal = Math.max(
+    0,
+    Math.round(params.maxTotalXp ?? params.progression.totalXp ?? 0),
+    weeklyExamXp
+  );
+  const maxAllowedWeeklyBonus = Math.max(0, effectiveMaxTotal - weeklyExamXp);
+  const rawWeeklyBonusXp = Math.max(0, Math.round(params.weeklyBonusXp || 0));
+  const weeklyBonusXp = Math.min(rawWeeklyBonusXp, maxAllowedWeeklyBonus);
+  const weeklyXp = Math.min(weeklyExamXp + weeklyBonusXp, effectiveMaxTotal);
 
   const computedStreak = computeConsecutiveStreakFromIsoDates(dateSet, now);
   const rawStreakCount = Math.max(params.rawStreakCount ?? 0, computedStreak.streakCount);
@@ -476,7 +484,7 @@ export function buildMakeupTaskSuggestions(params: {
 /**
  * Computes submission-derived StudentJournalEntry objects cleanly for Teacher analytics.
  */
-function submissionToLiteEntry(sub: Submission, exam?: Exam): StudentJournalEntry {
+export function submissionToLiteEntry(sub: Submission, exam?: Exam): StudentJournalEntry {
   const effort = analyzeSubmissionEffort(sub, exam);
   const submittedMs = timestampToMillis(sub.submittedAt) || Date.now();
   const score10 = getSubmissionScore10(sub);
@@ -597,28 +605,31 @@ export function computeClassStudentsKpiRows(params: {
       stuSubs
     );
 
-    const kpi = computeStudentWeeklyKpi({
-      entries,
-      progression,
-      weeklyTarget,
-      attendanceBonusScore,
-      weeklyBonusXp: rosterWeeklyBonus,
-      extraActiveDates: extraDates,
-      now,
-    });
-
     // If student practiced Theory/Lab synced via totalBonusXp, reflect in totalXp
     const totalXp = Math.max(
       Number(progression.examXp) + Number(rosterTotalBonus),
       Math.round(Number(rosterEntry?.totalXpSnapshot || 0))
     );
 
-    // Also include current-week client weeklyXpSnapshot so teacher table & modal never lag behind student XP
+    const kpi = computeStudentWeeklyKpi({
+      entries,
+      progression,
+      weeklyTarget,
+      attendanceBonusScore,
+      weeklyBonusXp: Math.min(rosterWeeklyBonus, rosterTotalBonus),
+      maxTotalXp: totalXp,
+      extraActiveDates: extraDates,
+      now,
+    });
+
+    // Also include current-week client weeklyXpSnapshot so teacher table & modal never lag behind student XP,
+    // strictly clamped so weeklyXp can NEVER exceed totalXp.
     const rosterWeeklySnapshot =
       rosterEntry?.weeklyKey === curWeek.weekKey
         ? Math.max(0, Math.round(Number(rosterEntry.weeklyXpSnapshot || 0)))
         : 0;
-    const resolvedWeeklyXp = Math.max(Number(kpi.weeklyXp), Number(rosterWeeklySnapshot));
+    const rawWeeklyXp = Math.max(Number(kpi.weeklyXp), Number(rosterWeeklySnapshot));
+    const resolvedWeeklyXp = Math.min(rawWeeklyXp, totalXp);
     const isKpiMet = Number(resolvedWeeklyXp) >= Number(weeklyTarget);
     const resolvedNeedsMakeup = !isKpiMet && Boolean(kpi.prevWeekMissed);
     const resolvedAttendanceScore = isKpiMet ? attendanceBonusScore : 0;
@@ -921,10 +932,14 @@ export function syncAndReadWeeklyBonusXp(
     safeTotal,
     Math.round(Number(rosterEntry?.totalBonusXp || 0))
   );
+  const boundedWeeklyBonus = Math.min(
+    Math.max(0, Math.max(localWeekXp, rosterWeekXp)),
+    safeTotal
+  );
 
   return {
     weekKey: curWeek.weekKey,
-    weeklyBonusXp: Math.max(localWeekXp, rosterWeekXp),
+    weeklyBonusXp: boundedWeeklyBonus,
     totalBonusXp: mergedTotalBonus,
   };
 }

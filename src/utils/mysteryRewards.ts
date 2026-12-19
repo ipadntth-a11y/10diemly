@@ -1,4 +1,18 @@
-import { STUDENT_RANK_TIERS } from './studentGamification';
+import type { ChristmasArtworkId } from '../components/ChristmasBadgeArtwork';
+import {
+  sanitizeAvatarConfig,
+  type StudentAvatarConfig,
+} from './studentAvatar';
+import {
+  COMPLETED_WORKSHEET_STORAGE_KEY,
+  loadCompletedWorksheetIds,
+  loadMasteredFormIds,
+  saveCompletedWorksheetIds,
+  saveMasteredFormIds,
+  saveSolvedLabIds,
+  STUDENT_RANK_TIERS,
+  WORKSHEET_XP_REWARD,
+} from './studentGamification';
 
 export const MYSTERY_REWARDS_UPDATED_EVENT = 'diem10-mystery-rewards-updated';
 const STORAGE_PREFIX = 'diem10_mystery_rewards_v1_';
@@ -17,6 +31,7 @@ export interface NameFrameMeta {
   pillTextClass: string;
   accentHex: string;
   shortTag: string;
+  artworkId: ChristmasArtworkId;
 }
 
 export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
@@ -26,10 +41,11 @@ export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
     subtitle: 'Viền ánh kim rực rỡ dành cho học sinh bứt phá năng lượng',
     containerClass:
       'bg-gradient-to-r from-[#FFFBEB] via-[#FEF3C7] to-[#FFEDD5] border-2 border-[#F59E0B] shadow-[0_8px_22px_-10px_rgba(245,158,11,0.55)]',
-    avatarRingClass: 'ring-2 ring-[#F59E0B] ring-offset-2 ring-offset-[#FFFBEB]',
+    avatarRingClass: 'ring-4 ring-amber-400 ring-offset-2 ring-offset-amber-50 shadow-[0_0_18px_rgba(245,158,11,0.7)]',
     pillTextClass: 'text-[#B45309]',
     accentHex: '#D97706',
     shortTag: 'Quang Tử',
+    artworkId: 'gift_double_xp',
   },
   {
     id: 'frame_plasma_violet',
@@ -37,10 +53,11 @@ export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
     subtitle: 'Hào quang tím lượng tử tôn vinh tư duy Vật lí sắc bén',
     containerClass:
       'bg-gradient-to-r from-[#F5F3FF] via-[#EDE9FE] to-[#E0E7FF] border-2 border-[#7C3AED] shadow-[0_8px_22px_-10px_rgba(124,58,237,0.5)]',
-    avatarRingClass: 'ring-2 ring-[#7C3AED] ring-offset-2 ring-offset-[#F5F3FF]',
+    avatarRingClass: 'ring-4 ring-violet-500 ring-offset-2 ring-offset-violet-50 shadow-[0_0_18px_rgba(124,58,237,0.7)]',
     pillTextClass: 'text-[#5B21B6]',
     accentHex: '#6D28D9',
     shortTag: 'Plasma',
+    artworkId: 'gift_ai_hint',
   },
   {
     id: 'frame_aurora_cyan',
@@ -48,10 +65,11 @@ export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
     subtitle: 'Sắc xanh cực quang mát lành biểu tượng của sự bền bỉ',
     containerClass:
       'bg-gradient-to-r from-[#ECFEFF] via-[#E0F2FE] to-[#CCFBF1] border-2 border-[#0284C7] shadow-[0_8px_22px_-10px_rgba(2,132,199,0.45)]',
-    avatarRingClass: 'ring-2 ring-[#0284C7] ring-offset-2 ring-offset-[#ECFEFF]',
+    avatarRingClass: 'ring-4 ring-cyan-400 ring-offset-2 ring-offset-cyan-50 shadow-[0_0_18px_rgba(6,182,212,0.7)]',
     pillTextClass: 'text-[#0369A1]',
     accentHex: '#0284C7',
     shortTag: 'Cực Quang',
+    artworkId: 'gift_streak_shield',
   },
   {
     id: 'frame_supernova_rose',
@@ -59,10 +77,11 @@ export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
     subtitle: 'Năng lượng bùng nổ của những chiến binh luyện đề xuất sắc',
     containerClass:
       'bg-gradient-to-r from-[#FFF7ED] via-[#FFE4E6] to-[#FEF3C7] border-2 border-[#EA580C] shadow-[0_8px_22px_-10px_rgba(234,88,12,0.45)]',
-    avatarRingClass: 'ring-2 ring-[#EA580C] ring-offset-2 ring-offset-[#FFF7ED]',
+    avatarRingClass: 'ring-4 ring-orange-500 ring-offset-2 ring-offset-orange-50 shadow-[0_0_18px_rgba(234,88,12,0.7)]',
     pillTextClass: 'text-[#C2410C]',
     accentHex: '#EA580C',
     shortTag: 'Tân Tinh',
+    artworkId: 'gift_voucher_bonus',
   },
 ];
 
@@ -109,6 +128,14 @@ export interface StudentRewardState {
   history: MysteryBoxOpenHistoryItem[];
   pinnedTitleId?: string | null;
   pinnedCertBadgeId?: string | null;
+  awardedTheoryIds: string[];
+  awardedChapterIds: string[];
+  awardedLabIds: string[];
+  theoryAwardedAtById?: Record<string, number>;
+  chapterAwardedAtById?: Record<string, number>;
+  labAwardedAtById?: Record<string, number>;
+  xpResetEpoch?: number;
+  avatarConfig?: StudentAvatarConfig | null;
 }
 
 export function createEmptyRewardState(): StudentRewardState {
@@ -126,6 +153,11 @@ export function createEmptyRewardState(): StudentRewardState {
     history: [],
     pinnedTitleId: null,
     pinnedCertBadgeId: null,
+    awardedTheoryIds: [],
+    awardedChapterIds: [],
+    awardedLabIds: [],
+    xpResetEpoch: 0,
+    avatarConfig: null,
   };
 }
 
@@ -228,7 +260,79 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
       typeof rec.pinnedCertBadgeId === 'string' && rec.pinnedCertBadgeId.trim()
         ? rec.pinnedCertBadgeId.trim().slice(0, 64)
         : null,
+    awardedTheoryIds: Array.isArray(rec.awardedTheoryIds)
+      ? Array.from(
+          new Set(
+            rec.awardedTheoryIds.filter(
+              (x): x is string => typeof x === 'string' && x.trim().length > 0
+            )
+          )
+        ).slice(0, 120)
+      : [],
+    awardedChapterIds: Array.isArray(rec.awardedChapterIds)
+      ? Array.from(
+          new Set(
+            rec.awardedChapterIds.filter(
+              (x): x is string => typeof x === 'string' && x.trim().length > 0
+            )
+          )
+        ).slice(0, 40)
+      : [],
+    awardedLabIds: Array.isArray(rec.awardedLabIds)
+      ? Array.from(
+          new Set(
+            rec.awardedLabIds.filter(
+              (x): x is string => typeof x === 'string' && x.trim().length > 0
+            )
+          )
+        ).slice(0, 200)
+      : [],
+    theoryAwardedAtById: sanitizeTimestampMap(rec.theoryAwardedAtById, 120),
+    chapterAwardedAtById: sanitizeTimestampMap(rec.chapterAwardedAtById, 40),
+    labAwardedAtById: sanitizeTimestampMap(rec.labAwardedAtById, 200),
+    xpResetEpoch:
+      typeof rec.xpResetEpoch === 'number' && Number.isFinite(rec.xpResetEpoch)
+        ? Math.max(0, Math.floor(rec.xpResetEpoch))
+        : 0,
+    avatarConfig: sanitizeAvatarConfig(rec.avatarConfig),
   };
+}
+
+function sanitizeTimestampMap(raw: unknown, maxEntries: number): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const entries = Object.entries(raw as Record<string, unknown>);
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const [key, val] of entries) {
+    if (count >= maxEntries) break;
+    const cleanKey = key.trim();
+    if (!cleanKey) continue;
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      out[cleanKey] = Math.floor(val);
+      count += 1;
+    }
+  }
+  return out;
+}
+
+function mergeTimestampMaps(
+  a?: Record<string, number>,
+  b?: Record<string, number>,
+  maxEntries = 150
+): Record<string, number> {
+  const keys = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const k of keys) {
+    if (count >= maxEntries) break;
+    const va = a?.[k];
+    const vb = b?.[k];
+    if (va && vb) out[k] = Math.min(va, vb);
+    else if (va) out[k] = va;
+    else if (vb) out[k] = vb;
+    count += 1;
+  }
+  return out;
 }
 
 export function loadStudentRewardState(studentKey: string): StudentRewardState {
@@ -294,6 +398,65 @@ export function mergeCloudRewardState(
           ? cloud.equippedFrameId
           : null;
 
+    const localEpoch = Number(local.xpResetEpoch || 0);
+    const cloudEpoch = Number(cloud.xpResetEpoch || 0);
+    const effectiveEpoch = Math.max(localEpoch, cloudEpoch);
+
+    const awardedTheoryIds =
+      cloudEpoch > localEpoch
+        ? [...(cloud.awardedTheoryIds || [])]
+        : localEpoch > cloudEpoch
+          ? [...(local.awardedTheoryIds || [])]
+          : Array.from(
+              new Set([...(cloud.awardedTheoryIds || []), ...(local.awardedTheoryIds || [])])
+            );
+
+    const awardedChapterIds =
+      cloudEpoch > localEpoch
+        ? [...(cloud.awardedChapterIds || [])]
+        : localEpoch > cloudEpoch
+          ? [...(local.awardedChapterIds || [])]
+          : Array.from(
+              new Set([...(cloud.awardedChapterIds || []), ...(local.awardedChapterIds || [])])
+            );
+
+    const awardedLabIds =
+      cloudEpoch > localEpoch
+        ? [...(cloud.awardedLabIds || [])]
+        : localEpoch > cloudEpoch
+          ? [...(local.awardedLabIds || [])]
+          : Array.from(
+              new Set([...(cloud.awardedLabIds || []), ...(local.awardedLabIds || [])])
+            );
+
+    if (awardedTheoryIds.length > 0) {
+      const currentMastered = loadMasteredFormIds();
+      let changed = false;
+      awardedTheoryIds.forEach((id) => {
+        if (!currentMastered.has(id)) {
+          currentMastered.add(id);
+          changed = true;
+        }
+      });
+      if (changed) {
+        saveMasteredFormIds(currentMastered);
+      }
+    }
+
+    if (awardedLabIds.length > 0) {
+      const currentCompleted = loadCompletedWorksheetIds();
+      let changed = false;
+      awardedLabIds.forEach((id) => {
+        if (!currentCompleted.has(id)) {
+          currentCompleted.add(id);
+          changed = true;
+        }
+      });
+      if (changed) {
+        saveCompletedWorksheetIds(currentCompleted);
+      }
+    }
+
     const merged: StudentRewardState = {
       doubleXpCards: Math.max(local.doubleXpCards, cloud.doubleXpCards),
       doubleXpArmed: local.doubleXpArmed || cloud.doubleXpArmed,
@@ -314,6 +477,14 @@ export function mergeCloudRewardState(
         .slice(0, 30),
       pinnedTitleId: local.pinnedTitleId || cloud.pinnedTitleId || null,
       pinnedCertBadgeId: local.pinnedCertBadgeId || cloud.pinnedCertBadgeId || null,
+      awardedTheoryIds,
+      awardedChapterIds,
+      awardedLabIds,
+      theoryAwardedAtById: mergeTimestampMaps(local.theoryAwardedAtById, cloud.theoryAwardedAtById, 120),
+      chapterAwardedAtById: mergeTimestampMaps(local.chapterAwardedAtById, cloud.chapterAwardedAtById, 40),
+      labAwardedAtById: mergeTimestampMaps(local.labAwardedAtById, cloud.labAwardedAtById, 200),
+      xpResetEpoch: effectiveEpoch,
+      avatarConfig: local.avatarConfig || cloud.avatarConfig || null,
     };
     return saveStudentRewardState(studentKey, merged);
   } catch {
@@ -339,8 +510,6 @@ export function evaluateRewardMilestones(params: {
   let newBoxesAdded = 0;
 
   if (!next.hydratedOnce) {
-    // Khởi tạo mốc nền cho học sinh đã có XP từ trước khi cập nhật, tránh bật hộp quà hàng loạt sai lúc mới vào.
-    // Tuy nhiên nếu học sinh đang ở chuỗi >= 5 ngày và chưa từng nhận hộp quà chuỗi 5 ngày, trao ngay hộp quà mốc chuỗi gần nhất!
     next.hydratedOnce = true;
     next.highestKnownLevel = Math.max(1, currentLevel);
     for (let lvl = 2; lvl <= currentLevel; lvl += 1) {
@@ -369,7 +538,6 @@ export function evaluateRewardMilestones(params: {
     next.highestKnownLevel = currentLevel;
   }
 
-  // Kiểm tra mốc chuỗi 5 ngày luyện tập liên tiếp (5, 10, 15, ...)
   if (streakCount >= 5) {
     const milestoneDay = Math.floor(streakCount / 5) * 5;
     const sKey = `streak_${milestoneDay}`;
@@ -424,7 +592,6 @@ export function openPendingMysteryBox(
     (f) => !prev.unlockedFrameIds.includes(f.id)
   );
 
-  // Quay ngẫu nhiên phần thưởng cân bằng theo loại còn mở được
   const roll = Math.random();
   let chosenType: MysteryRewardType;
   if (unownedFrames.length > 0) {
@@ -440,7 +607,7 @@ export function openPendingMysteryBox(
   }
 
   const nowIso = new Date().toISOString();
-  let nextState: StudentRewardState = {
+  const nextState: StudentRewardState = {
     ...prev,
     pendingBoxes: remainingBoxes,
     unlockedFrameIds: [...prev.unlockedFrameIds],
@@ -533,6 +700,31 @@ export function equipStudentNameFrame(
   });
 }
 
+export function saveStudentAvatarPreference(
+  studentKey: string,
+  avatarConfig: StudentAvatarConfig
+): StudentRewardState {
+  const prev = loadStudentRewardState(studentKey);
+  const cleanAvatar = sanitizeAvatarConfig(avatarConfig);
+  const requestedFrame = cleanAvatar?.frameId || null;
+  const nextFrameId =
+    requestedFrame && prev.unlockedFrameIds.includes(requestedFrame)
+      ? requestedFrame
+      : requestedFrame === null
+        ? prev.equippedFrameId
+        : prev.equippedFrameId;
+  return saveStudentRewardState(studentKey, {
+    ...prev,
+    equippedFrameId:
+      avatarConfig.frameId !== undefined
+        ? requestedFrame && prev.unlockedFrameIds.includes(requestedFrame)
+          ? requestedFrame
+          : null
+        : nextFrameId,
+    avatarConfig: cleanAvatar,
+  });
+}
+
 export function consumeDoubleXpCardForSubmission(
   studentKey: string,
   submissionId: string
@@ -565,3 +757,168 @@ export function pinStudentDisplayShowcase(
   });
 }
 
+export interface AwardTheoryQuizResult {
+  state: StudentRewardState;
+  xpGained: number;
+  theoryAwardedNow: boolean;
+  chapterAwardedNow: boolean;
+}
+
+export function awardTheoryQuizCompletion(params: {
+  studentKey: string;
+  theoryId: string;
+  chapterId: string;
+  chapterFormIds: string[];
+}): AwardTheoryQuizResult {
+  const { studentKey, theoryId, chapterId, chapterFormIds } = params;
+  const prev = loadStudentRewardState(studentKey);
+
+  const nextMastered = loadMasteredFormIds();
+  nextMastered.add(theoryId);
+  saveMasteredFormIds(nextMastered);
+
+  const awardedTheorySet = new Set(prev.awardedTheoryIds || []);
+  const awardedChapterSet = new Set(prev.awardedChapterIds || []);
+
+  const nowMs = Date.now();
+  const nextTheoryTimes: Record<string, number> = { ...(prev.theoryAwardedAtById || {}) };
+  const nextChapterTimes: Record<string, number> = { ...(prev.chapterAwardedAtById || {}) };
+
+  let xpGained = 0;
+  let theoryAwardedNow = false;
+  let chapterAwardedNow = false;
+
+  if (!awardedTheorySet.has(theoryId)) {
+    awardedTheorySet.add(theoryId);
+    nextTheoryTimes[theoryId] = nowMs;
+    xpGained += 25;
+    theoryAwardedNow = true;
+  }
+
+  const isChapterDone =
+    chapterFormIds.length > 0 &&
+    chapterFormIds.every((id) => nextMastered.has(id) || awardedTheorySet.has(id));
+  if (isChapterDone && !awardedChapterSet.has(chapterId)) {
+    awardedChapterSet.add(chapterId);
+    nextChapterTimes[chapterId] = nowMs;
+    xpGained += 50;
+    chapterAwardedNow = true;
+  }
+
+  const nextState = saveStudentRewardState(studentKey, {
+    ...prev,
+    awardedTheoryIds: Array.from(awardedTheorySet),
+    awardedChapterIds: Array.from(awardedChapterSet),
+    theoryAwardedAtById: nextTheoryTimes,
+    chapterAwardedAtById: nextChapterTimes,
+  });
+
+  return {
+    state: nextState,
+    xpGained,
+    theoryAwardedNow,
+    chapterAwardedNow,
+  };
+}
+
+export interface AwardLabChallengeResult {
+  state: StudentRewardState;
+  xpGained: number;
+  awardedNow: boolean;
+}
+
+export function awardLabChallengeCompletion(params: {
+  studentKey: string;
+  labId: string;
+  xpReward?: number;
+}): AwardLabChallengeResult {
+  const { studentKey, labId, xpReward = WORKSHEET_XP_REWARD } = params;
+  const prev = loadStudentRewardState(studentKey);
+  const nextCompleted = loadCompletedWorksheetIds();
+  if (!nextCompleted.has(labId)) {
+    nextCompleted.add(labId);
+    saveCompletedWorksheetIds(nextCompleted);
+  }
+
+  const awardedLabSet = new Set(prev.awardedLabIds || []);
+  const nextLabTimes: Record<string, number> = { ...(prev.labAwardedAtById || {}) };
+  let xpGained = 0;
+  let awardedNow = false;
+  if (!awardedLabSet.has(labId)) {
+    awardedLabSet.add(labId);
+    nextLabTimes[labId] = Date.now();
+    xpGained = Math.max(0, Math.round(xpReward || WORKSHEET_XP_REWARD));
+    awardedNow = true;
+  }
+
+  const nextState = saveStudentRewardState(studentKey, {
+    ...prev,
+    awardedLabIds: Array.from(awardedLabSet),
+    labAwardedAtById: nextLabTimes,
+  });
+
+  return {
+    state: nextState,
+    xpGained,
+    awardedNow,
+  };
+}
+
+export function applyTeacherXpRebaselineToClientState(params: {
+  studentKey: string;
+  xpResetEpoch: number;
+  awardedTheoryIds: string[];
+  awardedChapterIds: string[];
+  awardedLabIds: string[];
+  solvedLabIds?: string[];
+  weeklyKey: string;
+  weeklyBonusXp: number;
+  totalBonusXp: number;
+  recalculatedLevel: number;
+}): StudentRewardState {
+  const prev = loadStudentRewardState(params.studentKey);
+  const cleanTheory = Array.from(new Set(params.awardedTheoryIds.filter(Boolean)));
+  const cleanChapters = Array.from(new Set(params.awardedChapterIds.filter(Boolean)));
+  const cleanLabs = Array.from(new Set(params.awardedLabIds.filter(Boolean)));
+  const cleanSolvedLabs = Array.from(new Set((params.solvedLabIds || []).filter(Boolean)));
+
+  saveMasteredFormIds(new Set(cleanTheory));
+  try {
+    window.localStorage.setItem(
+      COMPLETED_WORKSHEET_STORAGE_KEY,
+      JSON.stringify(cleanLabs)
+    );
+  } catch {
+    // Ignore storage error
+  }
+  saveCompletedWorksheetIds(new Set(cleanLabs));
+  saveSolvedLabIds(new Set(cleanSolvedLabs));
+
+  const safeTotalBonus = Math.max(0, Math.round(params.totalBonusXp));
+  const safeWeeklyBonus = Math.min(Math.max(0, Math.round(params.weeklyBonusXp)), safeTotalBonus);
+
+  try {
+    const ledgerKey = 'diem10_weekly_bonus_ledger_v1';
+    const raw = window.localStorage.getItem(ledgerKey);
+    const all = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const safeKey = (params.studentKey || 'guest').trim() || 'guest';
+    all[safeKey] = {
+      lastTotalBonusXp: safeTotalBonus,
+      byWeek: {
+        [params.weeklyKey]: safeWeeklyBonus,
+      },
+    };
+    window.localStorage.setItem(ledgerKey, JSON.stringify(all));
+  } catch {
+    // Ignore storage error
+  }
+
+  return saveStudentRewardState(params.studentKey, {
+    ...prev,
+    awardedTheoryIds: cleanTheory,
+    awardedChapterIds: cleanChapters,
+    awardedLabIds: cleanLabs,
+    highestKnownLevel: Math.max(1, params.recalculatedLevel),
+    xpResetEpoch: params.xpResetEpoch,
+  });
+}
