@@ -72,6 +72,7 @@ import {
   loadCompletedWorksheetIds,
   loadMasteredFormIds,
   loadSolvedLabIds,
+  recalculateStudentTrueXp,
   STUDENT_RANK_TIERS,
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
@@ -80,7 +81,7 @@ import {
   computeStudentWeeklyKpi,
   DEFAULT_ATTENDANCE_BONUS_SCORE,
   DEFAULT_WEEKLY_XP_TARGET,
-  syncAndReadWeeklyBonusXp,
+  getCurrentWeekWindow,
 } from '../utils/weeklyKpi';
 import type { ClassRoster } from '../types';
 import { MathText } from './MathText';
@@ -377,122 +378,166 @@ export function StudentProgressView({
     const msList = entries
       .map((e) => Date.parse(e.submittedAtIso))
       .filter((ms) => Number.isFinite(ms));
-    if (Array.isArray(matchedRosterEntry?.activeDates)) {
-      matchedRosterEntry.activeDates.forEach((iso) => {
-        const ms = Date.parse(`${iso}T12:00:00`);
-        if (Number.isFinite(ms)) msList.push(ms);
+    const addMapTs = (map?: Record<string, number>) => {
+      if (!map) return;
+      Object.values(map).forEach((ms) => {
+        if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+          msList.push(ms);
+        }
       });
-    }
-    return computeDailyStreakSummary(msList);
-  }, [entries, streakTick, matchedRosterEntry]);
+    };
+    addMapTs(rewardState?.theoryAwardedAtById);
+    addMapTs(rewardState?.labAwardedAtById);
+    return computeDailyStreakSummary(msList, { includeLocalStorage: false });
+  }, [entries, streakTick, rewardState?.theoryAwardedAtById, rewardState?.labAwardedAtById]);
 
   const doubleXpSubSet = useMemo(
     () => new Set(rewardState?.doubleXpSubmissionIds || []),
     [rewardState?.doubleXpSubmissionIds]
   );
 
-  const awardedTheorySet = useMemo(
-    () => new Set(rewardState?.awardedTheoryIds || []),
-    [rewardState?.awardedTheoryIds]
+  const rosterEpochIsNewer =
+    Number(matchedRosterEntry?.xpResetEpoch || 0) > Number(rewardState?.xpResetEpoch || 0);
+
+  const canonicalTheoryIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.awardedTheoryIds || []
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.awardedTheoryIds || []),
+              ...(rewardState?.awardedTheoryIds || []),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.awardedTheoryIds, rewardState?.awardedTheoryIds]
   );
 
-  const awardedChapterSet = useMemo(
-    () => new Set(rewardState?.awardedChapterIds || []),
-    [rewardState?.awardedChapterIds]
+  const canonicalChapterIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.awardedChapterIds || []
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.awardedChapterIds || []),
+              ...(rewardState?.awardedChapterIds || []),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.awardedChapterIds, rewardState?.awardedChapterIds]
   );
 
-  const awardedLabSet = useMemo(
-    () => new Set(rewardState?.awardedLabIds || []),
-    [rewardState?.awardedLabIds]
+  const canonicalLabIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.awardedLabIds || []
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.awardedLabIds || []),
+              ...(rewardState?.awardedLabIds || []),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.awardedLabIds, rewardState?.awardedLabIds]
   );
+
+  const canonicalSolvedLabIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.solvedLabIds || []
+        : Array.from(new Set(matchedRosterEntry?.solvedLabIds || [])),
+    [rosterEpochIsNewer, matchedRosterEntry?.solvedLabIds]
+  );
+
+  const canonicalMetrics = useMemo(() => {
+    const curWeek = getCurrentWeekWindow();
+    return recalculateStudentTrueXp({
+      entries,
+      submissions,
+      awardedTheoryIds: canonicalTheoryIds,
+      awardedChapterIds: canonicalChapterIds,
+      awardedLabIds: canonicalLabIds,
+      solvedLabIds: canonicalSolvedLabIds,
+      doubleXpSubmissionIds: rewardState?.doubleXpSubmissionIds || [],
+      theoryAwardedAtById: rewardState?.theoryAwardedAtById,
+      chapterAwardedAtById: rewardState?.chapterAwardedAtById,
+      labAwardedAtById: rewardState?.labAwardedAtById,
+      grade: gradeHint,
+      weeklyTarget,
+      currentWeekKey: curWeek.weekKey,
+      currentWeekStartMs: curWeek.startMs,
+      currentWeekEndMs: curWeek.endMs,
+    });
+  }, [
+    entries,
+    submissions,
+    canonicalTheoryIds,
+    canonicalChapterIds,
+    canonicalLabIds,
+    canonicalSolvedLabIds,
+    rewardState?.doubleXpSubmissionIds,
+    rewardState?.theoryAwardedAtById,
+    rewardState?.chapterAwardedAtById,
+    rewardState?.labAwardedAtById,
+    gradeHint,
+    weeklyTarget,
+  ]);
 
   const baseProgression = useMemo(
     () =>
       computeStudentProgression(
         entries,
-        masteredIds,
-        solvedLabIds,
+        new Set(canonicalMetrics.cleanTheoryIds),
+        new Set(canonicalMetrics.cleanSolvedLabIds),
         undefined,
-        streakSummary.streakCount,
+        canonicalMetrics.streak,
         submissions,
         doubleXpSubSet,
-        completedWorksheetIds,
+        new Set(canonicalMetrics.cleanLabIds),
         gradeHint,
-        awardedTheorySet,
-        awardedChapterSet,
-        awardedLabSet
+        new Set(canonicalMetrics.cleanTheoryIds),
+        new Set(canonicalMetrics.cleanChapterIds),
+        new Set(canonicalMetrics.cleanLabIds)
       ),
-    [
-      entries,
-      masteredIds,
-      solvedLabIds,
-      streakSummary.streakCount,
-      submissions,
-      doubleXpSubSet,
-      completedWorksheetIds,
-      gradeHint,
-      awardedTheorySet,
-      awardedChapterSet,
-      awardedLabSet,
-    ]
+    [entries, canonicalMetrics, submissions, doubleXpSubSet, gradeHint]
   );
 
   const weeklyKpi = useMemo(() => {
-    const bonusLedger = syncAndReadWeeklyBonusXp(
-      studentKey,
-      baseProgression.theoryXp + baseProgression.labXp,
-      matchedRosterEntry
-    );
-    return computeStudentWeeklyKpi({
+    const baseKpi = computeStudentWeeklyKpi({
       entries,
       progression: baseProgression,
       weeklyTarget,
       attendanceBonusScore,
-      weeklyBonusXp: bonusLedger.weeklyBonusXp,
-      extraActiveDates: matchedRosterEntry?.activeDates || [],
-      rawStreakCount: streakSummary.streakCount,
+      weeklyBonusXp: canonicalMetrics.weeklyBonusXp,
+      maxTotalXp: canonicalMetrics.totalXp,
+      extraActiveDates: canonicalMetrics.activeDates,
+      rawStreakCount: canonicalMetrics.rawStreak,
       todayCompleted: streakSummary.todayCompleted,
     });
+    return {
+      ...baseKpi,
+      weeklyXp: canonicalMetrics.weeklyXp,
+      effectiveStreakCount: canonicalMetrics.streak,
+      rawStreakCount: canonicalMetrics.rawStreak,
+      prevWeekXp: canonicalMetrics.prevWeekXp,
+      needsMakeup: canonicalMetrics.needsMakeup,
+      prevWeekMissed: canonicalMetrics.prevWeekMissed,
+    };
   }, [
-    studentKey,
-    baseProgression,
-    matchedRosterEntry,
     entries,
+    baseProgression,
     weeklyTarget,
     attendanceBonusScore,
-    streakSummary.streakCount,
+    canonicalMetrics,
     streakSummary.todayCompleted,
   ]);
 
   const progression = useMemo(
-    () =>
-      computeStudentProgression(
-        entries,
-        masteredIds,
-        solvedLabIds,
-        undefined,
-        weeklyKpi.effectiveStreakCount,
-        submissions,
-        doubleXpSubSet,
-        completedWorksheetIds,
-        gradeHint,
-        awardedTheorySet,
-        awardedChapterSet,
-        awardedLabSet
-      ),
-    [
-      entries,
-      masteredIds,
-      solvedLabIds,
-      weeklyKpi.effectiveStreakCount,
-      submissions,
-      doubleXpSubSet,
-      completedWorksheetIds,
-      gradeHint,
-      awardedTheorySet,
-      awardedChapterSet,
-      awardedLabSet,
-    ]
+    () => ({
+      ...baseProgression,
+      totalXp: canonicalMetrics.totalXp,
+      examXp: canonicalMetrics.xpLamBai,
+      theoryXp: canonicalMetrics.xpLiThuyet,
+      labXp: canonicalMetrics.xpThucHanh,
+    }),
+    [baseProgression, canonicalMetrics]
   );
 
   const makeupTasks = useMemo(

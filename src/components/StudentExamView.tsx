@@ -201,6 +201,7 @@ import {
   loadConqueredQuestionKeys,
   loadMasteredFormIds,
   loadSolvedLabIds,
+  recalculateStudentTrueXp,
   recordConqueredQuestions,
   saveCompletedWorksheetIds,
   THEORY_UPDATED_EVENT,
@@ -903,15 +904,19 @@ export function StudentExamView({
       const msList = journalEntries
         .map((e) => Date.parse(e.submittedAtIso))
         .filter((ms) => Number.isFinite(ms));
-      if (Array.isArray(matchedRosterEntry?.activeDates)) {
-        matchedRosterEntry.activeDates.forEach((iso) => {
-          const ms = Date.parse(`${iso}T12:00:00`);
-          if (Number.isFinite(ms)) msList.push(ms);
+      const addMapTs = (map?: Record<string, number>) => {
+        if (!map) return;
+        Object.values(map).forEach((ms) => {
+          if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+            msList.push(ms);
+          }
         });
-      }
-      return computeDailyStreakSummary(msList);
+      };
+      addMapTs(rewardState.theoryAwardedAtById);
+      addMapTs(rewardState.labAwardedAtById);
+      return computeDailyStreakSummary(msList, { includeLocalStorage: false });
     },
-    [journalEntries, streakRefreshTick, matchedRosterEntry]
+    [journalEntries, streakRefreshTick, rewardState.theoryAwardedAtById, rewardState.labAwardedAtById]
   );
 
   const doubleXpSubmissionIdSet = useMemo(
@@ -986,107 +991,168 @@ export function StudentExamView({
     journalEntries,
   ]);
 
+  // Authoritative canonical Firestore-only IDs (if teacher re-baselined roster with a newer epoch, trust roster exclusively)
+  const rosterEpochIsNewer =
+    Number(matchedRosterEntry?.xpResetEpoch || 0) > Number(rewardState.xpResetEpoch || 0);
+
+  const canonicalTheoryIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.awardedTheoryIds || []
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.awardedTheoryIds || []),
+              ...(rewardState.awardedTheoryIds || []),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.awardedTheoryIds, rewardState.awardedTheoryIds]
+  );
+
+  const canonicalChapterIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.awardedChapterIds || []
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.awardedChapterIds || []),
+              ...(rewardState.awardedChapterIds || []),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.awardedChapterIds, rewardState.awardedChapterIds]
+  );
+
+  const canonicalLabIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.awardedLabIds || []
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.awardedLabIds || []),
+              ...(rewardState.awardedLabIds || []),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.awardedLabIds, rewardState.awardedLabIds]
+  );
+
+  const canonicalSolvedLabIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.solvedLabIds || []
+        : Array.from(new Set(matchedRosterEntry?.solvedLabIds || [])),
+    [rosterEpochIsNewer, matchedRosterEntry?.solvedLabIds]
+  );
+
+  const canonicalMetrics = useMemo(() => {
+    const curWeek = getCurrentWeekWindow();
+    return recalculateStudentTrueXp({
+      entries: journalEntries,
+      submissions: studentSubmissions,
+      awardedTheoryIds: canonicalTheoryIds,
+      awardedChapterIds: canonicalChapterIds,
+      awardedLabIds: canonicalLabIds,
+      solvedLabIds: canonicalSolvedLabIds,
+      doubleXpSubmissionIds: rewardState.doubleXpSubmissionIds || [],
+      theoryAwardedAtById: rewardState.theoryAwardedAtById,
+      chapterAwardedAtById: rewardState.chapterAwardedAtById,
+      labAwardedAtById: rewardState.labAwardedAtById,
+      grade: resolvedStudentGrade,
+      weeklyTarget: activeWeeklyTarget,
+      currentWeekKey: curWeek.weekKey,
+      currentWeekStartMs: curWeek.startMs,
+      currentWeekEndMs: curWeek.endMs,
+    });
+  }, [
+    journalEntries,
+    studentSubmissions,
+    canonicalTheoryIds,
+    canonicalChapterIds,
+    canonicalLabIds,
+    canonicalSolvedLabIds,
+    rewardState.doubleXpSubmissionIds,
+    rewardState.theoryAwardedAtById,
+    rewardState.chapterAwardedAtById,
+    rewardState.labAwardedAtById,
+    resolvedStudentGrade,
+    activeWeeklyTarget,
+  ]);
+
   const baseStudentProgression = useMemo(
     () =>
       computeStudentProgression(
         journalEntries,
-        masteredTheoryIds,
-        solvedLabIds,
+        new Set(canonicalMetrics.cleanTheoryIds),
+        new Set(canonicalMetrics.cleanSolvedLabIds),
         conqueredQuestionKeys,
-        dailyStreak.streakCount,
+        canonicalMetrics.streak,
         studentSubmissions,
         doubleXpSubmissionIdSet,
-        completedWorksheetIds,
+        new Set(canonicalMetrics.cleanLabIds),
         resolvedStudentGrade,
-        awardedTheoryIdSet,
-        awardedChapterIdSet,
-        awardedLabIdSet
+        new Set(canonicalMetrics.cleanTheoryIds),
+        new Set(canonicalMetrics.cleanChapterIds),
+        new Set(canonicalMetrics.cleanLabIds)
       ),
     [
       journalEntries,
-      masteredTheoryIds,
-      solvedLabIds,
+      canonicalMetrics,
       conqueredQuestionKeys,
-      dailyStreak.streakCount,
       studentSubmissions,
       doubleXpSubmissionIdSet,
-      completedWorksheetIds,
       resolvedStudentGrade,
-      awardedTheoryIdSet,
-      awardedChapterIdSet,
-      awardedLabIdSet,
     ]
   );
 
   const bonusXpTracker = useMemo(
-    () =>
-      syncAndReadWeeklyBonusXp(
-        studentJournalKey,
-        baseStudentProgression.theoryXp + baseStudentProgression.labXp,
-        matchedRosterEntry
-      ),
-    [
-      studentJournalKey,
-      baseStudentProgression.theoryXp,
-      baseStudentProgression.labXp,
-      matchedRosterEntry,
-    ]
+    () => ({
+      weekKey: getCurrentWeekWindow().weekKey,
+      weeklyBonusXp: canonicalMetrics.weeklyBonusXp,
+      totalBonusXp: canonicalMetrics.totalBonusXp,
+    }),
+    [canonicalMetrics.weeklyBonusXp, canonicalMetrics.totalBonusXp]
   );
 
   const weeklyKpiSummary = useMemo(
-    () =>
-      computeStudentWeeklyKpi({
+    () => {
+      const baseKpi = computeStudentWeeklyKpi({
         entries: journalEntries,
         progression: baseStudentProgression,
         weeklyTarget: activeWeeklyTarget,
         attendanceBonusScore: activeAttendanceBonusScore,
-        weeklyBonusXp: bonusXpTracker.weeklyBonusXp,
-        extraActiveDates: matchedRosterEntry?.activeDates || [],
-        rawStreakCount: dailyStreak.streakCount,
+        weeklyBonusXp: canonicalMetrics.weeklyBonusXp,
+        maxTotalXp: canonicalMetrics.totalXp,
+        extraActiveDates: canonicalMetrics.activeDates,
+        rawStreakCount: canonicalMetrics.rawStreak,
         todayCompleted: dailyStreak.todayCompleted,
-      }),
+      });
+      return {
+        ...baseKpi,
+        weeklyXp: canonicalMetrics.weeklyXp,
+        effectiveStreakCount: canonicalMetrics.streak,
+        rawStreakCount: canonicalMetrics.rawStreak,
+        prevWeekXp: canonicalMetrics.prevWeekXp,
+        needsMakeup: canonicalMetrics.needsMakeup,
+        prevWeekMissed: canonicalMetrics.prevWeekMissed,
+      };
+    },
     [
       journalEntries,
       baseStudentProgression,
       activeWeeklyTarget,
       activeAttendanceBonusScore,
-      bonusXpTracker.weeklyBonusXp,
-      matchedRosterEntry?.activeDates,
-      dailyStreak.streakCount,
+      canonicalMetrics,
       dailyStreak.todayCompleted,
     ]
   );
 
   const studentProgression = useMemo(
-    () =>
-      computeStudentProgression(
-        journalEntries,
-        masteredTheoryIds,
-        solvedLabIds,
-        conqueredQuestionKeys,
-        weeklyKpiSummary.effectiveStreakCount,
-        studentSubmissions,
-        doubleXpSubmissionIdSet,
-        completedWorksheetIds,
-        resolvedStudentGrade,
-        awardedTheoryIdSet,
-        awardedChapterIdSet,
-        awardedLabIdSet
-      ),
-    [
-      journalEntries,
-      masteredTheoryIds,
-      solvedLabIds,
-      conqueredQuestionKeys,
-      weeklyKpiSummary.effectiveStreakCount,
-      studentSubmissions,
-      doubleXpSubmissionIdSet,
-      completedWorksheetIds,
-      resolvedStudentGrade,
-      awardedTheoryIdSet,
-      awardedChapterIdSet,
-      awardedLabIdSet,
-    ]
+    () => ({
+      ...baseStudentProgression,
+      totalXp: canonicalMetrics.totalXp,
+      examXp: canonicalMetrics.xpLamBai,
+      theoryXp: canonicalMetrics.xpLiThuyet,
+      labXp: canonicalMetrics.xpThucHanh,
+    }),
+    [baseStudentProgression, canonicalMetrics]
   );
 
   const refreshStudentJournal = useCallback(async () => {
@@ -1369,23 +1435,15 @@ export function StudentExamView({
     studentCertificateBadges,
   ]);
 
-  // Record today's login activity & sync Streak + weekly bonus XP + gamification snapshot to classRoster
+  // Record today's login activity & sync canonical Firestore-derived XP + Streak snapshot to classRoster
   useEffect(() => {
     if (isTeacherPreview) return;
     const cleanName = studentName.trim();
-    if (!cleanName) return;
-    markStreakActivityToday();
+    if (!cleanName || !journalHasHydratedOnce) return;
     if (!loadedRoster || loadedRoster.teacherId === 'sample_teacher') return;
+    if (rosterEpochIsNewer) return;
 
     const timer = window.setTimeout(() => {
-      const dateSet = new Set<string>(Array.from(loadActiveStreakDates()));
-      journalEntries.forEach((e) => {
-        const ms = Date.parse(e.submittedAtIso || '');
-        if (Number.isFinite(ms) && ms > 0) {
-          dateSet.add(toLocalIsoDateStr(new Date(ms)));
-        }
-      });
-      const activeDates = Array.from(dateSet).sort().slice(-14);
       const unlockedBadgeIds = studentProgression.badges
         .filter((b) => b.unlocked)
         .map((b) => b.id);
@@ -1399,14 +1457,14 @@ export function StudentExamView({
         entryId: matchedRosterEntry?.id,
         studentCode: resolvedStudentCode || matchedRosterEntry?.studentCode,
         studentName: matchedRosterEntry?.fullName || cleanName,
-        activeDates,
+        activeDates: canonicalMetrics.activeDates,
         weeklyKey: bonusXpTracker.weekKey,
-        weeklyBonusXp: bonusXpTracker.weeklyBonusXp,
-        totalBonusXp: bonusXpTracker.totalBonusXp,
-        totalXpSnapshot: studentProgression.totalXp,
-        weeklyXpSnapshot: weeklyKpiSummary.weeklyXp,
-        levelSnapshot: studentProgression.currentRank.level,
-        streakSnapshot: weeklyKpiSummary.effectiveStreakCount,
+        weeklyBonusXp: canonicalMetrics.weeklyBonusXp,
+        totalBonusXp: canonicalMetrics.totalBonusXp,
+        totalXpSnapshot: canonicalMetrics.totalXp,
+        weeklyXpSnapshot: canonicalMetrics.weeklyXp,
+        levelSnapshot: canonicalMetrics.level,
+        streakSnapshot: canonicalMetrics.streak,
         equippedFrameId: rewardState.equippedFrameId || null,
         avatarConfig: rewardState.avatarConfig || null,
         unlockedFrameIds: rewardState.unlockedFrameIds,
@@ -1418,10 +1476,10 @@ export function StudentExamView({
         pinnedCertBadgeLabel: pinnedShowcaseMeta.pinnedCertBadgeLabel,
         pinnedCertBadgeTier: pinnedShowcaseMeta.pinnedCertBadgeTier,
         pinnedCertBadgeEmoji: pinnedShowcaseMeta.pinnedCertBadgeEmoji,
-        awardedTheoryIds: Array.from(awardedTheoryIdSet),
-        awardedChapterIds: Array.from(awardedChapterIdSet),
-        awardedLabIds: Array.from(new Set([...Array.from(awardedLabIdSet), ...Array.from(completedWorksheetIds)])),
-        solvedLabIds: Array.from(solvedLabIds),
+        awardedTheoryIds: canonicalMetrics.cleanTheoryIds,
+        awardedChapterIds: canonicalMetrics.cleanChapterIds,
+        awardedLabIds: canonicalMetrics.cleanLabIds,
+        solvedLabIds: canonicalMetrics.cleanSolvedLabIds,
         clientXpResetEpoch: rewardState.xpResetEpoch || 0,
       });
     }, 1500);
@@ -1430,31 +1488,21 @@ export function StudentExamView({
   }, [
     isTeacherPreview,
     studentName,
+    journalHasHydratedOnce,
     loadedRoster,
+    rosterEpochIsNewer,
     matchedRosterEntry,
     resolvedStudentCode,
-    journalEntries,
+    canonicalMetrics,
     bonusXpTracker.weekKey,
-    bonusXpTracker.weeklyBonusXp,
-    bonusXpTracker.totalBonusXp,
-    studentProgression.totalXp,
-    studentProgression.currentRank.level,
     studentProgression.badges,
-    weeklyKpiSummary.weeklyXp,
-    weeklyKpiSummary.effectiveStreakCount,
     rewardState.equippedFrameId,
     rewardState.avatarConfig,
     rewardState.unlockedFrameIds,
     rewardState.doubleXpCards,
     rewardState.vouchers,
     rewardState.xpResetEpoch,
-    awardedTheoryIdSet,
-    awardedChapterIdSet,
-    awardedLabIdSet,
-    completedWorksheetIds,
-    solvedLabIds,
     pinnedShowcaseMeta,
-    streakRefreshTick,
   ]);
 
   const handleOpenMysteryBox = useCallback(
@@ -1508,20 +1556,19 @@ export function StudentExamView({
 
       if (loadedRoster && loadedRoster.teacherId !== 'sample_teacher' && !isTeacherPreview) {
         const cleanName = studentName.trim();
-        const activeDates = Array.from(loadActiveStreakDates()).sort().slice(-14);
         void syncStudentActivityToRoster({
           joinCode: loadedRoster.joinCode,
           entryId: matchedRosterEntry?.id,
           studentCode: resolvedStudentCode || matchedRosterEntry?.studentCode,
           studentName: matchedRosterEntry?.fullName || cleanName,
-          activeDates,
+          activeDates: canonicalMetrics.activeDates,
           weeklyKey: bonusXpTracker.weekKey,
-          weeklyBonusXp: bonusXpTracker.weeklyBonusXp,
-          totalBonusXp: bonusXpTracker.totalBonusXp,
-          totalXpSnapshot: studentProgression.totalXp,
-          weeklyXpSnapshot: weeklyKpiSummary.weeklyXp,
-          levelSnapshot: studentProgression.currentRank.level,
-          streakSnapshot: weeklyKpiSummary.effectiveStreakCount,
+          weeklyBonusXp: canonicalMetrics.weeklyBonusXp,
+          totalBonusXp: canonicalMetrics.totalBonusXp,
+          totalXpSnapshot: canonicalMetrics.totalXp,
+          weeklyXpSnapshot: canonicalMetrics.weeklyXp,
+          levelSnapshot: canonicalMetrics.level,
+          streakSnapshot: canonicalMetrics.streak,
           equippedFrameId: next.equippedFrameId || null,
           avatarConfig: cleanPayload,
           unlockedFrameIds: next.unlockedFrameIds,
@@ -1539,12 +1586,7 @@ export function StudentExamView({
       resolvedStudentCode,
       studentName,
       bonusXpTracker.weekKey,
-      bonusXpTracker.weeklyBonusXp,
-      bonusXpTracker.totalBonusXp,
-      studentProgression.totalXp,
-      studentProgression.currentRank.level,
-      weeklyKpiSummary.weeklyXp,
-      weeklyKpiSummary.effectiveStreakCount,
+      canonicalMetrics,
     ]
   );
 

@@ -15,9 +15,9 @@ import type { ClassRoster, ClassRosterEntry } from '../types';
 import { findMatchingEntryInRoster, isStrictFullNameMatch } from '../utils/googleStudentMatch';
 import { getNameFrameMeta } from '../utils/mysteryRewards';
 import { normalizeGradeKey } from '../utils/examAssignment';
-import { getRankForXp, type RankTier } from '../utils/studentGamification';
+import { calculateRealStreak, getRankForXp, type RankTier } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
-import { getCurrentWeekWindow, toLocalIsoDateStr } from '../utils/weeklyKpi';
+import { getCurrentWeekWindow } from '../utils/weeklyKpi';
 import { ChristmasSantaHatOverlay } from './Christmas3DIcons';
 import { StudentAvatarSvg } from './StudentAvatarSvg';
 import { sanitizeAvatarConfig, type StudentAvatarConfig } from '../utils/studentAvatar';
@@ -82,25 +82,6 @@ function getInitials(name: string): string {
   if (parts.length === 0) return 'HS';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
-}
-
-function computeStreakFromActiveDates(activeDates?: string[]): number {
-  if (!Array.isArray(activeDates) || activeDates.length === 0) return 0;
-  const set = new Set(activeDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)));
-  const now = new Date();
-  const todayIso = toLocalIsoDateStr(now);
-  let cursorOffset = set.has(todayIso) ? 0 : 1;
-  let streak = 0;
-  while (cursorOffset < 365) {
-    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - cursorOffset);
-    if (set.has(toLocalIsoDateStr(dt))) {
-      streak += 1;
-      cursorOffset += 1;
-    } else {
-      break;
-    }
-  }
-  return streak;
 }
 
 function getLevelAvatarBorder(level: number): {
@@ -189,36 +170,24 @@ export function ClassLeaderboardView({
         0,
         isSelf
           ? Math.round(Number(currentTotalXp || 0))
-          : Math.max(
-              Math.round(Number(entry.totalXpSnapshot ?? 0)),
-              Math.round(Number(entry.totalBonusXp ?? 0))
-            )
+          : Math.round(Number(entry.totalXpSnapshot ?? 0))
       );
       const rawEntryWeeklyXp = isSelf
         ? Math.round(Number(currentWeeklyXp || 0))
         : sameWeek
-          ? Math.max(
-              Math.round(Number(entry.weeklyXpSnapshot ?? 0)),
-              Math.round(Number(entry.weeklyBonusXp ?? 0))
-            )
+          ? Math.round(Number(entry.weeklyXpSnapshot ?? 0))
           : 0;
       const entryWeeklyXp = Math.min(Math.max(0, rawEntryWeeklyXp), entryTotalXp);
       const entryStreak = isSelf
-        ? currentStreak
-        : Math.max(entry.streakSnapshot ?? 0, computeStreakFromActiveDates(entry.activeDates));
+        ? Math.max(0, Math.round(Number(currentStreak || 0)))
+        : calculateRealStreak(entry.activeDates || []);
 
       const rosterGrade = normalizeGradeKey(activeClassRoster.className);
-      const rankFromXp = getRankForXp(entryTotalXp, rosterGrade).currentRank;
-      const resolvedLevel =
-        (entry.xpResetEpoch ?? 0) > 0
-          ? rankFromXp.level
-          : isSelf
-            ? Math.max(currentLevel, rankFromXp.level)
-            : Math.max(entry.levelSnapshot ?? 1, rankFromXp.level);
-      const rankInfo: RankTier =
-        resolvedLevel > rankFromXp.level
-          ? { ...rankFromXp, level: resolvedLevel }
-          : rankFromXp;
+      const rankInfo: RankTier = getRankForXp(entryTotalXp, rosterGrade).currentRank;
+      const resolvedLevel = isSelf
+        ? getRankForXp(entryTotalXp, rosterGrade).currentRank.level
+        : rankInfo.level;
+      void currentLevel;
 
       const frameId = isSelf ? currentEquippedFrameId : entry.equippedFrameId ?? null;
       const displayName = isSelf
@@ -895,10 +864,12 @@ export function ClassLeaderboardView({
                       Cấp {row.level}
                     </span>
                     <div className="w-28 text-right">{renderMetricBadge(row)}</div>
-                    <span className="w-16 text-right font-bold text-[#7A6245] whitespace-nowrap inline-flex items-center justify-end gap-1">
-                      <Flame className="w-3.5 h-3.5 text-[#F97316]" />
-                      <span>{row.streak} ngày</span>
-                    </span>
+                    {activeTab !== 'streak' && (
+                      <span className="w-16 text-right font-bold text-[#7A6245] whitespace-nowrap inline-flex items-center justify-end gap-1">
+                        <Flame className="w-3.5 h-3.5 text-[#F97316]" />
+                        <span>{row.streak} ngày</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               );

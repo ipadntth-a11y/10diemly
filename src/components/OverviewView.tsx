@@ -60,6 +60,9 @@ interface XpRecalcPreviewRow {
   oldLevel: number;
   newLevel: number;
   newRankTitle: string;
+  oldStreak: number;
+  newStreak: number;
+  activeDates: string[];
   cleanTheoryIds: string[];
   cleanChapterIds: string[];
   cleanLabIds: string[];
@@ -273,6 +276,7 @@ export function OverviewView({
           chapterAwardedAtById: toNumMap(extendedParsed?.chapterAwardedAtById),
           labAwardedAtById: toNumMap(extendedParsed?.labAwardedAtById),
           grade: classGrade,
+          weeklyTarget: targetClass.weeklyXpTarget ?? targetRoster.weeklyXpTarget,
           existingWeeklyKey: matchedEntry.weeklyKey,
           existingWeeklyBonusXp: matchedEntry.weeklyBonusXp,
           currentWeekKey: curWeek.weekKey,
@@ -291,6 +295,7 @@ export function OverviewView({
                 Math.round(Number(matchedEntry.weeklyBonusXp || 0))
               )
             : 0;
+        const oldStreak = Math.max(0, Math.round(Number(matchedEntry.streakSnapshot || 0)));
         const oldLevel = Math.max(
           1,
           Math.round(
@@ -309,6 +314,7 @@ export function OverviewView({
         const changed =
           oldTotalXp !== recalc.totalXp ||
           oldWeeklyXp !== recalc.weeklyXp ||
+          oldStreak !== recalc.streak ||
           oldLevel !== recalc.level ||
           (matchedEntry.awardedTheoryIds?.length || 0) !== recalc.cleanTheoryIds.length ||
           (matchedEntry.awardedChapterIds?.length || 0) !== recalc.cleanChapterIds.length ||
@@ -331,6 +337,9 @@ export function OverviewView({
           oldLevel,
           newLevel: recalc.level,
           newRankTitle: recalc.rankTitle,
+          oldStreak,
+          newStreak: recalc.streak,
+          activeDates: recalc.activeDates,
           cleanTheoryIds: recalc.cleanTheoryIds,
           cleanChapterIds: recalc.cleanChapterIds,
           cleanLabIds: recalc.cleanLabIds,
@@ -385,6 +394,8 @@ export function OverviewView({
           weeklyBonusXp: r.weeklyBonusXp,
           totalBonusXp: r.totalBonusXp,
           level: r.newLevel,
+          streak: r.newStreak,
+          activeDates: r.activeDates,
           cleanTheoryIds: r.cleanTheoryIds,
           cleanChapterIds: r.cleanChapterIds,
           cleanLabIds: r.cleanLabIds,
@@ -394,7 +405,7 @@ export function OverviewView({
 
       setXpRecalcModalOpen(false);
       setRecalcNotice(
-        `Đã chuẩn hoá XP thật cho ${res.updatedCount} học sinh Lớp ${activeRecalcClass.name} (${changedCount} hồ sơ cập nhật, loại bỏ ${totalDeducted.toLocaleString('vi-VN')} XP ảo; giữ nguyên chuỗi Streak và lịch sử bài thi).`
+        `Đã chuẩn hoá XP & Streak thật cho ${res.updatedCount} học sinh Lớp ${activeRecalcClass.name} (${changedCount} hồ sơ cập nhật, loại bỏ ${totalDeducted.toLocaleString('vi-VN')} XP ảo).`
       );
     } catch (err) {
       setRecalcError(extractFriendlyFirestoreError(err));
@@ -1433,6 +1444,19 @@ export function OverviewView({
                                     Bài: <strong>{row.xpLamBai}</strong> · LT:{' '}
                                     <strong>{row.xpLiThuyet}</strong> · TH:{' '}
                                     <strong>{row.xpThucHanh}</strong>
+                                    <div className="text-[10px] text-[#597169] mt-0.5">
+                                      Streak:{' '}
+                                      {row.oldStreak !== row.newStreak ? (
+                                        <>
+                                          <span className="line-through text-[#B91C1C]">
+                                            {row.oldStreak}
+                                          </span>{' '}
+                                          → <strong className="text-[#0F4C3F]">{row.newStreak}</strong> ngày
+                                        </>
+                                      ) : (
+                                        <strong>{row.newStreak} ngày</strong>
+                                      )}
+                                    </div>
                                   </td>
                                 </tr>
                               ))}

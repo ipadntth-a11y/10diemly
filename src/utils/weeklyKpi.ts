@@ -14,10 +14,11 @@ import {
   normalizeStudentNameKey,
   resolveClassForSubmission,
 } from './classStats';
-import { isExamAssignedToClass } from './examAssignment';
+import { isExamAssignedToClass, normalizeGradeKey } from './examAssignment';
 import {
   calculateEntryXp,
-  computeStudentProgression,
+  calculateRealStreak,
+  recalculateStudentTrueXp,
   type StudentProgressionSummary,
 } from './studentGamification';
 import { analyzeSubmissionEffort } from './effortAnalysis';
@@ -90,6 +91,9 @@ export interface ClassStudentKpiRow {
   rawStreakCount: number;
   submissionCount: number;
   avgScore10: number | null;
+  activeDates?: string[];
+  weeklyBonusXp?: number;
+  totalBonusXp?: number;
 }
 
 export interface PerfectScoreHighlight {
@@ -341,9 +345,9 @@ export function computeStudentWeeklyKpi(params: {
   const weeklyBonusXp = Math.min(rawWeeklyBonusXp, maxAllowedWeeklyBonus);
   const weeklyXp = Math.min(weeklyExamXp + weeklyBonusXp, effectiveMaxTotal);
 
-  const computedStreak = computeConsecutiveStreakFromIsoDates(dateSet, now);
-  const rawStreakCount = Math.max(params.rawStreakCount ?? 0, computedStreak.streakCount);
-  const todayCompleted = Boolean(params.todayCompleted || computedStreak.todayCompleted);
+  const realStreakCount = calculateRealStreak(dateSet, now);
+  const rawStreakCount = realStreakCount;
+  const todayCompleted = Boolean(params.todayCompleted || dateSet.has(toLocalIsoDateStr(now)));
 
   // Determine previous week miss: student already existed/was active before this week AND earned < weeklyTarget last week
   const prevWeekMissed = hasPriorHistoryBeforeThisWeek && prevWeekXp < weeklyTarget;
@@ -351,15 +355,8 @@ export function computeStudentWeeklyKpi(params: {
   const needsMakeup = prevWeekMissed && weeklyXp < weeklyTarget;
   const makeupRemainingXp = needsMakeup ? Math.max(0, weeklyTarget - weeklyXp) : 0;
 
-  // Reset streak to 0 while make-up penalty is active; once caught up this week, resume streak from this week onward
-  const effectiveStreakCount = needsMakeup
-    ? 0
-    : prevWeekMissed
-      ? computeConsecutiveStreakFromIsoDates(
-          Array.from(dateSet).filter((iso) => iso >= curWeek.weekKey),
-          now
-        ).streakCount
-      : rawStreakCount;
+  // Always report real consecutive study days via shared calculateRealStreak so GV, HS, and Leaderboard match 100%
+  const effectiveStreakCount = realStreakCount;
 
   const attendanceAchieved = weeklyXp >= weeklyTarget;
   const convertedAttendanceScore = attendanceAchieved ? attendanceBonusScore : 0;
@@ -581,6 +578,8 @@ export function computeClassStudentsKpiRows(params: {
     params.submissions
   );
 
+  const classGrade = normalizeGradeKey(params.classroom.name) ?? undefined;
+
   return reportRows.map((row) => {
     const stuSubs = row.attempts
       .map((a) => subsById.get(a.submissionId))
@@ -589,53 +588,42 @@ export function computeClassStudentsKpiRows(params: {
     const entries = stuSubs.map((s) => submissionToLiteEntry(s, examsById.get(s.examId)));
     const rosterEntry = matchRosterEntryForCanonicalStudent(params.roster, row.student);
 
-    const extraDates = Array.isArray(rosterEntry?.activeDates) ? rosterEntry!.activeDates! : [];
-    const rosterWeeklyBonus =
-      rosterEntry?.weeklyKey === curWeek.weekKey
-        ? Math.max(0, Number(rosterEntry.weeklyBonusXp || 0))
-        : 0;
-    const rosterTotalBonus = Math.max(0, Number(rosterEntry?.totalBonusXp || 0));
-
-    const progression = computeStudentProgression(
+    // Single canonical Firestore-only calculation (never Math.max with stale totalXpSnapshot/weeklyXpSnapshot)
+    const recalc = recalculateStudentTrueXp({
       entries,
-      new Set<string>(),
-      new Set<string>(),
-      undefined,
-      0,
-      stuSubs
-    );
-
-    // If student practiced Theory/Lab synced via totalBonusXp, reflect in totalXp
-    const totalXp = Math.max(
-      Number(progression.examXp) + Number(rosterTotalBonus),
-      Math.round(Number(rosterEntry?.totalXpSnapshot || 0))
-    );
-
-    const kpi = computeStudentWeeklyKpi({
-      entries,
-      progression,
+      submissions: stuSubs,
+      awardedTheoryIds: rosterEntry?.awardedTheoryIds || [],
+      awardedChapterIds: rosterEntry?.awardedChapterIds || [],
+      awardedLabIds: rosterEntry?.awardedLabIds || [],
+      solvedLabIds: rosterEntry?.solvedLabIds || [],
+      grade: classGrade,
       weeklyTarget,
-      attendanceBonusScore,
-      weeklyBonusXp: Math.min(rosterWeeklyBonus, rosterTotalBonus),
-      maxTotalXp: totalXp,
-      extraActiveDates: extraDates,
+      currentWeekKey: curWeek.weekKey,
+      currentWeekStartMs: curWeek.startMs,
+      currentWeekEndMs: curWeek.endMs,
       now,
     });
 
-    // Also include current-week client weeklyXpSnapshot so teacher table & modal never lag behind student XP,
-    // strictly clamped so weeklyXp can NEVER exceed totalXp.
-    const rosterWeeklySnapshot =
-      rosterEntry?.weeklyKey === curWeek.weekKey
-        ? Math.max(0, Math.round(Number(rosterEntry.weeklyXpSnapshot || 0)))
+    // Preserve verified current-week bonus XP computed from Firestore timestamps,
+    // strictly bounded by the canonical totalBonusXp derived from unique IDs (0 if none).
+    const verifiedRosterWeeklyBonus =
+      rosterEntry?.weeklyKey === curWeek.weekKey && (rosterEntry?.xpResetEpoch ?? 0) > 0
+        ? Math.min(Math.max(0, Math.round(Number(rosterEntry.weeklyBonusXp || 0))), recalc.totalBonusXp)
         : 0;
-    const rawWeeklyXp = Math.max(Number(kpi.weeklyXp), Number(rosterWeeklySnapshot));
-    const resolvedWeeklyXp = Math.min(rawWeeklyXp, totalXp);
-    const isKpiMet = Number(resolvedWeeklyXp) >= Number(weeklyTarget);
-    const resolvedNeedsMakeup = !isKpiMet && Boolean(kpi.prevWeekMissed);
+    const resolvedWeeklyBonusXp = Math.max(recalc.weeklyBonusXp, verifiedRosterWeeklyBonus);
+    const weeklyExamXp = Math.max(0, recalc.weeklyXp - recalc.weeklyBonusXp);
+    const totalXp = recalc.totalXp;
+    const resolvedWeeklyXp = Math.min(
+      Math.max(0, Math.round(weeklyExamXp + resolvedWeeklyBonusXp)),
+      totalXp
+    );
+
+    const isKpiMet = resolvedWeeklyXp >= weeklyTarget;
+    const resolvedNeedsMakeup = !isKpiMet && recalc.prevWeekMissed;
     const resolvedAttendanceScore = isKpiMet ? attendanceBonusScore : 0;
     const resolvedTier = resolveKpiTier(resolvedWeeklyXp, weeklyTarget);
+    const effectiveStreakCount = calculateRealStreak(recalc.activeDates, now);
 
-    // Also evaluate previous week fallback if roster entry tracked prevWeek
     void prevWeek;
 
     return {
@@ -646,7 +634,7 @@ export function computeClassStudentsKpiRows(params: {
       className: params.classroom.name,
       totalXp,
       weeklyXp: resolvedWeeklyXp,
-      prevWeekXp: kpi.prevWeekXp,
+      prevWeekXp: recalc.prevWeekXp,
       weeklyTarget,
       attendanceBonusScore,
       convertedAttendanceScore: resolvedAttendanceScore,
@@ -654,10 +642,13 @@ export function computeClassStudentsKpiRows(params: {
       kpiStatusLabel: resolvedTier.label,
       attendanceAchieved: isKpiMet,
       needsMakeup: resolvedNeedsMakeup,
-      effectiveStreakCount: kpi.effectiveStreakCount,
-      rawStreakCount: kpi.rawStreakCount,
+      effectiveStreakCount,
+      rawStreakCount: recalc.rawStreak,
       submissionCount: row.submissionCount,
       avgScore10: row.avgScore10,
+      activeDates: recalc.activeDates,
+      weeklyBonusXp: resolvedWeeklyBonusXp,
+      totalBonusXp: recalc.totalBonusXp,
     };
   });
 }
@@ -866,81 +857,27 @@ export function formatZaloPraiseMessage(
   return lines.join('\n');
 }
 
-const WEEKLY_BONUS_LEDGER_KEY = 'diem10_weekly_bonus_ledger_v1';
-
-interface WeeklyBonusLedgerEntry {
-  lastTotalBonusXp: number;
-  byWeek: Record<string, number>;
-}
-
 /**
- * Tracks incremental Theory + Lab XP earned during the current Mon-Sun week
- * in localStorage, and merges with any server-synced roster weeklyBonusXp.
+ * Returns Firestore-bounded Theory + Lab bonus XP for the current week.
+ * No longer reads or accumulates stale localStorage ledgers.
  */
 export function syncAndReadWeeklyBonusXp(
-  studentKey: string,
+  _studentKey: string,
   currentTotalBonusXp: number,
   rosterEntry?: ClassRosterEntry | null,
   now = new Date()
 ): { weekKey: string; weeklyBonusXp: number; totalBonusXp: number } {
   const curWeek = getCurrentWeekWindow(now);
   const safeTotal = Math.max(0, Math.round(currentTotalBonusXp));
-  const safeKey = (studentKey || 'guest').trim() || 'guest';
-
-  let localWeekXp = 0;
-  try {
-    const raw = localStorage.getItem(WEEKLY_BONUS_LEDGER_KEY);
-    const all: Record<string, WeeklyBonusLedgerEntry> = raw ? JSON.parse(raw) : {};
-    const entry = all[safeKey];
-
-    if (!entry) {
-      all[safeKey] = {
-        lastTotalBonusXp: safeTotal,
-        byWeek: {},
-      };
-      localStorage.setItem(WEEKLY_BONUS_LEDGER_KEY, JSON.stringify(all));
-      localWeekXp = 0;
-    } else {
-      const byWeek = { ...(entry.byWeek || {}) };
-      const prevTotal = Math.max(0, Math.round(entry.lastTotalBonusXp || 0));
-      if (safeTotal > prevTotal) {
-        const delta = safeTotal - prevTotal;
-        byWeek[curWeek.weekKey] = Math.max(0, Math.round((byWeek[curWeek.weekKey] || 0) + delta));
-        all[safeKey] = {
-          lastTotalBonusXp: safeTotal,
-          byWeek,
-        };
-        localStorage.setItem(WEEKLY_BONUS_LEDGER_KEY, JSON.stringify(all));
-      } else if (safeTotal < prevTotal) {
-        all[safeKey] = {
-          lastTotalBonusXp: safeTotal,
-          byWeek,
-        };
-        localStorage.setItem(WEEKLY_BONUS_LEDGER_KEY, JSON.stringify(all));
-      }
-      localWeekXp = Math.max(0, Math.round(byWeek[curWeek.weekKey] || 0));
-    }
-  } catch {
-    localWeekXp = 0;
-  }
-
   const rosterWeekXp =
     rosterEntry?.weeklyKey === curWeek.weekKey
       ? Math.max(0, Math.round(Number(rosterEntry.weeklyBonusXp || 0)))
       : 0;
-  const mergedTotalBonus = Math.max(
-    safeTotal,
-    Math.round(Number(rosterEntry?.totalBonusXp || 0))
-  );
-  const boundedWeeklyBonus = Math.min(
-    Math.max(0, Math.max(localWeekXp, rosterWeekXp)),
-    safeTotal
-  );
 
   return {
     weekKey: curWeek.weekKey,
-    weeklyBonusXp: boundedWeeklyBonus,
-    totalBonusXp: mergedTotalBonus,
+    weeklyBonusXp: Math.min(rosterWeekXp, safeTotal),
+    totalBonusXp: safeTotal,
   };
 }
 

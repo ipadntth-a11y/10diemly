@@ -217,18 +217,21 @@ export function TeacherStudentDetailModal({
       };
     });
 
-    const streakCount = Math.max(
-      kpiRow?.effectiveStreakCount ?? 0,
-      rosterEntry?.streakSnapshot ?? 0
-    );
+    const streakCount = Math.max(0, Math.round(Number(kpiRow?.effectiveStreakCount ?? 0)));
 
     const computedProg = computeStudentProgression(
       entries,
-      new Set<string>(),
-      new Set<string>(),
+      new Set<string>(rosterEntry?.awardedTheoryIds || []),
+      new Set<string>(rosterEntry?.solvedLabIds || []),
       undefined,
       streakCount,
-      studentSubmissions
+      studentSubmissions,
+      undefined,
+      new Set<string>(rosterEntry?.awardedLabIds || []),
+      undefined,
+      new Set<string>(rosterEntry?.awardedTheoryIds || []),
+      new Set<string>(rosterEntry?.awardedChapterIds || []),
+      new Set<string>(rosterEntry?.awardedLabIds || [])
     );
 
     const studentGrade =
@@ -239,17 +242,12 @@ export function TeacherStudentDetailModal({
 
     const totalXp = Math.max(
       0,
-      Math.round(Number(kpiRow?.totalXp ?? computedProg.totalXp)),
-      Math.round(Number(rosterEntry?.totalXpSnapshot ?? 0))
+      Math.round(Number(kpiRow?.totalXp ?? computedProg.totalXp))
     );
     const rankInfo = getRankForXp(totalXp, studentGrade);
 
     const resolvedWeeklyXp = Math.min(
-      Math.max(
-        0,
-        Math.round(Number(kpiRow?.weeklyXp ?? 0)),
-        Math.round(Number(rosterEntry?.weeklyXpSnapshot ?? 0))
-      ),
+      Math.max(0, Math.round(Number(kpiRow?.weeklyXp ?? 0))),
       totalXp
     );
     const resolvedWeeklyTarget = Math.max(

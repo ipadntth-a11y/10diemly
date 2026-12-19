@@ -4209,25 +4209,19 @@ export async function syncStudentActivityToRoster(params: {
       return;
     }
 
-    const dateSet = new Set<string>(Array.isArray(target.activeDates) ? target.activeDates : []);
+    const dateSet = new Set<string>();
     params.activeDates.forEach((d) => {
       if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
         dateSet.add(d);
       }
     });
-    const mergedDates = Array.from(dateSet).sort().slice(-14);
+    const mergedDates = Array.from(dateSet).sort().slice(-60);
 
-    const nextTotalBonus = Math.max(
-      0,
-      Math.round(Math.max(Number(target.totalBonusXp || 0), params.totalBonusXp))
+    const nextTotalBonus = Math.max(0, Math.round(params.totalBonusXp));
+    const nextWeeklyBonus = Math.min(
+      Math.max(0, Math.round(params.weeklyBonusXp)),
+      nextTotalBonus
     );
-    const existingWeekBonus =
-      target.weeklyKey === params.weeklyKey ? Number(target.weeklyBonusXp || 0) : 0;
-    const rawNextWeeklyBonus = Math.max(
-      0,
-      Math.round(Math.max(existingWeekBonus, params.weeklyBonusXp))
-    );
-    const nextWeeklyBonus = Math.min(rawNextWeeklyBonus, nextTotalBonus);
 
     const nextTotalXpSnapshot =
       typeof params.totalXpSnapshot === 'number'
@@ -4444,10 +4438,12 @@ export async function syncStudentActivityToRoster(params: {
         ? { solvedLabIds: nextSolvedLabIds }
         : {}),
     };
+    if (mergedDates.length === 0) delete nextEntry.activeDates;
     if (nextWeeklyBonus === 0) delete nextEntry.weeklyBonusXp;
     if (nextTotalBonus === 0) delete nextEntry.totalBonusXp;
     if (!nextTotalXpSnapshot) delete nextEntry.totalXpSnapshot;
     if (!nextWeeklyXpSnapshot) delete nextEntry.weeklyXpSnapshot;
+    if (!nextStreakSnapshot) delete nextEntry.streakSnapshot;
     if (!nextEquippedFrameId) delete nextEntry.equippedFrameId;
     if (!nextUnlockedFrameIds || nextUnlockedFrameIds.length === 0) delete nextEntry.unlockedFrameIds;
     if (!nextUnlockedBadgeIds || nextUnlockedBadgeIds.length === 0) delete nextEntry.unlockedBadgeIds;
@@ -4486,8 +4482,11 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
     studentName: string;
     totalXp: number;
     weeklyXp: number;
+    weeklyBonusXp?: number;
+    totalBonusXp?: number;
     level: number;
     streak: number;
+    activeDates?: string[];
   }>;
 }): Promise<void> {
   const joinCode = normalizeJoinCode(params.joinCode);
@@ -4510,30 +4509,64 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
       });
       if (idx < 0) continue;
       const cur = entries[idx];
-      const bestTotal = Math.max(cur.totalXpSnapshot ?? 0, Math.round(item.totalXp));
+      // Authoritative overwrite from Teacher canonical calculation (no Math.max against stale values)
+      const nextTotal = Math.max(0, Math.round(item.totalXp));
+      const nextTotalBonus =
+        typeof item.totalBonusXp === 'number'
+          ? Math.min(Math.max(0, Math.round(item.totalBonusXp)), nextTotal)
+          : Math.min(Math.max(0, Math.round(Number(cur.totalBonusXp || 0))), nextTotal);
+      const nextWeeklyBonus =
+        typeof item.weeklyBonusXp === 'number'
+          ? Math.min(Math.max(0, Math.round(item.weeklyBonusXp)), nextTotalBonus)
+          : cur.weeklyKey === params.weeklyKey
+            ? Math.min(Math.max(0, Math.round(Number(cur.weeklyBonusXp || 0))), nextTotalBonus)
+            : 0;
+      const nextWeekly = Math.min(Math.max(0, Math.round(item.weeklyXp)), nextTotal);
+      const nextLevel = Math.max(1, Math.round(item.level));
+      const nextStreak = Math.max(0, Math.round(item.streak));
+      const nextActiveDates = Array.isArray(item.activeDates)
+        ? Array.from(new Set(item.activeDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))))
+            .sort()
+            .slice(-60)
+        : cur.activeDates || [];
+
       const sameWeek = cur.weeklyKey === params.weeklyKey;
-      const rawBestWeekly = sameWeek
-        ? Math.max(cur.weeklyXpSnapshot ?? 0, Math.round(item.weeklyXp))
-        : Math.round(item.weeklyXp);
-      const bestWeekly = Math.min(Math.max(0, rawBestWeekly), bestTotal);
-      const bestLevel = Math.max(cur.levelSnapshot ?? 1, Math.round(item.level));
-      const bestStreak = Math.max(cur.streakSnapshot ?? 0, Math.round(item.streak));
+      const prevDatesStr = (cur.activeDates || []).join(',');
+      const nextDatesStr = nextActiveDates.join(',');
 
       if (
-        (cur.totalXpSnapshot ?? 0) !== bestTotal ||
+        (cur.totalXpSnapshot ?? 0) !== nextTotal ||
         !sameWeek ||
-        (cur.weeklyXpSnapshot ?? 0) !== bestWeekly ||
-        (cur.levelSnapshot ?? 1) !== bestLevel ||
-        (cur.streakSnapshot ?? 0) !== bestStreak
+        (cur.weeklyXpSnapshot ?? 0) !== nextWeekly ||
+        (cur.totalBonusXp ?? 0) !== nextTotalBonus ||
+        (cur.weeklyBonusXp ?? 0) !== nextWeeklyBonus ||
+        (cur.levelSnapshot ?? 1) !== nextLevel ||
+        (cur.streakSnapshot ?? 0) !== nextStreak ||
+        prevDatesStr !== nextDatesStr
       ) {
         const nextEntry: ClassRosterEntry = {
           ...cur,
           weeklyKey: params.weeklyKey,
-          ...(bestTotal > 0 ? { totalXpSnapshot: bestTotal } : {}),
-          ...(bestWeekly > 0 ? { weeklyXpSnapshot: bestWeekly } : {}),
-          ...(bestLevel > 1 ? { levelSnapshot: bestLevel } : {}),
-          ...(bestStreak > 0 ? { streakSnapshot: bestStreak } : {}),
+          levelSnapshot: nextLevel,
         };
+        if (nextTotal > 0) nextEntry.totalXpSnapshot = nextTotal;
+        else delete nextEntry.totalXpSnapshot;
+
+        if (nextWeekly > 0) nextEntry.weeklyXpSnapshot = nextWeekly;
+        else delete nextEntry.weeklyXpSnapshot;
+
+        if (nextTotalBonus > 0) nextEntry.totalBonusXp = nextTotalBonus;
+        else delete nextEntry.totalBonusXp;
+
+        if (nextWeeklyBonus > 0) nextEntry.weeklyBonusXp = nextWeeklyBonus;
+        else delete nextEntry.weeklyBonusXp;
+
+        if (nextStreak > 0) nextEntry.streakSnapshot = nextStreak;
+        else delete nextEntry.streakSnapshot;
+
+        if (nextActiveDates.length > 0) nextEntry.activeDates = nextActiveDates;
+        else delete nextEntry.activeDates;
+
         entries[idx] = nextEntry;
         changed = true;
       }
@@ -4562,6 +4595,8 @@ export async function teacherRecalculateClassRosterXp(params: {
     weeklyBonusXp: number;
     totalBonusXp: number;
     level: number;
+    streak?: number;
+    activeDates?: string[];
     cleanTheoryIds: string[];
     cleanChapterIds: string[];
     cleanLabIds: string[];
@@ -4599,6 +4634,13 @@ export async function teacherRecalculateClassRosterXp(params: {
       const nextWeeklyBonus = Math.min(Math.max(0, Math.round(item.weeklyBonusXp)), nextTotalBonus);
       const nextWeeklyXp = Math.min(Math.max(0, Math.round(item.weeklyXp)), nextTotalXp);
       const nextLevel = Math.max(1, Math.round(item.level));
+      const nextStreak =
+        typeof item.streak === 'number' ? Math.max(0, Math.round(item.streak)) : 0;
+      const nextActiveDates = Array.isArray(item.activeDates)
+        ? Array.from(new Set(item.activeDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))))
+            .sort()
+            .slice(-60)
+        : [];
 
       const nextEntry: ClassRosterEntry = {
         ...cur,
@@ -4618,6 +4660,12 @@ export async function teacherRecalculateClassRosterXp(params: {
 
       if (nextTotalBonus > 0) nextEntry.totalBonusXp = nextTotalBonus;
       else delete nextEntry.totalBonusXp;
+
+      if (nextStreak > 0) nextEntry.streakSnapshot = nextStreak;
+      else delete nextEntry.streakSnapshot;
+
+      if (nextActiveDates.length > 0) nextEntry.activeDates = nextActiveDates;
+      else delete nextEntry.activeDates;
 
       if (item.cleanTheoryIds.length > 0) {
         nextEntry.awardedTheoryIds = item.cleanTheoryIds.slice(0, 150);

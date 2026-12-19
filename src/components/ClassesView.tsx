@@ -95,6 +95,9 @@ interface XpRecalcPreviewRow {
   oldLevel: number;
   newLevel: number;
   newRankTitle: string;
+  oldStreak: number;
+  newStreak: number;
+  activeDates: string[];
   cleanTheoryIds: string[];
   cleanChapterIds: string[];
   cleanLabIds: string[];
@@ -372,8 +375,11 @@ export function ClassesView({
         studentName: row.studentName,
         totalXp: row.totalXp,
         weeklyXp: row.weeklyXp,
+        weeklyBonusXp: row.weeklyBonusXp ?? 0,
+        totalBonusXp: row.totalBonusXp ?? 0,
         level: rank.level,
         streak: row.effectiveStreakCount,
+        activeDates: row.activeDates ?? [],
       };
     });
 
@@ -384,20 +390,18 @@ export function ClassesView({
         studentName: snap.studentName,
       });
       if (!entry) return false;
-      const bestTotal = Math.max(entry.totalXpSnapshot ?? 0, Math.round(snap.totalXp));
       const sameWeek = entry.weeklyKey === weekKey;
-      const rawBestWeekly = sameWeek
-        ? Math.max(entry.weeklyXpSnapshot ?? 0, Math.round(snap.weeklyXp))
-        : Math.round(snap.weeklyXp);
-      const bestWeekly = Math.min(Math.max(0, rawBestWeekly), bestTotal);
-      const bestLevel = Math.max(entry.levelSnapshot ?? 1, Math.round(snap.level));
-      const bestStreak = Math.max(entry.streakSnapshot ?? 0, Math.round(snap.streak));
+      const prevDatesStr = (entry.activeDates || []).join(',');
+      const nextDatesStr = snap.activeDates.join(',');
       return (
-        (entry.totalXpSnapshot ?? 0) !== bestTotal ||
+        (entry.totalXpSnapshot ?? 0) !== Math.round(snap.totalXp) ||
         !sameWeek ||
-        (entry.weeklyXpSnapshot ?? 0) !== bestWeekly ||
-        (entry.levelSnapshot ?? 1) !== bestLevel ||
-        (entry.streakSnapshot ?? 0) !== bestStreak
+        (entry.weeklyXpSnapshot ?? 0) !== Math.round(snap.weeklyXp) ||
+        (entry.totalBonusXp ?? 0) !== Math.round(snap.totalBonusXp) ||
+        (entry.weeklyBonusXp ?? 0) !== Math.round(snap.weeklyBonusXp) ||
+        (entry.levelSnapshot ?? 1) !== Math.round(snap.level) ||
+        (entry.streakSnapshot ?? 0) !== Math.round(snap.streak) ||
+        prevDatesStr !== nextDatesStr
       );
     });
 
@@ -985,6 +989,7 @@ export function ClassesView({
           chapterAwardedAtById: toNumMap(parsedJson?.chapterAwardedAtById),
           labAwardedAtById: toNumMap(parsedJson?.labAwardedAtById),
           grade: classGrade,
+          weeklyTarget: activeClass.weeklyXpTarget ?? activeRoster.weeklyXpTarget,
           existingWeeklyKey: matchedEntry.weeklyKey,
           existingWeeklyBonusXp: matchedEntry.weeklyBonusXp,
           currentWeekKey: curWeek.weekKey,
@@ -992,21 +997,18 @@ export function ClassesView({
           currentWeekEndMs: curWeek.endMs,
         });
 
-        const kpiRow = classKpiByStudentId.get(row.student.id);
         const oldTotalXp = Math.max(
-          kpiRow?.totalXp ?? 0,
           Math.round(Number(matchedEntry.totalXpSnapshot || 0)),
           Math.round(Number(matchedEntry.totalBonusXp || 0))
         );
-        const oldWeeklyXp = Math.max(
-          kpiRow?.weeklyXp ?? 0,
+        const oldWeeklyXp =
           matchedEntry.weeklyKey === curWeek.weekKey
             ? Math.max(
                 Math.round(Number(matchedEntry.weeklyXpSnapshot || 0)),
                 Math.round(Number(matchedEntry.weeklyBonusXp || 0))
               )
-            : 0
-        );
+            : 0;
+        const oldStreak = Math.max(0, Math.round(Number(matchedEntry.streakSnapshot || 0)));
         const oldLevel = Math.max(
           1,
           Math.round(
@@ -1025,6 +1027,7 @@ export function ClassesView({
         const changed =
           oldTotalXp !== recalc.totalXp ||
           oldWeeklyXp !== recalc.weeklyXp ||
+          oldStreak !== recalc.streak ||
           oldLevel !== recalc.level ||
           (matchedEntry.awardedTheoryIds?.length || 0) !== recalc.cleanTheoryIds.length ||
           (matchedEntry.awardedChapterIds?.length || 0) !== recalc.cleanChapterIds.length ||
@@ -1047,6 +1050,9 @@ export function ClassesView({
           oldLevel,
           newLevel: recalc.level,
           newRankTitle: recalc.rankTitle,
+          oldStreak,
+          newStreak: recalc.streak,
+          activeDates: recalc.activeDates,
           cleanTheoryIds: recalc.cleanTheoryIds,
           cleanChapterIds: recalc.cleanChapterIds,
           cleanLabIds: recalc.cleanLabIds,
@@ -1101,6 +1107,8 @@ export function ClassesView({
           weeklyBonusXp: r.weeklyBonusXp,
           totalBonusXp: r.totalBonusXp,
           level: r.newLevel,
+          streak: r.newStreak,
+          activeDates: r.activeDates,
           cleanTheoryIds: r.cleanTheoryIds,
           cleanChapterIds: r.cleanChapterIds,
           cleanLabIds: r.cleanLabIds,
@@ -1111,7 +1119,7 @@ export function ClassesView({
       lastTeacherSnapshotSyncRef.current = '';
       setXpRecalcPreviewRows(null);
       setPageNotice(
-        `Đã chuẩn hoá XP thật cho ${res.updatedCount} học sinh Lớp ${activeClass.name} (${changedCount} hồ sơ cập nhật, loại bỏ ${totalDeducted.toLocaleString('vi-VN')} XP ảo; giữ nguyên chuỗi Streak và lịch sử bài thi).`
+        `Đã chuẩn hoá XP & Streak thật cho ${res.updatedCount} học sinh Lớp ${activeClass.name} (${changedCount} hồ sơ cập nhật, loại bỏ ${totalDeducted.toLocaleString('vi-VN')} XP ảo).`
       );
     } catch (err) {
       setPageError(extractFriendlyFirestoreError(err));
@@ -3066,6 +3074,19 @@ export function ClassesView({
                                   Bài: <strong>{row.xpLamBai}</strong> · LT:{' '}
                                   <strong>{row.xpLiThuyet}</strong> · TH:{' '}
                                   <strong>{row.xpThucHanh}</strong>
+                                  <div className="text-[10px] text-[#597169] mt-0.5">
+                                    Streak:{' '}
+                                    {row.oldStreak !== row.newStreak ? (
+                                      <>
+                                        <span className="line-through text-[#B91C1C]">
+                                          {row.oldStreak}
+                                        </span>{' '}
+                                        → <strong className="text-[#0F4C3F]">{row.newStreak}</strong> ngày
+                                      </>
+                                    ) : (
+                                      <strong>{row.newStreak} ngày</strong>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="py-2.5 px-3 whitespace-nowrap">
                                   <span className="font-semibold text-[#0D221D]">

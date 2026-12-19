@@ -1,6 +1,7 @@
 import { ALL_THEORY_CHAPTERS } from '../data/physicsTheoryCurriculum';
 import type { StudentJournalEntry, Submission } from '../types';
-import { markStreakActivityToday } from './dailyStreak';
+import { calculateRealStreak, markStreakActivityToday } from './dailyStreak';
+export { calculateRealStreak };
 
 export const MASTERED_THEORY_STORAGE_KEY = 'diem10_theory_mastered_forms_v1';
 export const THEORY_UPDATED_EVENT = 'diem10-theory-updated';
@@ -1262,12 +1263,25 @@ export interface StudentTrueXpRecalculation {
   weeklyXp: number;
   weeklyBonusXp: number;
   totalBonusXp: number;
+  prevWeekXp: number;
+  needsMakeup: boolean;
+  prevWeekMissed: boolean;
+  activeDates: string[];
+  rawStreak: number;
+  streak: number;
   cleanTheoryIds: string[];
   cleanChapterIds: string[];
   cleanLabIds: string[];
   cleanSolvedLabIds: string[];
   level: number;
   rankTitle: string;
+}
+
+function toIsoDateLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 export function recalculateStudentTrueXp(params: {
@@ -1283,12 +1297,19 @@ export function recalculateStudentTrueXp(params: {
   labAwardedAtById?: Record<string, number>;
   solvedLabAwardedAtById?: Record<string, number>;
   grade?: '10' | '11' | '12' | null;
+  weeklyTarget?: number;
   existingWeeklyKey?: string;
   existingWeeklyBonusXp?: number;
   currentWeekKey: string;
   currentWeekStartMs: number;
   currentWeekEndMs: number;
+  now?: Date;
 }): StudentTrueXpRecalculation {
+  const now = params.now ?? new Date();
+  const weeklyTarget = Math.max(1, Math.round(Number(params.weeklyTarget ?? 100)));
+  const prevWeekStartMs = params.currentWeekStartMs - 7 * 24 * 60 * 60 * 1000;
+  const prevWeekEndMs = params.currentWeekStartMs - 1;
+
   const validFormIds = new Set<string>();
   ALL_THEORY_CHAPTERS.forEach((ch) => {
     ch.topics.forEach((t) => {
@@ -1343,9 +1364,13 @@ export function recalculateStudentTrueXp(params: {
     cleanLabSet
   );
 
-  const xpLamBai = prog.examXp;
-  const xpLiThuyet = cleanTheorySet.size * 25 + cleanChapterSet.size * 50;
-  const xpThucHanh = cleanLabSet.size * WORKSHEET_XP_REWARD + cleanSolvedLabSet.size * 15;
+  // Strict 3-source XP formula:
+  // (a) Real submitted exams (xpLamBai)
+  // (b) Unique awardedTheoryIds × 25 XP
+  // (c) Unique awardedLabIds × 30 XP
+  const xpLamBai = Math.max(0, Math.round(prog.examXp));
+  const xpLiThuyet = cleanTheorySet.size * 25;
+  const xpThucHanh = cleanLabSet.size * WORKSHEET_XP_REWARD;
   const totalXp = Math.max(0, Math.round(xpLamBai + xpLiThuyet + xpThucHanh));
   const totalBonusXp = Math.max(0, Math.round(xpLiThuyet + xpThucHanh));
 
@@ -1355,52 +1380,74 @@ export function recalculateStudentTrueXp(params: {
     ms >= params.currentWeekStartMs &&
     ms <= params.currentWeekEndMs;
 
+  const activeDateSet = new Set<string>();
+  const addTimestamp = (ms: number | undefined): void => {
+    if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+      activeDateSet.add(toIsoDateLocal(new Date(ms)));
+    }
+  };
+
   let weeklyExamXp = 0;
+  let prevWeekXp = 0;
+  let hasPriorHistoryBeforeThisWeek = false;
   params.entries.forEach((entry) => {
     const ms = Date.parse(entry.submittedAtIso || '');
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    addTimestamp(ms);
+    const entryXp = prog.perEntryXp[entry.submissionId]?.xp || 0;
     if (isInCurrentWeek(ms)) {
-      weeklyExamXp += prog.perEntryXp[entry.submissionId]?.xp || 0;
+      weeklyExamXp += entryXp;
+    } else if (ms >= prevWeekStartMs && ms <= prevWeekEndMs) {
+      prevWeekXp += entryXp;
+      hasPriorHistoryBeforeThisWeek = true;
+    } else if (ms < prevWeekStartMs) {
+      hasPriorHistoryBeforeThisWeek = true;
     }
   });
   weeklyExamXp = Math.max(0, Math.round(weeklyExamXp));
+  prevWeekXp = Math.max(0, Math.round(prevWeekXp));
 
   // Recalculate weekly bonus XP strictly from unique items timestamped within the current week.
-  // Never carry over stale/inflated weeklyBonusXp from Firestore.
+  // Never carry over stale/inflated weeklyBonusXp from Firestore or localStorage.
   let weeklyTheoryCount = 0;
   cleanTheorySet.forEach((id) => {
-    if (isInCurrentWeek(params.theoryAwardedAtById?.[id])) {
-      weeklyTheoryCount += 1;
+    const ts = params.theoryAwardedAtById?.[id];
+    addTimestamp(ts);
+    if (typeof ts === 'number' && Number.isFinite(ts) && ts < params.currentWeekStartMs) {
+      hasPriorHistoryBeforeThisWeek = true;
     }
-  });
-
-  let weeklyChapterCount = 0;
-  cleanChapterSet.forEach((id) => {
-    if (isInCurrentWeek(params.chapterAwardedAtById?.[id])) {
-      weeklyChapterCount += 1;
+    if (isInCurrentWeek(ts)) {
+      weeklyTheoryCount += 1;
+    } else if (typeof ts === 'number' && ts >= prevWeekStartMs && ts <= prevWeekEndMs) {
+      prevWeekXp += 25;
     }
   });
 
   let weeklyLabCount = 0;
   cleanLabSet.forEach((id) => {
-    if (isInCurrentWeek(params.labAwardedAtById?.[id])) {
-      weeklyLabCount += 1;
+    const ts = params.labAwardedAtById?.[id];
+    addTimestamp(ts);
+    if (typeof ts === 'number' && Number.isFinite(ts) && ts < params.currentWeekStartMs) {
+      hasPriorHistoryBeforeThisWeek = true;
     }
-  });
-
-  let weeklySolvedLabCount = 0;
-  cleanSolvedLabSet.forEach((id) => {
-    if (isInCurrentWeek(params.solvedLabAwardedAtById?.[id])) {
-      weeklySolvedLabCount += 1;
+    if (isInCurrentWeek(ts)) {
+      weeklyLabCount += 1;
+    } else if (typeof ts === 'number' && ts >= prevWeekStartMs && ts <= prevWeekEndMs) {
+      prevWeekXp += WORKSHEET_XP_REWARD;
     }
   });
 
   const rawWeeklyBonusXp =
     weeklyTheoryCount * 25 +
-    weeklyChapterCount * 50 +
-    weeklyLabCount * WORKSHEET_XP_REWARD +
-    weeklySolvedLabCount * 15;
+    weeklyLabCount * WORKSHEET_XP_REWARD;
   const weeklyBonusXp = Math.min(totalBonusXp, Math.max(0, Math.round(rawWeeklyBonusXp)));
   const weeklyXp = Math.min(Math.max(0, Math.round(weeklyExamXp + weeklyBonusXp)), totalXp);
+
+  const activeDates = Array.from(activeDateSet).sort().slice(-60);
+  const rawStreak = calculateRealStreak(activeDates, now);
+  const prevWeekMissed = hasPriorHistoryBeforeThisWeek && prevWeekXp < weeklyTarget;
+  const needsMakeup = prevWeekMissed && weeklyXp < weeklyTarget;
+  const streak = rawStreak;
 
   const rank = getRankForXp(totalXp, params.grade).currentRank;
 
@@ -1412,6 +1459,12 @@ export function recalculateStudentTrueXp(params: {
     weeklyXp,
     weeklyBonusXp,
     totalBonusXp,
+    prevWeekXp,
+    needsMakeup,
+    prevWeekMissed,
+    activeDates,
+    rawStreak,
+    streak,
     cleanTheoryIds: Array.from(cleanTheorySet),
     cleanChapterIds: Array.from(cleanChapterSet),
     cleanLabIds: Array.from(cleanLabSet),
@@ -1420,5 +1473,6 @@ export function recalculateStudentTrueXp(params: {
     rankTitle: rank.title,
   };
 }
+
 
 
