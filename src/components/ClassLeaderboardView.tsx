@@ -19,13 +19,6 @@ import { getRankForXp, type RankTier } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
 import { getCurrentWeekWindow, toLocalIsoDateStr } from '../utils/weeklyKpi';
 import { ChristmasSantaHatOverlay } from './Christmas3DIcons';
-import {
-  LeaderboardBackdropSparkles,
-  LeaderboardBannerSnowCap,
-  LeaderboardRosetteMedal,
-  LeaderboardSparkleGlints,
-  PodiumLaurelWreath,
-} from './LeaderboardFrames';
 import { StudentAvatarSvg } from './StudentAvatarSvg';
 import { sanitizeAvatarConfig, type StudentAvatarConfig } from '../utils/studentAvatar';
 
@@ -443,8 +436,8 @@ export function ClassLeaderboardView({
 
   return (
     <div className="relative rounded-3xl bg-gradient-to-b from-[#FDFBF4] via-[#FBF7EE] to-[#F5EEDD] border border-[#EAE0CC] p-4 sm:p-6 space-y-5 shadow-[0_18px_38px_-18px_rgba(120,90,34,0.22)] overflow-hidden">
-      {/* Subtle bokeh backdrop sparkles */}
-      <LeaderboardBackdropSparkles className="absolute inset-x-0 top-0 w-full h-44 opacity-90" />
+      {/* Soft warm top sheen */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_at_top,rgba(255,244,200,0.45),transparent_70%)]" />
 
       {/* Top Title Row (matching clean minimalist header in reference) */}
       <header className="relative z-10 flex flex-wrap items-center justify-between gap-3">
@@ -524,31 +517,24 @@ export function ClassLeaderboardView({
         })}
       </div>
 
-      {/* Pinned Self-Rank Metallic Bronze-Gold Frame with Snow Caps */}
+      {/* Pinned Self-Rank Real Image Frame (no baked-in text) */}
       {selfRow && (
         <section
           aria-label="Thứ hạng hiện tại của em"
-          className="relative z-10 pt-3.5"
+          className="relative z-10 w-full"
         >
-          {/* Thick 3D Snow Caps hugging top-left & top-right corners */}
-          <LeaderboardBannerSnowCap
-            side="left"
-            className="absolute -top-0.5 -left-1.5 w-32 sm:w-44 h-auto z-20"
-          />
-          <LeaderboardBannerSnowCap
-            side="right"
-            className="absolute -top-0.5 -right-1.5 w-32 sm:w-44 h-auto z-20"
-          />
+          <div className="relative w-full min-h-[196px] sm:min-h-[214px] flex flex-col justify-center px-5 sm:px-9 md:px-12 pt-7 sm:pt-8 pb-8 sm:pb-10">
+            <img
+              src="/assets/aistudio/frames/leaderboard_self_banner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute inset-0 w-full h-full object-fill drop-shadow-[0_14px_24px_rgba(146,102,16,0.38)]"
+            />
 
-          <div className="relative rounded-3xl border-[3px] border-[#DFB64E] bg-gradient-to-r from-[#C89B2D] via-[#BC8D26] to-[#9B701A] p-4 sm:p-6 shadow-[0_14px_26px_-10px_rgba(146,102,16,0.52),inset_0_2px_0_rgba(255,248,200,0.6),inset_0_-3px_8px_rgba(92,62,8,0.28)] overflow-hidden">
-            {/* Soft top sheen + golden sparkle glints */}
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/18 to-transparent" />
-            <LeaderboardSparkleGlints className="absolute top-0 right-0 w-44 sm:w-56 h-28 opacity-90" />
-
-            <div className="relative z-10 space-y-3">
+            <div className="relative z-10 space-y-2.5 sm:space-y-3">
               {/* Top label row */}
-              <div className="flex flex-wrap items-center gap-2.5 pl-1">
-                <span className="text-sm sm:text-base font-black tracking-wide text-white uppercase drop-shadow-[0_1px_2px_rgba(92,56,6,0.5)]">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-sm sm:text-base font-black tracking-wide text-white uppercase drop-shadow-[0_1px_2px_rgba(74,44,4,0.65)]">
                   Vị trí của em
                 </span>
                 <span className="inline-flex items-center px-3 py-0.5 rounded-full bg-[#FFF7DB] border border-[#E6C56B] text-xs font-extrabold text-[#5C3A06] shadow-xs tabular-nums">
@@ -558,19 +544,26 @@ export function ClassLeaderboardView({
 
               {/* Main 2-column content */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                {/* Left: Rosette Medal + Avatar + Identity */}
+                {/* Left: Metallic Rank Medallion + Avatar + Identity */}
                 <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
-                  <LeaderboardRosetteMedal
-                    rank={selfRankIndex + 1}
-                    className="w-14 h-16 sm:w-16 sm:h-[74px]"
-                  />
+                  <div className="relative shrink-0 flex flex-col items-center">
+                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-b from-[#FFF3A8] via-[#F2C344] to-[#B87D14] border-2 border-[#FFF8D1] shadow-[0_6px_14px_rgba(74,44,4,0.45),inset_0_2px_2px_rgba(255,255,255,0.65)] flex items-center justify-center">
+                      <span className="text-base sm:text-lg font-black text-[#5C3A06] tabular-nums leading-none">
+                        #{selfRankIndex + 1}
+                      </span>
+                    </div>
+                    <div className="-mt-1.5 flex items-center gap-0.5">
+                      <span className="w-3.5 h-3.5 -rotate-12 rounded-xs bg-gradient-to-b from-[#EF4444] to-[#991B1B] shadow-xs" />
+                      <span className="w-3.5 h-3.5 rotate-12 rounded-xs bg-gradient-to-b from-[#DC2626] to-[#7F1D1D] shadow-xs" />
+                    </div>
+                  </div>
 
                   <div className="relative shrink-0">
                     {(() => {
                       const frameMeta = getNameFrameMeta(selfRow.equippedFrameId);
                       return (
                         <div
-                          className={`w-16 h-16 sm:w-[76px] sm:h-[76px] rounded-full p-1 bg-gradient-to-b from-[#FFF3A8] via-[#EAB308] to-[#9A6C0E] shadow-[0_6px_14px_rgba(92,56,6,0.42)] relative ${
+                          className={`w-16 h-16 sm:w-[76px] sm:h-[76px] rounded-full p-[3px] bg-gradient-to-b from-[#FFF3A8] via-[#EAB308] to-[#9A6C0E] shadow-[0_6px_14px_rgba(74,44,4,0.48)] relative ${
                             frameMeta ? frameMeta.avatarRingClass : ''
                           }`}
                         >
@@ -592,10 +585,10 @@ export function ClassLeaderboardView({
                   </div>
 
                   <div className="min-w-0 space-y-1">
-                    <h3 className="text-lg sm:text-xl font-black text-white truncate drop-shadow-[0_1px_2px_rgba(92,56,6,0.42)]">
+                    <h3 className="text-lg sm:text-xl font-black text-white truncate drop-shadow-[0_1px_2px_rgba(74,44,4,0.58)]">
                       {selfRow.displayName}
                     </h3>
-                    <div className="text-xs font-bold text-[#FFF3C4] truncate">
+                    <div className="text-xs font-bold text-[#FFF3C4] truncate drop-shadow-[0_1px_1px_rgba(74,44,4,0.45)]">
                       Cấp {selfRow.level} ({selfRow.rankInfo.title})
                     </div>
                     {(selfRow.pinnedTitleLabel || selfRow.pinnedCertBadgeLabel) && (
@@ -618,35 +611,35 @@ export function ClassLeaderboardView({
                         )}
                       </div>
                     )}
-                    <p className="text-[11px] sm:text-xs font-semibold text-[#FFF7D6] leading-snug pt-0.5">
+                    <p className="text-[11px] sm:text-xs font-semibold text-[#FFF7D6] leading-snug pt-0.5 drop-shadow-[0_1px_1px_rgba(74,44,4,0.4)]">
                       {selfEncourageText}
                     </p>
                   </div>
                 </div>
 
                 {/* Right: Clean 3-row hairline-separated metrics matching reference */}
-                <div className="lg:w-60 shrink-0 rounded-2xl lg:rounded-none bg-black/10 lg:bg-transparent px-4 py-2 lg:p-0 divide-y divide-white/25 tabular-nums text-xs sm:text-sm">
+                <div className="lg:w-60 shrink-0 rounded-2xl lg:rounded-none bg-black/15 lg:bg-transparent px-4 py-2 lg:p-0 divide-y divide-white/25 tabular-nums text-xs sm:text-sm">
                   <div className="flex items-center justify-between py-1.5 gap-4">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4]">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4] drop-shadow-[0_1px_1px_rgba(74,44,4,0.4)]">
                       XP Tuần:
                     </span>
-                    <span className="font-black text-white drop-shadow-[0_1px_1px_rgba(92,56,6,0.35)]">
+                    <span className="font-black text-white drop-shadow-[0_1px_2px_rgba(74,44,4,0.5)]">
                       {selfRow.weeklyXp.toLocaleString('vi-VN')} XP
                     </span>
                   </div>
                   <div className="flex items-center justify-between py-1.5 gap-4">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4]">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4] drop-shadow-[0_1px_1px_rgba(74,44,4,0.4)]">
                       Tổng XP:
                     </span>
-                    <span className="font-black text-white drop-shadow-[0_1px_1px_rgba(92,56,6,0.35)]">
+                    <span className="font-black text-white drop-shadow-[0_1px_2px_rgba(74,44,4,0.5)]">
                       {selfRow.totalXp.toLocaleString('vi-VN')} XP
                     </span>
                   </div>
                   <div className="flex items-center justify-between py-1.5 gap-4">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4]">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFF3C4] drop-shadow-[0_1px_1px_rgba(74,44,4,0.4)]">
                       Chuỗi:
                     </span>
-                    <span className="font-black text-white inline-flex items-center gap-1 drop-shadow-[0_1px_1px_rgba(92,56,6,0.35)]">
+                    <span className="font-black text-white inline-flex items-center gap-1 drop-shadow-[0_1px_2px_rgba(74,44,4,0.5)]">
                       <span>{selfRow.streak} ngày</span>
                       <Flame className="w-4 h-4 text-[#FDBA74] fill-[#F97316]" />
                     </span>
@@ -658,128 +651,140 @@ export function ClassLeaderboardView({
         </section>
       )}
 
-      {/* Top 3 Metallic Beveled Podium Cards with Protruding Rank Tabs & Laurel Wreaths */}
+      {/* Top 3 Real Extracted Image Podium Frames (no baked-in text) */}
       {topThree.length > 0 && (
-        <section className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-5 pt-4">
+        <section className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-5 pt-2 items-stretch">
           {topThree.map((row, idx) => {
             const rankNum = (idx + 1) as 1 | 2 | 3;
             const frameMeta = getNameFrameMeta(row.equippedFrameId);
             const levelBorder = getLevelAvatarBorder(row.level);
 
-            const cardTheme =
+            const podiumTheme =
               rankNum === 1
                 ? {
-                    outer:
-                      'bg-gradient-to-b from-[#FFFDF1] via-[#FDF4D1] to-[#F7E5A3] border-[#E0B542] shadow-[0_14px_24px_-12px_rgba(180,130,20,0.45),inset_0_2px_0_rgba(255,255,255,0.85)]',
-                    tab: 'bg-gradient-to-b from-[#FFF2AD] via-[#F7D76B] to-[#E2AD2E] border-[#C9931B] text-[#5C3A06]',
-                    ring: 'from-[#FFF3A8] via-[#E5B031] to-[#A6720F]',
+                    frameSrc: '/assets/aistudio/frames/leaderboard_podium_gold.png',
+                    tabTextClass: 'text-[#5C3A06]',
                     medalColor: 'text-[#B45309]',
+                    tabTop: '6.1%',
+                    ringCenter: { left: '50%', top: '32.8%', width: '36.2%' },
+                    avatarBg: 'bg-gradient-to-br from-[#14532D] via-[#1E6B45] to-[#0F3D29] text-white',
+                    shadow: 'drop-shadow-[0_14px_22px_rgba(180,130,20,0.32)]',
                   }
                 : rankNum === 2
                   ? {
-                      outer:
-                        'bg-gradient-to-b from-[#FFFFFF] via-[#F2F5F8] to-[#E2E8F0] border-[#B4C0CE] shadow-[0_12px_22px_-12px_rgba(71,85,105,0.34),inset_0_2px_0_rgba(255,255,255,0.95)]',
-                      tab: 'bg-gradient-to-b from-[#F8FAFC] via-[#E2E8F0] to-[#CBD5E1] border-[#94A3B8] text-[#334155]',
-                      ring: 'from-[#FFFFFF] via-[#CBD5E1] to-[#64748B]',
+                      frameSrc: '/assets/aistudio/frames/leaderboard_podium_silver.png',
+                      tabTextClass: 'text-[#334155]',
                       medalColor: 'text-[#475569]',
+                      tabTop: '5.8%',
+                      ringCenter: { left: '50%', top: '31.7%', width: '34.0%' },
+                      avatarBg: 'bg-gradient-to-br from-[#E2E8F0] via-[#F1F5F9] to-[#CBD5E1] text-[#334155]',
+                      shadow: 'drop-shadow-[0_12px_20px_rgba(71,85,105,0.26)]',
                     }
                   : {
-                      outer:
-                        'bg-gradient-to-b from-[#FFF9F2] via-[#F7E6D5] to-[#ECCFB2] border-[#C89468] shadow-[0_12px_22px_-12px_rgba(154,88,38,0.34),inset_0_2px_0_rgba(255,255,255,0.85)]',
-                      tab: 'bg-gradient-to-b from-[#FDE7D4] via-[#E9B990] to-[#CE8B58] border-[#A86839] text-[#4B250B]',
-                      ring: 'from-[#FDE6D0] via-[#CE8E5C] to-[#8C5126]',
+                      frameSrc: '/assets/aistudio/frames/leaderboard_podium_bronze.png',
+                      tabTextClass: 'text-[#4B250B]',
                       medalColor: 'text-[#9A4D1E]',
+                      tabTop: '5.8%',
+                      ringCenter: { left: '50.5%', top: '32.3%', width: '35.2%' },
+                      avatarBg: 'bg-gradient-to-br from-[#FDE7D4] via-[#F7D7B9] to-[#E9B990] text-[#4B250B]',
+                      shadow: 'drop-shadow-[0_12px_20px_rgba(154,88,38,0.28)]',
                     };
 
             return (
-              <div key={row.key} className="relative pt-3.5">
-                {/* Protruding Centered Rank Tab overlapping top border */}
+              <div
+                key={row.key}
+                className="relative aspect-[4/5] w-full max-w-[310px] mx-auto transition-transform hover:-translate-y-0.5"
+              >
+                <img
+                  src={podiumTheme.frameSrc}
+                  alt=""
+                  aria-hidden="true"
+                  className={`pointer-events-none select-none absolute inset-0 w-full h-full object-fill ${podiumTheme.shadow}`}
+                />
+
+                {row.isSelf && (
+                  <span className="absolute top-[13.5%] right-[8%] z-20 px-2 py-0.5 rounded-full bg-[#7C3AED] text-white text-[10px] font-extrabold uppercase shadow-xs">
+                    Em
+                  </span>
+                )}
+
+                {/* Dynamic Rank Label inside the image's protruding top tab */}
                 <div
-                  className={`absolute top-0 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-4 py-1 rounded-full border text-xs font-black tracking-wide shadow-[0_4px_8px_-2px_rgba(0,0,0,0.16)] whitespace-nowrap ${cardTheme.tab}`}
+                  className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 inline-flex items-center gap-1.5 text-xs sm:text-[13px] font-black tracking-wide whitespace-nowrap drop-shadow-[0_1px_0_rgba(255,255,255,0.6)] ${podiumTheme.tabTextClass}`}
+                  style={{ top: podiumTheme.tabTop }}
                 >
                   {rankNum === 1 ? (
-                    <Crown className={`w-3.5 h-3.5 ${cardTheme.medalColor}`} />
+                    <Crown className={`w-3.5 h-3.5 ${podiumTheme.medalColor}`} />
                   ) : (
-                    <Medal className={`w-3.5 h-3.5 ${cardTheme.medalColor}`} />
+                    <Medal className={`w-3.5 h-3.5 ${podiumTheme.medalColor}`} />
                   )}
                   <span>Hạng #{rankNum}</span>
                 </div>
 
-                {/* Card Body */}
+                {/* Circular Student Avatar fitted inside the image's laurel wreath ring */}
                 <div
-                  className={`relative h-full rounded-3xl border-[3px] px-4 pt-8 pb-5 flex flex-col items-center text-center justify-between gap-2.5 transition-transform hover:-translate-y-0.5 ${cardTheme.outer} ${
-                    row.isSelf ? 'ring-2 ring-[#7C3AED]/70 ring-offset-2 ring-offset-[#FBF7EE]' : ''
-                  }`}
+                  title={frameMeta ? frameMeta.name : levelBorder.label}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 aspect-square z-10"
+                  style={{
+                    left: podiumTheme.ringCenter.left,
+                    top: podiumTheme.ringCenter.top,
+                    width: podiumTheme.ringCenter.width,
+                  }}
                 >
-                  {row.isSelf && (
-                    <span className="absolute top-3 right-3 px-2 py-0.5 rounded-full bg-[#7C3AED] text-white text-[10px] font-extrabold uppercase shadow-xs">
-                      Em
-                    </span>
-                  )}
-
-                  {/* Laurel Wreath + Circular Avatar */}
-                  <div className="relative flex items-center justify-center w-32 h-[106px] shrink-0">
-                    <PodiumLaurelWreath
-                      tier={rankNum}
-                      className="absolute inset-0 w-full h-full"
-                    />
-                    <div
-                      title={frameMeta ? frameMeta.name : levelBorder.label}
-                      className={`relative z-10 w-[72px] h-[72px] rounded-full p-[3px] bg-gradient-to-b ${cardTheme.ring} shadow-[0_4px_10px_rgba(0,0,0,0.18)] ${
-                        frameMeta ? frameMeta.avatarRingClass : ''
-                      }`}
-                    >
-                      <div className="w-full h-full rounded-full overflow-hidden bg-[#FFF7ED] text-[#3B2814] font-black text-lg flex items-center justify-center">
-                        {row.avatarConfig ? (
-                          <StudentAvatarSvg config={row.avatarConfig} className="w-full h-full" />
-                        ) : (
-                          row.initials
-                        )}
-                      </div>
-                      {rankNum === 1 && row.avatarConfig?.accessory !== 'acc_noel_hat' && (
-                        <div className="absolute -top-3.5 -right-2 w-8 h-8 pointer-events-none drop-shadow-md">
-                          <ChristmasSantaHatOverlay className="w-full h-full" />
-                        </div>
-                      )}
-                    </div>
+                  <div
+                    className={`w-full h-full rounded-full overflow-hidden flex items-center justify-center font-black text-xl sm:text-2xl shadow-inner ${podiumTheme.avatarBg} ${
+                      frameMeta ? frameMeta.avatarRingClass : ''
+                    }`}
+                  >
+                    {row.avatarConfig ? (
+                      <StudentAvatarSvg config={row.avatarConfig} className="w-full h-full" />
+                    ) : (
+                      row.initials
+                    )}
                   </div>
+                  {rankNum === 1 && row.avatarConfig?.accessory !== 'acc_noel_hat' && (
+                    <div className="absolute -top-[18%] -right-[10%] w-[44%] h-[44%] pointer-events-none drop-shadow-md">
+                      <ChristmasSantaHatOverlay className="w-full h-full" />
+                    </div>
+                  )}
+                </div>
 
-                  {/* Identity */}
-                  <div className="w-full space-y-1">
-                    <h4 className="text-base sm:text-[17px] font-black text-[#3B2814] truncate">
+                {/* Dynamic Student Info & Stats inside the lower frame recess */}
+                <div className="absolute inset-x-[9%] top-[53%] bottom-[6.5%] z-10 flex flex-col items-center justify-between text-center gap-1">
+                  <div className="w-full space-y-0.5 sm:space-y-1 min-w-0">
+                    <h4 className="text-base sm:text-[17px] font-black text-[#3B2814] truncate leading-tight">
                       {row.displayName}
                     </h4>
-                    <p className="text-xs font-bold text-[#7A6245] truncate">
+                    <p className="text-[11px] sm:text-xs font-bold text-[#7A6245] truncate leading-tight">
                       Cấp {row.level} · {row.rankInfo.title}
                     </p>
                     {(row.pinnedTitleLabel || row.pinnedCertBadgeLabel) && (
                       <div className="flex flex-wrap items-center justify-center gap-1 pt-0.5">
                         {row.pinnedTitleLabel && (
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap shadow-2xs ${getTierPillClass(
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold max-w-full truncate shadow-2xs ${getTierPillClass(
                               row.pinnedTitleTier
                             )}`}
                           >
-                            <Trophy className="w-3 h-3 opacity-80" />
-                            <span>{row.pinnedTitleLabel}</span>
+                            <Trophy className="w-2.5 h-2.5 opacity-80 shrink-0" />
+                            <span className="truncate">{row.pinnedTitleLabel}</span>
                           </span>
                         )}
                         {row.pinnedCertBadgeLabel && (
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap shadow-2xs ${getTierPillClass(
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold max-w-full truncate shadow-2xs ${getTierPillClass(
                               row.pinnedCertBadgeTier
                             )}`}
                           >
-                            <span>{row.pinnedCertBadgeEmoji || '🏅'}</span>
-                            <span>{row.pinnedCertBadgeLabel}</span>
+                            <span className="shrink-0">{row.pinnedCertBadgeEmoji || '🏅'}</span>
+                            <span className="truncate">{row.pinnedCertBadgeLabel}</span>
                           </span>
                         )}
                       </div>
                     )}
                   </div>
 
-                  {/* Stats Footer */}
-                  <div className="w-full pt-1.5 space-y-1">
+                  <div className="w-full space-y-0.5">
                     {renderPodiumMetricLine(row)}
                     <div className="inline-flex items-center gap-1 text-xs font-extrabold text-[#C2410C] tabular-nums">
                       <Flame className="w-3.5 h-3.5 text-[#F97316] fill-[#FDBA74]" />
