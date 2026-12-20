@@ -135,8 +135,13 @@ export function stripGradedEssayImages(
   );
   const strippedQuestionIds: string[] = [];
 
+  const isInlineDataUrl = (u?: string | null) =>
+    Boolean(u && /^data:/i.test(u.trim()));
+
   const cleaned = answers.map((ans) => {
-    if (!ans.imageDataUrl && (!ans.imageUrls || ans.imageUrls.length === 0)) return ans;
+    const hasInlineSingle = isInlineDataUrl(ans.imageDataUrl);
+    const hasInlineList = Array.isArray(ans.imageUrls) && ans.imageUrls.some((u) => isInlineDataUrl(u));
+    if (!hasInlineSingle && !hasInlineList) return ans;
 
     let canStrip = Boolean((ans.aiFeedback || '').trim());
 
@@ -153,8 +158,21 @@ export function stripGradedEssayImages(
 
     if (!canStrip) return ans;
     strippedQuestionIds.push(ans.questionId);
+
+    const preservedRemoteUrls = Array.isArray(ans.imageUrls)
+      ? ans.imageUrls.filter((u) => u && /^https?:\/\//i.test(u.trim()))
+      : [];
+    const preservedSingle =
+      ans.imageDataUrl && /^https?:\/\//i.test(ans.imageDataUrl.trim())
+        ? ans.imageDataUrl
+        : preservedRemoteUrls[0];
+
     const { imageDataUrl: _removed, imageUrls: _removedUrls, ...rest } = ans;
-    return rest;
+    return {
+      ...rest,
+      ...(preservedSingle ? { imageDataUrl: preservedSingle } : {}),
+      ...(preservedRemoteUrls.length > 0 ? { imageUrls: preservedRemoteUrls } : {}),
+    };
   });
 
   return {

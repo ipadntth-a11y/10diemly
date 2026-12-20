@@ -131,7 +131,7 @@ service cloud.firestore {
 
     function isValidSubmission(data) {
       return data.keys().hasAll(['id', 'examId', 'examTitle', 'teacherId', 'studentUid', 'studentName', 'className', 'durationSeconds', 'violationCount', 'status', 'totalScore', 'maxScore', 'teacherComment', 'aiAnalysis', 'parentPhone', 'answers', 'submittedAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'examId', 'examTitle', 'teacherId', 'studentUid', 'studentCode', 'classJoinCode', 'studentName', 'className', 'durationSeconds', 'violationCount', 'status', 'totalScore', 'maxScore', 'teacherComment', 'aiAnalysis', 'parentPhone', 'answers', 'submittedAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'examId', 'examTitle', 'teacherId', 'studentUid', 'studentCode', 'classJoinCode', 'studentName', 'className', 'durationSeconds', 'violationCount', 'status', 'totalScore', 'maxScore', 'teacherComment', 'aiAnalysis', 'parentPhone', 'answers', 'submissionImageUrls', 'submittedAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.examId)
         && data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 200
@@ -151,6 +151,7 @@ service cloud.firestore {
         && data.parentPhone is string && data.parentPhone.size() <= 30
         && data.answers is list && data.answers.size() <= 100
         && (data.answers.size() == 0 || data.answers[0] is map)
+        && (!('submissionImageUrls' in data) || (data.submissionImageUrls is list && data.submissionImageUrls.size() <= 40 && (data.submissionImageUrls.size() == 0 || (data.submissionImageUrls[0] is string && data.submissionImageUrls[0].size() <= 1000))))
         && data.submittedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -278,7 +279,7 @@ service cloud.firestore {
 
     function isValidHandwrittenCheck(data) {
       return data.keys().hasAll(['id', 'teacherId', 'studentName', 'score', 'maxScore', 'recognizedText', 'teacherComment', 'breakdown', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'teacherId', 'classId', 'className', 'studentId', 'studentName', 'studentCode', 'promptText', 'score', 'maxScore', 'recognizedText', 'strengths', 'mistakes', 'teacherComment', 'breakdown', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'teacherId', 'classId', 'className', 'studentId', 'studentName', 'studentCode', 'promptText', 'score', 'maxScore', 'recognizedText', 'strengths', 'mistakes', 'teacherComment', 'breakdown', 'submissionImageUrls', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.teacherId)
         && data.teacherId == request.auth.uid
@@ -295,6 +296,7 @@ service cloud.firestore {
         && data.recognizedText is string && data.recognizedText.size() <= 4000
         && data.teacherComment is string && data.teacherComment.size() <= 1000
         && data.breakdown is list && data.breakdown.size() <= 12 && (data.breakdown.size() == 0 || data.breakdown[0] is map)
+        && (!('submissionImageUrls' in data) || (data.submissionImageUrls is list && data.submissionImageUrls.size() <= 20 && (data.submissionImageUrls.size() == 0 || (data.submissionImageUrls[0] is string && data.submissionImageUrls[0].size() <= 1000))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -623,7 +625,7 @@ service cloud.firestore {
         && incoming().teacherId == existing().teacherId
         && incoming().submittedAt == existing().submittedAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['totalScore', 'maxScore', 'teacherComment', 'aiAnalysis', 'status', 'answers', 'parentPhone', 'studentCode', 'studentName', 'className', 'classJoinCode', 'studentUid', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['totalScore', 'maxScore', 'teacherComment', 'aiAnalysis', 'status', 'answers', 'submissionImageUrls', 'parentPhone', 'studentCode', 'studentName', 'className', 'classJoinCode', 'studentUid', 'updatedAt']);
       allow delete: if isVerified() && isValidId(submissionId) && existing().teacherId == request.auth.uid;
     }
 
@@ -729,7 +731,7 @@ service cloud.firestore {
         && incoming().teacherId == existing().teacherId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'teacherComment', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'teacherComment', 'submissionImageUrls', 'updatedAt']);
       allow delete: if isVerified() && isValidId(checkId) && existing().teacherId == request.auth.uid;
     }
 

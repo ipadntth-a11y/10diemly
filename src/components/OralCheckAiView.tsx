@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardPaste,
   Copy,
+  ExternalLink,
   Image as ImageIcon,
   MessageSquare,
   Save,
@@ -22,6 +23,12 @@ import {
   subscribeHandwrittenChecks,
   upsertParentMessageByRef,
 } from '../services/firestoreService';
+import {
+  buildDriveBatchName,
+  buildEssayDriveFileName,
+  isRemoteHttpUrl,
+  uploadEssayPhotoToDrive,
+} from '../services/driveUploadService';
 import { gradePhotoWithAi, type GradePhotoOutput } from '../services/geminiService';
 import type {
   Classroom,
@@ -31,7 +38,7 @@ import type {
   StudentRecord,
 } from '../types';
 import { buildDefaultParentMessage, formatScore } from '../utils/formatters';
-import { compressExamPhoto } from '../utils/imageUtils';
+import { compressExamPhoto, compressPhotoForDrive } from '../utils/imageUtils';
 import { MathText } from './MathText';
 
 interface OralCheckAiViewProps {
@@ -74,6 +81,8 @@ export function OralCheckAiView({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [aiBase64, setAiBase64] = useState<string | null>(null);
   const [aiMimeType, setAiMimeType] = useState<string>('image/jpeg');
+  const [driveImage, setDriveImage] = useState<{ base64: string; mimeType: string } | null>(null);
+  const [uploadedDriveUrl, setUploadedDriveUrl] = useState<string | null>(null);
 
   // Grading & editing result state
   const [grading, setGrading] = useState(false);
@@ -176,11 +185,22 @@ export function OralCheckAiView({
     setErrorMsg(null);
     setResult(null);
     setSavedNotice(null);
+    setUploadedDriveUrl(null);
+    setDriveImage(null);
     try {
       const compressed = await compressExamPhoto(file);
       setPreviewUrl(compressed.storageDataUrl);
       setAiBase64(compressed.aiBase64);
       setAiMimeType(compressed.aiMimeType);
+      try {
+        const driveCompressed = await compressPhotoForDrive(file);
+        setDriveImage({
+          base64: driveCompressed.base64,
+          mimeType: driveCompressed.mimeType,
+        });
+      } catch (driveErr) {
+        console.warn('[OralCheck] Could not prepare Drive image:', driveErr);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể xử lý ảnh.');
     }
@@ -224,6 +244,37 @@ export function OralCheckAiView({
     setErrorMsg(null);
     setSavedNotice(null);
     try {
+      let persistedImageUrls: string[] =
+        uploadedDriveUrl && isRemoteHttpUrl(uploadedDriveUrl) ? [uploadedDriveUrl] : [];
+
+      if (persistedImageUrls.length === 0 && driveImage) {
+        try {
+          const batchName = buildDriveBatchName(
+            promptText.trim() || 'KhaoBaiVietTay',
+            'KHAOB_AI'
+          );
+          const fileName = buildEssayDriveFileName({
+            className: activeClass?.name || 'Lop',
+            studentCode: activeStudent?.studentCode || 'HS',
+            studentName: effectiveStudentName,
+            questionLabel: 'KhaoBai',
+          });
+          const uploaded = await uploadEssayPhotoToDrive({
+            className: activeClass?.name || 'Lop',
+            batchName,
+            fileName,
+            mimeType: driveImage.mimeType,
+            base64: driveImage.base64,
+          });
+          if (uploaded.fileUrl) {
+            persistedImageUrls = [uploaded.fileUrl];
+            setUploadedDriveUrl(uploaded.fileUrl);
+          }
+        } catch (driveErr) {
+          console.warn('[OralCheck] Drive upload failed:', driveErr);
+        }
+      }
+
       const saved = await saveHandwrittenCheck({
         teacherId,
         classId: activeClass?.id || '',
@@ -239,6 +290,7 @@ export function OralCheckAiView({
         mistakes: result.mistakes,
         teacherComment: editedComment.trim() || result.teacherComment,
         breakdown: result.breakdown,
+        submissionImageUrls: persistedImageUrls,
       });
 
       if (alsoSendParentMsg) {
@@ -261,9 +313,17 @@ export function OralCheckAiView({
           content: msgContent,
           existingMessages: parentMessages,
         });
-        setSavedNotice('Đã lưu kết quả khảo bài và tạo tin nhắn phụ huynh ngắn gọn.');
+        setSavedNotice(
+          persistedImageUrls.length > 0
+            ? 'Đã lưu ảnh gốc lên Google Drive, lưu kết quả khảo bài và tạo tin nhắn phụ huynh.'
+            : 'Đã lưu kết quả khảo bài và tạo tin nhắn phụ huynh ngắn gọn.'
+        );
       } else {
-        setSavedNotice('Đã lưu kết quả khảo bài viết tay vào lịch sử.');
+        setSavedNotice(
+          persistedImageUrls.length > 0
+            ? 'Đã lưu ảnh gốc lên Google Drive và lưu kết quả khảo bài vào lịch sử.'
+            : 'Đã lưu kết quả khảo bài viết tay vào lịch sử.'
+        );
       }
     } catch (err) {
       setErrorMsg(extractFriendlyFirestoreError(err));
@@ -617,15 +677,28 @@ export function OralCheckAiView({
               {savedNotice && (
                 <div className="p-3 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">{savedNotice}</span>
-                  {onOpenParentMessagesTab && (
-                    <button
-                      type="button"
-                      onClick={onOpenParentMessagesTab}
-                      className="font-semibold text-[#0F4C3F] underline cursor-pointer"
-                    >
-                      Mở Tin nhắn PH
-                    </button>
-                  )}
+                  <div className="flex items-center gap-3">
+                    {uploadedDriveUrl && isRemoteHttpUrl(uploadedDriveUrl) && (
+                      <a
+                        href={uploadedDriveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#0F4C3F] underline cursor-pointer"
+                      >
+                        <span>🖼️ Xem ảnh vở gốc</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    {onOpenParentMessagesTab && (
+                      <button
+                        type="button"
+                        onClick={onOpenParentMessagesTab}
+                        className="font-semibold text-[#0F4C3F] underline cursor-pointer"
+                      >
+                        Mở Tin nhắn PH
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -767,7 +840,27 @@ export function OralCheckAiView({
                   <div className="text-xs text-[#3A524A]">{chk.teacherComment}</div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {Array.isArray(chk.submissionImageUrls) &&
+                    chk.submissionImageUrls.filter((u) => isRemoteHttpUrl(u)).length > 0 &&
+                    chk.submissionImageUrls
+                      .filter((u) => isRemoteHttpUrl(u))
+                      .map((url, uIdx, arr) => (
+                        <a
+                          key={url}
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#7A580B] hover:bg-[#FAF1D6] cursor-pointer"
+                          title="Mở ảnh vở gốc lưu trên Google Drive để đối chiếu"
+                        >
+                          <span>
+                            {arr.length > 1 ? `🖼️ Xem ảnh gốc ${uIdx + 1}` : '🖼️ Xem ảnh vở gốc'}
+                          </span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
+
                   <button
                     type="button"
                     onClick={() => handleCopyCheckSummary(chk)}

@@ -50,6 +50,7 @@ interface StudentPracticeViewProps {
   studentName?: string;
   avatarConfig?: StudentAvatarConfig | null;
   equippedFrameId?: string | null;
+  isGuestMode?: boolean;
   onFinishPracticeGame?: (params: {
     exam: Exam;
     answers: StudentAnswer[];
@@ -128,6 +129,7 @@ export function StudentPracticeView({
   studentName = 'Học sinh',
   avatarConfig = null,
   equippedFrameId = null,
+  isGuestMode = false,
   onFinishPracticeGame,
   onSelectClassJoinCode,
   onSelectExamToStart,
@@ -173,6 +175,15 @@ export function StudentPracticeView({
   );
 
   const assignedExams = useMemo(() => {
+    if (isGuestMode) {
+      return availableExams.filter((ex) => {
+        const exGrade = inferExamGrade(ex, teacherClasses);
+        if (exGrade && exGrade !== selectedGrade) {
+          return false;
+        }
+        return true;
+      });
+    }
     if (!activeClassRoster) return [];
     const isRealClass =
       Boolean(activeClassRoster.teacherId) &&
@@ -196,7 +207,7 @@ export function StudentPracticeView({
       }
       return true;
     });
-  }, [availableExams, activeClassRoster, activeRosterGrade, teacherClasses]);
+  }, [availableExams, activeClassRoster, activeRosterGrade, teacherClasses, isGuestMode, selectedGrade]);
 
   const categorizedExams = useMemo(() => {
     return assignedExams.map((exam) => {
@@ -297,6 +308,7 @@ export function StudentPracticeView({
         examId: targetExam.id,
         subject: targetExam.subject || 'Vật lí',
         essayQuestions,
+        isGuestMode,
       });
 
       const autoCount = targetExam.questions.length - essayQuestions.length;
@@ -316,7 +328,9 @@ export function StudentPracticeView({
         essayVariants: converted.variantsByQuestionId,
         convertWarning:
           converted.failedCount > 0
-            ? `Có ${converted.failedCount} câu tự luận tạm chưa chuyển đổi được nên được bỏ qua trong lượt chơi này.`
+            ? isGuestMode
+              ? `Chế độ Khách bỏ qua ${converted.failedCount} câu tự luận chưa có sẵn bản chơi nhanh để tiết kiệm tài nguyên AI. Em có thể chọn Cổ điển để xem lời giải mẫu!`
+              : `Có ${converted.failedCount} câu tự luận tạm chưa chuyển đổi được nên được bỏ qua trong lượt chơi này.`
             : undefined,
       });
     } finally {
@@ -385,28 +399,35 @@ export function StudentPracticeView({
           <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#6D28D9]">
             <Sparkles className="w-3.5 h-3.5 text-[#FF7A00]" />
             <span>
-              KHO ĐỀ LUYỆN TẬP ĐƯỢC GIAO · {formatGradeLabel(effectiveGrade).toUpperCase()}
-              {activeClassRoster ? ` · LỚP ${activeClassRoster.className}` : ''}
+              {isGuestMode
+                ? `LUYỆN TẬP TỰ DO (KHÁCH) · ${formatGradeLabel(effectiveGrade).toUpperCase()}`
+                : `KHO ĐỀ LUYỆN TẬP ĐƯỢC GIAO · ${formatGradeLabel(effectiveGrade).toUpperCase()}${activeClassRoster ? ` · LỚP ${activeClassRoster.className}` : ''}`}
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B] leading-tight">
-            Luyện tập theo đúng khối &amp; lớp được giao
+            {isGuestMode
+              ? 'Kho đề ôn tập Vật lí tự do'
+              : 'Luyện tập theo đúng khối & lớp được giao'}
           </h1>
           <p className="text-xs sm:text-sm text-[#312E81]/85 leading-relaxed font-medium">
-            Hệ thống chỉ hiển thị các đề giáo viên đã giao cho lớp của bạn để tránh làm nhầm đề khối khác. Có gợi ý hướng giải và luyện lại các câu sai.
+            {isGuestMode
+              ? 'Làm đầy đủ Trắc nghiệm, Đúng–Sai, Điền số và các chế độ Game Mode (Combo Tốc độ, 3 Tim, Đường đua). Tiến độ, XP & Streak chỉ lưu trên thiết bị này.'
+              : 'Hệ thống chỉ hiển thị các đề giáo viên đã giao cho lớp của bạn để tránh làm nhầm đề khối khác. Có gợi ý hướng giải và luyện lại các câu sai.'}
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={onGoToExamRoom}
-            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs sm:text-sm font-extrabold shadow-[0_8px_20px_-6px_rgba(255,85,0,0.4)] transition-all cursor-pointer"
-          >
-            <Play className="w-4 h-4 fill-white" />
-            <span>Vào phòng thi chính thức</span>
-          </button>
-        </div>
+        {!isGuestMode && (
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onGoToExamRoom}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs sm:text-sm font-extrabold shadow-[0_8px_20px_-6px_rgba(255,85,0,0.4)] transition-all cursor-pointer"
+            >
+              <Play className="w-4 h-4 fill-white" />
+              <span>Vào phòng thi chính thức</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Grade & Class Routing Bar (when unbound or showing current bound class) */}
@@ -415,13 +436,15 @@ export function StudentPracticeView({
           <div className="flex items-center gap-2 text-xs font-extrabold text-[#1E1B4B]">
             <Layers className="w-4 h-4 text-[#6D28D9]" />
             <span>
-              {activeClassRoster
-                ? `Đang lọc đề cho ${formatGradeLabel(effectiveGrade)} · Lớp ${activeClassRoster.className}`
-                : 'Bước 1: Chọn Khối lớp & Lớp của bạn'}
+              {isGuestMode
+                ? `Chọn Khối lớp muốn ôn tập (đang xem ${formatGradeLabel(effectiveGrade)})`
+                : activeClassRoster
+                  ? `Đang lọc đề cho ${formatGradeLabel(effectiveGrade)} · Lớp ${activeClassRoster.className}`
+                  : 'Bước 1: Chọn Khối lớp & Lớp của bạn'}
             </span>
           </div>
 
-          {!activeClassRoster ? (
+          {isGuestMode || !activeClassRoster ? (
             <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#EEF2FF]">
               {GRADE_LEVEL_OPTIONS.map((opt) => {
                 const active = selectedGrade === opt.key;
@@ -452,7 +475,7 @@ export function StudentPracticeView({
           )}
         </div>
 
-        {!activeClassRoster && (
+        {!isGuestMode && !activeClassRoster && (
           <div className="pt-2 border-t border-indigo-50">
             {rostersInGrade.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -486,7 +509,7 @@ export function StudentPracticeView({
       </div>
 
       {/* Search & Category Filter Bar */}
-      {activeClassRoster && (
+      {(isGuestMode || activeClassRoster) && (
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-indigo-100 p-3.5 rounded-2xl shadow-2xs">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-[#6D28D9]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -529,7 +552,7 @@ export function StudentPracticeView({
       )}
 
       {/* Exam Cards Grid */}
-      {!activeClassRoster ? (
+      {!isGuestMode && !activeClassRoster ? (
         <div className="rounded-2xl bg-white border border-indigo-100 p-10 text-center space-y-2.5">
           <BookOpen className="w-9 h-9 text-[#6D28D9]/50 mx-auto" />
           <div className="text-sm font-bold text-[#1E1B4B]">
@@ -545,12 +568,16 @@ export function StudentPracticeView({
           <div className="text-sm font-bold text-[#1E1B4B]">
             {searchQuery.trim() || categoryFilter !== 'all'
               ? 'Không tìm thấy đề phù hợp bộ lọc'
-              : `Lớp ${activeClassRoster.className} (${formatGradeLabel(effectiveGrade)}) chưa có đề luyện tập nào được giao`}
+              : isGuestMode
+                ? `Chưa có đề luyện tập nào cho ${formatGradeLabel(effectiveGrade)}`
+                : `Lớp ${activeClassRoster?.className || ''} (${formatGradeLabel(effectiveGrade)}) chưa có đề luyện tập nào được giao`}
           </div>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
             {searchQuery.trim() || categoryFilter !== 'all'
               ? 'Thử thay đổi từ khóa tìm kiếm hoặc chọn danh mục khác để xem danh sách đề được giao.'
-              : 'Khi giáo viên giao đề cho lớp của bạn, đề sẽ tự động xuất hiện tại đây.'}
+              : isGuestMode
+                ? 'Hãy chuyển sang khối lớp khác hoặc quay lại sau khi giáo viên xuất bản thêm đề.'
+                : 'Khi giáo viên giao đề cho lớp của bạn, đề sẽ tự động xuất hiện tại đây.'}
           </p>
         </div>
       ) : (
@@ -721,7 +748,9 @@ export function StudentPracticeView({
 
                         {card.id !== 'classic' && essayCount > 0 && (
                           <div className="text-[11px] font-bold text-[#6D28D9]">
-                            ✨ AI tự chuyển {essayCount} câu tự luận thành dạng chơi nhanh
+                            {isGuestMode
+                              ? `ℹ️ Chế độ Khách bỏ qua ${essayCount} câu tự luận (chỉ dùng Trắc nghiệm, Đúng–Sai, Điền số)`
+                              : `✨ AI tự chuyển ${essayCount} câu tự luận thành dạng chơi nhanh`}
                           </div>
                         )}
                       </div>
@@ -729,7 +758,7 @@ export function StudentPracticeView({
                       <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between">
                         <span className="text-[11px] font-bold text-slate-500">
                           {pendingExamForMode.questions.length} câu hỏi
-                          {essayCount > 0 && card.id !== 'classic'
+                          {essayCount > 0 && card.id !== 'classic' && !isGuestMode
                             ? ` (gồm ${essayCount} tự luận biến thể)`
                             : ''}
                         </span>

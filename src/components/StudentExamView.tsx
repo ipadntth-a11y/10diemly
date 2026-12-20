@@ -86,6 +86,12 @@ import {
   updateSubmissionGrading,
 } from '../services/firestoreService';
 import {
+  buildDriveBatchName,
+  buildEssayDriveFileName,
+  isRemoteHttpUrl,
+  uploadEssayPhotoToDrive,
+} from '../services/driveUploadService';
+import {
   generateRemedialPracticeWithAi,
   generateSolveHintWithAi,
   generateStudentReviewWithAi,
@@ -100,6 +106,8 @@ import {
   attachAiReviewToLocalJournalEntry,
   buildStudentJournalEntry,
   listSubmissionsForSignedInStudent,
+  loadLocalJournalEntriesForStudent,
+  loadLocalSubmissionsForStudent,
   loadStudentLearningHistory,
   loadStudentSubmissionsHistory,
   resolveStudentKey,
@@ -143,7 +151,8 @@ import {
   summarizeExamResultStats,
 } from '../utils/examScoring';
 import { formatDurationMMSS, formatScore } from '../utils/formatters';
-import { compressExamPhoto } from '../utils/imageUtils';
+import { buildGuestLocalStudentUid, type GuestProfile } from '../utils/guestMode';
+import { compressExamPhoto, compressPhotoForDrive } from '../utils/imageUtils';
 import {
   containsLatexFormula,
   MathText,
@@ -252,6 +261,7 @@ interface StudentExamViewProps {
   initialClassCode?: string;
   initialStudentPage?:
     | 'home'
+    | 'practice'
     | 'exam'
     | 'wrong_bank'
     | 'theory'
@@ -264,6 +274,8 @@ interface StudentExamViewProps {
   teacherClasses?: Classroom[];
   teacherReferenceMaterials?: ReferenceMaterial[];
   isTeacherPreview?: boolean;
+  isGuestMode?: boolean;
+  guestProfile?: GuestProfile | null;
   onActiveTeacherIdChange?: (teacherId: string | null) => void;
   onExit: () => void;
   onSignInRequest: () => Promise<void>;
@@ -391,6 +403,8 @@ export function StudentExamView({
   teacherClasses = [],
   teacherReferenceMaterials,
   isTeacherPreview = false,
+  isGuestMode = false,
+  guestProfile = null,
   onActiveTeacherIdChange,
   onExit,
   onSignInRequest,
@@ -434,9 +448,15 @@ export function StudentExamView({
   } | null>(null);
   const [studentCodeError, setStudentCodeError] = useState<string | null>(null);
   const [studentName, setStudentName] = useState(
-    isTeacherPreview ? 'Nguyễn Hoàng Minh (Thử nghiệm)' : user?.displayName || ''
+    isGuestMode
+      ? guestProfile?.name?.trim() || 'Học viên tự do'
+      : isTeacherPreview
+        ? 'Nguyễn Hoàng Minh (Thử nghiệm)'
+        : user?.displayName || ''
   );
-  const [className, setClassName] = useState('');
+  const [className, setClassName] = useState(
+    isGuestMode ? guestProfile?.classOrSchool || 'Tự do' : ''
+  );
 
   // Google account automatic class matching & permanent binding state
   const [googleBindState, setGoogleBindState] = useState<
@@ -525,6 +545,9 @@ export function StudentExamView({
   const [shortAnswerImages, setShortAnswerImages] = useState<Record<string, string[]>>({});
   const [essayAiImages, setEssayAiImages] = useState<
     Record<string, { base64: string; mimeType: string }>
+  >({});
+  const [essayDriveImages, setEssayDriveImages] = useState<
+    Record<string, Array<{ base64: string; mimeType: string; questionLabel: string }>>
   >({});
   const [essayPhotoStats, setEssayPhotoStats] = useState<
     Record<string, { kb: number; width: number; height: number }>
@@ -848,13 +871,14 @@ export function StudentExamView({
   }, [availableExams, initialExamCode, selectedExam, teacherClasses]);
 
   const resolvedGuestStudentUid = useMemo(() => {
+    if (isGuestMode) return buildGuestLocalStudentUid(guestProfile);
     if (verifiedStudent) return `code_${verifiedStudent.studentCode}`;
     if (loadedRoster && selectedRosterEntry) {
       const cleanId = selectedRosterEntry.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
       return `cls_${loadedRoster.joinCode}_${cleanId}`;
     }
     return undefined;
-  }, [verifiedStudent, loadedRoster, selectedRosterEntry]);
+  }, [isGuestMode, guestProfile, verifiedStudent, loadedRoster, selectedRosterEntry]);
 
   const resolvedStudentCode = useMemo(
     () => verifiedStudent?.studentCode || selectedRosterEntry?.studentCode || undefined,
@@ -872,16 +896,17 @@ export function StudentExamView({
     [studentSubmissions, examsByIdMap]
   );
 
-  const studentJournalKey = useMemo(
-    () =>
-      resolveStudentKey({
-        studentCode: resolvedStudentCode,
-        studentUid: resolvedGuestStudentUid || user?.uid,
-        studentName: studentName.trim(),
-        className: className.trim(),
-      }),
-    [resolvedStudentCode, resolvedGuestStudentUid, user?.uid, studentName, className]
-  );
+  const studentJournalKey = useMemo(() => {
+    if (isGuestMode) {
+      return buildGuestLocalStudentUid(guestProfile);
+    }
+    return resolveStudentKey({
+      studentCode: resolvedStudentCode,
+      studentUid: resolvedGuestStudentUid || user?.uid,
+      studentName: studentName.trim(),
+      className: className.trim(),
+    });
+  }, [isGuestMode, guestProfile, resolvedStudentCode, resolvedGuestStudentUid, user?.uid, studentName, className]);
 
   const matchedRosterEntry = useMemo(() => {
     if (!loadedRoster) return null;
@@ -1175,6 +1200,20 @@ export function StudentExamView({
   );
 
   const refreshStudentJournal = useCallback(async () => {
+    if (isGuestMode) {
+      const guestUid = buildGuestLocalStudentUid(guestProfile);
+      const localIdentity = {
+        studentUid: guestUid,
+        studentName: (guestProfile?.name?.trim() || studentName.trim() || 'Học viên tự do').trim(),
+        className: (guestProfile?.classOrSchool || className || 'Tự do').trim(),
+      };
+      setJournalEntries(loadLocalJournalEntriesForStudent(localIdentity));
+      setStudentSubmissions(loadLocalSubmissionsForStudent(localIdentity));
+      setJournalLoading(false);
+      setJournalHasHydratedOnce(true);
+      return;
+    }
+
     const hasIdentity = Boolean(
       user?.uid ||
         resolvedStudentCode ||
@@ -1228,6 +1267,8 @@ export function StudentExamView({
       setJournalHasHydratedOnce(true);
     }
   }, [
+    isGuestMode,
+    guestProfile,
     user,
     resolvedStudentCode,
     resolvedGuestStudentUid,
@@ -1256,11 +1297,11 @@ export function StudentExamView({
   const persistAndSyncRewards = useCallback(
     (nextState: StudentRewardState) => {
       setRewardState(nextState);
-      if (user?.uid && !isTeacherPreview) {
+      if (user?.uid && !isTeacherPreview && !isGuestMode) {
         void saveStudentGamificationToProfile(user.uid, JSON.stringify(nextState));
       }
     },
-    [user?.uid, isTeacherPreview]
+    [user?.uid, isTeacherPreview, isGuestMode]
   );
 
   useEffect(() => {
@@ -1277,7 +1318,7 @@ export function StudentExamView({
   }, [studentJournalKey]);
 
   useEffect(() => {
-    if (!user?.uid || isTeacherPreview) return;
+    if (!user?.uid || isTeacherPreview || isGuestMode) return;
     let active = true;
     getUserProfile(user.uid)
       .then((profile) => {
@@ -1456,7 +1497,7 @@ export function StudentExamView({
 
   // Record today's login activity & sync canonical Firestore-derived XP + Streak snapshot to classRoster
   useEffect(() => {
-    if (isTeacherPreview) return;
+    if (isTeacherPreview || isGuestMode) return;
     const cleanName = studentName.trim();
     if (!cleanName || !journalHasHydratedOnce) return;
     if (!loadedRoster || loadedRoster.teacherId === 'sample_teacher') return;
@@ -1506,6 +1547,7 @@ export function StudentExamView({
     return () => window.clearTimeout(timer);
   }, [
     isTeacherPreview,
+    isGuestMode,
     studentName,
     journalHasHydratedOnce,
     loadedRoster,
@@ -1565,7 +1607,7 @@ export function StudentExamView({
       const next = saveStudentAvatarPreference(studentJournalKey, config);
       setRewardState(next);
 
-      if (user?.uid && !isTeacherPreview) {
+      if (user?.uid && !isTeacherPreview && !isGuestMode) {
         await saveStudentAvatarConfigToProfile(
           user.uid,
           cleanPayload,
@@ -1573,7 +1615,7 @@ export function StudentExamView({
         );
       }
 
-      if (loadedRoster && loadedRoster.teacherId !== 'sample_teacher' && !isTeacherPreview) {
+      if (loadedRoster && loadedRoster.teacherId !== 'sample_teacher' && !isTeacherPreview && !isGuestMode) {
         const cleanName = studentName.trim();
         void syncStudentActivityToRoster({
           joinCode: loadedRoster.joinCode,
@@ -2435,6 +2477,7 @@ export function StudentExamView({
     setShortAnswers({});
     setShortAnswerImages({});
     setEssayAiImages({});
+    setEssayDriveImages({});
     setEssayPhotoStats({});
     setCompressingPhoto(false);
     setSubmissionErrorMsg(null);
@@ -2468,6 +2511,19 @@ export function StudentExamView({
 
   const handleRequestPracticeHint = async (question: ExamQuestion) => {
     if (!selectedExam) return;
+    if (isGuestMode) {
+      setHintErrors((prev) => ({
+        ...prev,
+        [question.id]:
+          'Chế độ Khách đã tắt gợi ý AI để tiết kiệm tài nguyên. Em hãy hoàn thành câu hỏi để xem đáp án và giải thích có sẵn nhé!',
+      }));
+      setExpandedHintIds((prev) => {
+        const next = new Set(prev);
+        next.add(question.id);
+        return next;
+      });
+      return;
+    }
     if (practiceHints[question.id]) {
       setExpandedHintIds((prev) => {
         const next = new Set(prev);
@@ -2815,6 +2871,10 @@ export function StudentExamView({
       textAnswerSnapshot,
     } = params;
 
+    if (isGuestMode) {
+      return;
+    }
+
     const essayTargets = exam.questions.filter((q) => {
       if (q.type !== 'essay') return false;
       const pairInfo = getEssayPairInfo(exam.questions, q.id);
@@ -2963,6 +3023,7 @@ export function StudentExamView({
           status: latestResult.status,
           answers: canonicalAnswersForCloud,
           parentPhone: latestResult.parentPhone || '',
+          submissionImageUrls: latestResult.submissionImageUrls,
         });
       }
 
@@ -3273,6 +3334,7 @@ export function StudentExamView({
       }
 
       const requiresCloudSave =
+        !isGuestMode &&
         !isPracticeMode &&
         examSnapshot.id !== 'sample_vl12' &&
         examSnapshot.teacherId !== 'sample_teacher';
@@ -3285,6 +3347,71 @@ export function StudentExamView({
           );
         }
 
+        // Permanently archive original handwritten essay photos (<= 1200px, JPEG 0.75) to teacher's Google Drive
+        const uploadedSubmissionImageUrls: string[] = [];
+        const driveUrlsByQuestionId: Record<string, string[]> = {};
+        const driveEntries = Object.entries(essayDriveImages).filter(
+          ([, list]) => Array.isArray(list) && list.length > 0
+        );
+        if (driveEntries.length > 0) {
+          setSubmittingNote('Đang lưu ảnh bài làm gốc lên Google Drive...');
+          const batchName = buildDriveBatchName(
+            examSnapshot.examCode || examSnapshot.title,
+            'BAITAP'
+          );
+          for (const [qId, items] of driveEntries) {
+            const perQuestionUrls: string[] = [];
+            for (let pIdx = 0; pIdx < items.length; pIdx++) {
+              const item = items[pIdx];
+              try {
+                const fileName = buildEssayDriveFileName({
+                  className: className.trim() || 'Lop',
+                  studentCode: resolvedSubmitStudentCode || 'HS',
+                  studentName: studentName.trim() || 'HocSinh',
+                  questionLabel: item.questionLabel || 'Cau1',
+                  photoIndex: pIdx + 1,
+                });
+                const uploaded = await uploadEssayPhotoToDrive({
+                  className: className.trim() || 'Lop',
+                  batchName,
+                  fileName,
+                  mimeType: item.mimeType,
+                  base64: item.base64,
+                });
+                if (uploaded.fileUrl) {
+                  uploadedSubmissionImageUrls.push(uploaded.fileUrl);
+                  perQuestionUrls.push(uploaded.fileUrl);
+                }
+              } catch (driveErr) {
+                console.warn('[StudentExam] Drive photo upload failed:', qId, pIdx, driveErr);
+              }
+            }
+            if (perQuestionUrls.length > 0) {
+              driveUrlsByQuestionId[qId] = perQuestionUrls;
+            }
+          }
+          setSubmittingNote('Đang nộp bài làm lên hệ thống...');
+        }
+
+        const attachDriveUrls = (list: StudentAnswer[]): StudentAnswer[] => {
+          if (Object.keys(driveUrlsByQuestionId).length === 0) return list;
+          return list.map((ans) => {
+            const urls = driveUrlsByQuestionId[ans.questionId];
+            if (!urls || urls.length === 0) return ans;
+            const existingRemote = Array.isArray(ans.imageUrls)
+              ? ans.imageUrls.filter((u) => isRemoteHttpUrl(u))
+              : [];
+            const merged = Array.from(new Set([...urls, ...existingRemote]));
+            return {
+              ...ans,
+              imageUrls: merged,
+            };
+          });
+        };
+
+        const canonicalAnswersWithDrive = attachDriveUrls(canonicalAnswersForCloud);
+        const gradedAnswersWithDrive = attachDriveUrls(gradedAnswers);
+
         const saved = await submitStudentExam({
           submissionId,
           exam: examSnapshot,
@@ -3295,12 +3422,13 @@ export function StudentExamView({
           className: className.trim(),
           durationSeconds: elapsedSeconds,
           violationCount: finalViolations,
-          answers: canonicalAnswersForCloud,
+          answers: canonicalAnswersWithDrive,
+          submissionImageUrls: uploadedSubmissionImageUrls,
         });
 
         finalResult =
           Object.keys(activeExamOptionMapsRef.current).length > 0
-            ? { ...saved, answers: gradedAnswers }
+            ? { ...saved, answers: gradedAnswersWithDrive }
             : saved;
       } else {
         const hasPendingEssayWork = gradedAnswers.some((ans) => {
@@ -3466,7 +3594,7 @@ export function StudentExamView({
   }, [pendingSubmissionBackup, handleRetryPendingSubmission]);
 
   const handleRetryAutoGradeEssays = async () => {
-    if (!selectedExam || !submittedResult || retryingEssayAi) return;
+    if (isGuestMode || !selectedExam || !submittedResult || retryingEssayAi) return;
     const ungradedEssays = selectedExam.questions.filter((q, idx) => {
       if (q.type !== 'essay') return false;
       const ans = submittedResult.answers[idx];
@@ -3595,6 +3723,7 @@ export function StudentExamView({
           status: nextResult.status,
           answers: canonicalAnswersForCloud,
           parentPhone: nextResult.parentPhone || '',
+          submissionImageUrls: nextResult.submissionImageUrls,
         });
       }
 
@@ -3622,7 +3751,7 @@ export function StudentExamView({
 
   handleSubmitRef.current = handleSubmitExam;
 
-  const studentNavItems: Array<{
+  const allStudentNavItems: Array<{
     id:
       | 'home'
       | 'practice'
@@ -3650,6 +3779,15 @@ export function StudentExamView({
     { id: 'inbox', label: 'Hộp thư cô/thầy', icon: MessageSquare },
     { id: 'guide', label: 'Hướng dẫn & Bảo mật', icon: HelpCircle },
   ];
+  const studentNavItems = isGuestMode
+    ? allStudentNavItems.filter(
+        (item) =>
+          item.id !== 'exam' &&
+          item.id !== 'review_submissions' &&
+          item.id !== 'leaderboard' &&
+          item.id !== 'inbox'
+      )
+    : allStudentNavItems;
 
   const activeChatTeacherId =
     selectedExam?.teacherId || loadedRoster?.teacherId || activeClassObj?.teacherId || '';
@@ -3665,7 +3803,7 @@ export function StudentExamView({
   );
 
   useEffect(() => {
-    if (!activeChatTeacherId || !activeChatStudentId) {
+    if (isGuestMode || !activeChatTeacherId || !activeChatStudentId) {
       setUnreadTeacherReplies(0);
       return;
     }
@@ -3675,7 +3813,7 @@ export function StudentExamView({
       setUnreadTeacherReplies(count);
     });
     return () => unsub();
-  }, [activeChatTeacherId, activeChatStudentId]);
+  }, [isGuestMode, activeChatTeacherId, activeChatStudentId]);
 
   const maskedStudentName = maskStudentDisplayName(
     studentName.trim() || user?.displayName || 'Học sinh Vật lí',
@@ -3734,8 +3872,13 @@ export function StudentExamView({
                 className="text-[11px] font-bold mt-1 px-1 truncate"
                 style={{ color: 'var(--student-accent-primary)' }}
               >
-                Không gian học tập
+                {isGuestMode ? 'Chế độ Luyện tập tự do (Khách)' : 'Không gian học tập'}
               </div>
+              {isGuestMode && (
+                <div className="mt-1.5 mx-1 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-[10px] font-bold text-teal-800 leading-snug">
+                  Tiến độ lưu trên thiết bị này · Không ghi lớp
+                </div>
+              )}
             </button>
 
             {/* Labeled Primary Navigation */}
@@ -3920,14 +4063,14 @@ export function StudentExamView({
                       </div>
 
                       {/* Bronze Level/Rank Frame */}
-                      <div className="relative w-full h-[33px]">
+                      <div className="relative w-full min-h-[34px] h-[36px]">
                         <img
                           src="/assets/aistudio/frames/profile_title_pill.png"
                           alt=""
                           aria-hidden="true"
                           className="w-full h-full object-fill pointer-events-none select-none"
                         />
-                        <span className="absolute inset-0 pl-[23%] pr-[8%] flex items-center justify-center text-[10px] font-extrabold text-[#451A03] truncate">
+                        <span className="absolute inset-0 pl-[23%] pr-[8%] py-0.5 flex items-center justify-center text-[9.5px] leading-[1.08] font-extrabold text-[#451A03] whitespace-normal text-center break-words">
                           {studentProgression.currentRank.title}
                         </span>
                       </div>
@@ -4053,9 +4196,11 @@ export function StudentExamView({
                     </div>
                   </div>
                 </div>
-                <div className="mt-2 pt-2 border-t border-indigo-200/60 flex items-center justify-between text-[11px] font-bold text-[#4338CA] tabular-nums">
-                  <span className="truncate">{studentProgression.currentRank.title}</span>
-                  <span className="shrink-0">
+                <div className="mt-2 pt-2 border-t border-indigo-200/60 flex items-center justify-between gap-2 text-[10.5px] font-bold text-[#4338CA] tabular-nums">
+                  <span className="whitespace-normal text-left leading-tight">
+                    {studentProgression.currentRank.title}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap">
                     Chuỗi {weeklyKpiSummary.effectiveStreakCount} ngày
                   </span>
                 </div>
@@ -4215,6 +4360,11 @@ export function StudentExamView({
                     className="h-8 w-auto object-contain rounded-lg block"
                   />
                 </span>
+                {isGuestMode && (
+                  <span className="px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-[10px] font-extrabold text-teal-800 whitespace-nowrap shrink-0">
+                    Khách
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-1 overflow-x-auto">
@@ -4275,6 +4425,12 @@ export function StudentExamView({
               </div>
 
               <div className="flex items-center gap-2.5">
+                {isGuestMode && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-50 border border-teal-200 text-[11px] font-extrabold text-teal-800 whitespace-nowrap">
+                    <span>Chế độ Luyện tập tự do (Khách)</span>
+                    <span className="text-teal-600 font-semibold">· Lưu trên thiết bị</span>
+                  </div>
+                )}
                 {effectiveTheme === 'exam' && (
                   <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-teal-700 text-white text-xs font-extrabold shadow-2xs tabular-nums whitespace-nowrap">
                     <Flame className="w-3.5 h-3.5 text-amber-300 shrink-0" />
@@ -4731,12 +4887,21 @@ export function StudentExamView({
               void lookupClassByCode(code);
             }}
             onSelectExamToStart={(exam, practiceMode) => {
+              if (isGuestMode) {
+                void resetAndStartExam(exam, { practiceMode: true, enterFs: false });
+                return;
+              }
               setSelectedExam(exam);
               setExamModeChoice(practiceMode ? 'practice' : 'exam');
               setStudentPage('exam');
               setPhase('setup');
             }}
             onGoToExamRoom={() => {
+              if (isGuestMode) {
+                setExamModeChoice('practice');
+                setStudentPage('practice');
+                return;
+              }
               setExamModeChoice('exam');
               setStudentPage('exam');
               setPhase('setup');
@@ -4759,12 +4924,13 @@ export function StudentExamView({
           <StudentPracticeView
             availableExams={availableExams}
             journalEntries={journalEntries}
-            activeClassRoster={loadedRoster}
-            selectableClassRosters={selectableClassRosters}
+            activeClassRoster={isGuestMode ? null : loadedRoster}
+            selectableClassRosters={isGuestMode ? [] : selectableClassRosters}
             teacherClasses={teacherClasses}
             studentName={studentName.trim() || user?.displayName || 'Học sinh'}
             avatarConfig={rewardState.avatarConfig || null}
             equippedFrameId={rewardState.equippedFrameId ?? null}
+            isGuestMode={isGuestMode}
             onFinishPracticeGame={({ exam, answers, durationSeconds }) => {
               const totalScore = Number(
                 answers.reduce((sum, a) => sum + a.score, 0).toFixed(2)
@@ -4868,6 +5034,11 @@ export function StudentExamView({
               void resetAndStartExam(exam, { practiceMode: isPractice, enterFs: false });
             }}
             onGoToExamRoom={() => {
+              if (isGuestMode) {
+                setExamModeChoice('practice');
+                setStudentPage('practice');
+                return;
+              }
               setIsPracticeMode(false);
               setStudentPage('exam');
               setPhase('setup');
@@ -4883,6 +5054,10 @@ export function StudentExamView({
             initialTopicFilter={notebookTopicFilter}
             onRefresh={() => void refreshStudentJournal()}
             onGoToExamRoom={() => {
+              if (isGuestMode) {
+                setStudentPage('practice');
+                return;
+              }
               setStudentPage('exam');
               setPhase('setup');
             }}
@@ -4903,8 +5078,8 @@ export function StudentExamView({
         ) : phase !== 'taking' && studentPage === 'lab' ? (
           <PhysicsLabView
             roleLabel="student"
-            teacherId={loadedRoster?.teacherId}
-            userId={!isTeacherPreview ? user?.uid : undefined}
+            teacherId={isGuestMode ? undefined : loadedRoster?.teacherId}
+            userId={!isTeacherPreview && !isGuestMode ? user?.uid : undefined}
             studentKey={studentJournalKey}
             awardedLabIds={rewardState.awardedLabIds}
             studentClassName={className.trim()}
@@ -4940,6 +5115,10 @@ export function StudentExamView({
             onSaveAvatarConfig={handleSaveAvatarConfig}
             onRefresh={() => void refreshStudentJournal()}
             onGoToExamRoom={() => {
+              if (isGuestMode) {
+                setStudentPage('practice');
+                return;
+              }
               setStudentPage('exam');
               setPhase('setup');
             }}
@@ -4965,6 +5144,14 @@ export function StudentExamView({
                       (e) => e.examCode.toLowerCase() === examCode.toLowerCase()
                     )
                   : undefined);
+              if (isGuestMode) {
+                if (found) {
+                  void resetAndStartExam(found, { practiceMode: true, enterFs: false });
+                  return;
+                }
+                setStudentPage('practice');
+                return;
+              }
               if (found) {
                 setSelectedExam(found);
               }
@@ -5036,6 +5223,10 @@ export function StudentExamView({
               }
             }}
             onGoToExamRoom={() => {
+              if (isGuestMode) {
+                setStudentPage('practice');
+                return;
+              }
               setStudentPage('exam');
               setPhase('setup');
             }}
@@ -6418,6 +6609,7 @@ export function StudentExamView({
                                       studentImages={
                                         shortAnswerImages[itemQ.id] || sharedPhotoList
                                       }
+                                      isGuestMode={isGuestMode}
                                       onQuickNumericChange={(val) =>
                                         setShortAnswers((prev) => ({
                                           ...prev,
@@ -6432,7 +6624,12 @@ export function StudentExamView({
                           })}
                         </div>
 
-                        {/* Optional handwritten photo upload (1-2 images per question/group) */}
+                        {/* Optional handwritten photo upload (1-2 images per question/group) — hidden in Guest mode to protect Google Drive */}
+                        {isGuestMode ? (
+                          <div className="p-3.5 rounded-2xl border border-teal-200 bg-teal-50/60 text-xs text-teal-900">
+                            <strong>Chế độ Khách:</strong> Đã ẩn tính năng chụp ảnh nộp bài lên Google Drive và chấm tự luận bằng AI để bảo vệ dung lượng. Em có thể nhập đáp số nhanh hoặc mở lời giải mẫu có sẵn để tự đối chiếu.
+                          </div>
+                        ) : (
                         <div className="p-4 rounded-2xl border-2 border-dashed border-indigo-200 bg-[#F5F7FF] space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="space-y-0.5">
@@ -6444,7 +6641,7 @@ export function StudentExamView({
                                   : 'Chụp / tải ảnh bài giải viết tay (tùy chọn — có thể gửi 1-2 ảnh)'}
                               </span>
                               <span className="text-[11px] text-[#4F46E5] font-semibold block">
-                                {`Đã tải lên ${sharedPhotoList.length}/2 ảnh. Ảnh được chuyển sang trắng đen nét rõ (≤ 800px, < 100 KB) và tự động xóa sau khi AI chấm xong.`}
+                                {`Đã tải lên ${sharedPhotoList.length}/2 ảnh. Ảnh gốc màu (≤ 1200px) được lưu vĩnh viễn trên Google Drive để giáo viên đối chiếu; bản nén trắng đen dùng cho AI chấm điểm.`}
                               </span>
                             </div>
                             {sharedPhotoList.length < 2 && (
@@ -6494,6 +6691,33 @@ export function StudentExamView({
                                         };
                                         return next;
                                       });
+                                      try {
+                                        const driveCompressed = await compressPhotoForDrive(file);
+                                        const qLabel =
+                                          visibleGroup.length > 1
+                                            ? `Cau${visibleGroup.map((v) => v.q.index).join('_')}`
+                                            : `Cau${visibleGroup[0]?.q.index ?? 1}`;
+                                        setEssayDriveImages((prev) => {
+                                          const next = { ...prev };
+                                          visibleGroup.forEach((v) => {
+                                            if (v.q.id !== pairPrimaryId) {
+                                              delete next[v.q.id];
+                                            }
+                                          });
+                                          const existing = next[pairPrimaryId] || [];
+                                          next[pairPrimaryId] = [
+                                            ...existing,
+                                            {
+                                              base64: driveCompressed.base64,
+                                              mimeType: driveCompressed.mimeType,
+                                              questionLabel: qLabel,
+                                            },
+                                          ].slice(0, 2);
+                                          return next;
+                                        });
+                                      } catch (driveErr) {
+                                        console.warn('[StudentExam] Could not compress photo for Drive:', driveErr);
+                                      }
                                     } finally {
                                       setCompressingPhoto(false);
                                       endPhotoCaptureExemption();
@@ -6529,6 +6753,17 @@ export function StudentExamView({
                                         }
                                         return next;
                                       });
+                                      setEssayDriveImages((prev) => {
+                                        const next = { ...prev };
+                                        const list = [...(next[pairPrimaryId] || [])];
+                                        list.splice(imgIdx, 1);
+                                        if (list.length === 0) {
+                                          delete next[pairPrimaryId];
+                                        } else {
+                                          next[pairPrimaryId] = list;
+                                        }
+                                        return next;
+                                      });
                                     }}
                                     className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center text-xs font-bold shadow-md hover:bg-rose-750 cursor-pointer"
                                     title="Xóa ảnh này"
@@ -6540,6 +6775,7 @@ export function StudentExamView({
                             </div>
                           )}
                         </div>
+                        )}
 
                         <div className="flex items-center justify-between pt-4 border-t border-indigo-100">
                           <button
@@ -7701,6 +7937,17 @@ export function StudentExamView({
                       )
                     : { imageDataUrl: undefined, isSharedFromPartner: false };
                   const displayImg = resolvedImg.imageDataUrl;
+                  const remoteDriveUrls = (
+                    resolvedImg.imageUrls && resolvedImg.imageUrls.length > 0
+                      ? resolvedImg.imageUrls
+                      : []
+                  ).filter((u) => isRemoteHttpUrl(u));
+                  const fallbackSubmissionDriveUrls = (submittedResult.submissionImageUrls || []).filter((u) =>
+                    isRemoteHttpUrl(u)
+                  );
+                  const shownDriveUrls =
+                    remoteDriveUrls.length > 0 ? remoteDriveUrls : fallbackSubmissionDriveUrls;
+                  const isInlinePreview = Boolean(displayImg && /^data:/i.test(displayImg));
                   return (
                   <div className="space-y-2.5 text-xs text-[#334155]">
                     <div>
@@ -7708,12 +7955,33 @@ export function StudentExamView({
                       <span>
                         {ans?.textAnswer?.trim()
                           ? ans.textAnswer
-                          : !displayImg && (ans?.recognizedText || ans?.aiFeedback)
-                            ? '(Đã nộp bằng ảnh — ảnh gốc đã tự động xóa sau khi AI chấm xong)'
-                            : '(Chưa nhập chữ)'}
+                          : shownDriveUrls.length > 0
+                            ? '(Đã nộp bằng ảnh — ảnh vở gốc đã lưu trên Google Drive)'
+                            : !displayImg && (ans?.recognizedText || ans?.aiFeedback)
+                              ? '(Đã nộp bằng ảnh — đã chấm bằng AI)'
+                              : '(Chưa nhập chữ)'}
                       </span>
                     </div>
-                    {displayImg && (
+                    {shownDriveUrls.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {shownDriveUrls.map((dUrl, dIdx) => (
+                          <a
+                            key={dUrl}
+                            href={dUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-[11px] hover:bg-amber-100"
+                          >
+                            <span>
+                              {shownDriveUrls.length > 1
+                                ? `🖼️ Xem ảnh vở gốc ${dIdx + 1}`
+                                : '🖼️ Xem ảnh vở gốc'}
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    {isInlinePreview && displayImg && (
                       <div className="space-y-1">
                         {resolvedImg.isSharedFromPartner && (
                           <div className="text-[11px] font-semibold text-[#4F46E5]">
@@ -8013,7 +8281,7 @@ export function StudentExamView({
                 </div>
               )}
 
-              {!backgroundEssayGrading && (essayAutoError || hasPendingEssays) && (
+              {!isGuestMode && !backgroundEssayGrading && (essayAutoError || hasPendingEssays) && (
                 <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-[#92400E]">
                   <div className="flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#F59E0B]" />
@@ -8213,30 +8481,32 @@ export function StudentExamView({
                 </div>
               </div>
 
-              {/* Post-exam Feedback & Note to Teacher */}
-              <ExamFeedbackCard
-                teacherId={selectedExam.teacherId || activeChatTeacherId}
-                studentId={activeChatStudentId}
-                studentName={submittedResult.studentName || studentName.trim() || 'Học sinh'}
-                studentCode={submittedResult.studentCode || resolvedStudentCode}
-                className={submittedResult.className || className || 'Tự do'}
-                classJoinCode={loadedRoster?.joinCode || activeClassObj?.joinCode}
-                examId={selectedExam.id}
-                examTitle={selectedExam.title}
-                submissionId={submittedResult.id}
-                score10={resultStats.score10}
-                onOpenChatTeacher={() =>
-                  setChatDrawerState({
-                    open: true,
-                    initialTab: 'teacher',
-                    context: {
-                      examId: selectedExam.id,
-                      examTitle: selectedExam.title,
-                      subject: selectedExam.subject || 'Vật lí',
-                    },
-                  })
-                }
-              />
+              {/* Post-exam Feedback & Note to Teacher (hidden in Guest mode to prevent Firestore writes) */}
+              {!isGuestMode && (
+                <ExamFeedbackCard
+                  teacherId={selectedExam.teacherId || activeChatTeacherId}
+                  studentId={activeChatStudentId}
+                  studentName={submittedResult.studentName || studentName.trim() || 'Học sinh'}
+                  studentCode={submittedResult.studentCode || resolvedStudentCode}
+                  className={submittedResult.className || className || 'Tự do'}
+                  classJoinCode={loadedRoster?.joinCode || activeClassObj?.joinCode}
+                  examId={selectedExam.id}
+                  examTitle={selectedExam.title}
+                  submissionId={submittedResult.id}
+                  score10={resultStats.score10}
+                  onOpenChatTeacher={() =>
+                    setChatDrawerState({
+                      open: true,
+                      initialTab: 'teacher',
+                      context: {
+                        examId: selectedExam.id,
+                        examTitle: selectedExam.title,
+                        subject: selectedExam.subject || 'Vật lí',
+                      },
+                    })
+                  }
+                />
+              )}
 
               {/* Practice Mastery Progress Banner (>80% target) */}
               {isPracticeMode && (() => {

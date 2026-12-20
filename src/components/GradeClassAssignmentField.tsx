@@ -14,6 +14,7 @@ interface GradeClassAssignmentFieldProps {
   selectedClassIds: string[];
   onChangeClassIds: (next: string[]) => void;
   titlePrefix?: string;
+  compact?: boolean;
 }
 
 export function GradeClassAssignmentField({
@@ -23,6 +24,7 @@ export function GradeClassAssignmentField({
   selectedClassIds,
   onChangeClassIds,
   titlePrefix = 'Phân loại & giao đề',
+  compact = false,
 }: GradeClassAssignmentFieldProps) {
   const classesByGrade = {
     '10': classes.filter((c) => inferClassGrade(c) === '10'),
@@ -74,15 +76,31 @@ export function GradeClassAssignmentField({
     : classes;
 
   return (
-    <div className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-3">
+    <div
+      className={`${
+        compact ? 'p-3 space-y-2.5 bg-white' : 'p-3.5 space-y-3 bg-[#F8FAF9]'
+      } rounded-xl border border-[#DAE5E0]`}
+    >
       {/* Row 1: Grade level classification */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        className={
+          compact
+            ? 'space-y-2'
+            : 'flex flex-wrap items-center justify-between gap-2'
+        }
+      >
         <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D221D]">
-          <Layers className="w-3.5 h-3.5 text-[#0F4C3F]" />
+          <Layers className="w-3.5 h-3.5 text-[#0F4C3F] shrink-0" />
           <span>{titlePrefix} theo Khối lớp:</span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div
+          className={
+            compact
+              ? 'grid grid-cols-3 gap-1.5'
+              : 'flex flex-wrap items-center gap-1.5'
+          }
+        >
           {GRADE_LEVEL_OPTIONS.map((opt) => {
             const active = gradeKey === opt.key;
             const clsCount = classesByGrade[opt.key].length;
@@ -91,14 +109,29 @@ export function GradeClassAssignmentField({
                 key={opt.key}
                 type="button"
                 onClick={() => onChangeGrade(active ? '' : opt.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                className={`${
+                  compact ? 'px-1.5 py-1.5 text-[11px] text-center leading-tight' : 'px-3 py-1.5 text-xs'
+                } rounded-lg font-semibold border transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
                     : 'bg-white text-[#3A524A] border-[#CEDCD6] hover:border-[#0F4C3F]'
                 }`}
               >
-                {opt.label}
-                {clsCount > 0 ? ` (${clsCount} lớp)` : ''}
+                {compact ? (
+                  <>
+                    <div className="whitespace-nowrap">{opt.label}</div>
+                    {clsCount > 0 && (
+                      <div className={`text-[10px] font-medium ${active ? 'text-white/80' : 'text-[#597169]'}`}>
+                        {clsCount} lớp
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {opt.label}
+                    {clsCount > 0 ? ` (${clsCount} lớp)` : ''}
+                  </>
+                )}
               </button>
             );
           })}
@@ -108,13 +141,19 @@ export function GradeClassAssignmentField({
       {/* Row 2: Assign by grade or specific classes */}
       <div className="pt-2.5 border-t border-[#E6EEEA] space-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-semibold text-[#4A615A] mr-1">
+          <span
+            className={`${
+              compact ? 'w-full text-[11px] mb-0.5' : 'text-[11px] mr-1'
+            } font-semibold text-[#4A615A]`}
+          >
             Giao cho lớp (chỉ lớp được chọn mới thấy đề):
           </span>
           <button
             type="button"
             onClick={() => onChangeClassIds([])}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+            className={`${
+              compact ? 'w-full text-center px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
+            } rounded-lg font-semibold border transition-colors cursor-pointer ${
               selectedClassIds.length === 0
                 ? 'bg-[#FDF8EB] text-[#8A630D] border-[#C89B2B]'
                 : 'bg-white text-[#4A615A] border-[#CEDCD6] hover:border-[#0F4C3F]'
@@ -135,7 +174,9 @@ export function GradeClassAssignmentField({
                 key={`whole_${opt.key}`}
                 type="button"
                 onClick={() => handleAssignWholeGrade(opt.key)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                className={`${
+                  compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
+                } rounded-lg font-semibold border transition-colors cursor-pointer ${
                   isExactWholeGrade
                     ? 'bg-[#0F4C3F] text-white border-[#0F4C3F]'
                     : 'bg-white text-[#0F4C3F] border-[#B5CEC3] hover:bg-[#EFF7F3]'
@@ -159,7 +200,9 @@ export function GradeClassAssignmentField({
                   key={cls.id}
                   type="button"
                   onClick={() => toggleClassId(cls)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1 ${
+                    compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs gap-1.5'
+                  } rounded-lg font-medium border transition-colors cursor-pointer ${
                     checked
                       ? isDifferentGrade
                         ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#FCA5A5] font-semibold'
@@ -185,7 +228,7 @@ export function GradeClassAssignmentField({
         )}
 
         {selectedClassIds.length === 0 && (
-          <p className="text-[11px] text-[#8A630D]">
+          <p className="text-[11px] text-[#8A630D] leading-snug">
             Đang ở trạng thái <strong>Chưa giao lớp</strong>: đề chỉ lưu trong ngân hàng đề của giáo viên, học sinh sẽ chưa nhìn thấy ở phòng thi cho đến khi được giao cho lớp.
           </p>
         )}

@@ -215,3 +215,40 @@ export async function compressExamPhoto(
     storageByteSize: byteSize,
   };
 }
+
+export const DRIVE_PHOTO_MAX_DIMENSION = 1200;
+export const DRIVE_PHOTO_JPEG_QUALITY = 0.75;
+
+/**
+ * Compresses an original handwritten essay photo for permanent Google Drive archiving:
+ * - Max dimension: 1200px
+ * - Format: JPEG (quality 0.75, full color preserved for teacher review)
+ */
+export async function compressPhotoForDrive(
+  file: File
+): Promise<{
+  base64: string;
+  mimeType: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+  byteSize: number;
+}> {
+  const img = await loadImageElement(file);
+  const rendered = renderResizedJpeg(
+    img,
+    DRIVE_PHOTO_MAX_DIMENSION,
+    DRIVE_PHOTO_JPEG_QUALITY,
+    false
+  );
+  const base64 = rendered.dataUrl.split(',')[1] || '';
+  return {
+    base64,
+    mimeType: 'image/jpeg',
+    dataUrl: rendered.dataUrl,
+    width: rendered.width,
+    height: rendered.height,
+    byteSize: estimateDataUrlBytes(rendered.dataUrl),
+  };
+}
+

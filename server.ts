@@ -587,13 +587,123 @@ app.post('/api/ai/convert-essays-to-game', async (req: Request, res: Response) =
   }
 });
 
+const GOOGLE_DRIVE_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbwGCOek-bFvzFoKVlAhPbqX-X_cCeQICd78R1h1lmxkakWO62P1E67xjQTfOBv6tLQ/exec';
+
+app.post('/api/drive/upload-essay-image', async (req: Request, res: Response) => {
+  try {
+    const body = (req.body || {}) as {
+      className?: unknown;
+      batchName?: unknown;
+      fileName?: unknown;
+      mimeType?: unknown;
+      base64?: unknown;
+    };
+
+    const className = String(body.className ?? 'Lop').trim().slice(0, 80) || 'Lop';
+    const batchName = String(body.batchName ?? 'BaiTap').trim().slice(0, 80) || 'BaiTap';
+    const fileName = String(body.fileName ?? `bai_lam_${Date.now()}.jpg`)
+      .trim()
+      .replace(/[^\w.-]/g, '_')
+      .slice(0, 160);
+    const mimeType = String(body.mimeType ?? 'image/jpeg').trim().slice(0, 40);
+    const base64 = String(body.base64 ?? '')
+      .replace(/^data:[^;]+;base64,/i, '')
+      .trim();
+
+    if (!base64 || base64.length > 6_000_000) {
+      res.status(400).json({ status: 'error', error: 'Dữ liệu ảnh không hợp lệ hoặc vượt quá giới hạn.' });
+      return;
+    }
+    if (!/^image\/(jpeg|jpg|png|webp)$/i.test(mimeType)) {
+      res.status(400).json({ status: 'error', error: 'Định dạng ảnh không được hỗ trợ.' });
+      return;
+    }
+
+    const gasRes = await fetch(GOOGLE_DRIVE_APPS_SCRIPT_URL, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        className,
+        batchName,
+        fileName,
+        mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+        base64,
+      }),
+    });
+
+    const rawText = await gasRes.text();
+    if (!gasRes.ok) {
+      res.status(502).json({
+        status: 'error',
+        error: `Google Drive Web App trả về lỗi HTTP ${gasRes.status}.`,
+      });
+      return;
+    }
+
+    let parsed: { status?: string; fileUrl?: string; url?: string; error?: string; message?: string };
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      res.status(502).json({
+        status: 'error',
+        error: 'Google Drive Web App chưa trả về JSON hợp lệ. Kiểm tra quyền truy cập Web App.',
+      });
+      return;
+    }
+
+    const fileUrl = String(parsed.fileUrl || parsed.url || '').trim();
+    if (parsed.status === 'ok' && /^https?:\/\//i.test(fileUrl)) {
+      res.json({ status: 'ok', fileUrl });
+      return;
+    }
+
+    res.status(502).json({
+      status: 'error',
+      error: parsed.error || parsed.message || 'Không nhận được link fileUrl từ Google Drive.',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[upload-essay-image] Drive proxy error:', msg);
+    res.status(502).json({
+      status: 'error',
+      error: `Lỗi kết nối Google Drive: ${msg.slice(0, 180)}`,
+    });
+  }
+});
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ status: 'ok' });
+});
+
+function readCliFlag(flag: string): string | undefined {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === flag && args[i + 1]) {
+      return args[i + 1];
+    }
+    if (args[i].startsWith(`${flag}=`)) {
+      return args[i].slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true as const,
+        hmr: !disableHmr,
+        ...(disableHmr ? { ws: false as const } : {}),
+        watch: disableHmr ? null : {},
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -605,9 +715,15 @@ async function startServer() {
     });
   }
 
-  const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Server listening on http://0.0.0.0:${port}`);
+  const cliPort = Number(readCliFlag('--port'));
+  const port =
+    Number.isFinite(cliPort) && cliPort > 0
+      ? cliPort
+      : Number(process.env.PORT || process.env.DEFAULT_APP_PORT || 3000);
+  const host = readCliFlag('--host') || '0.0.0.0';
+
+  app.listen(port, host, () => {
+    console.log(`Server listening on http://${host}:${port}`);
   });
 }
 

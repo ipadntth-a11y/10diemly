@@ -3100,12 +3100,30 @@ export async function listPublishedExams(): Promise<Exam[]> {
   }
 }
 
+function sanitizeSubmissionImageUrls(
+  urls?: string[] | null,
+  maxCount: number = 40
+): string[] {
+  if (!Array.isArray(urls) || urls.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of urls) {
+    const clean = String(raw || '').trim();
+    if (!clean || !/^https?:\/\//i.test(clean) || clean.length > 1000) continue;
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= maxCount) break;
+  }
+  return out;
+}
+
 export async function fitSubmissionAnswersToBudget(
   rawAnswers: StudentAnswer[]
 ): Promise<StudentAnswer[]> {
   const sliced = rawAnswers.slice(0, 100);
   const imgIndices = sliced
-    .map((a, idx) => (a.imageDataUrl ? idx : -1))
+    .map((a, idx) => (a.imageDataUrl && /^data:/i.test(a.imageDataUrl) ? idx : -1))
     .filter((idx) => idx >= 0);
 
   const TOTAL_IMAGE_CHAR_BUDGET = 400000; // ~300 KB total across essay photos in 1 doc
@@ -3122,7 +3140,7 @@ export async function fitSubmissionAnswersToBudget(
   return Promise.all(
     sliced.map(async (a) => {
       let nextImage = a.imageDataUrl;
-      if (nextImage && nextImage.length > perImageBudget) {
+      if (nextImage && /^data:/i.test(nextImage) && nextImage.length > perImageBudget) {
         nextImage = await recompressDataUrlToBudget(nextImage, perImageBudget);
       }
 
@@ -3134,7 +3152,7 @@ export async function fitSubmissionAnswersToBudget(
           : {}),
         ...(a.aiFeedback !== undefined ? { aiFeedback: a.aiFeedback.slice(0, 2000) } : {}),
       };
-      if (nextImage && nextImage.length <= 140000) {
+      if (nextImage && (/^https?:\/\//i.test(nextImage) || nextImage.length <= 140000)) {
         cleaned.imageDataUrl = nextImage;
       } else {
         delete cleaned.imageDataUrl;
@@ -3186,6 +3204,7 @@ export async function submitStudentExam(input: {
   durationSeconds: number;
   violationCount: number;
   answers: StudentAnswer[];
+  submissionImageUrls?: string[];
 }): Promise<Submission> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error(
@@ -3220,6 +3239,8 @@ export async function submitStudentExam(input: {
       ? `code_${normCode}`
       : input.studentUid;
 
+  const cleanImageUrls = sanitizeSubmissionImageUrls(input.submissionImageUrls, 40);
+
   const payload = {
     id,
     examId: input.exam.id,
@@ -3239,6 +3260,7 @@ export async function submitStudentExam(input: {
     aiAnalysis: '',
     parentPhone: '',
     answers: sanitizedAnswers,
+    ...(cleanImageUrls.length > 0 ? { submissionImageUrls: cleanImageUrls } : {}),
     submittedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -3273,6 +3295,7 @@ export async function updateSubmissionGrading(
     status: 'graded' | 'pending_essay';
     answers: StudentAnswer[];
     parentPhone: string;
+    submissionImageUrls?: string[];
   }
 ): Promise<void> {
   const path = `submissions/${submissionId}`;
@@ -3291,6 +3314,12 @@ export async function updateSubmissionGrading(
       updatePayload.maxScore = Number(
         Math.min(100, Math.max(0.1, Number(patch.maxScore))).toFixed(2)
       );
+    }
+    if (patch.submissionImageUrls !== undefined) {
+      const cleanUrls = sanitizeSubmissionImageUrls(patch.submissionImageUrls, 40);
+      if (cleanUrls.length > 0) {
+        updatePayload.submissionImageUrls = cleanUrls;
+      }
     }
     await updateDoc(doc(db, 'submissions', submissionId), updatePayload);
   } catch (err) {
@@ -3725,6 +3754,7 @@ export async function saveHandwrittenCheck(input: {
   mistakes?: string;
   teacherComment: string;
   breakdown: EssayCriterionResult[];
+  submissionImageUrls?: string[];
 }): Promise<HandwrittenCheck> {
   const id = makeSafeId('chk');
   const maxScore = Math.min(Math.max(Number(input.maxScore || 10), 0.25), 100);
@@ -3735,6 +3765,7 @@ export async function saveHandwrittenCheck(input: {
     maxScore: Number(Number(b.maxScore || 0).toFixed(2)),
     met: Boolean(b.met),
   }));
+  const cleanImageUrls = sanitizeSubmissionImageUrls(input.submissionImageUrls, 20);
 
   const payload = {
     id,
@@ -3752,6 +3783,7 @@ export async function saveHandwrittenCheck(input: {
     mistakes: clampStr(input.mistakes, 1000),
     teacherComment: clampStr(input.teacherComment, 1000),
     breakdown: cleanBreakdown,
+    ...(cleanImageUrls.length > 0 ? { submissionImageUrls: cleanImageUrls } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -3766,7 +3798,7 @@ export async function saveHandwrittenCheck(input: {
 
 export async function updateHandwrittenCheck(
   checkId: string,
-  patch: { score?: number; teacherComment?: string }
+  patch: { score?: number; teacherComment?: string; submissionImageUrls?: string[] }
 ): Promise<void> {
   const updatePayload: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
@@ -3776,6 +3808,12 @@ export async function updateHandwrittenCheck(
   }
   if (patch.teacherComment !== undefined) {
     updatePayload.teacherComment = clampStr(patch.teacherComment, 1000);
+  }
+  if (patch.submissionImageUrls !== undefined) {
+    const cleanUrls = sanitizeSubmissionImageUrls(patch.submissionImageUrls, 20);
+    if (cleanUrls.length > 0) {
+      updatePayload.submissionImageUrls = cleanUrls;
+    }
   }
   try {
     await updateDoc(doc(db, 'handwrittenChecks', checkId), updatePayload);

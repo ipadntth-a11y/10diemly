@@ -380,6 +380,13 @@
         "answers": {
           "type": "array"
         },
+        "submissionImageUrls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
         "submittedAt": {
           "type": "string",
           "format": "date-time"
@@ -773,6 +780,13 @@
         },
         "breakdown": {
           "type": "array"
+        },
+        "submissionImageUrls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 1000
+          }
         },
         "createdAt": {
           "type": "string",

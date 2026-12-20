@@ -158,6 +158,7 @@ export interface Submission {
   aiAnalysis: string;
   parentPhone: string;
   answers: StudentAnswer[];
+  submissionImageUrls?: string[];
   submittedAt?: unknown;
   updatedAt?: unknown;
 }
@@ -456,6 +457,7 @@ export interface HandwrittenCheck {
   mistakes?: string;
   teacherComment: string;
   breakdown: EssayCriterionResult[];
+  submissionImageUrls?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }

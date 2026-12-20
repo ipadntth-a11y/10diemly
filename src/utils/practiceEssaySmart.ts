@@ -195,12 +195,13 @@ export async function ensureEssayGameVariants(params: {
   examId: string;
   subject?: string;
   essayQuestions: ExamQuestion[];
+  isGuestMode?: boolean;
 }): Promise<{
   variantsByQuestionId: Record<string, EssayGameVariant>;
   failedCount: number;
   errorMessage?: string;
 }> {
-  const { examId, subject = 'Vật lí', essayQuestions } = params;
+  const { examId, subject = 'Vật lí', essayQuestions, isGuestMode = false } = params;
   if (essayQuestions.length === 0) {
     return { variantsByQuestionId: {}, failedCount: 0 };
   }
@@ -217,6 +218,21 @@ export async function ensureEssayGameVariants(params: {
     if (localHit && localHit.sourceHash === hash) {
       variantsByQuestionId[q.id] = localHit;
     }
+  }
+
+  // In Guest mode, NEVER read/write Firestore or call Gemini API
+  if (isGuestMode) {
+    const missingCount = essayQuestions.filter((q) => !variantsByQuestionId[q.id]).length;
+    return {
+      variantsByQuestionId,
+      failedCount: missingCount,
+      ...(missingCount > 0
+        ? {
+            errorMessage:
+              'Chế độ Khách không gọi AI chuyển đổi tự luận. Em hãy luyện các câu Trắc nghiệm, Đúng–Sai, Điền số hoặc chọn Cổ điển để xem lời giải mẫu!',
+          }
+        : {}),
+    };
   }
 
   // Check Firestore cache for any questions not already hit in localStorage

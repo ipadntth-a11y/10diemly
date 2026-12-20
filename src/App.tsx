@@ -1,4 +1,4 @@
-import { ArrowRightLeft, KeyRound, Loader2 } from 'lucide-react';
+import { ArrowRightLeft, Check, KeyRound, Loader2, Share2 } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import type { User } from 'firebase/auth';
 import type { ChangeEvent } from 'react';
@@ -8,6 +8,7 @@ import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { ClassesView } from './components/ClassesView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamsView } from './components/ExamsView';
+import { GuestPracticeEntryScreen } from './components/GuestPracticeEntryScreen';
 import { HomeworkCheckView } from './components/HomeworkCheckView';
 import { LandingView } from './components/LandingView';
 import { OralCheckAiView } from './components/OralCheckAiView';
@@ -51,6 +52,11 @@ import {
   setSavedTeacherAiKeys,
 } from './services/geminiService';
 import { importVatLi12Tap1PackForTeacher } from './data/vatLi12Tap1ReferencePack';
+import {
+  buildGuestShareUrl,
+  readGuestProfile,
+  type GuestProfile,
+} from './utils/guestMode';
 import type {
   ClassRoster,
   Classroom,
@@ -63,7 +69,7 @@ import type {
   TeacherNavTab,
 } from './types';
 
-type AppRoute = 'landing' | 'teacher' | 'student';
+type AppRoute = 'landing' | 'teacher' | 'student' | 'guest_entry';
 type PortalRole = 'teacher' | 'student';
 
 const ROLE_STORAGE_KEY = 'diem10_session_role';
@@ -93,6 +99,7 @@ function readInitialUrlHints(): {
   examCode?: string;
   studentCode?: string;
   classCode?: string;
+  isGuestMode: boolean;
   hasStudentEntryParams: boolean;
 } {
   try {
@@ -100,14 +107,17 @@ function readInitialUrlHints(): {
     const examCode = params.get('exam') || params.get('examCode') || undefined;
     const studentCode = params.get('studentCode') || undefined;
     const classCode = params.get('classCode') || params.get('class') || undefined;
+    const modeParam = (params.get('mode') || '').trim().toLowerCase();
+    const isGuestMode = modeParam === 'guest' || modeParam === 'khach';
     return {
       examCode: examCode?.trim() || undefined,
       studentCode: studentCode?.trim() || undefined,
       classCode: classCode?.trim() || undefined,
+      isGuestMode,
       hasStudentEntryParams: Boolean(classCode?.trim() || examCode?.trim() || studentCode?.trim()),
     };
   } catch {
-    return { hasStudentEntryParams: false };
+    return { isGuestMode: false, hasStudentEntryParams: false };
   }
 }
 
@@ -117,6 +127,9 @@ interface AppShellProps {
 
 function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   const [initialHints] = useState(() => readInitialUrlHints());
+  const [guestProfile, setGuestProfile] = useState<GuestProfile | null>(() => readGuestProfile());
+  const [isGuestMode, setIsGuestMode] = useState<boolean>(initialHints.isGuestMode);
+  const [copiedGuestLink, setCopiedGuestLink] = useState(false);
   const [studentThemeTeacherId, setStudentThemeTeacherId] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [sessionRole, setSessionRole] = useState<PortalRole | null>(() => readStoredRole());
@@ -125,7 +138,13 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [route, setRoute] = useState<AppRoute>(() =>
-    initialHints.hasStudentEntryParams ? 'student' : 'landing'
+    initialHints.isGuestMode
+      ? readGuestProfile()
+        ? 'student'
+        : 'guest_entry'
+      : initialHints.hasStudentEntryParams
+        ? 'student'
+        : 'landing'
   );
   const [studentExamCode, setStudentExamCode] = useState<string | undefined>(
     initialHints.examCode
@@ -137,8 +156,14 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
     initialHints.classCode
   );
   const [studentInitialPage, setStudentInitialPage] = useState<
-    'home' | 'exam' | 'theory' | 'lab' | 'progress'
-  >(() => (initialHints.hasStudentEntryParams ? 'exam' : 'home'));
+    'home' | 'practice' | 'exam' | 'theory' | 'lab' | 'progress'
+  >(() =>
+    initialHints.isGuestMode
+      ? 'practice'
+      : initialHints.hasStudentEntryParams
+        ? 'exam'
+        : 'home'
+  );
   const [studentInitialTheoryGrade, setStudentInitialTheoryGrade] = useState<
     '10' | '11' | '12'
   >('12');
@@ -536,23 +561,62 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
     );
   }
 
+  if (route === 'guest_entry') {
+    return (
+      <GuestPracticeEntryScreen
+        initialProfile={guestProfile}
+        onEnter={(profile) => {
+          setGuestProfile(profile);
+          setIsGuestMode(true);
+          setStudentInitialPage('practice');
+          setRoute('student');
+        }}
+        onBackToPortal={() => {
+          setIsGuestMode(false);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('mode');
+            window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+          } catch {
+            // ignore
+          }
+          setRoute('landing');
+        }}
+      />
+    );
+  }
+
   if (route === 'student') {
-    const isTeacherPreview = Boolean(user && sessionRole === 'teacher');
+    const isTeacherPreview = !isGuestMode && Boolean(user && sessionRole === 'teacher');
     return (
       <StudentExamView
-        user={user}
-        initialExamCode={studentExamCode}
-        initialStudentCode={studentCodeHint}
-        initialClassCode={studentClassCodeHint}
-        initialStudentPage={studentInitialPage}
+        user={isGuestMode ? null : user}
+        initialExamCode={isGuestMode ? undefined : studentExamCode}
+        initialStudentCode={isGuestMode ? undefined : studentCodeHint}
+        initialClassCode={isGuestMode ? undefined : studentClassCodeHint}
+        initialStudentPage={isGuestMode ? 'practice' : studentInitialPage}
         initialTheoryGrade={studentInitialTheoryGrade}
         teacherExams={exams}
         teacherClasses={classes}
         teacherReferenceMaterials={referenceMaterials}
         isTeacherPreview={isTeacherPreview}
-        onActiveTeacherIdChange={setStudentThemeTeacherId}
+        isGuestMode={isGuestMode}
+        guestProfile={isGuestMode ? guestProfile : null}
+        onActiveTeacherIdChange={isGuestMode ? undefined : setStudentThemeTeacherId}
         onExit={() => {
           setStudentInitialPage('home');
+          if (isGuestMode) {
+            setIsGuestMode(false);
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('mode');
+              window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+            } catch {
+              // ignore
+            }
+            setRoute('landing');
+            return;
+          }
           setRoute(isTeacherPreview ? 'teacher' : 'landing');
         }}
         onSignInRequest={() => handleStudentSignIn(studentExamCode)}
@@ -569,11 +633,13 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
         onTeacherSignIn={handleTeacherSignIn}
         onStudentSignIn={handleStudentSignIn}
         onEnterTeacherDashboard={() => {
+          setIsGuestMode(false);
           setSessionRole('teacher');
           writeStoredRole('teacher');
           setRoute('teacher');
         }}
         onEnterStudentMode={(code, stuCode, clsCode, initialPage, initialTheoryGrade) => {
+          setIsGuestMode(false);
           setStudentExamCode(code);
           setStudentCodeHint(stuCode);
           setStudentClassCodeHint(clsCode);
@@ -584,6 +650,18 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
             setStudentInitialTheoryGrade(initialTheoryGrade);
           }
           setRoute('student');
+        }}
+        onEnterGuestMode={() => {
+          setIsGuestMode(true);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('mode', 'guest');
+            window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+          } catch {
+            // ignore
+          }
+          setStudentInitialPage('practice');
+          setRoute(guestProfile ? 'student' : 'guest_entry');
         }}
         onSignOut={handleSignOut}
         authError={authError}
@@ -641,6 +719,24 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
                   {legacyMigrationProgress}
                 </span>
               )}
+            <button
+              type="button"
+              onClick={() => {
+                const url = buildGuestShareUrl();
+                void navigator.clipboard?.writeText(url);
+                setCopiedGuestLink(true);
+                window.setTimeout(() => setCopiedGuestLink(false), 2000);
+              }}
+              title="Sao chép link /?mode=guest để chia sẻ cho học sinh ngoài lớp luyện tập tự do (không ghi Firestore/Drive)"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs sm:text-sm font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs"
+            >
+              {copiedGuestLink ? (
+                <Check className="w-4 h-4 text-teal-700 shrink-0" />
+              ) : (
+                <Share2 className="w-4 h-4 text-teal-700 shrink-0" />
+              )}
+              <span>{copiedGuestLink ? 'Đã chép link Khách' : 'Link Khách'}</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowAiKeyModal(true)}
@@ -846,6 +942,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
               teacherName={user.displayName || user.email?.split('@')[0] || 'Giáo viên'}
               feedbacks={examFeedbacks}
               messages={studentChatMessages}
+              submissions={submissions}
             />
           ) : activeTab === 'themes' ? (
             <TeacherThemeView teacherId={user.uid} />

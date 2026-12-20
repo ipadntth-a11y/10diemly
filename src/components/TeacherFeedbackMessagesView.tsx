@@ -1,5 +1,6 @@
 import {
   CheckCheck,
+  ExternalLink,
   Loader2,
   MessageSquare,
   MessageSquareHeart,
@@ -15,7 +16,8 @@ import {
   markMessagesReadByTeacher,
   sendDirectMessage,
 } from '../services/feedbackChatService';
-import type { DirectChatMessage, ExamFeedback } from '../types';
+import { isRemoteHttpUrl } from '../services/driveUploadService';
+import type { DirectChatMessage, ExamFeedback, Submission } from '../types';
 import { DIFFICULTY_OPTIONS } from './ExamFeedbackCard';
 
 interface TeacherFeedbackMessagesViewProps {
@@ -23,6 +25,7 @@ interface TeacherFeedbackMessagesViewProps {
   teacherName: string;
   feedbacks: ExamFeedback[];
   messages: DirectChatMessage[];
+  submissions?: Submission[];
 }
 
 interface ThreadSummary {
@@ -43,6 +46,7 @@ export function TeacherFeedbackMessagesView({
   teacherName,
   feedbacks,
   messages,
+  submissions = [],
 }: TeacherFeedbackMessagesViewProps) {
   const [subTab, setSubTab] = useState<'feedback' | 'chat'>('feedback');
   const [selectedExamFilter, setSelectedExamFilter] = useState<string>('all');
@@ -183,6 +187,60 @@ export function TeacherFeedbackMessagesView({
 
   const diffMeta = (id: ExamFeedback['difficulty']) =>
     DIFFICULTY_OPTIONS.find((d) => d.id === id) || DIFFICULTY_OPTIONS[1];
+
+  const extractSubmissionDriveUrls = (sub?: Submission | null): string[] => {
+    if (!sub) return [];
+    const top = Array.isArray(sub.submissionImageUrls) ? sub.submissionImageUrls : [];
+    const nested = Array.isArray(sub.answers)
+      ? sub.answers.flatMap((a) => (Array.isArray(a.imageUrls) ? a.imageUrls : []))
+      : [];
+    return Array.from(
+      new Set([...top, ...nested].filter((u) => isRemoteHttpUrl(u)))
+    );
+  };
+
+  const getFeedbackDriveUrls = (fb: ExamFeedback): string[] => {
+    if (fb.submissionId) {
+      const exact = submissions.find((s) => s.id === fb.submissionId);
+      const urls = extractSubmissionDriveUrls(exact);
+      if (urls.length > 0) return urls;
+    }
+    const targetName = (fb.studentName || '').trim().toLowerCase();
+    const targetCode = (fb.studentCode || '').trim().toUpperCase();
+    const matched = submissions.find((s) => {
+      if (s.examId !== fb.examId) return false;
+      if (targetCode && (s.studentCode || '').trim().toUpperCase() === targetCode) return true;
+      return targetName && (s.studentName || '').trim().toLowerCase() === targetName;
+    });
+    return extractSubmissionDriveUrls(matched);
+  };
+
+  const activeThreadDriveUrls = useMemo(() => {
+    if (!activeThread) return [];
+    const targetName = (activeThread.studentName || '').trim().toLowerCase();
+    const targetCode = (activeThread.studentCode || '').trim().toUpperCase();
+    const examIds = new Set(
+      activeThread.messages.map((m) => m.examId).filter(Boolean) as string[]
+    );
+    const matching = submissions.filter((s) => {
+      const studentMatches =
+        (targetCode && (s.studentCode || '').trim().toUpperCase() === targetCode) ||
+        (targetName && (s.studentName || '').trim().toLowerCase() === targetName);
+      if (!studentMatches) return false;
+      if (examIds.size > 0 && !examIds.has(s.examId)) return false;
+      return extractSubmissionDriveUrls(s).length > 0;
+    });
+    if (matching.length > 0) {
+      return extractSubmissionDriveUrls(matching[0]);
+    }
+    const anyWithDrive = submissions.find((s) => {
+      const studentMatches =
+        (targetCode && (s.studentCode || '').trim().toUpperCase() === targetCode) ||
+        (targetName && (s.studentName || '').trim().toLowerCase() === targetName);
+      return studentMatches && extractSubmissionDriveUrls(s).length > 0;
+    });
+    return extractSubmissionDriveUrls(anyWithDrive);
+  }, [activeThread, submissions]);
 
   return (
     <div className="space-y-6">
@@ -346,6 +404,7 @@ export function TeacherFeedbackMessagesView({
               <div className="space-y-2.5">
                 {filteredFeedbacks.map((fb) => {
                   const meta = diffMeta(fb.difficulty);
+                  const fbDriveUrls = getFeedbackDriveUrls(fb);
                   return (
                     <div
                       key={fb.id}
@@ -379,7 +438,25 @@ export function TeacherFeedbackMessagesView({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {fbDriveUrls.map((dUrl, dIdx) => (
+                            <a
+                              key={dUrl}
+                              href={dUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                              title="Mở ảnh vở gốc lưu trên Google Drive để đối chiếu"
+                            >
+                              <span>
+                                {fbDriveUrls.length > 1
+                                  ? `🖼️ Xem ảnh gốc ${dIdx + 1}`
+                                  : '🖼️ Xem ảnh vở gốc'}
+                              </span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ))}
                           <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-xs font-bold">
                             {meta.emoji} {meta.label}
                           </span>
@@ -467,7 +544,7 @@ export function TeacherFeedbackMessagesView({
               </div>
             ) : (
               <>
-                <div className="px-4 py-3 bg-[#F5F7FF] border-b border-indigo-100 flex items-center justify-between gap-2">
+                <div className="px-4 py-3 bg-[#F5F7FF] border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-sm font-extrabold text-[#1E1B4B]">
                       {activeThread.studentName}
@@ -477,6 +554,27 @@ export function TeacherFeedbackMessagesView({
                       {activeThread.studentCode ? ` · Mã HS: ${activeThread.studentCode}` : ''}
                     </div>
                   </div>
+                  {activeThreadDriveUrls.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeThreadDriveUrls.map((dUrl, dIdx) => (
+                        <a
+                          key={dUrl}
+                          href={dUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                          title="Mở ảnh vở gốc của học sinh lưu trên Google Drive"
+                        >
+                          <span>
+                            {activeThreadDriveUrls.length > 1
+                              ? `🖼️ Ảnh vở gốc ${dIdx + 1}`
+                              : '🖼️ Xem ảnh vở gốc'}
+                          </span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F8FAFC]">

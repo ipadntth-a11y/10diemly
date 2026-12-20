@@ -510,16 +510,16 @@ export function ExamEditorModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#082B23]/45 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl border border-[#DAE5E0] max-w-5xl w-full p-6 space-y-4 my-4 max-h-[94vh] flex flex-col shadow-xl">
+    <div className="fixed inset-0 z-50 bg-[#082B23]/50 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-3 overflow-hidden">
+      <div className="bg-white rounded-2xl border border-[#DAE5E0] w-[98vw] max-w-[1800px] h-[95vh] flex flex-col overflow-hidden shadow-2xl">
         {/* Modal Header */}
-        <div className="flex items-start justify-between gap-4 shrink-0 pb-2 border-b border-[#EDF3F0]">
-          <div>
-            <div className="text-[11px] font-semibold tracking-[0.08em] text-[#8A630D] uppercase">
+        <div className="flex items-center justify-between gap-4 shrink-0 px-4 sm:px-6 py-3 border-b border-[#DAE5E0] bg-white">
+          <div className="min-w-0">
+            <div className="text-[10.5px] font-semibold tracking-[0.08em] text-[#8A630D] uppercase">
               Chỉnh sửa đề thi, đáp án &amp; barem điểm
             </div>
-            <div className="flex flex-wrap items-baseline gap-3 mt-0.5">
-              <h3 className="font-serif text-2xl font-semibold text-[#0D221D]">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 mt-0.5">
+              <h3 className="font-serif text-xl sm:text-2xl font-semibold text-[#0D221D] leading-tight">
                 Chỉnh sửa đề thi &amp; đáp án
               </h3>
               <span className="text-xs font-semibold text-[#0F4C3F] tabular-nums">
@@ -530,72 +530,19 @@ export function ExamEditorModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#597169] hover:bg-[#EFF7F3] cursor-pointer"
+            aria-label="Đóng cửa sổ"
+            className="p-2 rounded-xl text-[#597169] hover:bg-[#EFF7F3] hover:text-[#0D221D] cursor-pointer shrink-0 transition-colors"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="flex-1 min-h-0 flex flex-col space-y-3.5">
-          {/* Exam Title, Subject, Exam Code & Duration */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 shrink-0">
-            <div className="sm:col-span-5">
-              <label className="block text-xs font-medium text-[#3A524A] mb-1">
-                Tên đề kiểm tra
-              </label>
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-              />
-            </div>
-            <div className="sm:col-span-3">
-              <label className="block text-xs font-medium text-[#3A524A] mb-1">
-                Môn học
-              </label>
-              <input
-                type="text"
-                list="exam-subject-suggestions"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-[#CEDCD6] text-sm text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-              />
-              <datalist id="exam-subject-suggestions">
-                {SUBJECT_SUGGESTIONS.map((s) => (
-                  <option key={s} value={s} />
-                ))}
-              </datalist>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#3A524A] mb-1">
-                Mã đề
-              </label>
-              <input
-                type="text"
-                maxLength={30}
-                value={examCode}
-                onChange={(e) => setExamCode(e.target.value.toUpperCase())}
-                placeholder="VD: DE12_01"
-                className="w-full px-3 py-2 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-sm font-semibold uppercase text-[#8A630D] focus:outline-none focus:border-[#0F4C3F]"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#3A524A] mb-1">
-                Thời gian (phút)
-              </label>
-              <input
-                type="number"
-                min={5}
-                max={180}
-                value={durationMinutes}
-                onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] text-sm text-[#0D221D] tabular-nums focus:outline-none focus:border-[#0F4C3F]"
-              />
-            </div>
-          </div>
-
-          {/* Exam-wide Physics Topic & Granular Skill Tagging */}
+        <form onSubmit={handleSave} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <datalist id="exam-subject-suggestions">
+            {SUBJECT_SUGGESTIONS.map((s) => (
+              <option key={s} value={s} />
+            ))}
+          </datalist>
           <datalist id="physics-topic-presets">
             {PHYSICS_TOPIC_PRESETS.map((topicName) => (
               <option key={topicName} value={topicName} />
@@ -606,350 +553,419 @@ export function ExamEditorModal({
               <option key={skill} value={skill} />
             ))}
           </datalist>
-          <div className="p-3 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
-            <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
-              <label className="text-xs font-semibold text-[#3A524A] whitespace-nowrap">
-                Chuyên đề Vật lí (toàn đề):
-              </label>
-              <input
-                type="text"
-                list="physics-topic-presets"
-                maxLength={160}
-                value={examTopic}
-                onChange={(e) => setExamTopic(e.target.value)}
-                placeholder="Chọn hoặc nhập chuyên đề (VD: Dao động cơ, Khí lí tưởng, Từ trường...)"
-                className="flex-1 min-w-[220px] px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={!examTopic.trim()}
-                onClick={() => {
-                  const tag = examTopic.trim();
-                  if (!tag) return;
-                  setQuestions((prev) =>
-                    prev.map((q) => (q.topic?.trim() ? q : { ...q, topic: tag }))
-                  );
-                }}
-                className="px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] disabled:opacity-45 cursor-pointer"
-                title="Gắn chuyên đề này cho các câu chưa có thẻ chuyên đề"
-              >
-                Gắn câu chưa có thẻ
-              </button>
-              <button
-                type="button"
-                disabled={!examTopic.trim()}
-                onClick={() => {
-                  const tag = examTopic.trim();
-                  if (!tag) return;
-                  setQuestions((prev) => prev.map((q) => ({ ...q, topic: tag })));
-                }}
-                className="px-2.5 py-1.5 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] disabled:opacity-45 cursor-pointer"
-                title="Gắn chuyên đề này cho tất cả câu hỏi trong đề"
-              >
-                Áp dụng cả đề
-              </button>
-            </div>
-          </div>
 
-          {/* Grade Classification & Class Assignment Strip */}
-          <div className="shrink-0">
-            <GradeClassAssignmentField
-              gradeKey={gradeKey}
-              onChangeGrade={setGradeKey}
-              classes={classes}
-              selectedClassIds={assignedClassIds}
-              onChangeClassIds={setAssignedClassIds}
-              titlePrefix="Phân loại & giao đề"
-            />
-          </div>
+          {/* 2-Column Workspace (< 1024px stacks vertically; >= 1024px splits 1/5 left - 4/5 right) */}
+          <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+            {/* LEFT COLUMN (1/5): Exam Info & Settings */}
+            <aside className="w-full lg:w-1/5 lg:min-w-[260px] shrink-0 lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-[#DAE5E0] bg-[#F6F9F7] p-3.5 sm:p-4 space-y-3.5">
+              {/* General Info */}
+              <div className="p-3 rounded-xl bg-white border border-[#DAE5E0] space-y-2.5">
+                <div className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#0F4C3F]">
+                  Thông tin chung
+                </div>
 
-          {/* Delivery Config Strip: Shuffle Questions, Shuffle Options & Question Limit */}
-          <div className="p-3 rounded-xl bg-[#FDF8EB]/70 border border-[#EAD8A6] flex flex-wrap items-center gap-x-5 gap-y-2 shrink-0 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#8A630D]">
-              <Shuffle className="w-3.5 h-3.5" />
-              <span>Cấu hình phát đề:</span>
-            </span>
+                <div>
+                  <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                    Tên đề kiểm tra
+                  </label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-[#CEDCD6] text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                </div>
 
-            <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={shuffleQuestions}
-                onChange={(e) => setShuffleQuestions(e.target.checked)}
-                className="rounded border-[#C89B2B] accent-[#0F4C3F]"
-              />
-              <span>Đảo thứ tự câu hỏi</span>
-            </label>
+                <div>
+                  <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                    Môn học
+                  </label>
+                  <input
+                    type="text"
+                    list="exam-subject-suggestions"
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-[#CEDCD6] text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  />
+                </div>
 
-            <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={shuffleOptions}
-                onChange={(e) => setShuffleOptions(e.target.checked)}
-                className="rounded border-[#C89B2B] accent-[#0F4C3F]"
-              />
-              <span>Đảo phương án A/B/C/D</span>
-            </label>
-
-            <label className="inline-flex items-center gap-1.5 text-[#0D221D] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={limitQuestionsEnabled}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setLimitQuestionsEnabled(next);
-                  if (next && (activeQuestionCount >= questions.length || activeQuestionCount < 1)) {
-                    setActiveQuestionCount(Math.max(1, Math.min(questions.length - 1, 20)));
-                  }
-                }}
-                disabled={questions.length <= 1}
-                className="rounded border-[#C89B2B] accent-[#0F4C3F]"
-              />
-              <span>Giới hạn số câu phát mỗi lượt:</span>
-            </label>
-
-            {limitQuestionsEnabled && questions.length > 1 && (
-              <div className="inline-flex items-center gap-1.5 tabular-nums">
-                <input
-                  type="number"
-                  min={1}
-                  max={questions.length}
-                  value={activeQuestionCount}
-                  onChange={(e) =>
-                    setActiveQuestionCount(
-                      Math.max(1, Math.min(questions.length, Number(e.target.value) || 1))
-                    )
-                  }
-                  className="w-16 px-2 py-1 rounded-lg border border-[#C89B2B] bg-white text-center font-mono text-xs font-semibold text-[#0F4C3F]"
-                />
-                <span className="text-[#597169]">/ {questions.length} câu</span>
-              </div>
-            )}
-          </div>
-
-          {/* Filter Tabs + Search + Add Question Toolbar */}
-          <div className="flex flex-col gap-2.5 pb-2.5 border-b border-[#EBF1EE] shrink-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#E6EEEA] gap-1">
-                {(
-                  [
-                    { id: 'all', label: `Tất cả (${questions.length})` },
-                    { id: 'mcq', label: `Trắc nghiệm (${mcqCount})` },
-                    { id: 'true_false', label: `Đúng / Sai (${tfCount})` },
-                    { id: 'short_answer', label: `Trả lời ngắn (${shortCount})` },
-                    { id: 'essay', label: `Tự luận (${essayCount})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setFilterMode(tab.id)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
-                      filterMode === tab.id
-                        ? 'bg-white text-[#0F4C3F] font-semibold shadow-sm'
-                        : 'text-[#4A615A] hover:text-[#0D221D]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                      Mã đề
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={30}
+                      value={examCode}
+                      onChange={(e) => setExamCode(e.target.value.toUpperCase())}
+                      placeholder="DE12_01"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] font-mono text-xs font-semibold uppercase text-[#8A630D] focus:outline-none focus:border-[#0F4C3F]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#3A524A] mb-1">
+                      Thời gian (phút)
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={180}
+                      value={durationMinutes}
+                      onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] text-xs text-[#0D221D] tabular-nums focus:outline-none focus:border-[#0F4C3F]"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div className="relative flex-1 min-w-[200px] max-w-xs">
-                <Search className="w-3.5 h-3.5 text-[#698078] absolute left-3 top-1/2 -translate-y-1/2" />
+              {/* Exam-wide Physics Topic */}
+              <div className="p-3 rounded-xl bg-white border border-[#DAE5E0] space-y-2">
+                <label className="block text-xs font-semibold text-[#0D221D]">
+                  Chuyên đề Vật lí (toàn đề)
+                </label>
                 <input
                   type="text"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Tìm số câu hoặc từ khóa..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                  list="physics-topic-presets"
+                  maxLength={160}
+                  value={examTopic}
+                  onChange={(e) => setExamTopic(e.target.value)}
+                  placeholder="VD: Dao động cơ, Khí lí tưởng..."
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
                 />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-[#597169] mr-1">
-                  Thêm câu mới:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleAddQuestion('mcq')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-[#0D221D] text-xs font-medium hover:border-[#0F4C3F] hover:text-[#0F4C3F] whitespace-nowrap cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Trắc nghiệm</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAddQuestion('true_false')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-[#0D221D] text-xs font-medium hover:border-[#0F4C3F] hover:text-[#0F4C3F] whitespace-nowrap cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Đúng / Sai</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAddQuestion('short_answer')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-[#0D221D] text-xs font-medium hover:border-[#0F4C3F] hover:text-[#0F4C3F] whitespace-nowrap cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Trả lời ngắn</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAddQuestion('essay')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#0F4C3F] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#DCECE4] whitespace-nowrap cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Tự luận</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowJsonDrawer((prev) => !prev);
-                    setJsonImportError(null);
-                  }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                    showJsonDrawer
-                      ? 'border-[#0F4C3F] bg-[#0F4C3F] text-white'
-                      : 'border-[#CEDCD6] bg-white text-[#0F4C3F] hover:bg-[#EFF7F3]'
-                  }`}
-                >
-                  <FileJson className="w-3 h-3" />
-                  <span>+ Nhập từ JSON</span>
-                </button>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!examTopic.trim()}
+                    onClick={() => {
+                      const tag = examTopic.trim();
+                      if (!tag) return;
+                      setQuestions((prev) =>
+                        prev.map((q) => (q.topic?.trim() ? q : { ...q, topic: tag }))
+                      );
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] disabled:opacity-45 cursor-pointer text-center"
+                    title="Gắn chuyên đề này cho các câu chưa có thẻ chuyên đề"
+                  >
+                    Gắn câu chưa có thẻ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!examTopic.trim()}
+                    onClick={() => {
+                      const tag = examTopic.trim();
+                      if (!tag) return;
+                      setQuestions((prev) => prev.map((q) => ({ ...q, topic: tag })));
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] text-[11px] font-semibold text-[#8A630D] hover:bg-[#FAF1D6] disabled:opacity-45 cursor-pointer text-center"
+                    title="Gắn chuyên đề này cho tất cả câu hỏi trong đề"
+                  >
+                    Áp dụng cả đề
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleQuickRuleSkillTag}
-                  title="Tự nhận diện thẻ dạng bài từ từ khóa câu hỏi (không tốn lượt AI)"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                  <span>Gán nhanh thẻ dạng bài</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={autoTaggingSkills}
-                  onClick={handleAutoTagSkillsWithAi}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#C5DDD3] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#DCECE4] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#0F6D4F]" />
-                  <span>
-                    {autoTaggingSkills
-                      ? 'AI đang gắn thẻ...'
-                      : missingSkillTagCount > 0
-                        ? `AI gắn thẻ dạng bài (${missingSkillTagCount})`
-                        : 'AI gắn lại thẻ dạng bài'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={generatingExplanations}
-                  onClick={handleGenerateExplanations}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-[#7A580B] text-xs font-semibold hover:bg-[#FAF1D6] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#C89B2B]" />
-                  <span>
-                    {generatingExplanations
-                      ? 'AI đang viết lời giải...'
-                      : missingExplanationCount > 0
-                        ? `AI viết lời giải từ đáp án (${missingExplanationCount})`
-                        : 'AI viết lại lời giải từ đáp án'}
-                  </span>
-                </button>
-              </div>
-            </div>
+              {/* Grade Classification & Class Assignment */}
+              <GradeClassAssignmentField
+                gradeKey={gradeKey}
+                onChangeGrade={setGradeKey}
+                classes={classes}
+                selectedClassIds={assignedClassIds}
+                onChangeClassIds={setAssignedClassIds}
+                titlePrefix="Phân loại & giao đề"
+                compact
+              />
 
-            {skillTagNotice && (
-              <div className="p-2.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
-                <span>{skillTagNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setSkillTagNotice(null)}
-                  className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+              {/* Delivery Config */}
+              <div className="p-3 rounded-xl bg-[#FDF8EB]/85 border border-[#EAD8A6] space-y-2.5 text-xs">
+                <div className="inline-flex items-center gap-1.5 font-semibold text-[#8A630D]">
+                  <Shuffle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cấu hình phát đề</span>
+                </div>
 
-            {jsonImportNotice && (
-              <div className="p-2.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
-                <span>{jsonImportNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setJsonImportNotice(null)}
-                  className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            {showJsonDrawer && (
-              <div className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#CEDCD6] space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-[#0D221D]">
-                    Dán mảng JSON hoặc tệp ngân hàng câu hỏi (.json) để nối thêm vào đề
-                  </div>
-                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#0F4C3F] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer">
-                    <Upload className="w-3 h-3" />
-                    <span>Chọn file .json</span>
+                <div className="space-y-2">
+                  <label className="flex items-start gap-2 text-[#0D221D] cursor-pointer select-none">
                     <input
-                      type="file"
-                      accept=".json,application/json"
-                      className="hidden"
-                      onChange={async (ev) => {
-                        const f = ev.target.files?.[0];
-                        ev.target.value = '';
-                        if (!f) return;
-                        const txt = await f.text();
-                        setJsonInputText(txt);
+                      type="checkbox"
+                      checked={shuffleQuestions}
+                      onChange={(e) => setShuffleQuestions(e.target.checked)}
+                      className="mt-0.5 rounded border-[#C89B2B] accent-[#0F4C3F]"
+                    />
+                    <span className="leading-snug">Đảo thứ tự câu hỏi</span>
+                  </label>
+
+                  <label className="flex items-start gap-2 text-[#0D221D] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={shuffleOptions}
+                      onChange={(e) => setShuffleOptions(e.target.checked)}
+                      className="mt-0.5 rounded border-[#C89B2B] accent-[#0F4C3F]"
+                    />
+                    <span className="leading-snug">Đảo phương án A/B/C/D</span>
+                  </label>
+
+                  <label className="flex items-start gap-2 text-[#0D221D] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={limitQuestionsEnabled}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setLimitQuestionsEnabled(next);
+                        if (next && (activeQuestionCount >= questions.length || activeQuestionCount < 1)) {
+                          setActiveQuestionCount(Math.max(1, Math.min(questions.length - 1, 20)));
+                        }
+                      }}
+                      disabled={questions.length <= 1}
+                      className="mt-0.5 rounded border-[#C89B2B] accent-[#0F4C3F]"
+                    />
+                    <span className="leading-snug">Giới hạn số câu phát mỗi lượt</span>
+                  </label>
+
+                  {limitQuestionsEnabled && questions.length > 1 && (
+                    <div className="pl-5 inline-flex items-center gap-1.5 tabular-nums">
+                      <input
+                        type="number"
+                        min={1}
+                        max={questions.length}
+                        value={activeQuestionCount}
+                        onChange={(e) =>
+                          setActiveQuestionCount(
+                            Math.max(1, Math.min(questions.length, Number(e.target.value) || 1))
+                          )
+                        }
+                        className="w-16 px-2 py-1 rounded-lg border border-[#C89B2B] bg-white text-center font-mono text-xs font-semibold text-[#0F4C3F]"
+                      />
+                      <span className="text-[#597169]">/ {questions.length} câu</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </aside>
+
+            {/* RIGHT COLUMN (4/5): Fixed Toolbar + Independently Scrollable Question List */}
+            <section className="w-full lg:w-4/5 lg:flex-1 min-w-0 flex flex-col lg:overflow-hidden bg-white">
+              {/* Fixed Toolbar at Top of Right Column */}
+              <div className="shrink-0 px-3.5 sm:px-5 py-3 border-b border-[#DAE5E0] bg-white space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex flex-wrap p-1 rounded-xl bg-[#E6EEEA] gap-1">
+                    {(
+                      [
+                        { id: 'all', label: `Tất cả (${questions.length})` },
+                        { id: 'mcq', label: `Trắc nghiệm (${mcqCount})` },
+                        { id: 'true_false', label: `Đúng / Sai (${tfCount})` },
+                        { id: 'short_answer', label: `Trả lời ngắn (${shortCount})` },
+                        { id: 'essay', label: `Tự luận (${essayCount})` },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setFilterMode(tab.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
+                          filterMode === tab.id
+                            ? 'bg-white text-[#0F4C3F] font-semibold shadow-sm'
+                            : 'text-[#4A615A] hover:text-[#0D221D]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative flex-1 min-w-[200px] max-w-sm">
+                    <Search className="w-3.5 h-3.5 text-[#698078] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      placeholder="Tìm số câu hoặc từ khóa..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-[#F8FAF9] text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[#597169] mr-0.5">
+                      Thêm câu mới:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleAddQuestion('mcq')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-[#0D221D] text-xs font-medium hover:border-[#0F4C3F] hover:text-[#0F4C3F] whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Trắc nghiệm</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddQuestion('true_false')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-[#0D221D] text-xs font-medium hover:border-[#0F4C3F] hover:text-[#0F4C3F] whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Đúng / Sai</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddQuestion('short_answer')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-[#0D221D] text-xs font-medium hover:border-[#0F4C3F] hover:text-[#0F4C3F] whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Trả lời ngắn</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddQuestion('essay')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#0F4C3F] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#DCECE4] whitespace-nowrap cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Tự luận</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowJsonDrawer((prev) => !prev);
                         setJsonImportError(null);
                       }}
-                    />
-                  </label>
-                </div>
-                <textarea
-                  rows={4}
-                  value={jsonInputText}
-                  onChange={(e) => setJsonInputText(e.target.value)}
-                  placeholder='VD: { "questions": [ { "type": "mcq", "prompt": "...", "options": ["A", "B", "C", "D"], "correctOption": 0, "topic": "Nhiệt học", "cognitiveLevel": "nhan_biet", "maxScore": 0.25 } ] }'
-                  className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white font-mono text-[11px] text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-                />
-                {jsonImportError && (
-                  <div className="text-xs text-[#B91C1C] font-medium">{jsonImportError}</div>
-                )}
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowJsonDrawer(false)}
-                    className="px-3 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#4A615A] cursor-pointer"
-                  >
-                    Đóng
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAppendFromJson}
-                    className="px-3.5 py-1 rounded-lg bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
-                  >
-                    Thêm câu từ JSON vào đề
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                        showJsonDrawer
+                          ? 'border-[#0F4C3F] bg-[#0F4C3F] text-white'
+                          : 'border-[#CEDCD6] bg-white text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                      }`}
+                    >
+                      <FileJson className="w-3 h-3" />
+                      <span>+ Nhập từ JSON</span>
+                    </button>
+                  </div>
 
-          {/* Question List */}
-          <div
-            ref={listContainerRef}
-            className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1"
-          >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleQuickRuleSkillTag}
+                      title="Tự nhận diện thẻ dạng bài từ từ khóa câu hỏi (không tốn lượt AI)"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-[#0F4C3F] text-xs font-semibold hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
+                    >
+                      <Tag className="w-3.5 h-3.5" />
+                      <span>Gán nhanh thẻ dạng bài</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={autoTaggingSkills}
+                      onClick={handleAutoTagSkillsWithAi}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#C5DDD3] bg-[#EFF7F3] text-[#0F4C3F] text-xs font-semibold hover:bg-[#DCECE4] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#0F6D4F]" />
+                      <span>
+                        {autoTaggingSkills
+                          ? 'AI đang gắn thẻ...'
+                          : missingSkillTagCount > 0
+                            ? `AI gắn thẻ dạng bài (${missingSkillTagCount})`
+                            : 'AI gắn lại thẻ dạng bài'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={generatingExplanations}
+                      onClick={handleGenerateExplanations}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] text-[#7A580B] text-xs font-semibold hover:bg-[#FAF1D6] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#C89B2B]" />
+                      <span>
+                        {generatingExplanations
+                          ? 'AI đang viết lời giải...'
+                          : missingExplanationCount > 0
+                            ? `AI viết lời giải từ đáp án (${missingExplanationCount})`
+                            : 'AI viết lại lời giải từ đáp án'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {skillTagNotice && (
+                  <div className="p-2.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
+                    <span>{skillTagNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSkillTagNotice(null)}
+                      className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {jsonImportNotice && (
+                  <div className="p-2.5 rounded-xl bg-[#EFF7F3] border border-[#C5DDD3] text-xs text-[#0A362C] flex items-center justify-between gap-2">
+                    <span>{jsonImportNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setJsonImportNotice(null)}
+                      className="p-0.5 rounded hover:bg-black/5 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {showJsonDrawer && (
+                  <div className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#CEDCD6] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-[#0D221D]">
+                        Dán mảng JSON hoặc tệp ngân hàng câu hỏi (.json) để nối thêm vào đề
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#0F4C3F] bg-white text-[11px] font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] cursor-pointer">
+                        <Upload className="w-3 h-3" />
+                        <span>Chọn file .json</span>
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          className="hidden"
+                          onChange={async (ev) => {
+                            const f = ev.target.files?.[0];
+                            ev.target.value = '';
+                            if (!f) return;
+                            const txt = await f.text();
+                            setJsonInputText(txt);
+                            setJsonImportError(null);
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={jsonInputText}
+                      onChange={(e) => setJsonInputText(e.target.value)}
+                      placeholder='VD: { "questions": [ { "type": "mcq", "prompt": "...", "options": ["A", "B", "C", "D"], "correctOption": 0, "topic": "Nhiệt học", "cognitiveLevel": "nhan_biet", "maxScore": 0.25 } ] }'
+                      className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white font-mono text-[11px] text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                    />
+                    {jsonImportError && (
+                      <div className="text-xs text-[#B91C1C] font-medium">{jsonImportError}</div>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowJsonDrawer(false)}
+                        className="px-3 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#4A615A] cursor-pointer"
+                      >
+                        Đóng
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAppendFromJson}
+                        className="px-3.5 py-1 rounded-lg bg-[#0F4C3F] text-white text-xs font-semibold hover:bg-[#0A362C] cursor-pointer"
+                      >
+                        Thêm câu từ JSON vào đề
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Independently Scrollable Question List */}
+              <div
+                ref={listContainerRef}
+                className="flex-1 lg:min-h-0 lg:overflow-y-auto p-3.5 sm:p-5 space-y-4 bg-[#FAFBF9]/50"
+              >
             {displayedIndices.length === 0 ? (
               <div className="p-8 rounded-2xl bg-[#F8FAF9] border border-[#DAE5E0] text-center space-y-3">
                 <p className="text-sm text-[#4A615A]">
@@ -987,10 +1003,10 @@ export function ExamEditorModal({
                     ref={(el) => {
                       questionCardRefs.current[q.id] = el;
                     }}
-                    className={`p-4 rounded-2xl border space-y-3 transition-colors ${
+                    className={`p-4 sm:p-5 rounded-2xl border space-y-3.5 transition-colors shadow-2xs ${
                       isInitialFocus
                         ? 'bg-[#EFF7F3] border-[#0F4C3F] ring-2 ring-[#C89B2B]/30'
-                        : 'bg-[#F8FAF9] border-[#DAE5E0]'
+                        : 'bg-white border-[#DAE5E0]'
                     }`}
                   >
                     {/* Card Top Bar */}
@@ -1193,7 +1209,7 @@ export function ExamEditorModal({
                         </div>
                       </div>
                       <textarea
-                        rows={q.type === 'essay' ? 3 : 2}
+                        rows={q.type === 'essay' ? 4 : 3}
                         value={q.prompt}
                         onChange={(e) =>
                           updateQuestionAt(idx, (prev) => ({
@@ -1202,7 +1218,7 @@ export function ExamEditorModal({
                           }))
                         }
                         placeholder="Nhập nội dung đề bài câu hỏi (dùng $...$ cho công thức toán, VD: $\frac{1}{2}mv^2$)..."
-                        className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-sm text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCD6] bg-white text-sm leading-relaxed text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
                       />
                       {containsLatexFormula(q.prompt) && (
                         <div className="mt-1.5 p-2.5 rounded-xl bg-white border border-[#DAE5E0] text-sm text-[#0D221D]">
@@ -1287,10 +1303,10 @@ export function ExamEditorModal({
                                       ),
                                     }))
                                   }
-                                  className="flex-1 min-w-0 text-xs text-[#0D221D] focus:outline-none"
+                                  className="flex-1 min-w-0 text-sm text-[#0D221D] focus:outline-none"
                                 />
                                 {containsLatexFormula(opt) && (
-                                  <span className="text-xs text-[#0F4C3F] shrink-0 max-w-[45%] truncate">
+                                  <span className="text-sm text-[#0F4C3F] shrink-0 max-w-[45%] truncate">
                                     <MathText text={opt} inline />
                                   </span>
                                 )}
@@ -1325,10 +1341,10 @@ export function ExamEditorModal({
                                   ),
                                 }))
                               }
-                              className="flex-1 min-w-0 text-xs text-[#0D221D] focus:outline-none"
+                              className="flex-1 min-w-0 text-sm text-[#0D221D] focus:outline-none"
                             />
                             {containsLatexFormula(st.text) && (
-                              <span className="text-xs text-[#0F4C3F] shrink-0 max-w-[40%] truncate">
+                              <span className="text-sm text-[#0F4C3F] shrink-0 max-w-[40%] truncate">
                                 <MathText text={st.text} inline />
                               </span>
                             )}
@@ -1459,7 +1475,7 @@ export function ExamEditorModal({
                         </label>
                       </div>
                       <textarea
-                        rows={q.type === 'essay' ? 3 : 2}
+                        rows={q.type === 'essay' ? 4 : 3}
                         value={q.explanation}
                         onChange={(e) =>
                           updateQuestionAt(idx, (prev) => ({
@@ -1468,10 +1484,10 @@ export function ExamEditorModal({
                           }))
                         }
                         placeholder="Nhập các bước giải chi tiết hoặc hướng dẫn chấm (hỗ trợ $...$ LaTeX)..."
-                        className="w-full px-3 py-2 rounded-xl border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCD6] bg-white text-sm leading-relaxed text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
                       />
                       {containsLatexFormula(q.explanation) && (
-                        <div className="mt-1.5 p-2.5 rounded-xl bg-[#F0FBF6] border border-[#C5DDD3] text-xs text-[#0D221D]">
+                        <div className="mt-1.5 p-3 rounded-xl bg-[#F0FBF6] border border-[#C5DDD3] text-sm text-[#0D221D]">
                           <div className="text-[10px] font-semibold uppercase tracking-wider text-[#0F6D4F] mb-0.5">
                             Hiển thị công thức lời giải
                           </div>
@@ -1515,66 +1531,70 @@ export function ExamEditorModal({
                 );
               })
             )}
+              </div>
+            </section>
           </div>
 
-          {examSubmissions.length > 0 && (
-            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#FDF8EB] border border-[#EAD8A6] text-xs text-[#7A580B] cursor-pointer shrink-0">
-              <input
-                type="checkbox"
-                checked={regradeExisting}
-                onChange={(e) => setRegradeExisting(e.target.checked)}
-                className="mt-0.5 rounded border-[#C89B2B] text-[#0F4C3F] focus:ring-[#0F4C3F]"
-              />
-              <span className="leading-relaxed">
-                <strong className="inline-flex items-center gap-1">
-                  <RefreshCw className="w-3 h-3 text-[#C89B2B]" />
-                  Tự động chấm lại điểm cho {examSubmissions.length} bài học sinh đã nộp
-                </strong>{' '}
-                theo đáp án &amp; thang điểm mới vừa sửa (cập nhật lại toàn bộ Trắc nghiệm, Đúng/Sai, Trả lời ngắn, tổng thang điểm bài thi và tự động quy đổi điểm Tự luận theo thang điểm mới).
-              </span>
-            </label>
-          )}
+          {/* Sticky Modal Footer */}
+          <div className="shrink-0 bg-white border-t border-[#DAE5E0] px-4 sm:px-6 py-3 space-y-2.5 shadow-[0_-4px_12px_-6px_rgba(13,34,29,0.08)]">
+            {examSubmissions.length > 0 && (
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#FDF8EB] border border-[#EAD8A6] text-xs text-[#7A580B] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={regradeExisting}
+                  onChange={(e) => setRegradeExisting(e.target.checked)}
+                  className="mt-0.5 rounded border-[#C89B2B] text-[#0F4C3F] focus:ring-[#0F4C3F]"
+                />
+                <span className="leading-snug">
+                  <strong className="inline-flex items-center gap-1">
+                    <RefreshCw className="w-3 h-3 text-[#C89B2B]" />
+                    Tự động chấm lại điểm cho {examSubmissions.length} bài học sinh đã nộp
+                  </strong>{' '}
+                  theo đáp án &amp; thang điểm mới vừa sửa (cập nhật lại toàn bộ Trắc nghiệm, Đúng/Sai, Trả lời ngắn, tổng thang điểm bài thi và tự động quy đổi điểm Tự luận theo thang điểm mới).
+                </span>
+              </label>
+            )}
 
-          {error && (
-            <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] flex flex-wrap items-center justify-between gap-2 shrink-0">
-              <span>{error}</span>
-              {onOpenAiKeySettings && (
-                <button
-                  type="button"
-                  onClick={onOpenAiKeySettings}
-                  className="px-2.5 py-1 rounded-lg border border-[#FECACA] bg-white font-semibold text-[#B91C1C] hover:bg-rose-50 cursor-pointer"
-                >
-                  Cài đặt khóa AI
-                </button>
-              )}
+            {error && (
+              <div className="p-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C] flex flex-wrap items-center justify-between gap-2">
+                <span>{error}</span>
+                {onOpenAiKeySettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenAiKeySettings}
+                    className="px-2.5 py-1 rounded-lg border border-[#FECACA] bg-white font-semibold text-[#B91C1C] hover:bg-rose-50 cursor-pointer"
+                  >
+                    Cài đặt khóa AI
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl border border-[#CEDCD6] text-sm font-medium text-[#3A524A] hover:bg-[#EFF7F3] cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] disabled:opacity-60 cursor-pointer shadow-xs"
+              >
+                <Save className="w-4 h-4 text-[#E5C665]" />
+                <span>
+                  {saving
+                    ? regradeExisting && examSubmissions.length > 0
+                      ? 'Đang lưu & chấm lại...'
+                      : 'Đang lưu...'
+                    : regradeExisting && examSubmissions.length > 0
+                      ? `Lưu đề & chấm lại ${examSubmissions.length} bài`
+                      : 'Lưu thay đổi đề thi'}
+                </span>
+              </button>
             </div>
-          )}
-
-          {/* Footer Buttons */}
-          <div className="flex justify-end gap-2 pt-2 border-t border-[#EBF1EE] shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-[#CEDCD6] text-sm font-medium text-[#3A524A] hover:bg-[#EFF7F3] cursor-pointer"
-            >
-              Đóng
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] disabled:opacity-60 cursor-pointer shadow-xs"
-            >
-              <Save className="w-4 h-4 text-[#E5C665]" />
-              <span>
-                {saving
-                  ? regradeExisting && examSubmissions.length > 0
-                    ? 'Đang lưu & chấm lại...'
-                    : 'Đang lưu...'
-                  : regradeExisting && examSubmissions.length > 0
-                    ? `Lưu đề & chấm lại ${examSubmissions.length} bài`
-                    : 'Lưu thay đổi đề thi'}
-              </span>
-            </button>
           </div>
         </form>
       </div>

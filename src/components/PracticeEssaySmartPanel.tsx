@@ -23,6 +23,7 @@ interface PracticeEssaySmartPanelProps {
   subject?: string;
   studentText: string;
   studentImages?: string[];
+  isGuestMode?: boolean;
   onQuickNumericChange?: (val: string) => void;
 }
 
@@ -31,6 +32,7 @@ export function PracticeEssaySmartPanel({
   subject = 'Vật lí',
   studentText,
   studentImages = [],
+  isGuestMode = false,
   onQuickNumericChange,
 }: PracticeEssaySmartPanelProps) {
   const numericInfo = useMemo(() => detectNumericOnlyEssay(question), [question]);
@@ -78,6 +80,10 @@ export function PracticeEssaySmartPanel({
 
   const handleAiGrade = async () => {
     setErrorMsg(null);
+    if (isGuestMode) {
+      setErrorMsg('Chế độ Khách đã tắt chấm tự luận bằng AI để bảo vệ dung lượng. Em hãy xem lời giải mẫu bên cạnh nhé!');
+      return;
+    }
     if (!studentText.trim() && studentImages.length === 0) {
       setErrorMsg('Em hãy nhập lời giải hoặc tải ảnh bài làm trước khi bấm Chấm bằng AI nhé.');
       return;
@@ -121,11 +127,15 @@ export function PracticeEssaySmartPanel({
           <span>
             {numericInfo.isNumericOnly
               ? 'Tự luận đáp số nhanh (Luyện tập)'
-              : 'Chấm tự luận thông minh bằng AI (Luyện tập)'}
+              : isGuestMode
+                ? 'Tự luận đối chiếu lời giải mẫu (Chế độ Khách)'
+                : 'Chấm tự luận thông minh bằng AI (Luyện tập)'}
           </span>
         </div>
         <span className="text-[10px] font-bold text-slate-500">
-          Chấm theo: Công thức · Thay số · Kết quả &amp; Đơn vị
+          {isGuestMode
+            ? 'Không dùng AI / Google Drive trong chế độ Khách'
+            : 'Chấm theo: Công thức · Thay số · Kết quả & Đơn vị'}
         </span>
       </div>
 
@@ -169,19 +179,21 @@ export function PracticeEssaySmartPanel({
 
       {/* AI grading & solution toggle actions */}
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={loadingAi}
-          onClick={() => void handleAiGrade()}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:brightness-105 text-white text-xs font-extrabold shadow-2xs cursor-pointer disabled:opacity-60 transition-all"
-        >
-          {loadingAi ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-          )}
-          <span>{loadingAi ? 'AI đang chấm bài...' : 'Chấm bằng AI'}</span>
-        </button>
+        {!isGuestMode && (
+          <button
+            type="button"
+            disabled={loadingAi}
+            onClick={() => void handleAiGrade()}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:brightness-105 text-white text-xs font-extrabold shadow-2xs cursor-pointer disabled:opacity-60 transition-all"
+          >
+            {loadingAi ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+            )}
+            <span>{loadingAi ? 'AI đang chấm bài...' : 'Chấm bằng AI'}</span>
+          </button>
+        )}
 
         {(question.correctAnswer || question.explanation) && (
           <button
@@ -200,9 +212,11 @@ export function PracticeEssaySmartPanel({
         )}
 
         <span className="text-[11px] text-slate-500">
-          {studentImages.length > 0
-            ? `Sẽ chấm cả ${studentImages.length} ảnh bài làm`
-            : 'Có thể gõ lời giải hoặc đính kèm ảnh bài làm bên dưới'}
+          {isGuestMode
+            ? 'Chế độ Khách: Tắt chấm AI — hãy tự so sánh với lời giải mẫu có sẵn.'
+            : studentImages.length > 0
+              ? `Sẽ chấm cả ${studentImages.length} ảnh bài làm`
+              : 'Có thể gõ lời giải hoặc đính kèm ảnh bài làm bên dưới'}
         </span>
       </div>
 

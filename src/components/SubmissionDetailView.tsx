@@ -34,6 +34,7 @@ import {
   saveParentMessage,
   updateSubmissionGrading,
 } from '../services/firestoreService';
+import { isRemoteHttpUrl } from '../services/driveUploadService';
 import {
   analyzeStudentWithAi,
   gradeEssayWithAi,
@@ -348,6 +349,7 @@ export function SubmissionDetailView({
         status: 'graded',
         answers,
         parentPhone,
+        submissionImageUrls: submission.submissionImageUrls,
       });
       setParentMessageText(
         buildDefaultParentMessage(
@@ -577,6 +579,7 @@ export function SubmissionDetailView({
         status: stillPending ? 'pending_essay' : 'graded',
         answers: strippedAnswers,
         parentPhone,
+        submissionImageUrls: submission.submissionImageUrls,
       });
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2200);
@@ -673,6 +676,38 @@ export function SubmissionDetailView({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {Array.isArray(submission.submissionImageUrls) &&
+            submission.submissionImageUrls.filter((u) => isRemoteHttpUrl(u)).length > 0 &&
+            (() => {
+              const driveUrls = submission.submissionImageUrls.filter((u) => isRemoteHttpUrl(u));
+              return driveUrls.length === 1 ? (
+                <a
+                  href={driveUrls[0]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] hover:bg-[#FAF1D6] text-[#7A580B] text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+                  title="Mở ảnh vở gốc lưu vĩnh viễn trên Google Drive để đối chiếu"
+                >
+                  <span>🖼️ Xem ảnh vở gốc</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              ) : (
+                driveUrls.map((dUrl, dIdx) => (
+                  <a
+                    key={dUrl}
+                    href={dUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#EAD8A6] bg-[#FDF8EB] hover:bg-[#FAF1D6] text-[#7A580B] text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+                    title={`Mở ảnh vở gốc ${dIdx + 1} trên Google Drive`}
+                  >
+                    <span>🖼️ Ảnh gốc {dIdx + 1}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                ))
+              );
+            })()}
+
           {allEssayPhotos.length > 0 && (
             <button
               type="button"
@@ -1292,6 +1327,23 @@ export function SubmissionDetailView({
                     exam?.questions
                   );
                   const displayImgUrl = resolvedImg.imageDataUrl;
+                  const questionRemoteUrls = (
+                    resolvedImg.imageUrls && resolvedImg.imageUrls.length > 0
+                      ? resolvedImg.imageUrls
+                      : []
+                  ).filter((u) => isRemoteHttpUrl(u));
+                  const submissionRemoteUrls = (submission.submissionImageUrls || []).filter((u) =>
+                    isRemoteHttpUrl(u)
+                  );
+                  const driveUrlsForQuestion =
+                    questionRemoteUrls.length > 0 ? questionRemoteUrls : submissionRemoteUrls;
+                  const inlinePhotoList = (
+                    resolvedImg.imageUrls && resolvedImg.imageUrls.length > 0
+                      ? resolvedImg.imageUrls
+                      : displayImgUrl
+                        ? [displayImgUrl]
+                        : []
+                  ).filter((u) => u && /^data:/i.test(u));
                   return (
                   <div className="space-y-3">
                     <div className="p-3.5 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] text-sm space-y-2.5">
@@ -1304,7 +1356,26 @@ export function SubmissionDetailView({
                             </span>
                           )}
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {driveUrlsForQuestion.length > 0 &&
+                            driveUrlsForQuestion.map((dUrl, dIdx) => (
+                              <a
+                                key={dUrl}
+                                href={dUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FDF8EB] border border-[#EAD8A6] text-[#7A580B] text-xs font-semibold hover:bg-[#FAF1D6] cursor-pointer"
+                                title="Mở ảnh vở gốc lưu trên Google Drive để đối chiếu kết quả AI chấm"
+                              >
+                                <span>
+                                  {driveUrlsForQuestion.length > 1
+                                    ? `🖼️ Xem ảnh vở gốc ${dIdx + 1}`
+                                    : '🖼️ Xem ảnh vở gốc'}
+                                </span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            ))}
+
                           <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] hover:bg-[#EFF7F3] cursor-pointer">
                             <Camera className="w-3.5 h-3.5 text-[#0F4C3F]" />
                             <span>
@@ -1345,85 +1416,80 @@ export function SubmissionDetailView({
                           text={ans.textAnswer}
                           className="text-[#0D221D] whitespace-pre-line leading-relaxed"
                         />
-                      ) : !displayImgUrl ? (
-                        ans.recognizedText || ans.aiFeedback ? (
+                      ) : inlinePhotoList.length === 0 ? (
+                        driveUrlsForQuestion.length > 0 ? (
+                          <div className="text-xs italic text-[#7A580B]">
+                            (Ảnh vở gốc đang được lưu vĩnh viễn trên Google Drive — bấm &ldquo;🖼️ Xem ảnh vở gốc&rdquo; để đối chiếu)
+                          </div>
+                        ) : ans.recognizedText || ans.aiFeedback ? (
                           <div className="text-xs italic text-[#597169]">
-                            (Ảnh bài làm gốc đã tự động xóa sau khi AI chấm xong để tiết kiệm dung lượng)
+                            (Bài làm đã được AI đọc và chấm điểm)
                           </div>
                         ) : (
                           <div className="italic text-[#698078]">(Bỏ trống)</div>
                         )
                       ) : null}
 
-                      {(() => {
-                        const photoList =
-                          resolvedImg.imageUrls && resolvedImg.imageUrls.length > 0
-                            ? resolvedImg.imageUrls
-                            : displayImgUrl
-                              ? [displayImgUrl]
-                              : [];
-                        if (photoList.length === 0) return null;
-                        return (
-                          <div className="pt-2 space-y-2">
-                            <div className="text-[11px] font-semibold text-[#0F4C3F] flex items-center justify-between">
-                              <span>
-                                Ảnh bài làm viết tay ({photoList.length} ảnh)
-                                {resolvedImg.isSharedFromPartner ? ' · Dùng chung ảnh chụp 2 câu' : ''}
-                              </span>
-                              <span className="text-[#597169] font-normal text-[10px]">
-                                Nhấp để phóng to hoặc tải về máy
-                              </span>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {photoList.map((pUrl, pIdx) => {
-                                const qNum = question?.index ?? idx + 1;
-                                const fileName = `${submission.className || 'Lop'}_${submission.studentName || 'HocSinh'}_Cau${qNum}_Anh${pIdx + 1}.jpg`
-                                  .replace(/[/\\?%*:|"<>]/g, '_');
-                                return (
+                      {inlinePhotoList.length > 0 && (
+                        <div className="pt-2 space-y-2">
+                          <div className="text-[11px] font-semibold text-[#0F4C3F] flex items-center justify-between">
+                            <span>
+                              Ảnh bài làm viết tay ({inlinePhotoList.length} ảnh)
+                              {resolvedImg.isSharedFromPartner ? ' · Dùng chung ảnh chụp 2 câu' : ''}
+                            </span>
+                            <span className="text-[#597169] font-normal text-[10px]">
+                              Nhấp để phóng to hoặc tải về máy
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {inlinePhotoList.map((pUrl, pIdx) => {
+                              const qNum = question?.index ?? idx + 1;
+                              const fileName = `${submission.className || 'Lop'}_${submission.studentName || 'HocSinh'}_Cau${qNum}_Anh${pIdx + 1}.jpg`
+                                .replace(/[/\\?%*:|"<>]/g, '_');
+                              return (
+                                <div
+                                  key={pIdx}
+                                  className="p-2.5 rounded-xl border border-[#CEDCD6] bg-white space-y-2"
+                                >
                                   <div
-                                    key={pIdx}
-                                    className="p-2.5 rounded-xl border border-[#CEDCD6] bg-white space-y-2"
+                                    onClick={() => setZoomImageUrl(pUrl)}
+                                    className="cursor-zoom-in group flex justify-center bg-[#F8FAF9] rounded-lg p-1"
                                   >
-                                    <div
-                                      onClick={() => setZoomImageUrl(pUrl)}
-                                      className="cursor-zoom-in group flex justify-center bg-[#F8FAF9] rounded-lg p-1"
-                                    >
-                                      <img
-                                        src={pUrl}
-                                        alt={`Ảnh ${pIdx + 1} bài làm câu ${qNum}`}
-                                        className="max-h-52 rounded-lg object-contain"
-                                      />
-                                    </div>
-                                    <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[#EEF3F0]">
-                                      <span className="text-[11px] font-medium text-[#597169]">
-                                        Ảnh {pIdx + 1}/{photoList.length}
-                                      </span>
-                                      <div className="flex items-center gap-1">
-                                        <a
-                                          href={pUrl}
-                                          download={fileName}
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] text-[11px] font-semibold text-[#0F4C3F] cursor-pointer"
-                                          title="Tải ảnh này về máy để mở trên ứng dụng khác chấm bài"
-                                        >
-                                          <Download className="w-3 h-3" />
-                                          <span>Tải về</span>
-                                        </a>
-                                        <button
-                                          type="button"
-                                          onClick={() => setZoomImageUrl(pUrl)}
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] text-[11px] font-medium text-[#3A524A] cursor-pointer"
-                                        >
-                                          <span>Phóng to</span>
-                                        </button>
-                                      </div>
+                                    <img
+                                      src={pUrl}
+                                      alt={`Ảnh ${pIdx + 1} bài làm câu ${qNum}`}
+                                      className="max-h-52 rounded-lg object-contain"
+                                    />
+                                  </div>
+                                  <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[#EEF3F0]">
+                                    <span className="text-[11px] font-medium text-[#597169]">
+                                      Ảnh {pIdx + 1}/{inlinePhotoList.length}
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                      <a
+                                        href={pUrl}
+                                        download={fileName}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] text-[11px] font-semibold text-[#0F4C3F] cursor-pointer"
+                                        title="Tải ảnh này về máy để mở trên ứng dụng khác chấm bài"
+                                      >
+                                        <Download className="w-3 h-3" />
+                                        <span>Tải về</span>
+                                      </a>
+                                      <button
+                                        type="button"
+                                        onClick={() => setZoomImageUrl(pUrl)}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#CEDCD6] bg-white hover:bg-[#EFF7F3] text-[11px] font-medium text-[#3A524A] cursor-pointer"
+                                      >
+                                        <span>Phóng to</span>
+                                      </button>
                                     </div>
                                   </div>
-                                );
-                              })}
-                            </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })()}
+                        </div>
+                      )}
                     </div>
 
                     {ans.recognizedText && (

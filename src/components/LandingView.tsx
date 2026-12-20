@@ -36,6 +36,7 @@ interface LandingViewProps {
     initialPage?: 'home' | 'exam' | 'theory' | 'lab' | 'progress',
     initialTheoryGrade?: PhysicsGradeId
   ) => void;
+  onEnterGuestMode?: () => void;
   onSignOut: () => Promise<void>;
   authError: string | null;
 }
@@ -55,6 +56,7 @@ export function LandingView({
   onStudentSignIn,
   onEnterTeacherDashboard,
   onEnterStudentMode,
+  onEnterGuestMode,
   onSignOut,
   authError,
 }: LandingViewProps) {
@@ -420,6 +422,17 @@ export function LandingView({
                 <FlaskConical className="w-4 h-4 text-[#7C3AED]" />
                 <span>Khám phá thí nghiệm</span>
               </button>
+
+              {onEnterGuestMode && (
+                <button
+                  type="button"
+                  onClick={onEnterGuestMode}
+                  className="inline-flex items-center gap-1.5 px-4 py-3.5 rounded-full bg-teal-50/95 border-2 border-teal-200 hover:border-teal-400 text-teal-800 text-sm font-bold shadow-xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 text-teal-600" />
+                  <span>Khách luyện tập tự do</span>
+                </button>
+              )}
             </div>
           </div>
 

@@ -618,7 +618,7 @@ export function getRankForXp(
     },
     '12': {
       titles: [
-        'Nhà Thám Hiểm Nhiệt Năng',
+        'Tân Binh Vật Lí',
         'Kỵ Sĩ Nhiệt Lượng',
         'Pháp Sư Chuyển Thể',
         'Người Thuần Hóa Phân Tử',
@@ -980,7 +980,7 @@ export const GRADE_KNOWLEDGE_TITLES: Record<'10' | '11' | '12', KnowledgeTitleSp
     },
   ],
   '12': [
-    { id: 'k12_1', order: 1, grade: '12', title: 'Nhà Thám Hiểm Nhiệt Năng', focusDomain: 'Mô hình động học phân tử', topicKeywords: ['vật lí nhiệt', 'nội năng', 'nguyên lí i'], emoji: '🧭' },
+    { id: 'k12_1', order: 1, grade: '12', title: 'Tân Binh Vật Lí', focusDomain: 'Mô hình động học phân tử', topicKeywords: ['vật lí nhiệt', 'nội năng', 'nguyên lí i'], emoji: '🧭' },
     { id: 'k12_2', order: 2, grade: '12', title: 'Người Giải Mã Nhiệt Độ', focusDomain: 'Thang đo Kelvin & Celsius', topicKeywords: ['nhiệt độ', 'kelvin', 'celsius', 'nhiệt kế'], emoji: '🌡️' },
     { id: 'k12_3', order: 3, grade: '12', title: 'Kỵ Sĩ Nhiệt Lượng', focusDomain: 'Nhiệt dung riêng Q = mcΔT', topicKeywords: ['nhiệt dung riêng', 'nhiệt lượng'], emoji: '🔥' },
     { id: 'k12_4', order: 4, grade: '12', title: 'Pháp Sư Chuyển Thể', focusDomain: 'Nóng chảy & Hóa hơi', topicKeywords: ['chuyển thể', 'nóng chảy', 'hóa hơi', 'ẩn nhiệt'], emoji: '❄️' },
