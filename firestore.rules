@@ -330,6 +330,84 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidExamFeedback(data) {
+      return data.keys().hasAll(['id', 'teacherId', 'studentId', 'studentName', 'className', 'examId', 'examTitle', 'score', 'rating', 'difficulty', 'message', 'readByTeacher', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'studentId', 'studentName', 'studentCode',
+          'className', 'classJoinCode', 'examId', 'examTitle', 'submissionId',
+          'score', 'rating', 'difficulty', 'message', 'readByTeacher', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && (!('studentCode' in data) || (data.studentCode is string && data.studentCode.size() <= 40))
+        && data.className is string && data.className.size() <= 100
+        && (!('classJoinCode' in data) || (data.classJoinCode is string && data.classJoinCode.size() <= 30))
+        && isValidId(data.examId)
+        && data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 200
+        && (!('submissionId' in data) || (data.submissionId is string && data.submissionId.size() <= 128))
+        && data.score is number && data.score >= 0 && data.score <= 10
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.difficulty in ['easy', 'medium', 'hard', 'very_hard']
+        && data.message is string && data.message.size() <= 1000
+        && data.readByTeacher is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll(['id', 'threadId', 'teacherId', 'studentId', 'studentName', 'className', 'senderRole', 'senderName', 'content', 'readByTeacher', 'readByStudent', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'threadId', 'teacherId', 'studentId', 'studentUid',
+          'studentName', 'studentCode', 'className', 'classJoinCode',
+          'senderRole', 'senderName', 'content',
+          'examId', 'examTitle', 'questionIndex', 'questionSnippet',
+          'readByTeacher', 'readByStudent', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.threadId is string && data.threadId.size() >= 1 && data.threadId.size() <= 180 && data.threadId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.teacherId)
+        && isValidId(data.studentId)
+        && (!('studentUid' in data) || (data.studentUid is string && data.studentUid.size() <= 128))
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && (!('studentCode' in data) || (data.studentCode is string && data.studentCode.size() <= 40))
+        && data.className is string && data.className.size() <= 100
+        && (!('classJoinCode' in data) || (data.classJoinCode is string && data.classJoinCode.size() <= 30))
+        && data.senderRole in ['student', 'teacher']
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && (!('examId' in data) || (data.examId is string && data.examId.size() <= 128))
+        && (!('examTitle' in data) || (data.examTitle is string && data.examTitle.size() <= 200))
+        && (!('questionIndex' in data) || (data.questionIndex is int && data.questionIndex >= 1 && data.questionIndex <= 300))
+        && (!('questionSnippet' in data) || (data.questionSnippet is string && data.questionSnippet.size() <= 300))
+        && data.readByTeacher is bool
+        && data.readByStudent is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEssayGameVariant(data) {
+      return data.keys().hasAll(['id', 'examId', 'questionId', 'sourceHash', 'format', 'gamePrompt', 'explanation', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'examId', 'questionId', 'sourceHash', 'format', 'gamePrompt',
+          'options', 'correctOption', 'numericAnswer', 'unit', 'tolerance',
+          'correctOrderSteps', 'explanation', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.examId)
+        && data.questionId is string && data.questionId.size() >= 1 && data.questionId.size() <= 128
+        && data.sourceHash is string && data.sourceHash.size() >= 1 && data.sourceHash.size() <= 64
+        && data.format in ['mcq', 'numeric', 'ordering']
+        && data.gamePrompt is string && data.gamePrompt.size() >= 1 && data.gamePrompt.size() <= 2500
+        && (!('options' in data) || (data.options is list && data.options.size() <= 4 && (data.options.size() == 0 || (data.options[0] is string && data.options[0].size() <= 500))))
+        && (!('correctOption' in data) || (data.correctOption is int && data.correctOption >= 0 && data.correctOption <= 3))
+        && (!('numericAnswer' in data) || (data.numericAnswer is string && data.numericAnswer.size() <= 80))
+        && (!('unit' in data) || (data.unit is string && data.unit.size() <= 60))
+        && (!('tolerance' in data) || (data.tolerance is number && data.tolerance >= 0 && data.tolerance <= 1000))
+        && (!('correctOrderSteps' in data) || (data.correctOrderSteps is list && data.correctOrderSteps.size() <= 6 && (data.correctOrderSteps.size() == 0 || (data.correctOrderSteps[0] is string && data.correctOrderSteps[0].size() <= 500))))
+        && data.explanation is string && data.explanation.size() <= 4000
+        && data.createdAt is timestamp;
+    }
+
     // /users/{userId}
     match /users/{userId} {
       allow get: if isVerified() && isValidId(userId) && (
@@ -704,6 +782,93 @@ service cloud.firestore {
           'themeSelection', 'particlesEnabled', 'examTargetDate', 'examLabel', 'isPublic', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(teacherId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /examFeedbacks/{feedbackId}
+    match /examFeedbacks/{feedbackId} {
+      allow get: if isValidId(feedbackId)
+        && ((isVerified() && (existing().teacherId == request.auth.uid || existing().studentId == request.auth.uid))
+          || (existing().teacherId >= '' && existing().examId >= ''));
+      allow list: if (isVerified() && existing().teacherId == request.auth.uid)
+        || (existing().teacherId >= '' && existing().studentId >= '');
+      allow create: if isValidId(feedbackId)
+        && isValidExamFeedback(incoming())
+        && incoming().id == feedbackId
+        && incoming().readByTeacher == false
+        && incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(feedbackId)
+        && existing().teacherId == request.auth.uid
+        && isValidExamFeedback(incoming())
+        && incoming().id == existing().id
+        && incoming().teacherId == existing().teacherId
+        && incoming().studentId == existing().studentId
+        && incoming().examId == existing().examId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['readByTeacher']);
+      allow delete: if isVerified() && isValidId(feedbackId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /messages/{messageId}
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId)
+        && ((isVerified() && (existing().teacherId == request.auth.uid || existing().studentUid == request.auth.uid))
+          || (existing().threadId >= '' && existing().teacherId >= ''));
+      allow list: if (isVerified() && existing().teacherId == request.auth.uid)
+        || (existing().threadId >= '' && existing().studentId >= '');
+      allow create: if isValidId(messageId)
+        && isValidDirectMessage(incoming())
+        && incoming().id == messageId
+        && incoming().createdAt == request.time
+        && (
+          (incoming().senderRole == 'teacher'
+            && isVerified()
+            && incoming().teacherId == request.auth.uid
+            && incoming().readByTeacher == true
+            && incoming().readByStudent == false)
+          || (incoming().senderRole == 'student'
+            && incoming().readByStudent == true
+            && incoming().readByTeacher == false)
+        );
+      allow update: if isValidId(messageId)
+        && isValidDirectMessage(incoming())
+        && incoming().id == existing().id
+        && incoming().threadId == existing().threadId
+        && incoming().teacherId == existing().teacherId
+        && incoming().studentId == existing().studentId
+        && incoming().senderRole == existing().senderRole
+        && incoming().content == existing().content
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isVerified() && existing().teacherId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['readByTeacher']))
+          || (existing().senderRole == 'teacher'
+            && incoming().readByStudent == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['readByStudent']))
+        );
+      allow delete: if isVerified() && isValidId(messageId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /essayGameVariants/{variantId} (non-PII AI-converted cache for practice Game Mode)
+    match /essayGameVariants/{variantId} {
+      allow get: if isValidId(variantId);
+      allow list: if existing().examId >= '';
+      allow create: if isValidId(variantId)
+        && isValidEssayGameVariant(incoming())
+        && incoming().id == variantId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/exams/$(incoming().examId))
+        && get(/databases/$(database)/documents/exams/$(incoming().examId)).data.isPublished == true;
+      allow update: if isValidId(variantId)
+        && isValidEssayGameVariant(incoming())
+        && incoming().id == existing().id
+        && incoming().examId == existing().examId
+        && incoming().questionId == existing().questionId
+        && incoming().sourceHash != existing().sourceHash
+        && incoming().createdAt == request.time;
+      allow delete: if isVerified()
+        && isValidId(variantId)
+        && exists(/databases/$(database)/documents/exams/$(existing().examId))
+        && get(/databases/$(database)/documents/exams/$(existing().examId)).data.teacherId == request.auth.uid;
     }
   }
 }

@@ -1,6 +1,27 @@
-import { BookOpen, CheckCircle2, Clock, Layers, Play, Search, Sparkles } from 'lucide-react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Gamepad2,
+  Heart,
+  Layers,
+  Loader2,
+  Play,
+  Rocket,
+  Search,
+  Sparkles,
+  X,
+  Zap,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { ClassRoster, Classroom, Exam, StudentJournalEntry } from '../types';
+import type {
+  ClassRoster,
+  Classroom,
+  Exam,
+  StudentAnswer,
+  StudentJournalEntry,
+} from '../types';
 import {
   formatGradeLabel,
   GRADE_LEVEL_OPTIONS,
@@ -9,6 +30,16 @@ import {
   isExamAssignedToClass,
   type GradeKey,
 } from '../utils/examAssignment';
+import type { StudentAvatarConfig } from '../utils/studentAvatar';
+import {
+  ensureEssayGameVariants,
+  type EssayGameVariant,
+} from '../utils/practiceEssaySmart';
+import {
+  PracticeGameModeRunner,
+  type PracticeGameFinishSummary,
+  type PracticeGameModeId,
+} from './PracticeGameModeRunner';
 
 interface StudentPracticeViewProps {
   availableExams: Exam[];
@@ -16,6 +47,14 @@ interface StudentPracticeViewProps {
   activeClassRoster?: ClassRoster | null;
   selectableClassRosters?: ClassRoster[];
   teacherClasses?: Classroom[];
+  studentName?: string;
+  avatarConfig?: StudentAvatarConfig | null;
+  equippedFrameId?: string | null;
+  onFinishPracticeGame?: (params: {
+    exam: Exam;
+    answers: StudentAnswer[];
+    durationSeconds: number;
+  }) => PracticeGameFinishSummary;
   onSelectClassJoinCode?: (joinCode: string) => void;
   onSelectExamToStart: (exam: Exam, isPractice: boolean) => void;
   onGoToExamRoom: () => void;
@@ -23,12 +62,73 @@ interface StudentPracticeViewProps {
 
 type PracticeCategory = 'all' | 'chapter' | 'semester' | 'tnpt';
 
+const GAME_MODE_CARDS: Array<{
+  id: PracticeGameModeId;
+  emoji: string;
+  title: string;
+  badge: string;
+  desc: string;
+  highlights: string[];
+  cardClass: string;
+  iconBg: string;
+  btnClass: string;
+}> = [
+  {
+    id: 'classic',
+    emoji: '📝',
+    title: 'Cổ điển',
+    badge: 'Có gợi ý AI',
+    desc: 'Luyện tập như đề chuẩn, làm cả câu tự luận và xem gợi ý giải AI từng câu.',
+    highlights: ['Gợi ý AI từng câu', 'Hỗ trợ cả tự luận', 'Không giới hạn tim'],
+    cardClass: 'from-indigo-50 via-white to-sky-50 border-indigo-200 hover:border-indigo-400',
+    iconBg: 'bg-indigo-100 text-indigo-700',
+    btnClass: 'from-indigo-600 to-blue-600',
+  },
+  {
+    id: 'speed_combo',
+    emoji: '⚡',
+    title: 'Combo Tốc độ',
+    badge: 'Nhân điểm ×5',
+    desc: 'Thanh năng lượng đếm ngược từng câu. Đúng liên tiếp để bứt chuỗi Combo ×2, ×3, ×5!',
+    highlights: ['Đếm ngược năng lượng', 'Combo ×2 / ×3 / ×5', 'Hiệu ứng chúc mừng'],
+    cardClass: 'from-amber-50 via-white to-orange-50 border-amber-200 hover:border-amber-400',
+    iconBg: 'bg-amber-100 text-amber-700',
+    btnClass: 'from-amber-500 to-orange-500',
+  },
+  {
+    id: 'survival_3_hearts',
+    emoji: '❤️',
+    title: 'Thử thách 3 Tim',
+    badge: 'Sinh tồn · 50/50',
+    desc: 'Khởi đầu với 3 trái tim và 1 quyền trợ giúp 50/50 loại bỏ 2 đáp án sai.',
+    highlights: ['3 trái tim sinh tồn', '1 lượt trợ giúp 50/50', 'Ôn lại câu sai cuối lượt'],
+    cardClass: 'from-rose-50 via-white to-pink-50 border-rose-200 hover:border-rose-400',
+    iconBg: 'bg-rose-100 text-rose-700',
+    btnClass: 'from-rose-500 to-pink-500',
+  },
+  {
+    id: 'physics_race',
+    emoji: '🚀',
+    title: 'Đường đua Vật lí',
+    badge: 'Đua về đích',
+    desc: 'Mỗi câu đúng sẽ phóng Avatar của em vọt lên 1 chặng trên đường đua và bắn pháo hoa về đích!',
+    highlights: ['Đường đua mini trực quan', 'Avatar phóng theo câu đúng', 'Pháo hoa khi về đích'],
+    cardClass: 'from-emerald-50 via-white to-teal-50 border-emerald-200 hover:border-emerald-400',
+    iconBg: 'bg-emerald-100 text-emerald-700',
+    btnClass: 'from-emerald-500 to-teal-500',
+  },
+];
+
 export function StudentPracticeView({
   availableExams,
   journalEntries,
   activeClassRoster = null,
   selectableClassRosters = [],
   teacherClasses = [],
+  studentName = 'Học sinh',
+  avatarConfig = null,
+  equippedFrameId = null,
+  onFinishPracticeGame,
   onSelectClassJoinCode,
   onSelectExamToStart,
   onGoToExamRoom,
@@ -38,6 +138,18 @@ export function StudentPracticeView({
   const [selectedGrade, setSelectedGrade] = useState<GradeKey>(() =>
     (activeClassRoster ? inferRosterGrade(activeClassRoster, teacherClasses) : null) || '12'
   );
+  const [pendingExamForMode, setPendingExamForMode] = useState<Exam | null>(null);
+  const [preparingGameMode, setPreparingGameMode] = useState<{
+    examTitle: string;
+    essayCount: number;
+  } | null>(null);
+  const [prepareError, setPrepareError] = useState<string | null>(null);
+  const [activeGame, setActiveGame] = useState<{
+    exam: Exam;
+    mode: Exclude<PracticeGameModeId, 'classic'>;
+    essayVariants: Record<string, EssayGameVariant>;
+    convertWarning?: string;
+  } | null>(null);
 
   const activeRosterGrade = useMemo(
     () => (activeClassRoster ? inferRosterGrade(activeClassRoster, teacherClasses) : null),
@@ -158,6 +270,112 @@ export function StudentPracticeView({
       tnpt: categorizedExams.filter((e) => e.category === 'tnpt').length,
     };
   }, [categorizedExams]);
+
+  const handlePickMode = async (modeId: PracticeGameModeId) => {
+    const targetExam = pendingExamForMode;
+    if (!targetExam) return;
+    setPrepareError(null);
+    if (modeId === 'classic') {
+      setPendingExamForMode(null);
+      onSelectExamToStart(targetExam, true);
+      return;
+    }
+
+    const essayQuestions = targetExam.questions.filter((q) => q.type === 'essay');
+    if (essayQuestions.length === 0) {
+      setPendingExamForMode(null);
+      setActiveGame({ exam: targetExam, mode: modeId, essayVariants: {} });
+      return;
+    }
+
+    setPreparingGameMode({
+      examTitle: targetExam.title,
+      essayCount: essayQuestions.length,
+    });
+    try {
+      const converted = await ensureEssayGameVariants({
+        examId: targetExam.id,
+        subject: targetExam.subject || 'Vật lí',
+        essayQuestions,
+      });
+
+      const autoCount = targetExam.questions.length - essayQuestions.length;
+      const convertedCount = Object.keys(converted.variantsByQuestionId).length;
+      if (autoCount + convertedCount === 0) {
+        setPrepareError(
+          converted.errorMessage ||
+            'Chưa thể chuyển đổi câu tự luận để chơi nhanh lúc này. Em có thể chọn chế độ Cổ điển để làm ngay nhé!'
+        );
+        return;
+      }
+
+      setPendingExamForMode(null);
+      setActiveGame({
+        exam: targetExam,
+        mode: modeId,
+        essayVariants: converted.variantsByQuestionId,
+        convertWarning:
+          converted.failedCount > 0
+            ? `Có ${converted.failedCount} câu tự luận tạm chưa chuyển đổi được nên được bỏ qua trong lượt chơi này.`
+            : undefined,
+      });
+    } finally {
+      setPreparingGameMode(null);
+    }
+  };
+
+  const renderModeIcon = (modeId: PracticeGameModeId) => {
+    switch (modeId) {
+      case 'speed_combo':
+        return <Zap className="w-5 h-5" />;
+      case 'survival_3_hearts':
+        return <Heart className="w-5 h-5" />;
+      case 'physics_race':
+        return <Rocket className="w-5 h-5" />;
+      default:
+        return <FileText className="w-5 h-5" />;
+    }
+  };
+
+  if (activeGame) {
+    return (
+      <PracticeGameModeRunner
+        exam={activeGame.exam}
+        mode={activeGame.mode}
+        essayVariants={activeGame.essayVariants}
+        convertWarning={activeGame.convertWarning}
+        studentName={studentName}
+        avatarConfig={avatarConfig}
+        equippedFrameId={equippedFrameId}
+        onFinishSave={(params) => {
+          if (onFinishPracticeGame) {
+            return onFinishPracticeGame(params);
+          }
+          const totalScore = Number(
+            params.answers.reduce((sum, a) => sum + a.score, 0).toFixed(2)
+          );
+          const maxScore = Number(
+            params.exam.questions.reduce((sum, q) => sum + q.maxScore, 0).toFixed(2)
+          );
+          const score10 = maxScore > 0 ? Number(((totalScore / maxScore) * 10).toFixed(2)) : 0;
+          const wrongCount = params.answers.filter((a) => !a.isCorrect).length;
+          return {
+            savedXp: 0,
+            score10,
+            totalScore,
+            maxScore,
+            wrongCount,
+          };
+        }}
+        onSwitchMode={() => {
+          const currentExam = activeGame.exam;
+          setActiveGame(null);
+          setPendingExamForMode(currentExam);
+        }}
+        onExit={() => setActiveGame(null)}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -391,16 +609,154 @@ export function StudentPracticeView({
 
                   <button
                     type="button"
-                    onClick={() => onSelectExamToStart(exam, true)}
+                    onClick={() => setPendingExamForMode(exam)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] hover:brightness-105 text-white text-xs font-extrabold shadow-2xs cursor-pointer transition-all whitespace-nowrap"
                   >
+                    <Gamepad2 className="w-3.5 h-3.5" />
                     <span>{exam.bestScore !== null ? 'Luyện lại' : 'Vào làm ngay'}</span>
-                    <Play className="w-3 h-3 fill-white" />
                   </button>
                 </div>
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Game Mode Selection Modal (Practice ONLY) */}
+      {pendingExamForMode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/55 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chọn chế độ luyện tập"
+          onClick={() => setPendingExamForMode(null)}
+        >
+          <div
+            className="animate-game-pop w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-3xl bg-white border-2 border-indigo-100 shadow-2xl p-5 sm:p-7 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#6D28D9]">
+                  <Gamepad2 className="w-4 h-4 text-[#FF7A00]" />
+                  <span>CHỌN CHẾ ĐỘ LUYỆN TẬP</span>
+                </div>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B] leading-tight">
+                  {pendingExamForMode.title}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600">
+                  Dùng chung {pendingExamForMode.questions.length || pendingExamForMode.questionCount} câu hỏi luyện tập · Tự lưu câu sai vào Sổ tay · Cộng XP &amp; giữ Streak thật.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingExamForMode(null)}
+                aria-label="Đóng"
+                className="shrink-0 w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {prepareError && (
+              <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                {prepareError}
+              </div>
+            )}
+
+            {preparingGameMode ? (
+              <div className="py-10 px-4 text-center space-y-3 rounded-2xl bg-indigo-50/70 border border-indigo-200">
+                <Loader2 className="w-9 h-9 text-[#6D28D9] animate-spin mx-auto" />
+                <div className="text-base font-extrabold text-[#1E1B4B]">
+                  Đang chuyển đổi {preparingGameMode.essayCount} câu tự luận sang dạng chơi nhanh...
+                </div>
+                <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto">
+                  AI đang biến thể thành Trắc nghiệm nhanh, Điền số ngắn hoặc Sắp xếp bước giải và lưu bộ nhớ đệm cho các lượt chơi sau không cần chờ.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {GAME_MODE_CARDS.map((card) => {
+                  const essayCount = pendingExamForMode.questions.filter(
+                    (q) => q.type === 'essay'
+                  ).length;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => void handlePickMode(card.id)}
+                      className={`group text-left rounded-2xl border-2 bg-gradient-to-br p-4 sm:p-5 flex flex-col justify-between gap-3 transition-all duration-200 ${card.cardClass} cursor-pointer hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.98]`}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-xs ${card.iconBg}`}
+                            >
+                              {renderModeIcon(card.id)}
+                            </span>
+                            <div>
+                              <div className="text-base font-extrabold text-[#1E1B4B] leading-tight">
+                                {card.emoji} {card.title}
+                              </div>
+                              <div className="text-[11px] font-bold text-slate-500">
+                                {card.badge}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                          {card.desc}
+                        </p>
+
+                        <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] font-bold text-slate-600">
+                          {card.highlights.map((h) => (
+                            <span key={h} className="inline-flex items-center gap-1">
+                              <span className="text-emerald-600">✓</span>
+                              <span>{h}</span>
+                            </span>
+                          ))}
+                        </div>
+
+                        {card.id !== 'classic' && essayCount > 0 && (
+                          <div className="text-[11px] font-bold text-[#6D28D9]">
+                            ✨ AI tự chuyển {essayCount} câu tự luận thành dạng chơi nhanh
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-500">
+                          {pendingExamForMode.questions.length} câu hỏi
+                          {essayCount > 0 && card.id !== 'classic'
+                            ? ` (gồm ${essayCount} tự luận biến thể)`
+                            : ''}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-gradient-to-r ${card.btnClass} text-white text-xs font-extrabold shadow-xs group-hover:brightness-105`}
+                        >
+                          <Play className="w-3 h-3 fill-white" />
+                          <span>Bắt đầu</span>
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 pt-1 text-[11px] text-slate-500">
+              <span>Chế độ trò chơi chỉ áp dụng cho mục Luyện tập, không áp dụng trong Phòng thi chính thức.</span>
+              <button
+                type="button"
+                onClick={() => setPendingExamForMode(null)}
+                className="shrink-0 font-bold text-slate-600 hover:text-[#1E1B4B] cursor-pointer"
+              >
+                Quay lại
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

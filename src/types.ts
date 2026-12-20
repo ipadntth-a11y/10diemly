@@ -284,7 +284,51 @@ export type TeacherNavTab =
   | 'theory_review'
   | 'lab_sim'
   | 'messages'
+  | 'student_feedback'
   | 'themes';
+
+export type ExamDifficultyRating = 'easy' | 'medium' | 'hard' | 'very_hard';
+
+export interface ExamFeedback {
+  id: string;
+  teacherId: string;
+  studentId: string;
+  studentName: string;
+  studentCode?: string;
+  className: string;
+  classJoinCode?: string;
+  examId: string;
+  examTitle: string;
+  submissionId?: string;
+  score: number;
+  rating: number;
+  difficulty: ExamDifficultyRating;
+  message: string;
+  readByTeacher: boolean;
+  createdAt?: unknown;
+}
+
+export interface DirectChatMessage {
+  id: string;
+  threadId: string;
+  teacherId: string;
+  studentId: string;
+  studentUid?: string;
+  studentName: string;
+  studentCode?: string;
+  className: string;
+  classJoinCode?: string;
+  senderRole: 'student' | 'teacher';
+  senderName: string;
+  content: string;
+  examId?: string;
+  examTitle?: string;
+  questionIndex?: number;
+  questionSnippet?: string;
+  readByTeacher: boolean;
+  readByStudent: boolean;
+  createdAt?: unknown;
+}
 
 export type ReferenceDifficulty = 'nhan_biet' | 'thong_hieu' | 'van_dung';
 

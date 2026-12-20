@@ -20,6 +20,7 @@ import { Sidebar } from './components/Sidebar';
 import { StudentExamView } from './components/StudentExamView';
 import { SubmissionAnalyticsView } from './components/SubmissionAnalyticsView';
 import { SubmissionDetailView } from './components/SubmissionDetailView';
+import { TeacherFeedbackMessagesView } from './components/TeacherFeedbackMessagesView';
 import { TeacherQuickThemeSwitches } from './components/TeacherQuickThemeSwitches';
 import { TeacherThemeView } from './components/TeacherThemeView';
 import { TheoryReviewView } from './components/TheoryReviewView';
@@ -42,6 +43,10 @@ import {
 } from './services/firestoreService';
 import { subscribeTeacherReferenceMaterials } from './services/referenceBankService';
 import {
+  subscribeTeacherExamFeedbacks,
+  subscribeTeacherMessages,
+} from './services/feedbackChatService';
+import {
   getAiKeyDiagnostics,
   setSavedTeacherAiKeys,
 } from './services/geminiService';
@@ -49,7 +54,9 @@ import { importVatLi12Tap1PackForTeacher } from './data/vatLi12Tap1ReferencePack
 import type {
   ClassRoster,
   Classroom,
+  DirectChatMessage,
   Exam,
+  ExamFeedback,
   ParentMessage,
   ReferenceMaterial,
   Submission,
@@ -149,6 +156,8 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   const [exams, setExams] = useState<Exam[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [parentMessages, setParentMessages] = useState<ParentMessage[]>([]);
+  const [examFeedbacks, setExamFeedbacks] = useState<ExamFeedback[]>([]);
+  const [studentChatMessages, setStudentChatMessages] = useState<DirectChatMessage[]>([]);
   const [referenceMaterials, setReferenceMaterials] = useState<ReferenceMaterial[]>([]);
   const [referencesLoaded, setReferencesLoaded] = useState(false);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
@@ -236,6 +245,8 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
       setExams([]);
       setSubmissions([]);
       setParentMessages([]);
+      setExamFeedbacks([]);
+      setStudentChatMessages([]);
       setReferenceMaterials([]);
       setReferencesLoaded(false);
       return;
@@ -245,6 +256,8 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
     let unsubWorkspace: (() => void) | null = null;
     let unsubRosters: (() => void) | null = null;
     let unsubReferences: (() => void) | null = null;
+    let unsubFeedbacks: (() => void) | null = null;
+    let unsubChatMessages: (() => void) | null = null;
     setReferencesLoaded(false);
 
     async function initTeacherData() {
@@ -287,6 +300,12 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
           setReferenceMaterials(mats);
           setReferencesLoaded(true);
         });
+        unsubFeedbacks = subscribeTeacherExamFeedbacks(user.uid, (rows) => {
+          if (active) setExamFeedbacks(rows);
+        });
+        unsubChatMessages = subscribeTeacherMessages(user.uid, (rows) => {
+          if (active) setStudentChatMessages(rows);
+        });
       } finally {
         if (active) setWorkspaceLoading(false);
       }
@@ -299,6 +318,8 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
       if (unsubWorkspace) unsubWorkspace();
       if (unsubRosters) unsubRosters();
       if (unsubReferences) unsubReferences();
+      if (unsubFeedbacks) unsubFeedbacks();
+      if (unsubChatMessages) unsubChatMessages();
     };
   }, [authReady, user, sessionRole]);
 
@@ -604,6 +625,10 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
         exportingBackup={exportingBackup}
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={handleTriggerImportBackup}
+        unreadStudentFeedbackCount={
+          examFeedbacks.filter((f) => !f.readByTeacher).length +
+          studentChatMessages.filter((m) => m.senderRole === 'student' && !m.readByTeacher).length
+        }
       />
 
       <main className="flex-1 min-w-0 px-5 sm:px-8 lg:px-10 py-6">
@@ -814,6 +839,13 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
               roleLabel="teacher"
               teacherId={user.uid}
               onOpenAiKeySettings={() => setShowAiKeyModal(true)}
+            />
+          ) : activeTab === 'student_feedback' ? (
+            <TeacherFeedbackMessagesView
+              teacherId={user.uid}
+              teacherName={user.displayName || user.email?.split('@')[0] || 'Giáo viên'}
+              feedbacks={examFeedbacks}
+              messages={studentChatMessages}
             />
           ) : activeTab === 'themes' ? (
             <TeacherThemeView teacherId={user.uid} />

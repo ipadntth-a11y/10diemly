@@ -26,6 +26,7 @@ import {
   Lock,
   LogOut,
   Maximize2,
+  MessageSquare,
   RotateCcw,
   Search,
   Send,
@@ -50,7 +51,18 @@ import {
 } from './Christmas3DIcons';
 import { StudentAvatarBuilderModal, type AvatarConfig } from './StudentAvatarBuilderModal';
 import { StudentAvatarSvg } from './StudentAvatarSvg';
+import { ExamFeedbackCard } from './ExamFeedbackCard';
+import {
+  StudentChatDrawerModal,
+  type StudentChatContext,
+} from './StudentChatDrawerModal';
+import {
+  buildDirectThreadId,
+  buildStudentStableKey,
+  subscribeThreadMessages,
+} from '../services/feedbackChatService';
 import { sanitizeAvatarConfig, toFirestoreAvatarPayload } from '../utils/studentAvatar';
+import { PracticeEssaySmartPanel } from './PracticeEssaySmartPanel';
 import { signOut, type User } from 'firebase/auth';
 import { auth } from '../firebase';
 import { PHYSICS_12_QUESTIONS } from '../data/seedData';
@@ -576,8 +588,15 @@ export function StudentExamView({
     | 'lab'
     | 'progress'
     | 'leaderboard'
+    | 'inbox'
     | 'guide'
   >(initialStudentPage);
+  const [chatDrawerState, setChatDrawerState] = useState<{
+    open: boolean;
+    initialTab: 'teacher' | 'ai';
+    context?: StudentChatContext;
+  }>({ open: false, initialTab: 'teacher' });
+  const [unreadTeacherReplies, setUnreadTeacherReplies] = useState(0);
   const [theoryGradeIntent, setTheoryGradeIntent] = useState<PhysicsGradeId>(initialTheoryGrade);
   const [labTabIntent, setLabTabIntent] = useState<'sim' | 'virtual' | 'practice'>('sim');
   const [journalEntries, setJournalEntries] = useState<StudentJournalEntry[]>([]);
@@ -3614,6 +3633,7 @@ export function StudentExamView({
       | 'review_submissions'
       | 'progress'
       | 'leaderboard'
+      | 'inbox'
       | 'guide';
     label: string;
     icon: typeof Home;
@@ -3627,8 +3647,35 @@ export function StudentExamView({
     { id: 'review_submissions', label: 'Xem lại bài đã nộp', icon: Lock },
     { id: 'progress', label: 'Tiến độ & Danh hiệu', icon: Crown },
     { id: 'leaderboard', label: 'Bảng thi đua lớp', icon: Trophy },
+    { id: 'inbox', label: 'Hộp thư cô/thầy', icon: MessageSquare },
     { id: 'guide', label: 'Hướng dẫn & Bảo mật', icon: HelpCircle },
   ];
+
+  const activeChatTeacherId =
+    selectedExam?.teacherId || loadedRoster?.teacherId || activeClassObj?.teacherId || '';
+  const activeChatStudentId = useMemo(
+    () =>
+      buildStudentStableKey({
+        studentUid: user?.uid || null,
+        studentCode: resolvedStudentCode || null,
+        classJoinCode: loadedRoster?.joinCode || activeClassObj?.joinCode || null,
+        studentName: studentName.trim() || user?.displayName || 'Học sinh',
+      }),
+    [user?.uid, user?.displayName, resolvedStudentCode, loadedRoster?.joinCode, activeClassObj?.joinCode, studentName]
+  );
+
+  useEffect(() => {
+    if (!activeChatTeacherId || !activeChatStudentId) {
+      setUnreadTeacherReplies(0);
+      return;
+    }
+    const threadId = buildDirectThreadId(activeChatTeacherId, activeChatStudentId);
+    const unsub = subscribeThreadMessages(threadId, (rows) => {
+      const count = rows.filter((m) => m.senderRole === 'teacher' && !m.readByStudent).length;
+      setUnreadTeacherReplies(count);
+    });
+    return () => unsub();
+  }, [activeChatTeacherId, activeChatStudentId]);
 
   const maskedStudentName = maskStudentDisplayName(
     studentName.trim() || user?.displayName || 'Học sinh Vật lí',
@@ -3752,6 +3799,11 @@ export function StudentExamView({
                           }`}
                         >
                           {wrongNotebookItems.length}
+                        </span>
+                      )}
+                      {item.id === 'inbox' && unreadTeacherReplies > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none shrink-0">
+                          {unreadTeacherReplies > 99 ? '99+' : unreadTeacherReplies}
                         </span>
                       )}
                     </span>
@@ -4175,13 +4227,16 @@ export function StudentExamView({
                       type="button"
                       onClick={() => setStudentPage(item.id)}
                       aria-label={item.label}
-                      className={`p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
+                      className={`relative p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
                         active
                           ? 'theme-student-nav-active shadow-2xs'
                           : 'text-[#4338CA] theme-student-nav-idle'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
+                      {item.id === 'inbox' && unreadTeacherReplies > 0 && (
+                        <span className="w-2 h-2 rounded-full bg-rose-500 absolute top-1 right-1" />
+                      )}
                     </button>
                   );
                 })}
@@ -4707,6 +4762,104 @@ export function StudentExamView({
             activeClassRoster={loadedRoster}
             selectableClassRosters={selectableClassRosters}
             teacherClasses={teacherClasses}
+            studentName={studentName.trim() || user?.displayName || 'Học sinh'}
+            avatarConfig={rewardState.avatarConfig || null}
+            equippedFrameId={rewardState.equippedFrameId ?? null}
+            onFinishPracticeGame={({ exam, answers, durationSeconds }) => {
+              const totalScore = Number(
+                answers.reduce((sum, a) => sum + a.score, 0).toFixed(2)
+              );
+              const maxScore = Number(
+                exam.questions.reduce((sum, q) => sum + q.maxScore, 0).toFixed(2)
+              );
+              const score10 =
+                maxScore > 0 ? Number(((totalScore / maxScore) * 10).toFixed(2)) : 0;
+              const wrongCount = answers.filter((a) => !a.isCorrect).length;
+              const submissionUid =
+                user?.uid || resolvedGuestStudentUid || studentJournalKey || 'guest_practice';
+              const finalResult: Submission = {
+                id: `local_game_${Date.now().toString(36)}`,
+                examId: exam.id,
+                examTitle: exam.title,
+                teacherId: exam.teacherId,
+                studentUid: submissionUid,
+                ...(resolvedStudentCode ? { studentCode: resolvedStudentCode } : {}),
+                studentName: studentName.trim() || user?.displayName || 'Học sinh tự luyện',
+                className: className.trim(),
+                durationSeconds,
+                violationCount: 0,
+                status: 'graded',
+                totalScore,
+                maxScore,
+                teacherComment: '',
+                aiAnalysis: '',
+                parentPhone: '',
+                submittedAt: new Date().toISOString(),
+                answers,
+              };
+
+              const baseEntry = buildStudentJournalEntry(finalResult, exam);
+              const priorBest = getPriorBestScoreForExam(
+                journalEntries,
+                exam.id,
+                finalResult.id
+              );
+              let appliedMultiplier: number | undefined;
+              const baseXpInfo = calculateEntryXp(baseEntry, {
+                submission: finalResult,
+                priorBestScore10: priorBest,
+              });
+
+              if (
+                !privacySettings.sharedDeviceMode &&
+                rewardState.doubleXpArmed &&
+                rewardState.doubleXpCards > 0 &&
+                baseXpInfo.xp > 0
+              ) {
+                appliedMultiplier = 2;
+                const updatedRewards = consumeDoubleXpCardForSubmission(
+                  studentJournalKey,
+                  finalResult.id
+                );
+                persistAndSyncRewards(updatedRewards);
+              }
+
+              const finalEntry = buildStudentJournalEntry(
+                finalResult,
+                exam,
+                undefined,
+                appliedMultiplier
+              );
+              const xpInfo = calculateEntryXp(finalEntry, {
+                submission: finalResult,
+                priorBestScore10: priorBest,
+              });
+
+              if (!privacySettings.sharedDeviceMode) {
+                upsertLocalJournalEntry(finalEntry);
+                upsertLocalStudentSubmission(finalResult);
+                const conqueredKeys = answers
+                  .filter(
+                    (a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001)
+                  )
+                  .map((a) => `q_${exam.id}_${a.questionId}`);
+                if (conqueredKeys.length > 0) {
+                  recordConqueredQuestions(conqueredKeys);
+                }
+                markStreakActivityToday();
+                void refreshStudentJournal();
+              }
+
+              return {
+                savedXp: xpInfo.xp,
+                isDoubleXp: xpInfo.isDoubleXp,
+                isRedoReduced: xpInfo.isRedoReduced,
+                score10,
+                totalScore,
+                maxScore,
+                wrongCount,
+              };
+            }}
             onSelectClassJoinCode={(code) => {
               setEntryMode('class');
               void lookupClassByCode(code);
@@ -4848,6 +5001,18 @@ export function StudentExamView({
               setStudentPage('exam');
               setPhase('setup');
             }}
+          />
+        ) : phase !== 'taking' && studentPage === 'inbox' ? (
+          <StudentChatDrawerModal
+            mode="page"
+            initialTab="teacher"
+            teacherId={activeChatTeacherId}
+            studentId={activeChatStudentId}
+            studentUid={user?.uid}
+            studentName={studentName.trim() || user?.displayName || 'Học sinh'}
+            studentCode={resolvedStudentCode}
+            className={className || loadedRoster?.className || 'Tự do'}
+            classJoinCode={loadedRoster?.joinCode || activeClassObj?.joinCode}
           />
         ) : phase !== 'taking' && studentPage === 'guide' ? (
           <StudentGuideAndPrivacyView
@@ -6245,6 +6410,22 @@ export function StudentExamView({
                                       />
                                     </div>
                                   )}
+                                  {isPracticeMode && (
+                                    <PracticeEssaySmartPanel
+                                      question={itemQ}
+                                      subject={selectedExam.subject || 'Vật lí'}
+                                      studentText={shortAnswers[itemQ.id] || ''}
+                                      studentImages={
+                                        shortAnswerImages[itemQ.id] || sharedPhotoList
+                                      }
+                                      onQuickNumericChange={(val) =>
+                                        setShortAnswers((prev) => ({
+                                          ...prev,
+                                          [itemQ.id]: val,
+                                        }))
+                                      }
+                                    />
+                                  )}
                                 </div>
                               </div>
                             );
@@ -7636,6 +7817,74 @@ export function StudentExamView({
                     )}
                   </div>
                 )}
+
+                {/* Quick Ask AI & Message Teacher per Question */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const optionsText = q.options
+                        ? q.options.map((o, oi) => `${'ABCD'[oi]}. ${o}`).join('\n')
+                        : '';
+                      const studentChoice =
+                        q.type === 'mcq'
+                          ? typeof ans?.selectedOption === 'number' && ans.selectedOption >= 0
+                            ? `${'ABCD'[ans.selectedOption] ?? ''}`
+                            : 'Chưa chọn'
+                          : q.type === 'short_answer'
+                            ? ans?.textAnswer || 'Bỏ trống'
+                            : ans?.textAnswer || '';
+                      const correctChoice =
+                        q.type === 'mcq' && q.correctOption !== undefined
+                          ? `${'ABCD'[q.correctOption]}`
+                          : q.correctAnswer || '';
+                      setChatDrawerState({
+                        open: true,
+                        initialTab: 'ai',
+                        context: {
+                          examId: selectedExam.id,
+                          examTitle: selectedExam.title,
+                          subject: selectedExam.subject || 'Vật lí',
+                          questionIndex: q.index,
+                          questionSnippet: q.prompt.slice(0, 140),
+                          questionContext: [
+                            `Câu ${q.index}: ${q.prompt}`,
+                            optionsText,
+                            studentChoice ? `Học sinh trả lời: ${studentChoice}` : '',
+                            correctChoice ? `Đáp án đúng: ${correctChoice}` : '',
+                            q.explanation ? `Gợi ý gốc: ${q.explanation}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join('\n'),
+                        },
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-[#B45309] cursor-pointer transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#EA580C]" />
+                    <span>Hỏi Trợ lý AI câu này</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setChatDrawerState({
+                        open: true,
+                        initialTab: 'teacher',
+                        context: {
+                          examId: selectedExam.id,
+                          examTitle: selectedExam.title,
+                          subject: selectedExam.subject || 'Vật lí',
+                          questionIndex: q.index,
+                          questionSnippet: q.prompt.slice(0, 140),
+                        },
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EEF2FF] hover:bg-indigo-100 border border-indigo-200 text-[11px] font-bold text-[#4338CA] cursor-pointer transition-colors"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-[#4F46E5]" />
+                    <span>Nhắn cô/thầy câu này</span>
+                  </button>
+                </div>
               </div>
             );
           };
@@ -7869,6 +8118,52 @@ export function StudentExamView({
                     >
                       <span>Chọn đề khác</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const wrongSummary = wrongEntries
+                          .slice(0, 8)
+                          .map((w) => `Câu ${w.q.index}: ${w.q.prompt.slice(0, 220)}`)
+                          .join('\n');
+                        setChatDrawerState({
+                          open: true,
+                          initialTab: 'teacher',
+                          context: {
+                            examId: selectedExam.id,
+                            examTitle: selectedExam.title,
+                            subject: selectedExam.subject || 'Vật lí',
+                            wrongQuestionsSummary: wrongSummary,
+                          },
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-indigo-300 text-xs font-bold text-[#4F46E5] hover:bg-indigo-50 cursor-pointer shadow-2xs"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Nhắn cô/thầy</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const wrongSummary = wrongEntries
+                          .slice(0, 8)
+                          .map((w) => `Câu ${w.q.index}: ${w.q.prompt.slice(0, 220)}`)
+                          .join('\n');
+                        setChatDrawerState({
+                          open: true,
+                          initialTab: 'ai',
+                          context: {
+                            examId: selectedExam.id,
+                            examTitle: selectedExam.title,
+                            subject: selectedExam.subject || 'Vật lí',
+                            wrongQuestionsSummary: wrongSummary,
+                          },
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-extrabold text-[#B45309] hover:bg-amber-100 cursor-pointer shadow-2xs"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#EA580C]" />
+                      <span>Hỏi Trợ lý AI ngay</span>
+                    </button>
                   </div>
                 </div>
 
@@ -7917,6 +8212,31 @@ export function StudentExamView({
                   </div>
                 </div>
               </div>
+
+              {/* Post-exam Feedback & Note to Teacher */}
+              <ExamFeedbackCard
+                teacherId={selectedExam.teacherId || activeChatTeacherId}
+                studentId={activeChatStudentId}
+                studentName={submittedResult.studentName || studentName.trim() || 'Học sinh'}
+                studentCode={submittedResult.studentCode || resolvedStudentCode}
+                className={submittedResult.className || className || 'Tự do'}
+                classJoinCode={loadedRoster?.joinCode || activeClassObj?.joinCode}
+                examId={selectedExam.id}
+                examTitle={selectedExam.title}
+                submissionId={submittedResult.id}
+                score10={resultStats.score10}
+                onOpenChatTeacher={() =>
+                  setChatDrawerState({
+                    open: true,
+                    initialTab: 'teacher',
+                    context: {
+                      examId: selectedExam.id,
+                      examTitle: selectedExam.title,
+                      subject: selectedExam.subject || 'Vật lí',
+                    },
+                  })
+                }
+              />
 
               {/* Practice Mastery Progress Banner (>80% target) */}
               {isPracticeMode && (() => {
@@ -8639,6 +8959,22 @@ export function StudentExamView({
         unlockedFrameIds={rewardState.unlockedFrameIds}
         onSave={handleSaveAvatarConfig}
       />
+
+      {chatDrawerState.open && (
+        <StudentChatDrawerModal
+          mode="modal"
+          initialTab={chatDrawerState.initialTab}
+          teacherId={chatDrawerState.context?.examId ? selectedExam?.teacherId || activeChatTeacherId : activeChatTeacherId}
+          studentId={activeChatStudentId}
+          studentUid={user?.uid}
+          studentName={studentName.trim() || user?.displayName || 'Học sinh'}
+          studentCode={resolvedStudentCode}
+          className={className || loadedRoster?.className || 'Tự do'}
+          classJoinCode={loadedRoster?.joinCode || activeClassObj?.joinCode}
+          context={chatDrawerState.context}
+          onClose={() => setChatDrawerState((prev) => ({ ...prev, open: false }))}
+        />
+      )}
 
       {zoomImgUrl && (
         <div

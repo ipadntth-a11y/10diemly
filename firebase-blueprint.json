@@ -914,6 +914,79 @@
         }
       },
       "required": ["id", "teacherId", "themeSelection", "particlesEnabled", "isPublic", "createdAt", "updatedAt"]
+    },
+    "ExamFeedback": {
+      "title": "ExamFeedback",
+      "description": "Student post-exam difficulty rating, star score, and optional note to the teacher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "className": { "type": "string", "maxLength": 100 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "score": { "type": "number" },
+        "rating": { "type": "integer" },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard", "very_hard"] },
+        "message": { "type": "string", "maxLength": 1000 },
+        "readByTeacher": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "studentId", "studentName", "className", "examId", "examTitle", "score", "rating", "difficulty", "message", "readByTeacher", "createdAt"]
+    },
+    "DirectChatMessage": {
+      "title": "DirectChatMessage",
+      "description": "1-1 direct message between a student and teacher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "className": { "type": "string", "maxLength": 100 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "senderRole": { "type": "string", "enum": ["student", "teacher"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "questionIndex": { "type": "integer" },
+        "questionSnippet": { "type": "string", "maxLength": 300 },
+        "readByTeacher": { "type": "boolean" },
+        "readByStudent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "threadId", "teacherId", "studentId", "studentName", "className", "senderRole", "senderName", "content", "readByTeacher", "readByStudent", "createdAt"]
+    },
+    "EssayGameVariant": {
+      "title": "EssayGameVariant",
+      "description": "Cached AI conversion of a practice essay question into a fast game format (mcq, numeric, or ordering)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceHash": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "format": { "type": "string", "enum": ["mcq", "numeric", "ordering"] },
+        "gamePrompt": { "type": "string", "minLength": 1, "maxLength": 2500 },
+        "options": { "type": "array", "items": { "type": "string", "maxLength": 500 } },
+        "correctOption": { "type": "integer" },
+        "numericAnswer": { "type": "string", "maxLength": 80 },
+        "unit": { "type": "string", "maxLength": 60 },
+        "tolerance": { "type": "number" },
+        "correctOrderSteps": { "type": "array", "items": { "type": "string", "maxLength": 500 } },
+        "explanation": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "examId", "questionId", "sourceHash", "format", "gamePrompt", "explanation", "createdAt"]
     }
   },
   "firestore": {
@@ -972,6 +1045,18 @@
     "/appThemes/{teacherId}": {
       "schema": { "$ref": "#/entities/AppThemeSetting" },
       "description": "Non-PII seasonal UI theme preferences persisted by each teacher for live synchronization across student devices"
+    },
+    "/examFeedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/ExamFeedback" },
+      "description": "Post-exam student difficulty feedback and optional messages sent to the exam teacher"
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectChatMessage" },
+      "description": "1-1 direct chat messages between students and their teacher"
+    },
+    "/essayGameVariants/{variantId}": {
+      "schema": { "$ref": "#/entities/EssayGameVariant" },
+      "description": "Non-PII cached AI conversions of essay questions into fast game formats keyed by deterministic doc ID"
     }
   }
 }

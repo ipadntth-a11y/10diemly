@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  MessageSquareHeart,
   Palette,
   Upload,
   X,
@@ -35,6 +36,7 @@ interface SidebarProps {
   exportingBackup?: boolean;
   onExportBackup?: () => void;
   onImportBackup?: () => void;
+  unreadStudentFeedbackCount?: number;
 }
 
 const NAV_ITEMS: { id: TeacherNavTab; label: string; icon: typeof LayoutGrid }[] = [
@@ -47,6 +49,7 @@ const NAV_ITEMS: { id: TeacherNavTab; label: string; icon: typeof LayoutGrid }[]
   { id: 'reference_bank', label: 'Kho chuẩn AI', icon: BookMarked },
   { id: 'theory_review', label: 'Ôn luyện lí thuyết', icon: Layers },
   { id: 'lab_sim', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
+  { id: 'student_feedback', label: 'Phản hồi & Tin nhắn HS', icon: MessageSquareHeart },
   { id: 'messages', label: 'Tin nhắn phụ huynh', icon: MessageSquare },
   { id: 'themes', label: 'Giao diện & Lễ hội', icon: Palette },
 ];
@@ -60,6 +63,7 @@ export function Sidebar({
   exportingBackup = false,
   onExportBackup,
   onImportBackup,
+  unreadStudentFeedbackCount = 0,
 }: SidebarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { effectiveTheme } = useAppTheme();
@@ -132,7 +136,12 @@ export function Sidebar({
                   }}
                   strokeWidth={2.2}
                 />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.id === 'student_feedback' && unreadStudentFeedbackCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold leading-none shrink-0 shadow-xs">
+                    {unreadStudentFeedbackCount > 99 ? '99+' : unreadStudentFeedbackCount}
+                  </span>
+                )}
               </button>
             );
           })}

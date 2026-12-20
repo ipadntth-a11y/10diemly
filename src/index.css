@@ -390,3 +390,80 @@
     margin: 0 !important;
   }
 }
+
+@keyframes gamePopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(8px);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.04) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes gameShakeX {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(7px);
+  }
+  60% {
+    transform: translateX(-5px);
+  }
+  80% {
+    transform: translateX(5px);
+  }
+}
+
+@keyframes gameRocketBoost {
+  0% {
+    filter: drop-shadow(0 0 0 rgba(251, 146, 60, 0));
+    transform: translateY(-50%) scale(1);
+  }
+  40% {
+    filter: drop-shadow(-8px 0 12px rgba(251, 146, 60, 0.9));
+    transform: translateY(-50%) scale(1.2) rotate(6deg);
+  }
+  100% {
+    filter: drop-shadow(0 0 0 rgba(251, 146, 60, 0));
+    transform: translateY(-50%) scale(1);
+  }
+}
+
+@keyframes gameSparkFloat {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(0.7) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-56px) scale(1.25) rotate(35deg);
+  }
+}
+
+.animate-game-pop {
+  animation: gamePopIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-game-shake {
+  animation: gameShakeX 0.38s ease-in-out both;
+}
+
+.animate-game-rocket {
+  animation: gameRocketBoost 0.52s ease-out both;
+}
+
+.animate-game-spark {
+  animation: gameSparkFloat 0.95s ease-out forwards;
+}
+
