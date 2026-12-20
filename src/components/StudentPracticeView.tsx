@@ -63,14 +63,16 @@ interface StudentPracticeViewProps {
 
 type PracticeCategory = 'all' | 'chapter' | 'semester' | 'tnpt';
 
-const GAME_MODE_CARDS: Array<{
+export const PRACTICE_GAME_MODE_CARDS: Array<{
   id: PracticeGameModeId;
   emoji: string;
   title: string;
   badge: string;
   desc: string;
   highlights: string[];
+  startButtonLabel: string;
   cardClass: string;
+  activeRingClass: string;
   iconBg: string;
   btnClass: string;
 }> = [
@@ -79,9 +81,11 @@ const GAME_MODE_CARDS: Array<{
     emoji: '📝',
     title: 'Cổ điển',
     badge: 'Có gợi ý AI',
-    desc: 'Luyện tập như đề chuẩn, làm cả câu tự luận và xem gợi ý giải AI từng câu.',
+    desc: 'Làm bài bình thường, có gợi ý hướng giải AI từng câu.',
     highlights: ['Gợi ý AI từng câu', 'Hỗ trợ cả tự luận', 'Không giới hạn tim'],
+    startButtonLabel: 'Bắt đầu Luyện tập (Cổ điển)',
     cardClass: 'from-indigo-50 via-white to-sky-50 border-indigo-200 hover:border-indigo-400',
+    activeRingClass: 'border-indigo-600 ring-2 ring-indigo-500/30',
     iconBg: 'bg-indigo-100 text-indigo-700',
     btnClass: 'from-indigo-600 to-blue-600',
   },
@@ -90,9 +94,11 @@ const GAME_MODE_CARDS: Array<{
     emoji: '⚡',
     title: 'Combo Tốc độ',
     badge: 'Nhân điểm ×5',
-    desc: 'Thanh năng lượng đếm ngược từng câu. Đúng liên tiếp để bứt chuỗi Combo ×2, ×3, ×5!',
+    desc: 'Đếm ngược từng câu, đúng liên tiếp nhân chuỗi Combo (x2, x3, x5).',
     highlights: ['Đếm ngược năng lượng', 'Combo ×2 / ×3 / ×5', 'Hiệu ứng chúc mừng'],
+    startButtonLabel: 'Bắt đầu Đua Tốc Độ',
     cardClass: 'from-amber-50 via-white to-orange-50 border-amber-200 hover:border-amber-400',
+    activeRingClass: 'border-orange-500 ring-2 ring-orange-400/35',
     iconBg: 'bg-amber-100 text-amber-700',
     btnClass: 'from-amber-500 to-orange-500',
   },
@@ -101,9 +107,11 @@ const GAME_MODE_CARDS: Array<{
     emoji: '❤️',
     title: 'Thử thách 3 Tim',
     badge: 'Sinh tồn · 50/50',
-    desc: 'Khởi đầu với 3 trái tim và 1 quyền trợ giúp 50/50 loại bỏ 2 đáp án sai.',
+    desc: 'Có 3 trái tim & 1 lượt trợ giúp 50/50 loại bỏ 2 đáp án sai.',
     highlights: ['3 trái tim sinh tồn', '1 lượt trợ giúp 50/50', 'Ôn lại câu sai cuối lượt'],
+    startButtonLabel: 'Bắt đầu Thử thách 3 Tim',
     cardClass: 'from-rose-50 via-white to-pink-50 border-rose-200 hover:border-rose-400',
+    activeRingClass: 'border-rose-500 ring-2 ring-rose-400/35',
     iconBg: 'bg-rose-100 text-rose-700',
     btnClass: 'from-rose-500 to-pink-500',
   },
@@ -112,13 +120,17 @@ const GAME_MODE_CARDS: Array<{
     emoji: '🚀',
     title: 'Đường đua Vật lí',
     badge: 'Đua về đích',
-    desc: 'Mỗi câu đúng sẽ phóng Avatar của em vọt lên 1 chặng trên đường đua và bắn pháo hoa về đích!',
+    desc: 'Trả lời đúng đưa Avatar/Robot tiến từng chặng về đích.',
     highlights: ['Đường đua mini trực quan', 'Avatar phóng theo câu đúng', 'Pháo hoa khi về đích'],
+    startButtonLabel: 'Bắt đầu Đường đua Vật lí',
     cardClass: 'from-emerald-50 via-white to-teal-50 border-emerald-200 hover:border-emerald-400',
+    activeRingClass: 'border-emerald-600 ring-2 ring-emerald-500/30',
     iconBg: 'bg-emerald-100 text-emerald-700',
     btnClass: 'from-emerald-500 to-teal-500',
   },
 ];
+
+const GAME_MODE_CARDS = PRACTICE_GAME_MODE_CARDS;
 
 export function StudentPracticeView({
   availableExams,

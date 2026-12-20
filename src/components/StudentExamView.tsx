@@ -15,6 +15,7 @@ import {
   Flag,
   Flame,
   FlaskConical,
+  Gamepad2,
   Gift,
   HelpCircle,
   Home,
@@ -166,7 +167,19 @@ import { PhysicsLabView } from './PhysicsLabView';
 import { ClassLeaderboardView } from './ClassLeaderboardView';
 import { StudentExploreHome } from './StudentExploreHome';
 import { StudentGuideAndPrivacyView } from './StudentGuideAndPrivacyView';
-import { StudentPracticeView } from './StudentPracticeView';
+import {
+  PRACTICE_GAME_MODE_CARDS,
+  StudentPracticeView,
+} from './StudentPracticeView';
+import {
+  PracticeGameModeRunner,
+  type PracticeGameFinishSummary,
+  type PracticeGameModeId,
+} from './PracticeGameModeRunner';
+import {
+  ensureEssayGameVariants,
+  type EssayGameVariant,
+} from '../utils/practiceEssaySmart';
 import { StudentProgressView } from './StudentProgressView';
 import { StudentSubmissionLookupView } from './StudentSubmissionLookupView';
 import { TheoryReviewView } from './TheoryReviewView';
@@ -424,6 +437,15 @@ export function StudentExamView({
   const [selectedExam, setSelectedExam] = useState<Exam | null>(null);
   const [isPracticeMode, setIsPracticeMode] = useState(false);
   const [examModeChoice, setExamModeChoice] = useState<'exam' | 'practice'>('exam');
+  const [practiceGameMode, setPracticeGameMode] = useState<PracticeGameModeId>('classic');
+  const [preparingSetupGame, setPreparingSetupGame] = useState(false);
+  const [setupGameError, setSetupGameError] = useState<string | null>(null);
+  const [activeSetupGame, setActiveSetupGame] = useState<{
+    exam: Exam;
+    mode: Exclude<PracticeGameModeId, 'classic'>;
+    essayVariants: Record<string, EssayGameVariant>;
+    convertWarning?: string;
+  } | null>(null);
   const [examCodeInput, setExamCodeInput] = useState(initialExamCode || '');
   const [entryMode, setEntryMode] = useState<'class' | 'code' | 'manual'>(() => {
     if (initialClassCode) return 'class';
@@ -2675,6 +2697,53 @@ export function StudentExamView({
       setStudentName(user?.displayName || 'Học sinh tự luyện');
     }
 
+    if (chosenPractice && practiceGameMode !== 'classic') {
+      setSetupGameError(null);
+      const essayQuestions = selectedExam.questions.filter((q) => q.type === 'essay');
+      if (essayQuestions.length === 0) {
+        setActiveSetupGame({
+          exam: selectedExam,
+          mode: practiceGameMode,
+          essayVariants: {},
+        });
+        return;
+      }
+
+      setPreparingSetupGame(true);
+      try {
+        const converted = await ensureEssayGameVariants({
+          examId: selectedExam.id,
+          subject: selectedExam.subject || 'Vật lí',
+          essayQuestions,
+          isGuestMode,
+        });
+        const autoCount = selectedExam.questions.length - essayQuestions.length;
+        const convertedCount = Object.keys(converted.variantsByQuestionId).length;
+        if (autoCount + convertedCount === 0) {
+          setSetupGameError(
+            converted.errorMessage ||
+              'Chưa thể chuyển đổi câu tự luận để chơi nhanh lúc này. Em có thể chọn Cổ điển để làm ngay nhé!'
+          );
+          return;
+        }
+        setActiveSetupGame({
+          exam: selectedExam,
+          mode: practiceGameMode,
+          essayVariants: converted.variantsByQuestionId,
+          convertWarning:
+            converted.failedCount > 0
+              ? isGuestMode
+                ? `Chế độ Khách bỏ qua ${converted.failedCount} câu tự luận chưa có sẵn bản chơi nhanh để tiết kiệm tài nguyên AI. Em có thể chọn Cổ điển để xem lời giải mẫu!`
+                : `Có ${converted.failedCount} câu tự luận tạm chưa chuyển đổi được nên được bỏ qua trong lượt chơi này.`
+              : undefined,
+        });
+      } finally {
+        setPreparingSetupGame(false);
+      }
+      return;
+    }
+
+    setActiveSetupGame(null);
     await resetAndStartExam(selectedExam, {
       practiceMode: chosenPractice,
       enterFs: !chosenPractice,
@@ -4931,7 +5000,7 @@ export function StudentExamView({
             avatarConfig={rewardState.avatarConfig || null}
             equippedFrameId={rewardState.equippedFrameId ?? null}
             isGuestMode={isGuestMode}
-            onFinishPracticeGame={({ exam, answers, durationSeconds }) => {
+            onFinishPracticeGame={({ exam, answers, durationSeconds }): PracticeGameFinishSummary => {
               const totalScore = Number(
                 answers.reduce((sum, a) => sum + a.score, 0).toFixed(2)
               );
@@ -5240,6 +5309,118 @@ export function StudentExamView({
             onBackToExamSetup={() => {
               setStudentPage('exam');
               setPhase('setup');
+            }}
+          />
+        ) : phase === 'setup' && activeSetupGame ? (
+          <PracticeGameModeRunner
+            exam={activeSetupGame.exam}
+            mode={activeSetupGame.mode}
+            essayVariants={activeSetupGame.essayVariants}
+            convertWarning={activeSetupGame.convertWarning}
+            studentName={studentName.trim() || user?.displayName || 'Học sinh'}
+            avatarConfig={rewardState.avatarConfig || null}
+            equippedFrameId={rewardState.equippedFrameId ?? null}
+            onFinishSave={({ exam, answers, durationSeconds }): PracticeGameFinishSummary => {
+              const totalScore = Number(
+                answers.reduce((sum, a) => sum + a.score, 0).toFixed(2)
+              );
+              const maxScore = Number(
+                exam.questions.reduce((sum, q) => sum + q.maxScore, 0).toFixed(2)
+              );
+              const score10 =
+                maxScore > 0 ? Number(((totalScore / maxScore) * 10).toFixed(2)) : 0;
+              const wrongCount = answers.filter((a) => !a.isCorrect).length;
+              const submissionUid =
+                user?.uid || resolvedGuestStudentUid || studentJournalKey || 'guest_practice';
+              const finalResult: Submission = {
+                id: `local_game_${Date.now().toString(36)}`,
+                examId: exam.id,
+                examTitle: exam.title,
+                teacherId: exam.teacherId,
+                studentUid: submissionUid,
+                ...(resolvedStudentCode ? { studentCode: resolvedStudentCode } : {}),
+                studentName: studentName.trim() || user?.displayName || 'Học sinh tự luyện',
+                className: className.trim(),
+                durationSeconds,
+                violationCount: 0,
+                status: 'graded',
+                totalScore,
+                maxScore,
+                teacherComment: '',
+                aiAnalysis: '',
+                parentPhone: '',
+                submittedAt: new Date().toISOString(),
+                answers,
+              };
+
+              const baseEntry = buildStudentJournalEntry(finalResult, exam);
+              const priorBest = getPriorBestScoreForExam(
+                journalEntries,
+                exam.id,
+                finalResult.id
+              );
+              let appliedMultiplier: number | undefined;
+              const baseXpInfo = calculateEntryXp(baseEntry, {
+                submission: finalResult,
+                priorBestScore10: priorBest,
+              });
+
+              if (
+                !privacySettings.sharedDeviceMode &&
+                rewardState.doubleXpArmed &&
+                rewardState.doubleXpCards > 0 &&
+                baseXpInfo.xp > 0
+              ) {
+                appliedMultiplier = 2;
+                const updatedRewards = consumeDoubleXpCardForSubmission(
+                  studentJournalKey,
+                  finalResult.id
+                );
+                persistAndSyncRewards(updatedRewards);
+              }
+
+              const finalEntry = buildStudentJournalEntry(
+                finalResult,
+                exam,
+                undefined,
+                appliedMultiplier
+              );
+              const xpInfo = calculateEntryXp(finalEntry, {
+                submission: finalResult,
+                priorBestScore10: priorBest,
+              });
+
+              if (!privacySettings.sharedDeviceMode) {
+                upsertLocalJournalEntry(finalEntry);
+                upsertLocalStudentSubmission(finalResult);
+                const conqueredKeys = answers
+                  .filter(
+                    (a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001)
+                  )
+                  .map((a) => `q_${exam.id}_${a.questionId}`);
+                if (conqueredKeys.length > 0) {
+                  recordConqueredQuestions(conqueredKeys);
+                }
+                markStreakActivityToday();
+                void refreshStudentJournal();
+              }
+
+              return {
+                savedXp: xpInfo.xp,
+                isDoubleXp: xpInfo.isDoubleXp,
+                isRedoReduced: xpInfo.isRedoReduced,
+                score10,
+                totalScore,
+                maxScore,
+                wrongCount,
+              };
+            }}
+            onSwitchMode={() => {
+              setActiveSetupGame(null);
+              setExamModeChoice('practice');
+            }}
+            onExit={() => {
+              setActiveSetupGame(null);
             }}
           />
         ) : (
@@ -6106,7 +6287,10 @@ export function StudentExamView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setExamModeChoice('exam')}
+                    onClick={() => {
+                      setExamModeChoice('exam');
+                      setSetupGameError(null);
+                    }}
                     className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
                       examModeChoice === 'exam'
                         ? 'bg-[#EEF2FF] border-[#4F46E5] ring-2 ring-[#4F46E5]/25'
@@ -6126,7 +6310,10 @@ export function StudentExamView({
 
                   <button
                     type="button"
-                    onClick={() => setExamModeChoice('practice')}
+                    onClick={() => {
+                      setExamModeChoice('practice');
+                      setSetupGameError(null);
+                    }}
                     className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer space-y-1 ${
                       examModeChoice === 'practice'
                         ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/25'
@@ -6142,10 +6329,108 @@ export function StudentExamView({
                       </span>
                     </div>
                     <p className="text-[11px] text-[#475569] leading-relaxed">
-                      Làm lại không giới hạn, có nút «Gợi ý hướng giải» AI ở từng câu và «Luyện lại các câu sai» cho tới khi vượt 80%.
+                      Làm lại không giới hạn, chọn 4 chế độ Game hóa vui nhộn (Combo Tốc độ, 3 Tim, Đường đua, Cổ điển) và ôn câu sai vượt 80%.
                     </p>
                   </button>
                 </div>
+
+                {/* Practice-only Game Mode Picker (strictly hidden in official Exam mode) */}
+                {examModeChoice === 'practice' && (
+                  <div className="mt-3 rounded-2xl border-2 border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-indigo-50/60 p-3.5 sm:p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex items-center gap-2">
+                        <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white flex items-center justify-center shadow-xs shrink-0">
+                          <Gamepad2 className="w-4 h-4" />
+                        </span>
+                        <div>
+                          <div className="text-xs sm:text-sm font-extrabold text-[#1E1B4B]">
+                            Chọn hình thức chơi Luyện tập
+                          </div>
+                          <div className="text-[11px] text-[#475569]">
+                            Áp dụng riêng cho Luyện tập — không ảnh hưởng quy chế Phòng thi chính thức
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+                      {PRACTICE_GAME_MODE_CARDS.map((card) => {
+                        const isSelected = practiceGameMode === card.id;
+                        return (
+                          <button
+                            key={card.id}
+                            type="button"
+                            onClick={() => {
+                              setPracticeGameMode(card.id);
+                              setSetupGameError(null);
+                            }}
+                            className={`text-left rounded-2xl border-2 p-3.5 bg-gradient-to-br transition-all cursor-pointer space-y-2 ${card.cardClass} ${
+                              isSelected
+                                ? `${card.activeRingClass} shadow-md scale-[1.01]`
+                                : 'opacity-90 hover:opacity-100 hover:shadow-xs'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span
+                                  className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg shrink-0 ${card.iconBg}`}
+                                >
+                                  {card.emoji}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-sm font-extrabold text-[#1E1B4B] leading-tight">
+                                    {card.title}
+                                  </div>
+                                  <div className="text-[11px] font-bold text-slate-600">
+                                    {card.badge}
+                                  </div>
+                                </div>
+                              </div>
+                              {isSelected && (
+                                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                              )}
+                            </div>
+                            <p className="text-xs text-[#334155] leading-snug">
+                              {card.desc}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedExam &&
+                      practiceGameMode !== 'classic' &&
+                      selectedExam.questions.some((q) => q.type === 'essay') && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 leading-snug">
+                          {isGuestMode ? (
+                            <>
+                              Đề này có{' '}
+                              <strong>
+                                {selectedExam.questions.filter((q) => q.type === 'essay').length}{' '}
+                                câu tự luận
+                              </strong>
+                              . Chế độ Khách sẽ tự động dùng các câu tự luận đã có sẵn biến thể chơi nhanh (bỏ qua câu chưa có); chọn <strong>Cổ điển</strong> để xem đầy đủ lời giải mẫu.
+                            </>
+                          ) : (
+                            <>
+                              Đề này có{' '}
+                              <strong>
+                                {selectedExam.questions.filter((q) => q.type === 'essay').length}{' '}
+                                câu tự luận
+                              </strong>
+                              . Hệ thống sẽ tự chuyển nhanh sang dạng Trắc nghiệm / Điền số / Sắp xếp bước giải (lưu cache để không tốn lặp lại) ngay khi em bấm Bắt đầu.
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                    {setupGameError && (
+                      <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                        {setupGameError}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {selectedExam && (
@@ -6206,11 +6491,25 @@ export function StudentExamView({
                     }`}
                   >
                     {examModeChoice === 'practice' ? (
-                      <>
-                        <strong>Chế độ Luyện tập chinh phục:</strong> Không khóa toàn màn hình, tự do dùng nút{' '}
-                        <strong>«Gợi ý hướng giải»</strong> để xem công thức và bước biến đổi đầu tiên (không lộ đáp án). Sau khi nộp sẽ hiện giải thích chi tiết và nút{' '}
-                        <strong>«Luyện lại các câu sai»</strong> cho tới khi đạt <strong>&gt; 80%</strong>.
-                      </>
+                      practiceGameMode === 'classic' ? (
+                        <>
+                          <strong>Chế độ Luyện tập Cổ điển:</strong> Không khóa toàn màn hình, tự do dùng nút{' '}
+                          <strong>«Gợi ý hướng giải»</strong> để xem công thức và bước biến đổi đầu tiên (không lộ đáp án). Sau khi nộp sẽ hiện giải thích chi tiết và nút{' '}
+                          <strong>«Luyện lại các câu sai»</strong> cho tới khi đạt <strong>&gt; 80%</strong>.
+                        </>
+                      ) : practiceGameMode === 'speed_combo' ? (
+                        <>
+                          <strong>Combo Tốc độ:</strong> Có thanh năng lượng đếm ngược từng câu, trả lời đúng liên tiếp để nhân chuỗi Combo <strong>×2, ×3, ×5</strong> kèm hiệu ứng chúc mừng và vẫn lưu XP/Streak sau lượt chơi.
+                        </>
+                      ) : practiceGameMode === 'survival_3_hearts' ? (
+                        <>
+                          <strong>Thử thách 3 Tim (Sinh tồn):</strong> Bắt đầu với <strong>3 trái tim</strong> và <strong>1 lượt trợ giúp 50/50</strong>. Sai 1 câu mất 1 tim; hết tim sẽ hiện bảng tổng kết và gợi ý ôn lại các câu sai.
+                        </>
+                      ) : (
+                        <>
+                          <strong>Đường đua Vật lí:</strong> Có đường đua mini ngay phía trên câu hỏi — mỗi lần trả lời đúng, Avatar/Robot phóng tiến 1 chặng và bắn pháo hoa khi về đích.
+                        </>
+                      )
                     ) : (
                       <>
                         <strong>Quy chế phòng thi:</strong> Hệ thống sẽ bật{' '}
@@ -6252,22 +6551,39 @@ export function StudentExamView({
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={
-                  !selectedExam ||
-                  (examModeChoice === 'exam' && examRestrictedMismatch && !isTeacherPreview)
-                }
-                className={`w-full py-3.5 px-4 rounded-xl text-white text-sm font-extrabold transition-all disabled:opacity-60 cursor-pointer ${
+              {(() => {
+                const activeGameCard =
                   examModeChoice === 'practice'
-                    ? 'bg-gradient-to-r from-[#059669] to-[#4F46E5] hover:brightness-105 shadow-[0_6px_18px_rgba(5,150,105,0.28)]'
-                    : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] shadow-[0_6px_18px_rgba(255,107,0,0.28)]'
-                }`}
-              >
-                {examModeChoice === 'practice'
-                  ? 'Bắt đầu Luyện tập (Chinh phục > 80%)'
-                  : 'Bắt đầu làm bài (Bật toàn màn hình)'}
-              </button>
+                    ? PRACTICE_GAME_MODE_CARDS.find((c) => c.id === practiceGameMode) ||
+                      PRACTICE_GAME_MODE_CARDS[0]
+                    : null;
+                return (
+                  <button
+                    type="submit"
+                    disabled={
+                      !selectedExam ||
+                      preparingSetupGame ||
+                      (examModeChoice === 'exam' && examRestrictedMismatch && !isTeacherPreview)
+                    }
+                    className={`w-full py-3.5 px-4 rounded-xl text-white text-sm font-extrabold transition-all disabled:opacity-60 cursor-pointer inline-flex items-center justify-center gap-2 ${
+                      activeGameCard
+                        ? `bg-gradient-to-r ${activeGameCard.btnClass} hover:brightness-105 shadow-[0_6px_18px_rgba(79,70,229,0.22)]`
+                        : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] shadow-[0_6px_18px_rgba(255,107,0,0.28)]'
+                    }`}
+                  >
+                    {preparingSetupGame && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>
+                      {preparingSetupGame
+                        ? 'Đang chuẩn bị chế độ chơi...'
+                        : activeGameCard
+                          ? activeGameCard.id === 'classic'
+                            ? 'Bắt đầu Luyện tập (Cổ điển)'
+                            : `${activeGameCard.emoji} ${activeGameCard.startButtonLabel}`
+                          : 'Bắt đầu làm bài (Bật toàn màn hình)'}
+                    </span>
+                  </button>
+                );
+              })()}
             </form>
           </div>
           </div>
