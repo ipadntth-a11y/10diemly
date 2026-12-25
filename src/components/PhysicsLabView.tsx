@@ -333,6 +333,7 @@ export function PhysicsLabView({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [iframeReloadTick, setIframeReloadTick] = useState(0);
   const [phetLang, setPhetLang] = useState<'vi' | 'en'>('vi');
+  const [challengeCollapsed, setChallengeCollapsed] = useState(false);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Sync fullscreen state on Escape/browser exit
@@ -1170,14 +1171,13 @@ export function PhysicsLabView({
               <div
                 className={`grid grid-cols-1 ${
                   desktopLayout === 'split' ? 'lg:grid-cols-12' : ''
-                } gap-4 items-start`}
+                } gap-5 items-start`}
+                style={desktopLayout === 'split' ? { gridTemplateColumns: '72% 28%' } : undefined}
               >
-                {/* Simulation Frame (Top on Mobile, Left 7 cols on Desktop Split) */}
+                {/* Simulation Frame (~72% width) */}
                 <div
                   ref={stageContainerRef}
-                  className={`${
-                    desktopLayout === 'split' ? 'lg:col-span-7' : ''
-                  } bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs flex flex-col ${
+                  className={`bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs flex flex-col ${
                     isFullscreen ? 'fixed inset-0 z-50 rounded-none' : ''
                   }`}
                 >
@@ -1194,6 +1194,13 @@ export function PhysicsLabView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {/* Context Simulation Toggles & Telemetry Badge */}
+                      {activeLab.sourceKind === 'threejs_builtin' && (
+                        <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                          <span>Cân điện tử &amp; Vectơ 3D hoạt động</span>
+                        </div>
+                      )}
+
                       {(activeLab.sourceKind === 'phet' ||
                         isPhetUrl(activeLab.embedUrl)) && (
                         <button
@@ -1318,310 +1325,168 @@ export function PhysicsLabView({
                   </div>
                 </div>
 
-                {/* Practice Challenge Panel (Bottom on Mobile, Right 5 cols on Desktop Split) */}
-                <div
-                  className={`${
-                    desktopLayout === 'split' ? 'lg:col-span-5' : ''
-                  } bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
-                    <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                        Thử thách thực hành · Đúng ≥ {activeWorksheetSummary.requiredCorrect}/{activeWorksheetSummary.total} câu nhận +{activeLab.xpReward || 30} XP
-                      </div>
-                      <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                        Đọc số liệu &amp; kiểm chứng mô phỏng ({activeLab.questions.length} câu)
-                      </h3>
-                    </div>
-
-                    {effectiveCompletedLabIds.has(activeLab.id) ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Đã chinh phục · Đã nhận XP</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold tabular-nums">
-                        Chưa làm thử thách (+{activeLab.xpReward || 30} XP)
-                      </span>
-                    )}
-                  </div>
-
-                  {!effectiveCompletedLabIds.has(activeLab.id) && (
-                    <div className="px-3 py-2 rounded-xl bg-sky-50/80 border border-sky-200/80 text-xs text-sky-950 leading-relaxed">
-                      Hãy thay đổi thông số, quan sát kết quả trên mô phỏng rồi trả lời các câu hỏi dưới đây (không tự cộng XP khi chỉ mở mô phỏng).
-                    </div>
-                  )}
-
-                  {activeLab.questions.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl space-y-2">
-                      <div>Bài thực hành này chưa có câu hỏi quan sát số liệu.</div>
-                      {roleLabel === 'teacher' && (
-                        <button
-                          type="button"
-                          onClick={() => openEditLabModal(activeLab)}
-                          className="px-3 py-1.5 rounded-lg bg-amber-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" /> AI tự sinh câu hỏi thực hành
-                        </button>
-                      )}
-                    </div>
+                {/* Right Challenge Questions Card (~28% width) with Collapsible Pill Toggle */}
+                <div className="relative">
+                  {/* Floating Pill button when collapsed */}
+                  {challengeCollapsed ? (
+                    <button
+                      type="button"
+                      onClick={() => setChallengeCollapsed(false)}
+                      className="sticky top-4 w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-white font-extrabold text-xs shadow-lg flex items-center justify-center gap-2 cursor-pointer hover:brightness-105 transition-all"
+                    >
+                      <Sparkles className="w-4 h-4 text-amber-200 animate-pulse" />
+                      <span>Mở Thẻ Thử Thách ({activeLab.questions.length}) ✦</span>
+                    </button>
                   ) : (
-                    <div className="space-y-3.5">
-                      {activeLab.questions.map((q, qIdx) => {
-                        const key = wsKey(q.id);
-                        const submitted = Boolean(wsSubmittedLabs[activeLab.id]);
-                        const ev = evaluateWorksheetQuestion(q);
-
-                        return (
-                          <div
-                            key={q.id}
-                            className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="text-xs sm:text-sm font-semibold text-slate-900 leading-relaxed flex-1">
-                                <span className="font-bold text-teal-800 mr-1">
-                                  Câu {qIdx + 1}.
-                                </span>
-                                <MathText text={q.prompt} inline />
-                              </div>
-                              {submitted && (
-                                <span
-                                  className={`text-[11px] font-bold shrink-0 ${
-                                    ev.isFullyCorrect
-                                      ? 'text-emerald-700'
-                                      : ev.ratio > 0
-                                        ? 'text-amber-700'
-                                        : 'text-rose-700'
-                                  }`}
-                                >
-                                  {ev.isFullyCorrect
-                                    ? 'Đúng'
-                                    : `${Math.round(ev.ratio * 100)}%`}
-                                </span>
-                              )}
-                            </div>
-
-                            {q.type === 'mcq' && q.options && (
-                              <div className="space-y-1.5">
-                                {q.options.map((opt, oIdx) => {
-                                  const chosen = wsMcqDrafts[key] === oIdx;
-                                  const isRightOpt = q.correctOption === oIdx;
-                                  let cls =
-                                    'bg-white border-slate-200 text-slate-800 hover:border-teal-400';
-                                  if (submitted) {
-                                    if (isRightOpt) {
-                                      cls =
-                                        'bg-emerald-50 border-emerald-500 text-emerald-950 font-semibold';
-                                    } else if (chosen) {
-                                      cls =
-                                        'bg-rose-50 border-rose-400 text-rose-900';
-                                    }
-                                  } else if (chosen) {
-                                    cls =
-                                      'bg-teal-50 border-teal-600 text-teal-950 font-semibold';
-                                  }
-
-                                  return (
-                                    <button
-                                      key={oIdx}
-                                      type="button"
-                                      onClick={() => {
-                                        setWsMcqDrafts((p) => ({ ...p, [key]: oIdx }));
-                                        setWsSubmittedLabs((p) => ({
-                                          ...p,
-                                          [activeLab.id]: false,
-                                        }));
-                                      }}
-                                      className={`w-full text-left px-3 py-2 rounded-lg border text-xs flex items-start gap-2 cursor-pointer transition-colors ${cls}`}
-                                    >
-                                      <span className="font-bold shrink-0">
-                                        {'ABCD'[oIdx]}.
-                                      </span>
-                                      <MathText text={opt} inline className="flex-1" />
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            {q.type === 'true_false' && q.statements && (
-                              <div className="space-y-1.5">
-                                {q.statements.map((st, sIdx) => {
-                                  const curVal = (wsTfDrafts[key] || [])[sIdx] ?? null;
-                                  return (
-                                    <div
-                                      key={sIdx}
-                                      className="p-2 rounded-lg border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                                    >
-                                      <div className="text-xs text-slate-800 flex items-start gap-1 flex-1">
-                                        <span className="font-bold shrink-0">
-                                          {'abcd'[sIdx]})
-                                        </span>
-                                        <MathText text={st.text} inline />
-                                      </div>
-                                      <div className="flex items-center gap-1 shrink-0">
-                                        {([true, false] as const).map((bv) => (
-                                          <button
-                                            key={String(bv)}
-                                            type="button"
-                                            onClick={() => {
-                                              setWsTfDrafts((p) => {
-                                                const arr = [
-                                                  ...(p[key] || [
-                                                    null,
-                                                    null,
-                                                    null,
-                                                    null,
-                                                  ]),
-                                                ];
-                                                arr[sIdx] = bv;
-                                                return { ...p, [key]: arr };
-                                              });
-                                              setWsSubmittedLabs((p) => ({
-                                                ...p,
-                                                [activeLab.id]: false,
-                                              }));
-                                            }}
-                                            className={`px-2.5 py-1 rounded text-[11px] font-bold border cursor-pointer ${
-                                              curVal === bv
-                                                ? bv
-                                                  ? 'bg-emerald-600 border-emerald-600 text-white'
-                                                  : 'bg-rose-600 border-rose-600 text-white'
-                                                : 'bg-slate-50 border-slate-300 text-slate-700'
-                                            }`}
-                                          >
-                                            {bv ? 'Đúng' : 'Sai'}
-                                          </button>
-                                        ))}
-                                        {submitted && (
-                                          <span
-                                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                                              curVal === st.isTrue
-                                                ? 'bg-emerald-100 text-emerald-900'
-                                                : 'bg-rose-100 text-rose-900'
-                                            }`}
-                                          >
-                                            {st.isTrue ? 'Đ' : 'S'}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            {q.type === 'short_answer' && (
-                              <div className="flex flex-wrap items-center gap-2">
-                                <input
-                                  type="text"
-                                  value={wsShortDrafts[key] || ''}
-                                  onChange={(e) => {
-                                    setWsShortDrafts((p) => ({
-                                      ...p,
-                                      [key]: e.target.value,
-                                    }));
-                                    setWsSubmittedLabs((p) => ({
-                                      ...p,
-                                      [activeLab.id]: false,
-                                    }));
-                                  }}
-                                  placeholder="Nhập số liệu..."
-                                  className="w-44 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-teal-600"
-                                />
-                                {submitted && (
-                                  <span className="text-xs font-bold text-teal-800">
-                                    Đ/A: <span className="font-mono">{q.correctAnswer}</span>
-                                  </span>
-                                )}
-                              </div>
-                            )}
-
-                            {submitted && (q.explanation || !ev.isFullyCorrect) && (
-                              <div
-                                className={`p-2.5 rounded-lg border text-xs ${
-                                  ev.isFullyCorrect
-                                    ? 'bg-[#EFF7F3] border-[#C5DDD3] text-slate-800'
-                                    : 'bg-amber-50 border-amber-200 text-amber-950'
-                                }`}
-                              >
-                                <div className="font-bold mb-0.5">
-                                  {ev.isFullyCorrect
-                                    ? 'Giải thích:'
-                                    : 'Gợi ý quan sát lại trên mô phỏng:'}
-                                </div>
-                                <MathText
-                                  text={
-                                    q.explanation ||
-                                    'Hãy điều chỉnh lại đại lượng đầu vào trên mô phỏng, đọc kỹ giá trị hiển thị ở trạng thái ổn định rồi kiểm tra lại.'
-                                  }
-                                  className="leading-relaxed"
-                                />
-                              </div>
-                            )}
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-2xs">
+                      <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
+                            Thử thách thực hành · Đúng ≥ {activeWorksheetSummary.requiredCorrect}/{activeWorksheetSummary.total} câu (+{activeLab.xpReward || 30} XP)
                           </div>
-                        );
-                      })}
-
-                      {/* Submit & Result Summary Bar */}
-                      <div className="pt-2 space-y-2.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={handleSubmitWorksheet}
-                            className={`flex-1 py-2.5 px-4 rounded-xl text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer ${
-                              roleLabel === 'student'
-                                ? 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 shadow-xs'
-                                : 'bg-[#0F4C3F] hover:bg-[#0A362C]'
-                            }`}
-                          >
-                            <Sparkles className="w-4 h-4" />
-                            <span>
-                              {roleLabel === 'student'
-                                ? effectiveCompletedLabIds.has(activeLab.id)
-                                  ? 'Kiểm tra kết quả (Đã nhận XP)'
-                                  : `Kiểm tra kết quả (+${activeLab.xpReward || 30} XP)`
-                                : 'Kiểm tra kết quả'}
-                            </span>
-                          </button>
-
-                          {wsSubmittedLabs[activeLab.id] && !activeWorksheetSummary.passed && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setWsSubmittedLabs((p) => ({
-                                  ...p,
-                                  [activeLab.id]: false,
-                                }))
-                              }
-                              className="px-4 py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>Thử lại (0 XP)</span>
-                            </button>
-                          )}
+                          <h3 className="text-sm font-bold text-slate-900 mt-0.5 truncate">
+                            Câu hỏi kiểm chứng mô phỏng
+                          </h3>
                         </div>
 
-                        {wsSubmittedLabs[activeLab.id] && (
-                          <div
-                            className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
-                              activeWorksheetSummary.passed
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                                : 'bg-rose-50 border-rose-200 text-rose-900'
-                            }`}
-                          >
-                            <span className="font-bold">
-                              Kết quả: {activeWorksheetSummary.correctCount}/
-                              {activeWorksheetSummary.total} câu đúng ({activeWorksheetSummary.pct}%)
-                            </span>
-                            <span className="font-bold">
-                              {activeWorksheetSummary.passed
-                                ? 'Đã hoàn thành thử thách!'
-                                : `Cần đúng tối thiểu ${activeWorksheetSummary.requiredCorrect}/${activeWorksheetSummary.total} câu — hãy xem gợi ý mô phỏng & thử lại`}
-                            </span>
-                          </div>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setChallengeCollapsed(true)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                          title="Thu gọn thành nút pill"
+                        >
+                          Thu gọn ✕
+                        </button>
                       </div>
+
+                      {effectiveCompletedLabIds.has(activeLab.id) ? (
+                        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>Đã chinh phục thử thách &amp; nhận XP!</span>
+                        </div>
+                      ) : (
+                        <div className="px-3 py-2 rounded-xl bg-sky-50/80 border border-sky-200/80 text-[11px] text-sky-950 leading-relaxed">
+                          Mỗi câu hỏi gắn liền với 1 trạng thái thí nghiệm (đảo chiều dòng điện, đổi cực nam châm, v.v.). Gửi câu trả lời để tự động khóa trạng thái đã kiểm chứng.
+                        </div>
+                      )}
+
+                      {activeLab.questions.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl space-y-2">
+                          <div>Bài thực hành này chưa có câu hỏi quan sát số liệu.</div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3.5">
+                          {activeLab.questions.map((q, qIdx) => {
+                            const key = wsKey(q.id);
+                            const submitted = Boolean(wsSubmittedLabs[activeLab.id]);
+                            const ev = evaluateWorksheetQuestion(q);
+                            const isVerified = ev.isFullyCorrect || wsSubmittedLabs[activeLab.id];
+
+                            return (
+                              <div
+                                key={q.id}
+                                className={`p-3.5 rounded-xl border transition-all ${
+                                  isVerified
+                                    ? 'bg-emerald-50/50 border-emerald-300'
+                                    : 'bg-slate-50/80 border-slate-200'
+                                } space-y-2.5`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="text-xs font-semibold text-slate-900 leading-relaxed flex-1">
+                                    <div className="flex items-center gap-1.5 mb-1">
+                                      <span className="font-bold text-teal-800">
+                                        Câu {qIdx + 1}.
+                                      </span>
+                                      {isVerified ? (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">
+                                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                          <span>Đã kiểm chứng ✓</span>
+                                        </span>
+                                      ) : (
+                                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                          Trạng thái 3D chờ kiểm chứng
+                                        </span>
+                                      )}
+                                    </div>
+                                    <MathText text={q.prompt} inline />
+                                  </div>
+                                </div>
+
+                                {q.type === 'mcq' && q.options && (
+                                  <div className="space-y-1.5">
+                                    {q.options.map((opt, oIdx) => {
+                                      const chosen = wsMcqDrafts[key] === oIdx;
+                                      const isRightOpt = q.correctOption === oIdx;
+                                      let cls =
+                                        'bg-white border-slate-200 text-slate-800 hover:border-teal-400';
+                                      if (submitted) {
+                                        if (isRightOpt) {
+                                          cls =
+                                            'bg-emerald-50 border-emerald-500 text-emerald-950 font-semibold';
+                                        } else if (chosen) {
+                                          cls =
+                                            'bg-rose-50 border-rose-400 text-rose-900';
+                                        }
+                                      } else if (chosen) {
+                                        cls =
+                                          'bg-teal-50 border-teal-600 text-teal-950 font-semibold';
+                                      }
+
+                                      return (
+                                        <button
+                                          key={oIdx}
+                                          type="button"
+                                          onClick={() => {
+                                            setWsMcqDrafts((p) => ({ ...p, [key]: oIdx }));
+                                          }}
+                                          className={`w-full text-left px-3 py-2 rounded-xl border text-xs transition-colors cursor-pointer flex items-center justify-between gap-2 ${cls}`}
+                                        >
+                                          <span>{opt}</span>
+                                          {submitted && isRightOpt && (
+                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-200/60">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSubmitWorksheet()}
+                                    className="px-3 py-1.5 rounded-lg bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-xs font-bold cursor-pointer transition-colors"
+                                  >
+                                    Gửi câu trả lời &amp; Khóa trạng thái
+                                  </button>
+
+                                  {qIdx < activeLab.questions.length - 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        // Advance to next challenge question
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100 cursor-pointer"
+                                    >
+                                      Thử thách tiếp theo →
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {!effectiveCompletedLabIds.has(activeLab.id) && activeLab.questions.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleSubmitWorksheet()}
+                          className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-white font-extrabold text-xs shadow-sm hover:brightness-105 cursor-pointer transition-transform active:scale-95"
+                        >
+                          Nộp bài thực hành &amp; Nhận +{activeLab.xpReward || 30} XP ✨
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

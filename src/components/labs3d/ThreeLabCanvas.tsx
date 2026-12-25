@@ -102,6 +102,9 @@ export function ThreeLabCanvas({
     target: new THREE.Vector3(...initialCamera.target),
   });
 
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+
   useEffect(() => {
     if (!expanded) return;
     const onKey = (e: KeyboardEvent) => {
@@ -166,6 +169,8 @@ export function ThreeLabCanvas({
     controls.maxDistance = 18;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.update();
+    cameraRef.current = camera;
+    controlsRef.current = controls;
 
     const cancelTransition = () => {
       camTransitionRef.current.active = false;
@@ -455,6 +460,41 @@ export function ThreeLabCanvas({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+          <div className="inline-flex items-center bg-slate-900/90 border border-slate-700/80 rounded-lg overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                const cam = cameraRef.current;
+                const ctrl = controlsRef.current;
+                if (!cam || !ctrl) return;
+                const dir = cam.position.clone().sub(ctrl.target);
+                dir.multiplyScalar(0.85);
+                cam.position.copy(ctrl.target).add(dir);
+                ctrl.update();
+              }}
+              title="Phóng to (+)"
+              className="px-2.5 py-1 text-slate-200 hover:bg-slate-800 text-xs font-bold cursor-pointer transition-colors border-r border-slate-700/70"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const cam = cameraRef.current;
+                const ctrl = controlsRef.current;
+                if (!cam || !ctrl) return;
+                const dir = cam.position.clone().sub(ctrl.target);
+                dir.multiplyScalar(1.18);
+                cam.position.copy(ctrl.target).add(dir);
+                ctrl.update();
+              }}
+              title="Thu nhỏ (-)"
+              className="px-2.5 py-1 text-slate-200 hover:bg-slate-800 text-xs font-bold cursor-pointer transition-colors"
+            >
+              −
+            </button>
+          </div>
+
           {cameraPresets?.map((preset) => {
             const active = activePresetId === preset.id;
             return (
@@ -480,7 +520,7 @@ export function ThreeLabCanvas({
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-700/80 text-slate-200 hover:bg-slate-800 text-[11px] font-semibold cursor-pointer transition-colors"
           >
             <RotateCcw className="w-3 h-3" />
-            <span>Góc chuẩn</span>
+            <span>Đặt lại góc nhìn</span>
           </button>
         </div>
       </div>
