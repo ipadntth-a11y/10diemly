@@ -317,7 +317,8 @@ export async function saveStudentAvatarConfigToProfile(
 export async function awardLabIdToUserProfile(
   uid: string,
   labId: string,
-  gamificationJson?: string
+  gamificationJson?: string,
+  options?: { throwOnError?: boolean }
 ): Promise<void> {
   const cleanLabId = (labId || '').trim().slice(0, 128);
   if (!uid || !cleanLabId) return;
@@ -330,6 +331,9 @@ export async function awardLabIdToUserProfile(
     });
   } catch (err) {
     console.warn('Could not append awardedLabId to user profile:', userPath, err);
+    if (options?.throwOnError) {
+      throw err;
+    }
   }
 }
 

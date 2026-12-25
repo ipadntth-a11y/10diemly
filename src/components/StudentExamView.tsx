@@ -231,6 +231,8 @@ import {
   PRACTICE_XP_DAILY_CAP,
   PRACTICE_XP_PER_ATTEMPT_CAP,
 } from '../utils/examMode';
+import { countClaimableQuests } from '../utils/systemQuests';
+import { SystemQuestsView } from './SystemQuestsView';
 import { MysteryBoxModal } from './MysteryBoxModal';
 import {
   calculateEntryXp,
@@ -252,7 +254,8 @@ import {
 import {
   applyTeacherXpRebaselineToClientState,
   awardPracticeXP,
-  awardXP,
+  awardXPAndUpdateStreak,
+  claimSystemQuestReward,
   consumeDoubleXpCardForSubmission,
   equipStudentNameFrame,
   evaluateRewardMilestones,
@@ -262,6 +265,7 @@ import {
   MYSTERY_REWARDS_UPDATED_EVENT,
   openPendingMysteryBox,
   pinStudentDisplayShowcase,
+  recordQuestAction,
   saveStudentAvatarPreference,
   saveStudentRewardState,
   toggleDoubleXpArmed,
@@ -286,6 +290,7 @@ interface StudentExamViewProps {
   initialClassCode?: string;
   initialStudentPage?:
     | 'home'
+    | 'quests'
     | 'practice'
     | 'exam'
     | 'wrong_bank'
@@ -640,6 +645,7 @@ export function StudentExamView({
   // Student learning overview, theory review & journal state
   const [studentPage, setStudentPage] = useState<
     | 'home'
+    | 'quests'
     | 'practice'
     | 'exam'
     | 'review_submissions'
@@ -1262,12 +1268,37 @@ export function StudentExamView({
       ...baseStudentProgression,
       totalXp:
         canonicalMetrics.totalXp +
-        Math.max(0, Math.round(rewardState.practiceXpTotal || 0)),
+        Math.max(0, Math.round(rewardState.practiceXpTotal || 0)) +
+        Math.max(0, Math.round(rewardState.quests?.claimedQuestXpTotal || 0)),
       examXp: canonicalMetrics.xpLamBai,
       theoryXp: canonicalMetrics.xpLiThuyet,
       labXp: canonicalMetrics.xpThucHanh,
     }),
-    [baseStudentProgression, canonicalMetrics, rewardState.practiceXpTotal]
+    [
+      baseStudentProgression,
+      canonicalMetrics,
+      rewardState.practiceXpTotal,
+      rewardState.quests?.claimedQuestXpTotal,
+    ]
+  );
+
+  const effectiveCurrentStreak = useMemo(
+    () =>
+      Math.max(
+        resolveActiveStreakDisplay(rewardState.streak, rewardState.lastActiveDate),
+        dailyStreak.streakCount
+      ),
+    [rewardState.streak, rewardState.lastActiveDate, dailyStreak.streakCount]
+  );
+
+  const claimableQuestsCount = useMemo(
+    () =>
+      countClaimableQuests({
+        questState: rewardState.quests,
+        currentStreak: effectiveCurrentStreak,
+        todayCompleted: dailyStreak.todayCompleted,
+      }),
+    [rewardState.quests, effectiveCurrentStreak, dailyStreak.todayCompleted]
   );
 
   const refreshStudentJournal = useCallback(async () => {
@@ -3416,16 +3447,50 @@ export function StudentExamView({
       if (conqueredKeys.length > 0) {
         recordConqueredQuestions(conqueredKeys);
       }
+      const hasHandwrittenSubmission =
+        Boolean(
+          Array.isArray(finalResult.submissionImageUrls) &&
+            finalResult.submissionImageUrls.length > 0
+        ) ||
+        displayAnswers.some((ans) => {
+          if (ans.type !== 'essay') return false;
+          const resolved = resolveEssayImageForAnswer(
+            ans,
+            displayAnswers,
+            examSnapshot.questions
+          );
+          return (
+            Boolean(resolved.imageDataUrl) ||
+            Boolean(ans.imageUrls && ans.imageUrls.length > 0) ||
+            (ans.textAnswer ?? '').trim().length > 0
+          );
+        });
+
+      let stateWithQuests = recordQuestAction({
+        studentKey: studentJournalKey,
+        actionKey: 'complete_quiz_or_practice',
+        delta: 1,
+        state: latestRewardState,
+      });
+      if (hasHandwrittenSubmission) {
+        stateWithQuests = recordQuestAction({
+          studentKey: studentJournalKey,
+          actionKey: 'submit_handwritten_homework',
+          delta: 1,
+          state: stateWithQuests,
+        });
+      }
+
       if (finalXpInfo.xp > 0) {
-        const awarded = awardXP({
+        const awarded = awardXPAndUpdateStreak({
           studentKey: studentJournalKey,
           amount: finalXpInfo.xp,
           source: 'exam_submit',
-          state: latestRewardState,
+          state: stateWithQuests,
         });
         persistAndSyncRewards(awarded.state);
-      } else if (appliedMultiplier) {
-        persistAndSyncRewards(latestRewardState);
+      } else {
+        persistAndSyncRewards(stateWithQuests);
       }
       void refreshStudentJournal();
     }
@@ -4054,6 +4119,7 @@ export function StudentExamView({
   const allStudentNavItems: Array<{
     id:
       | 'home'
+      | 'quests'
       | 'practice'
       | 'wrong_bank'
       | 'theory'
@@ -4068,6 +4134,7 @@ export function StudentExamView({
     icon: typeof Home;
   }> = [
     { id: 'home', label: 'Khám phá', icon: Home },
+    { id: 'quests', label: 'Nhiệm vụ', icon: Gift },
     { id: 'practice', label: 'Luyện tập', icon: BookOpen },
     { id: 'wrong_bank', label: 'Sổ tay câu sai', icon: Flag },
     { id: 'theory', label: 'Ôn luyện lí thuyết', icon: Lightbulb },
@@ -4309,6 +4376,11 @@ export function StudentExamView({
                           }`}
                         >
                           {wrongNotebookItems.length}
+                        </span>
+                      )}
+                      {item.id === 'quests' && claimableQuestsCount > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[#EA580C] text-white text-[10px] font-extrabold leading-none shrink-0 tabular-nums">
+                          {claimableQuestsCount}
                         </span>
                       )}
                       {item.id === 'inbox' && unreadTeacherReplies > 0 && (
@@ -4865,6 +4937,9 @@ export function StudentExamView({
                       }`}
                     >
                       <Icon className="w-4 h-4" />
+                      {item.id === 'quests' && claimableQuestsCount > 0 && (
+                        <span className="w-2 h-2 rounded-full bg-[#EA580C] absolute top-1 right-1" />
+                      )}
                       {item.id === 'inbox' && unreadTeacherReplies > 0 && (
                         <span className="w-2 h-2 rounded-full bg-rose-500 absolute top-1 right-1" />
                       )}
@@ -5440,6 +5515,45 @@ export function StudentExamView({
               setStudentPage('lab');
             }}
             onGoToProgress={() => setStudentPage('progress')}
+          />
+        ) : phase !== 'taking' && studentPage === 'quests' ? (
+          <SystemQuestsView
+            studentName={maskedStudentName}
+            rewardState={rewardState}
+            currentStreak={effectiveCurrentStreak}
+            todayCompleted={dailyStreak.todayCompleted}
+            onClaimQuest={(questId) => {
+              const res = claimSystemQuestReward({
+                studentKey: studentJournalKey,
+                questId,
+                currentStreak: effectiveCurrentStreak,
+                todayCompleted: dailyStreak.todayCompleted,
+                state: rewardState,
+              });
+              if (res.success) {
+                persistAndSyncRewards(res.state);
+              }
+            }}
+            onNavigateTarget={(target) => {
+              if (target === 'lab') {
+                setLabTabIntent('virtual');
+                setStudentPage('lab');
+              } else if (target === 'exam') {
+                if (isGuestMode) {
+                  setExamModeChoice('practice');
+                  setStudentPage('practice');
+                } else {
+                  setExamModeChoice('exam');
+                  setStudentPage('exam');
+                  setPhase('setup');
+                }
+              } else if (target === 'theory') {
+                setStudentPage('theory');
+              } else {
+                setExamModeChoice('practice');
+                setStudentPage('practice');
+              }
+            }}
           />
         ) : phase !== 'taking' && studentPage === 'practice' ? (
           <StudentPracticeView

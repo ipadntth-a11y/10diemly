@@ -16,6 +16,17 @@ import {
   type PracticeXpCalcResult,
 } from './examMode';
 import {
+  createEmptyQuestState,
+  evaluateSystemQuests,
+  incrementQuestActionInState,
+  mergeQuestStates,
+  sanitizeQuestState,
+  SYSTEM_QUEST_DEFINITIONS,
+  type QuestActionKey,
+  type QuestDefinition,
+  type StudentQuestState,
+} from './systemQuests';
+import {
   COMPLETED_WORKSHEET_STORAGE_KEY,
   loadCompletedWorksheetIds,
   loadMasteredFormIds,
@@ -175,6 +186,7 @@ export interface StudentRewardState {
   practiceXpDate?: string | null;
   practiceXpToday?: number;
   practiceXpTotal?: number;
+  quests?: StudentQuestState;
 }
 
 export function createEmptyRewardState(): StudentRewardState {
@@ -202,6 +214,7 @@ export function createEmptyRewardState(): StudentRewardState {
     practiceXpDate: null,
     practiceXpToday: 0,
     practiceXpTotal: 0,
+    quests: createEmptyQuestState(),
   };
 }
 
@@ -353,6 +366,7 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
       typeof rec.practiceXpTotal === 'number' && Number.isFinite(rec.practiceXpTotal)
         ? Math.max(0, Math.round(rec.practiceXpTotal))
         : 0,
+    quests: sanitizeQuestState(rec.quests),
   };
 }
 
@@ -545,6 +559,7 @@ export function mergeCloudRewardState(
       avatarConfig: local.avatarConfig || cloud.avatarConfig || null,
       ...mergeStreakState(local, cloud),
       ...mergePracticeXpState(local, cloud),
+      quests: mergeQuestStates(local.quests, cloud.quests),
     };
     return saveStudentRewardState(studentKey, merged);
   } catch {
@@ -624,6 +639,118 @@ export function awardXP(params: AwardXpParams): AwardXpResult {
 }
 
 export const addXP = awardXP;
+export const awardXPAndUpdateStreak = awardXP;
+
+export function recordQuestAction(params: {
+  studentKey: string;
+  actionKey: QuestActionKey;
+  delta?: number;
+  now?: Date;
+  state?: StudentRewardState;
+}): StudentRewardState {
+  const now = params.now ?? new Date();
+  const base = params.state
+    ? sanitizeRewardState(params.state)
+    : loadStudentRewardState(params.studentKey);
+  const nextQuests = incrementQuestActionInState(
+    base.quests,
+    params.actionKey,
+    params.delta ?? 1,
+    now
+  );
+  return saveStudentRewardState(params.studentKey, {
+    ...base,
+    quests: nextQuests,
+  });
+}
+
+export interface ClaimQuestRewardResult {
+  success: boolean;
+  quest: QuestDefinition | null;
+  xpAwarded: number;
+  state: StudentRewardState;
+  streak: number;
+  lastActiveDate: string | null;
+  streakUpdated: boolean;
+}
+
+/**
+ * Claims a completed system quest reward and ALWAYS routes the XP payout
+ * through the unified awardXPAndUpdateStreak function to maintain streak
+ * in Asia/Ho_Chi_Minh timezone.
+ */
+export function claimSystemQuestReward(params: {
+  studentKey: string;
+  questId: string;
+  currentStreak: number;
+  todayCompleted?: boolean;
+  now?: Date;
+  state?: StudentRewardState;
+}): ClaimQuestRewardResult {
+  const now = params.now ?? new Date();
+  const base = params.state
+    ? sanitizeRewardState(params.state)
+    : loadStudentRewardState(params.studentKey);
+  const questState = sanitizeQuestState(base.quests, now);
+
+  const views = evaluateSystemQuests({
+    questState,
+    currentStreak: params.currentStreak,
+    todayCompleted: params.todayCompleted,
+    now,
+  });
+  const target = views.find((v) => v.quest.id === params.questId);
+  if (!target || !target.canClaim) {
+    return {
+      success: false,
+      quest: target?.quest ?? SYSTEM_QUEST_DEFINITIONS.find((q) => q.id === params.questId) ?? null,
+      xpAwarded: 0,
+      state: base,
+      streak: Math.max(0, Math.floor(base.streak || 0)),
+      lastActiveDate: isValidIsoDateStr(base.lastActiveDate) ? base.lastActiveDate.trim() : null,
+      streakUpdated: false,
+    };
+  }
+
+  const q = target.quest;
+  const nextQuestState: StudentQuestState = {
+    ...questState,
+    dailyClaimedIds:
+      q.tab === 'daily'
+        ? Array.from(new Set([...questState.dailyClaimedIds, q.id]))
+        : questState.dailyClaimedIds,
+    weeklyClaimedIds:
+      q.tab === 'weekly'
+        ? Array.from(new Set([...questState.weeklyClaimedIds, q.id]))
+        : questState.weeklyClaimedIds,
+    milestoneClaimedIds:
+      q.tab === 'milestone'
+        ? Array.from(new Set([...questState.milestoneClaimedIds, q.id]))
+        : questState.milestoneClaimedIds,
+    claimedQuestXpTotal: questState.claimedQuestXpTotal + q.xpReward,
+  };
+
+  const awarded = awardXPAndUpdateStreak({
+    studentKey: params.studentKey,
+    amount: q.xpReward,
+    source: `quest_${q.tab}_${q.id}`,
+    now,
+    state: {
+      ...base,
+      quests: nextQuestState,
+    },
+  });
+
+  return {
+    success: true,
+    quest: q,
+    xpAwarded: awarded.xpAwarded,
+    state: awarded.state,
+    streak: awarded.streak,
+    lastActiveDate: awarded.lastActiveDate,
+    streakUpdated: awarded.streakUpdated,
+  };
+}
 
 function mergePracticeXpState(
   local: StudentRewardState,
@@ -705,10 +832,16 @@ export function awardPracticeXP(params: AwardPracticeXpParams): AwardPracticeXpR
     practiceXpDate: todayVn,
     practiceXpToday: nextToday,
     practiceXpTotal: nextTotal,
+    quests: incrementQuestActionInState(
+      base.quests,
+      'complete_quiz_or_practice',
+      1,
+      now
+    ),
   };
 
   if (calc.xpToAward > 0) {
-    const xpRes = awardXP({
+    const xpRes = awardXPAndUpdateStreak({
       studentKey: params.studentKey,
       amount: calc.xpToAward,
       source: params.source || 'practice_exam',
@@ -1062,11 +1195,17 @@ export function awardTheoryQuizCompletion(params: {
     awardedChapterIds: Array.from(awardedChapterSet),
     theoryAwardedAtById: nextTheoryTimes,
     chapterAwardedAtById: nextChapterTimes,
+    quests: incrementQuestActionInState(
+      prev.quests,
+      'complete_quiz_or_practice',
+      1,
+      new Date(nowMs)
+    ),
   };
 
   const nextState =
     xpGained > 0
-      ? awardXP({
+      ? awardXPAndUpdateStreak({
           studentKey,
           amount: xpGained,
           source: 'theory_quiz',
@@ -1118,11 +1257,17 @@ export function awardLabChallengeCompletion(params: {
     ...prev,
     awardedLabIds: Array.from(awardedLabSet),
     labAwardedAtById: nextLabTimes,
+    quests: incrementQuestActionInState(
+      prev.quests,
+      'complete_3d_lab',
+      1,
+      new Date(nowMs)
+    ),
   };
 
   const nextState =
     xpGained > 0
-      ? awardXP({
+      ? awardXPAndUpdateStreak({
           studentKey,
           amount: xpGained,
           source: 'lab_challenge',

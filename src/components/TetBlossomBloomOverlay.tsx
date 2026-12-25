@@ -156,7 +156,7 @@ export function TetBlossomBloomOverlay({
       <svg
         viewBox="0 0 180 150"
         fill="none"
-        className="tet-blossom-cluster absolute top-11 md:top-0 left-0 w-24 sm:w-32 md:w-36 h-auto opacity-95"
+        className="tet-blossom-cluster pointer-events-none absolute top-11 md:top-0 left-0 w-24 sm:w-32 md:w-36 h-auto opacity-95"
         style={{
           transformOrigin: '0% 0%',
           ['--bloom-dur' as string]: '720ms',
@@ -194,7 +194,7 @@ export function TetBlossomBloomOverlay({
       <svg
         viewBox="0 0 190 155"
         fill="none"
-        className="tet-blossom-cluster absolute top-11 md:top-12 right-0 w-24 sm:w-32 md:w-40 h-auto opacity-95"
+        className="tet-blossom-cluster pointer-events-none absolute top-11 md:top-12 right-0 w-24 sm:w-32 md:w-40 h-auto opacity-95"
         style={{
           transformOrigin: '100% 0%',
           ['--bloom-dur' as string]: '780ms',
@@ -232,7 +232,7 @@ export function TetBlossomBloomOverlay({
       <svg
         viewBox="0 0 170 140"
         fill="none"
-        className="tet-blossom-cluster hidden sm:block absolute bottom-0 left-0 w-28 md:w-36 h-auto opacity-90"
+        className="tet-blossom-cluster pointer-events-none hidden sm:block absolute bottom-0 left-0 w-28 md:w-36 h-auto opacity-90"
         style={{
           transformOrigin: '0% 100%',
           ['--bloom-dur' as string]: '830ms',
@@ -262,7 +262,7 @@ export function TetBlossomBloomOverlay({
       <svg
         viewBox="0 0 170 140"
         fill="none"
-        className="tet-blossom-cluster hidden sm:block absolute bottom-0 right-0 w-28 md:w-36 h-auto opacity-90"
+        className="tet-blossom-cluster pointer-events-none hidden sm:block absolute bottom-0 right-0 w-28 md:w-36 h-auto opacity-90"
         style={{
           transformOrigin: '100% 100%',
           ['--bloom-dur' as string]: '880ms',

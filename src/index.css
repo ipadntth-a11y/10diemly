@@ -353,6 +353,7 @@
 }
 
 .seasonal-particle-snow {
+  pointer-events: none;
   will-change: transform, opacity;
   animation: seasonalFallSnow var(--fall-dur, 12s) linear var(--fall-delay, 0s) infinite;
 }
@@ -384,6 +385,7 @@
 }
 
 .tet-blossom-cluster {
+  pointer-events: none;
   will-change: transform, opacity;
   animation-name: tetBlossomBloom;
   animation-duration: var(--bloom-dur, 760ms);
