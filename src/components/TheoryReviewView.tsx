@@ -8,10 +8,12 @@ import {
   ClipboardCheck,
   Compass,
   FileText,
-  FlaskConical,
+  Flame,
   GraduationCap,
   HelpCircle,
   Layers,
+  List,
+  Loader2,
   Maximize2,
   RotateCcw,
   Search,
@@ -21,6 +23,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import {
   GRADE_CURRICULUM_PACKS,
   type PhysicsGradeId,
@@ -40,8 +43,10 @@ import type {
   TheoryTopic,
 } from '../data/vatLi12TheoryData';
 import type { ReferenceMaterial, StudentJournalEntry } from '../types';
+import { resolveActiveStreakDisplay } from '../utils/dailyStreak';
 import {
   awardTheoryQuizCompletion,
+  loadStudentRewardState,
   type StudentRewardState,
 } from '../utils/mysteryRewards';
 import {
@@ -50,8 +55,7 @@ import {
   THEORY_UPDATED_EVENT,
 } from '../utils/studentGamification';
 import { MathText } from './MathText';
-import { TheoryDiagram } from './TheoryDiagramSvg';
-import { TheoryTopicSchematic } from './TheoryTopicSchematic';
+import { TheoryInteractiveLabPanel } from './TheoryInteractiveLabPanel';
 
 interface TheoryReviewViewProps {
   referenceMaterials?: ReferenceMaterial[];
@@ -123,6 +127,9 @@ export function TheoryReviewView({
   awardedChapterIds = [],
   onTheoryQuizCompleted,
 }: TheoryReviewViewProps) {
+  const { effectiveTheme } = useAppTheme();
+  const isTet = effectiveTheme === 'tet';
+
   const [activeGrade, setActiveGrade] = useState<PhysicsGradeId>(initialGrade);
   const [selectedChapterId, setSelectedChapterId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -130,22 +137,37 @@ export function TheoryReviewView({
     GRADE_CURRICULUM_PACKS[initialGrade].chapters[0]?.topics[0]?.id || ''
   );
   const [activeFormFilterId, setActiveFormFilterId] = useState<string | null>(null);
+  const [isTocOpen, setIsTocOpen] = useState(false);
+
   const [masteredIds, setMasteredIds] = useState<Set<string>>(() => loadMasteredFormIds());
   const [needsReviewIds, setNeedsReviewIds] = useState<Set<string>>(() => new Set());
   const [showRefSummaries, setShowRefSummaries] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [quickPickByQuestionId, setQuickPickByQuestionId] = useState<
+    Record<string, number | boolean>
+  >({});
+
+  const [localStreakCount, setLocalStreakCount] = useState<number>(() => {
+    const r = loadStudentRewardState(studentKey);
+    return resolveActiveStreakDisplay(r.streak, r.lastActiveDate);
+  });
+
   const [xpRewardBanner, setXpRewardBanner] = useState<{
     xpGained: number;
     formTitle: string;
     newRankTitle?: string;
     chapterBonus?: boolean;
   } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
   const [activeQuizModal, setActiveQuizModal] = useState<{
     form: TheoryForm;
     chapter: TheoryChapter;
     questions: TheoryMiniQuizQuestion[];
   } | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number | boolean>>({});
+  const [isSubmittingQuiz, setIsSubmittingQuiz] = useState(false);
+  const [quizError, setQuizError] = useState<string | null>(null);
   const [quizResult, setQuizResult] = useState<{
     submitted: boolean;
     correctCount: number;
@@ -157,6 +179,7 @@ export function TheoryReviewView({
     chapterBonus: boolean;
     newRankTitle?: string;
   } | null>(null);
+
   const [zoomedIllustration, setZoomedIllustration] = useState<{
     src: string;
     alt: string;
@@ -174,8 +197,15 @@ export function TheoryReviewView({
   }, [initialGrade]);
 
   useEffect(() => {
+    const r = loadStudentRewardState(studentKey);
+    setLocalStreakCount(resolveActiveStreakDisplay(r.streak, r.lastActiveDate));
+  }, [studentKey, awardedTheoryIds.length, awardedChapterIds.length]);
+
+  useEffect(() => {
     const syncMastered = () => {
       setMasteredIds(loadMasteredFormIds());
+      const r = loadStudentRewardState(studentKey);
+      setLocalStreakCount(resolveActiveStreakDisplay(r.streak, r.lastActiveDate));
     };
     window.addEventListener(THEORY_UPDATED_EVENT, syncMastered);
     window.addEventListener('storage', syncMastered);
@@ -183,7 +213,7 @@ export function TheoryReviewView({
       window.removeEventListener(THEORY_UPDATED_EVENT, syncMastered);
       window.removeEventListener('storage', syncMastered);
     };
-  }, []);
+  }, [studentKey]);
 
   const awardedTheorySet = useMemo(
     () => new Set(awardedTheoryIds),
@@ -319,162 +349,231 @@ export function TheoryReviewView({
     ? getTopicIllustration(activeEntry.topic.id, activeEntry.chapter.id)
     : null;
 
-  const visibleForms = useMemo(() => {
-    if (!activeEntry) return [];
-    if (!activeFormFilterId) return activeEntry.topic.forms;
-    const single = activeEntry.topic.forms.find((f) => f.id === activeFormFilterId);
-    return single ? [single] : activeEntry.topic.forms;
+  // Primary active form displayed cleanly on the 2-sheet worksheet
+  const activeForm: TheoryForm | null = useMemo(() => {
+    if (!activeEntry || activeEntry.topic.forms.length === 0) return null;
+    if (activeFormFilterId) {
+      return (
+        activeEntry.topic.forms.find((f) => f.id === activeFormFilterId) ||
+        activeEntry.topic.forms[0]
+      );
+    }
+    return activeEntry.topic.forms[0];
   }, [activeEntry, activeFormFilterId]);
 
+  const activeFormQuestions = useMemo(() => {
+    if (!activeEntry || !activeForm) return [];
+    return getMiniQuizQuestionsForForm(activeForm.id, activeEntry.chapter.id);
+  }, [activeEntry, activeForm]);
+
+  const quickQuestion = activeFormQuestions[0] || null;
+
   const openMiniQuiz = (form: TheoryForm, chapter: TheoryChapter) => {
-    const questions = getMiniQuizQuestionsForForm(form.id, chapter.id);
-    setQuizAnswers({});
-    setQuizResult(null);
-    setActiveQuizModal({ form, chapter, questions });
+    try {
+      const questions = getMiniQuizQuestionsForForm(form.id, chapter.id);
+      setQuizAnswers({});
+      setQuizResult(null);
+      setQuizError(null);
+      setActionError(null);
+      setActiveQuizModal({ form, chapter, questions });
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể mở bài luyện tập. Vui lòng thử lại.'
+      );
+    }
   };
 
   const handleRetryMiniQuiz = () => {
     setQuizAnswers({});
     setQuizResult(null);
+    setQuizError(null);
   };
 
-  const handleSubmitMiniQuiz = () => {
-    if (!activeQuizModal) return;
-    const { form, chapter, questions } = activeQuizModal;
-    let correctCount = 0;
-    questions.forEach((q) => {
-      const chosen = quizAnswers[q.id];
-      if (q.type === 'mcq' && chosen === q.correctOption) {
-        correctCount += 1;
-      } else if (q.type === 'true_false' && chosen === q.correctBool) {
-        correctCount += 1;
+  const handleSubmitMiniQuiz = async () => {
+    if (!activeQuizModal || isSubmittingQuiz) return;
+    setIsSubmittingQuiz(true);
+    setQuizError(null);
+    setActionError(null);
+
+    try {
+      const { form, chapter, questions } = activeQuizModal;
+      const unanswered = questions.filter((q) => quizAnswers[q.id] === undefined);
+      if (unanswered.length > 0) {
+        setQuizError(`Bạn còn ${unanswered.length} câu chưa chọn đáp án.`);
+        return;
       }
-    });
 
-    const totalCount = questions.length;
-    const requiredCount = getMiniQuizPassThreshold(totalCount);
-    const passed = correctCount >= requiredCount;
+      let correctCount = 0;
+      questions.forEach((q) => {
+        const chosen = quizAnswers[q.id];
+        if (q.type === 'mcq' && chosen === q.correctOption) {
+          correctCount += 1;
+        } else if (q.type === 'true_false' && chosen === q.correctBool) {
+          correctCount += 1;
+        }
+      });
 
-    if (!passed) {
+      const totalCount = questions.length;
+      const requiredCount = getMiniQuizPassThreshold(totalCount);
+      const passed = correctCount >= requiredCount;
+
+      if (!passed) {
+        setNeedsReviewIds((prev) => {
+          const next = new Set(prev);
+          next.add(form.id);
+          return next;
+        });
+        setQuizResult({
+          submitted: true,
+          correctCount,
+          totalCount,
+          requiredCount,
+          passed: false,
+          xpGained: 0,
+          alreadyAwarded: completedIds.has(form.id),
+          chapterBonus: false,
+        });
+        return;
+      }
+
       setNeedsReviewIds((prev) => {
+        if (!prev.has(form.id)) return prev;
         const next = new Set(prev);
-        next.add(form.id);
+        next.delete(form.id);
         return next;
       });
-      setQuizResult({
-        submitted: true,
-        correctCount,
-        totalCount,
-        requiredCount,
-        passed: false,
-        xpGained: 0,
-        alreadyAwarded: completedIds.has(form.id),
-        chapterBonus: false,
+
+      if (roleLabel !== 'student') {
+        setQuizResult({
+          submitted: true,
+          correctCount,
+          totalCount,
+          requiredCount,
+          passed: true,
+          xpGained: 0,
+          alreadyAwarded: true,
+          chapterBonus: false,
+        });
+        return;
+      }
+
+      const wasAlreadyCompleted = completedIds.has(form.id);
+      const prevProg = computeStudentProgression(
+        entries,
+        completedIds,
+        undefined,
+        undefined,
+        0,
+        undefined,
+        undefined,
+        undefined,
+        activeGrade,
+        awardedTheorySet,
+        awardedChapterSet
+      );
+
+      const chapterFormIds = chapter.topics.flatMap((t) => t.forms.map((f) => f.id));
+      // Unified XP + Vietnam-timezone streak award path (awardXPAndUpdateStreak)
+      const awardOutcome = awardTheoryQuizCompletion({
+        studentKey,
+        theoryId: form.id,
+        chapterId: chapter.id,
+        chapterFormIds,
       });
-      return;
-    }
 
-    setNeedsReviewIds((prev) => {
-      if (!prev.has(form.id)) return prev;
-      const next = new Set(prev);
-      next.delete(form.id);
-      return next;
-    });
+      const nextMastered = loadMasteredFormIds();
+      setMasteredIds(nextMastered);
 
-    if (roleLabel !== 'student') {
+      const nextAwardedTheory = new Set(awardOutcome.state.awardedTheoryIds);
+      const nextAwardedChapter = new Set(awardOutcome.state.awardedChapterIds);
+      const nextCompleted = new Set([...nextMastered, ...nextAwardedTheory]);
+
+      setLocalStreakCount(
+        resolveActiveStreakDisplay(
+          awardOutcome.state.streak,
+          awardOutcome.state.lastActiveDate
+        )
+      );
+
+      const nextProg = computeStudentProgression(
+        entries,
+        nextCompleted,
+        undefined,
+        undefined,
+        0,
+        undefined,
+        undefined,
+        undefined,
+        activeGrade,
+        nextAwardedTheory,
+        nextAwardedChapter
+      );
+
+      if (onTheoryQuizCompleted) {
+        await Promise.resolve(onTheoryQuizCompleted(awardOutcome.state));
+      }
+
+      const xpDelta = Math.max(0, nextProg.totalXp - prevProg.totalXp);
+      const actualXpGained = wasAlreadyCompleted ? 0 : Math.max(xpDelta, awardOutcome.xpGained);
+      const chapterBonus =
+        !wasAlreadyCompleted &&
+        (awardOutcome.chapterAwardedNow ||
+          nextProg.completedChaptersCount > prevProg.completedChaptersCount);
+      const newRankTitle =
+        nextProg.currentRank.level > prevProg.currentRank.level
+          ? nextProg.currentRank.title
+          : undefined;
+
+      if (actualXpGained > 0) {
+        setXpRewardBanner({
+          xpGained: actualXpGained,
+          formTitle: form.title,
+          newRankTitle,
+          chapterBonus,
+        });
+      }
+
       setQuizResult({
         submitted: true,
         correctCount,
         totalCount,
         requiredCount,
         passed: true,
-        xpGained: 0,
-        alreadyAwarded: true,
-        chapterBonus: false,
-      });
-      return;
-    }
-
-    const wasAlreadyCompleted = completedIds.has(form.id);
-    const prevProg = computeStudentProgression(
-      entries,
-      completedIds,
-      undefined,
-      undefined,
-      0,
-      undefined,
-      undefined,
-      undefined,
-      activeGrade,
-      awardedTheorySet,
-      awardedChapterSet
-    );
-
-    const chapterFormIds = chapter.topics.flatMap((t) => t.forms.map((f) => f.id));
-    const awardOutcome = awardTheoryQuizCompletion({
-      studentKey,
-      theoryId: form.id,
-      chapterId: chapter.id,
-      chapterFormIds,
-    });
-
-    const nextMastered = loadMasteredFormIds();
-    setMasteredIds(nextMastered);
-
-    const nextAwardedTheory = new Set(awardOutcome.state.awardedTheoryIds);
-    const nextAwardedChapter = new Set(awardOutcome.state.awardedChapterIds);
-    const nextCompleted = new Set([...nextMastered, ...nextAwardedTheory]);
-
-    const nextProg = computeStudentProgression(
-      entries,
-      nextCompleted,
-      undefined,
-      undefined,
-      0,
-      undefined,
-      undefined,
-      undefined,
-      activeGrade,
-      nextAwardedTheory,
-      nextAwardedChapter
-    );
-
-    onTheoryQuizCompleted?.(awardOutcome.state);
-
-    const xpDelta = Math.max(0, nextProg.totalXp - prevProg.totalXp);
-    const actualXpGained = wasAlreadyCompleted ? 0 : xpDelta;
-    const chapterBonus =
-      !wasAlreadyCompleted &&
-      (awardOutcome.chapterAwardedNow ||
-        nextProg.completedChaptersCount > prevProg.completedChaptersCount);
-    const newRankTitle =
-      nextProg.currentRank.level > prevProg.currentRank.level
-        ? nextProg.currentRank.title
-        : undefined;
-
-    if (actualXpGained > 0) {
-      setXpRewardBanner({
         xpGained: actualXpGained,
-        formTitle: form.title,
-        newRankTitle,
+        alreadyAwarded: wasAlreadyCompleted || actualXpGained === 0,
         chapterBonus,
+        newRankTitle,
       });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Không thể lưu kết quả hoặc cộng XP lúc này. Vui lòng thử lại.';
+      setQuizError(message);
+      setActionError(message);
+    } finally {
+      setIsSubmittingQuiz(false);
     }
-
-    setQuizResult({
-      submitted: true,
-      correctCount,
-      totalCount,
-      requiredCount,
-      passed: true,
-      xpGained: actualXpGained,
-      alreadyAwarded: wasAlreadyCompleted || actualXpGained === 0,
-      chapterBonus,
-      newRankTitle,
-    });
   };
 
-  // Optional pure-theory summaries from Teacher's Reference Bank (strictly knowledgeSummary only, NEVER questions)
+  const handleGoPrev = () => {
+    if (activeEntryIndex > 0) {
+      setSelectedTopicId(flatVisibleTopics[activeEntryIndex - 1].topic.id);
+      setActiveFormFilterId(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleGoNext = () => {
+    if (activeEntryIndex >= 0 && activeEntryIndex < flatVisibleTopics.length - 1) {
+      setSelectedTopicId(flatVisibleTopics[activeEntryIndex + 1].topic.id);
+      setActiveFormFilterId(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const theorySummariesFromBank = useMemo(
     () =>
       referenceMaterials.filter(
@@ -483,930 +582,831 @@ export function TheoryReviewView({
     [referenceMaterials]
   );
 
-  const progressPct = gradeFormStats.pct;
+  const isFormCompleted = activeForm ? completedIds.has(activeForm.id) : false;
+  const isFormNeedsReview = activeForm
+    ? !isFormCompleted && needsReviewIds.has(activeForm.id)
+    : false;
+
+  const ctaLabel = roleLabel === 'student'
+    ? isTet
+      ? 'Luyện tập nhận Lì xì +25 XP Tết'
+      : 'Luyện tập ngay & Nhận +25 XP'
+    : 'Xem bài kiểm tra nhanh';
 
   return (
-    <div className="space-y-6">
-      {/* Grade Switcher Bar (Vật lí 10 · Vật lí 11 · Vật lí 12) */}
+    <div
+      className="relative rounded-3xl overflow-x-hidden min-h-[calc(100vh-5rem)] p-3 sm:p-5 lg:p-6 space-y-4 sm:space-y-5 border border-[#E5D4B6]"
+      style={{
+        background:
+          'linear-gradient(180deg, #FBF3E4 0%, #F3E4CA 52%, #E8D2AE 100%)',
+      }}
+    >
+      {/* Subtle oak grain + minimalist desk edge props (strictly pointer-events-none) */}
       <div
-        role="tablist"
-        aria-label="Chọn khối lớp Vật lí"
-        className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0 opacity-35"
+        style={{
+          backgroundImage:
+            'repeating-linear-gradient(90deg, rgba(160,115,62,0.06) 0px, rgba(160,115,62,0.06) 2px, transparent 2px, transparent 28px), repeating-linear-gradient(0deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 1px, transparent 1px, transparent 6px)',
+        }}
+      />
+      {/* Top-left subtle desk lamp glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute -top-24 -left-20 w-72 h-72 rounded-full bg-amber-200/35 blur-3xl"
+      />
+      {/* Bottom-left minimal wooden ruler corner */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none hidden xl:flex items-end gap-1.5 absolute bottom-5 left-5 px-3 py-1.5 rounded-lg bg-[#E4CFA8]/80 border border-[#C8AC7D]/70 shadow-sm -rotate-3 opacity-80"
       >
-        {(['10', '11', '12'] as PhysicsGradeId[]).map((gradeKey) => {
-          const meta = GRADE_CURRICULUM_PACKS[gradeKey];
-          const isSelected = activeGrade === gradeKey;
-          const totalInGrade = meta.chapters.reduce(
-            (s, c) => s + c.topics.reduce((ts, t) => ts + t.forms.length, 0),
-            0
-          );
-          const doneInGrade = meta.chapters.reduce(
-            (s, c) =>
-              s +
-              c.topics.reduce(
-                (ts, t) => ts + t.forms.filter((f) => completedIds.has(f.id)).length,
-                0
-              ),
-            0
-          );
-
-          return (
-            <button
-              key={gradeKey}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => handleSelectGrade(gradeKey)}
-              className={`text-left px-4 py-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-                isSelected
-                  ? roleLabel === 'student'
-                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] border-transparent text-white shadow-[0_10px_24px_-10px_rgba(79,70,229,0.55)]'
-                    : 'bg-slate-900 border-slate-900 text-white shadow-sm'
-                  : 'bg-white border-slate-200 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/30'
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <GraduationCap
-                    className={`w-4 h-4 shrink-0 ${
-                      isSelected ? 'text-amber-300' : 'text-indigo-600'
-                    }`}
-                  />
-                  <span className="text-sm font-extrabold whitespace-nowrap">
-                    {meta.label}
-                  </span>
-                </div>
-                <div
-                  className={`text-[11px] truncate mt-0.5 ${
-                    isSelected ? 'text-indigo-100' : 'text-slate-500'
-                  }`}
-                >
-                  {meta.chapters.length} chương · {totalInGrade} dạng bài học
-                </div>
-              </div>
-              <span
-                className={`text-xs font-bold tabular-nums whitespace-nowrap shrink-0 ${
-                  isSelected ? 'text-amber-200' : 'text-emerald-700'
-                }`}
-              >
-                {doneInGrade}/{totalInGrade}
-              </span>
-            </button>
-          );
-        })}
+        {Array.from({ length: 9 }).map((_, idx) => (
+          <span
+            key={idx}
+            className={`w-[1.5px] rounded-full bg-[#8B6338]/70 ${
+              idx % 2 === 0 ? 'h-3.5' : 'h-2'
+            }`}
+          />
+        ))}
       </div>
+      {/* Optional soft Tet blossom edge sprig when Tet theme active */}
+      {isTet && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 120 80"
+          className="pointer-events-none select-none hidden md:block absolute top-2 right-2 w-28 h-20 opacity-80"
+        >
+          <path d="M 118 8 Q 82 26 42 18 T 8 36" fill="none" stroke="#78350F" strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="90" cy="18" r="8" fill="#FACC15" />
+          <circle cx="62" cy="20" r="7" fill="#FBBF24" />
+          <circle cx="32" cy="26" r="6" fill="#FDE047" />
+          <circle cx="90" cy="18" r="2.5" fill="#B45309" />
+          <circle cx="62" cy="20" r="2.2" fill="#B45309" />
+        </svg>
+      )}
 
-      {/* Editorial Header with Vibrant Chapter Palette */}
-      <header
-        className={`rounded-3xl p-5 sm:p-6 space-y-5 ${
-          roleLabel === 'student'
-            ? 'bg-gradient-to-br from-[#D8F3FF]/85 via-[#E8EAFF]/90 to-[#EAE0FF]/85 border-2 border-white shadow-[0_14px_32px_-14px_rgba(79,70,229,0.22)]'
-            : 'bg-white border border-slate-200 rounded-2xl shadow-2xs'
-        }`}
-      >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div
-              className={`text-xs font-extrabold uppercase tracking-[0.08em] ${
-                roleLabel === 'student' ? 'text-[#6D28D9]' : 'text-sky-700'
-              }`}
-            >
-              {activeGradeMeta.label} · {activeGradeMeta.programSubtitle}
-            </div>
-            <h1
-              className={`text-2xl sm:text-3xl text-balance ${
-                roleLabel === 'student'
-                  ? 'font-extrabold text-[#1E1B4B]'
-                  : 'font-serif font-semibold text-slate-900'
-              }`}
-            >
-              Bài học &amp; Hệ thống Lí thuyết {activeGradeMeta.label}
-            </h1>
-            <p
-              className={`text-sm max-w-3xl leading-relaxed ${
-                roleLabel === 'student' ? 'text-[#312E81]/85 font-medium' : 'text-slate-600'
-              }`}
-            >
-              {activeGradeMeta.description}{' '}
-              {roleLabel === 'student'
-                ? 'Vượt qua kiểm tra nhanh mỗi dạng lí thuyết để được cộng +25 XP (+50 XP khi trọn chương)!'
-                : 'Tài liệu trình chiếu & ôn tập lí thuyết thuần túy, phân màu theo từng Chương.'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {roleLabel === 'student' && (
-              <div className="px-4 py-2.5 rounded-2xl border border-white bg-white/90 min-w-[220px] shadow-2xs">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-                  <span className="inline-flex items-center gap-1 text-[#6D28D9]">
-                    <Award className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
-                    <span>
-                      Cấp {progression.currentRank.level} · {progression.currentRank.title}
-                    </span>
-                  </span>
-                </div>
-                <div className="flex items-baseline justify-between gap-2 mt-0.5">
-                  <div className="text-xl font-extrabold text-[#FF5500] tabular-nums">
-                    {progression.totalXp} XP
-                  </div>
-                  {onOpenProgress && (
-                    <button
-                      type="button"
-                      onClick={onOpenProgress}
-                      className="text-[11px] font-bold text-[#5B21B6] hover:underline cursor-pointer"
-                    >
-                      Xem danh hiệu
-                    </button>
-                  )}
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-indigo-50 mt-1.5 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#FF8A00] to-[#6D28D9] transition-all duration-300"
-                    style={{ width: `${progression.levelProgressPct}%` }}
-                  />
-                </div>
-                <div className="text-[10px] text-slate-600 mt-1 tabular-nums">
-                  {progression.nextRank
-                    ? `Còn ${progression.xpNeededForNext} XP lên "${progression.nextRank.title}"`
-                    : 'Đã đạt danh hiệu tối thượng!'}
-                </div>
-              </div>
-            )}
-
-            <div
-              className={`px-4 py-2.5 rounded-2xl border min-w-[180px] ${
-                roleLabel === 'student'
-                  ? 'bg-white/90 border-white shadow-2xs'
-                  : 'bg-gradient-to-br from-emerald-50 to-teal-50 border-emerald-200'
-              }`}
-            >
-              <div
-                className={`flex items-center justify-between gap-3 text-[11px] font-bold ${
-                  roleLabel === 'student' ? 'text-[#4338CA]' : 'text-emerald-800'
-                }`}
-              >
-                <span>Tiến độ {activeGradeMeta.shortLabel}</span>
-                <span className="tabular-nums">{progressPct}%</span>
-              </div>
-              <div
-                className={`text-xl tabular-nums mt-0.5 ${
-                  roleLabel === 'student'
-                    ? 'font-extrabold text-[#1E1B4B]'
-                    : 'font-serif font-semibold text-emerald-950'
-                }`}
-              >
-                {gradeFormStats.done}/{gradeFormStats.total} dạng
-              </div>
-              <div
-                className={`w-full h-1.5 rounded-full mt-1.5 overflow-hidden ${
-                  roleLabel === 'student' ? 'bg-indigo-100' : 'bg-emerald-200/70'
-                }`}
-              >
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    roleLabel === 'student'
-                      ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5]'
-                      : 'bg-emerald-600'
-                  }`}
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Chapter Filter + Search Bar */}
+      {/* ============ FLOATING TOP PILL NAVIGATION BAR ============ */}
+      <header className="relative z-20 mx-auto max-w-6xl">
         <div
-          className={`flex flex-col md:flex-row md:items-center justify-between gap-3 pt-4 border-t ${
-            roleLabel === 'student' ? 'border-white/70' : 'border-slate-100'
+          className={`rounded-2xl sm:rounded-full px-3.5 sm:px-5 py-2.5 sm:py-3 border backdrop-blur-sm shadow-[0_10px_28px_-14px_rgba(92,54,18,0.34)] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 ${
+            isTet
+              ? 'bg-[#FFF8EB]/95 border-[#E2A95F]'
+              : 'bg-[#FFFDF8]/95 border-[#DFCFAF]'
           }`}
         >
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={() => {
-                setSelectedChapterId('all');
-                setActiveFormFilterId(null);
-              }}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                selectedChapterId === 'all'
-                  ? roleLabel === 'student'
-                    ? 'bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] border-transparent text-white shadow-xs'
-                    : 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                  : 'bg-white/90 border-indigo-100 text-[#312E81] hover:bg-white'
-              }`}
+              onClick={() => setIsTocOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F5E7CE] hover:bg-[#ECD7B2] border border-[#D9BC8A] text-[#5B3A1B] text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
-              Tất cả ({gradeChapters.length} chương)
+              <List className="w-3.5 h-3.5 text-[#B45309]" />
+              <span>Mục lục ({flatVisibleTopics.length})</span>
             </button>
 
-            {gradeChapters.map((ch) => {
-              const active = selectedChapterId === ch.id;
-              const chTheme = getChapterTheme(ch.id);
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedChapterId(ch.id);
-                    setActiveFormFilterId(null);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                    active
-                      ? chTheme.activeTabClass
-                      : `${chTheme.softBgClass} ${chTheme.softBorderClass} ${chTheme.titleColorClass} hover:opacity-90`
-                  }`}
-                >
-                  {ch.code}: {ch.title}
-                </button>
-              );
-            })}
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-[#B45309] truncate">
+                {activeGradeMeta.shortLabel} · {activeEntry?.chapter.code} · {activeEntry?.topic.order}
+              </div>
+              <h1 className="text-sm sm:text-base font-extrabold text-[#4A2611] truncate leading-tight">
+                {activeEntry?.topic.title || `Bài học ${activeGradeMeta.label}`}
+              </h1>
+            </div>
           </div>
 
-          <div className="relative w-full md:w-72 shrink-0">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={`Tìm định luật, công thức ${activeGradeMeta.shortLabel}...`}
-              className="w-full pl-9 pr-8 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-sky-600 focus:bg-white"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Xóa từ khóa tìm kiếm"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-900 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex items-center rounded-full bg-[#F4E8D2] border border-[#DEC9A5] p-0.5">
+              {(['10', '11', '12'] as PhysicsGradeId[]).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => handleSelectGrade(g)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                    activeGrade === g
+                      ? 'bg-[#B45309] text-white shadow-2xs'
+                      : 'text-[#6B4E2E] hover:text-[#3E240D]'
+                  }`}
+                >
+                  VL {g}
+                </button>
+              ))}
+            </div>
+
+            {roleLabel === 'student' ? (
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#FEF3C7] border border-[#F2C97D] text-[#78350F] text-xs font-extrabold tabular-nums">
+                <Award className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                <span>{progression.totalXp} XP</span>
+                <span className="text-[#D4A459]">•</span>
+                <Flame className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+                <span>Chuỗi {localStreakCount} ngày</span>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F4E8D2] border border-[#DEC9A5] text-[#5B3A1B] text-xs font-bold tabular-nums">
+                <GraduationCap className="w-3.5 h-3.5 text-[#B45309]" />
+                <span>
+                  {gradeFormStats.done}/{gradeFormStats.total} dạng
+                </span>
+              </div>
             )}
           </div>
         </div>
       </header>
 
-      {/* XP & Level-Up Celebration Banner for Students */}
-      {roleLabel === 'student' && xpRewardBanner && (
-        <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-white to-emerald-50 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center shrink-0">
-              <Trophy className="w-5 h-5" />
+      {/* Error / XP Reward Banners */}
+      <div className="relative z-10 mx-auto max-w-6xl space-y-2.5">
+        {actionError && (
+          <div className="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs sm:text-sm text-rose-900 flex items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2 font-semibold">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{actionError}</span>
             </div>
-            <div className="space-y-0.5 text-xs">
-              <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                <span className="text-emerald-700 tabular-nums">
-                  +{xpRewardBanner.xpGained} XP thăng cấp
-                </span>
-                <span>· Đã ghi nhớ "{xpRewardBanner.formTitle}"</span>
-                {xpRewardBanner.chapterBonus && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold">
-                    +50 XP thưởng trọn chương!
-                  </span>
-                )}
-              </div>
-              {xpRewardBanner.newRankTitle ? (
-                <div className="text-amber-900 font-semibold">
-                  Chúc mừng bạn đã thăng cấp danh hiệu mới: {xpRewardBanner.newRankTitle}!
-                </div>
-              ) : (
-                <div className="text-slate-600 tabular-nums">
-                  Tổng kinh nghiệm hiện tại: <strong>{progression.totalXp} XP</strong>
-                  {progression.nextRank
-                    ? ` · Còn ${progression.xpNeededForNext} XP lên "${progression.nextRank.title}"`
-                    : ''}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {onOpenProgress && (
-              <button
-                type="button"
-                onClick={onOpenProgress}
-                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 cursor-pointer"
-              >
-                Xem bảng danh hiệu
-              </button>
-            )}
             <button
               type="button"
-              onClick={() => setXpRewardBanner(null)}
-              aria-label="Đóng thông báo cộng điểm"
-              className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              onClick={() => setActionError(null)}
+              className="p-1 rounded-lg hover:bg-rose-100 cursor-pointer"
+              aria-label="Đóng thông báo lỗi"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-        </div>
+        )}
+
+        {roleLabel === 'student' && xpRewardBanner && (
+          <div className="rounded-2xl border border-amber-300 bg-[#FFFDF5] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5 text-xs">
+              <Trophy className="w-5 h-5 text-amber-600 shrink-0" />
+              <div className="text-[#4A2E14]">
+                <strong className="text-emerald-700 tabular-nums">
+                  +{xpRewardBanner.xpGained} XP
+                </strong>{' '}
+                · Đã hoàn thành <strong>&ldquo;{xpRewardBanner.formTitle}&rdquo;</strong>
+                {xpRewardBanner.chapterBonus && (
+                  <span className="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                    +50 XP trọn chương!
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {onOpenProgress && (
+                <button
+                  type="button"
+                  onClick={onOpenProgress}
+                  className="px-3 py-1 rounded-full bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer"
+                >
+                  Xem danh hiệu
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setXpRewardBanner(null)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label="Đóng thông báo XP"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ============ MAIN 2-SHEET PAPER WORKSHEET (FLAT A4 NOTE CARDS) ============ */}
+      <main className="relative z-10 mx-auto max-w-6xl">
+        {flatVisibleTopics.length === 0 || !activeEntry || !activeForm ? (
+          <div className="bg-[#FFFDF8] border border-[#E4D5BC] rounded-2xl p-10 text-center space-y-3 shadow-[0_14px_34px_-16px_rgba(92,59,23,0.28)]">
+            <BookOpen className="w-8 h-8 text-[#B45309] mx-auto" />
+            <div className="text-lg font-extrabold text-[#4A2611]">
+              Không tìm thấy chủ đề phù hợp trong {activeGradeMeta.label}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedChapterId('all');
+              }}
+              className="px-4 py-2 rounded-full bg-[#B45309] text-white text-xs font-bold hover:bg-[#92400E] cursor-pointer"
+            >
+              Hiển thị lại toàn bộ mục lục
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+            {/* LEFT PAPER SHEET: Core Theory, Formula Table & Pitfalls */}
+            <article className="xl:col-span-6 bg-[#FFFDF8] border border-[#E4D5BC] rounded-2xl p-4 sm:p-6 shadow-[0_14px_34px_-16px_rgba(92,59,23,0.3)] flex flex-col gap-4 min-w-0">
+              <div className="space-y-2 pb-3 border-b border-[#EFE3CE]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#B45309]">
+                    1. Tóm tắt lí thuyết cốt lõi · {activeForm.code}
+                  </span>
+                  {isFormCompleted ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Đã nắm vững
+                    </span>
+                  ) : isFormNeedsReview ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700">
+                      <HelpCircle className="w-3.5 h-3.5" />
+                      Cần ôn lại
+                    </span>
+                  ) : null}
+                </div>
+
+                <h2 className="text-lg sm:text-xl font-extrabold text-[#4A2611] leading-snug">
+                  {activeForm.title}
+                </h2>
+                <p className="text-xs sm:text-sm text-[#6B4E2E] leading-relaxed">
+                  {activeEntry.topic.summary}
+                </p>
+
+                {/* Form selector tabs if topic has multiple forms */}
+                {activeEntry.topic.forms.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {activeEntry.topic.forms.map((f) => {
+                      const isSel = f.id === activeForm.id;
+                      const done = completedIds.has(f.id);
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setActiveFormFilterId(f.id)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                            isSel
+                              ? 'bg-[#7C3A16] border-[#7C3A16] text-white'
+                              : 'bg-[#FAF3E6] border-[#E0CFAF] text-[#5B3A1B] hover:bg-[#F3E5CE]'
+                          }`}
+                        >
+                          <span>{f.code}</span>
+                          {done && <CheckCircle2 className="w-3 h-3" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Recognition callout */}
+              <div className="rounded-xl bg-[#FBF3E4] border border-[#E9D7B7] px-3.5 py-2.5 text-xs sm:text-sm text-[#5B3A1B] leading-relaxed flex items-start gap-2">
+                <Compass className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                <div>
+                  <strong className="text-[#78350F] mr-1">Trọng tâm:</strong>
+                  <MathText text={activeForm.recognition} inline />
+                </div>
+              </div>
+
+              {/* Numbered Core Theory Cards */}
+              <div className="space-y-2.5">
+                {activeForm.corePoints.map((pt, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl bg-[#FCF8EF] border border-[#EADBC2] p-3 sm:p-3.5 flex items-start gap-3 shadow-[0_3px_10px_-6px_rgba(92,59,23,0.18)]"
+                  >
+                    <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#D96B27] to-[#B45309] text-white text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5 tabular-nums shadow-2xs">
+                      {idx + 1}
+                    </span>
+                    <div className="text-xs sm:text-sm text-[#3E240D] leading-relaxed min-w-0 flex-1">
+                      <MathText text={pt} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Formula Sheet */}
+              {activeForm.formulas.length > 0 && (
+                <div className="space-y-2.5 pt-1">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#8B5A2B]">
+                    Công thức &amp; Đơn vị chuẩn
+                  </div>
+                  <div className="space-y-2">
+                    {activeForm.formulas.map((f, fIdx) => (
+                      <div
+                        key={fIdx}
+                        className="rounded-xl border border-[#E5D5B8] bg-[#FAF4E8] p-3 space-y-1.5"
+                      >
+                        <div className="text-xs font-bold text-[#6B3E17]">{f.label}</div>
+                        <div className="px-3 py-2 rounded-lg bg-white border border-[#E9DCC5] overflow-x-auto text-slate-950">
+                          <MathText text={`$$${f.latex}$$`} />
+                        </div>
+                        <div className="text-xs text-[#5B3A1B] leading-relaxed space-y-0.5">
+                          <div>
+                            <strong className="text-[#0F766E]">Đại lượng:</strong>{' '}
+                            <MathText text={f.variables} inline />
+                          </div>
+                          {f.condition && (
+                            <div>
+                              <strong className="text-[#B45309]">Điều kiện:</strong>{' '}
+                              <MathText text={f.condition} inline />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Pitfalls Box */}
+              {activeForm.pitfalls.length > 0 && (
+                <div className="mt-auto rounded-xl bg-[#FDF2E2] border border-[#EBC796] p-3.5 sm:p-4 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#9A3412]">
+                    <AlertTriangle className="w-4 h-4 text-[#C2410C] shrink-0" />
+                    <span>Lỗi sai hay gặp &amp; cách tránh</span>
+                  </div>
+                  <ul className="space-y-1 text-xs sm:text-sm text-[#5C2D12] leading-relaxed list-disc pl-5">
+                    {activeForm.pitfalls.map((p, pIdx) => (
+                      <li key={pIdx}>
+                        <MathText text={p} inline />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </article>
+
+            {/* RIGHT PAPER SHEET: Data Table + Interactive Lab Simulation + Quick Question */}
+            <section className="xl:col-span-6 bg-[#FFFDF8] border border-[#E4D5BC] rounded-2xl p-4 sm:p-6 shadow-[0_14px_34px_-16px_rgba(92,59,23,0.3)] flex flex-col gap-4 min-w-0">
+              <div className="pb-2.5 border-b border-[#EFE3CE] flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#B45309]">
+                  2. Bảng dữ liệu &amp; Trực quan tương tác
+                </span>
+                {activeIllustration && !failedImages[activeIllustration.imageSrc] && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setZoomedIllustration({
+                        src: activeIllustration.imageSrc,
+                        alt: activeIllustration.alt,
+                        title: activeIllustration.captionTitle,
+                        subtitle: activeIllustration.captionSubtitle,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#7C3A16] hover:underline cursor-pointer shrink-0"
+                  >
+                    <Maximize2 className="w-3 h-3" />
+                    <span>Xem ảnh bài</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Dynamic Interactive Physics Lab Panel */}
+              <TheoryInteractiveLabPanel
+                chapterId={activeEntry.chapter.id}
+                topicId={activeEntry.topic.id}
+                topicTitle={activeEntry.topic.title}
+                topicSummary={activeEntry.topic.summary}
+                diagramKind={activeForm.diagram}
+                illustration={activeIllustration}
+                failedImage={
+                  activeIllustration ? Boolean(failedImages[activeIllustration.imageSrc]) : false
+                }
+                onImageError={(src) =>
+                  setFailedImages((prev) => ({ ...prev, [src]: true }))
+                }
+                onZoomIllustration={setZoomedIllustration}
+              />
+
+              {/* Reference Data Tables */}
+              {activeForm.tables && activeForm.tables.length > 0 && (
+                <div className="space-y-3">
+                  {activeForm.tables.map((tb, tIdx) => (
+                    <div key={tIdx} className="space-y-1.5">
+                      <div className="text-xs font-extrabold uppercase tracking-wide text-[#6B3E17]">
+                        {tb.title}
+                      </div>
+                      <div className="overflow-x-auto rounded-xl border border-[#E5D5B8]">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-[#EFE0C5] text-[#4A2611]">
+                              {tb.headers.map((h, hIdx) => (
+                                <th key={hIdx} className="px-3 py-2 font-extrabold whitespace-nowrap">
+                                  {h}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EFE5D2] bg-white">
+                            {tb.rows.map((row, rIdx) => (
+                              <tr
+                                key={rIdx}
+                                className={rIdx % 2 === 1 ? 'bg-[#FCF8F0]' : 'bg-white'}
+                              >
+                                {row.map((cell, cIdx) => (
+                                  <td
+                                    key={cIdx}
+                                    className={`px-3 py-2 text-[#3E240D] leading-relaxed ${
+                                      cIdx === 0 ? 'font-bold text-[#4A2611]' : ''
+                                    }`}
+                                  >
+                                    <MathText text={cell} inline />
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Embedded Quick Question Card */}
+              {quickQuestion && (
+                <div className="mt-auto rounded-xl bg-[#FAF3E6] border border-[#E4D1B0] p-3.5 sm:p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#5B3A1B]">
+                      <CheckCircle2 className="w-4 h-4 text-[#B45309]" />
+                      <span>Câu hỏi nhanh</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openMiniQuiz(activeForm, activeEntry.chapter)}
+                      className="text-[11px] font-bold text-[#B45309] hover:underline cursor-pointer"
+                    >
+                      Mở đủ {activeFormQuestions.length} câu →
+                    </button>
+                  </div>
+
+                  <div className="text-xs sm:text-sm font-semibold text-[#3E240D] leading-relaxed">
+                    <MathText text={quickQuestion.prompt} />
+                  </div>
+
+                  {(() => {
+                    const picked = quickPickByQuestionId[quickQuestion.id];
+                    const hasPicked = picked !== undefined;
+                    const isCorrect =
+                      quickQuestion.type === 'mcq'
+                        ? picked === quickQuestion.correctOption
+                        : picked === quickQuestion.correctBool;
+
+                    return (
+                      <div className="space-y-2">
+                        {quickQuestion.type === 'mcq' ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {quickQuestion.options.map((opt, optIdx) => {
+                              const letter = String.fromCharCode(65 + optIdx);
+                              const selected = picked === optIdx;
+                              const correct = optIdx === quickQuestion.correctOption;
+                              let cls =
+                                'bg-white border-[#DFCFAF] text-[#3E240D] hover:border-[#B45309] hover:bg-[#FFF9EE]';
+                              if (hasPicked && correct) {
+                                cls = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-bold';
+                              } else if (hasPicked && selected && !correct) {
+                                cls = 'bg-rose-50 border-rose-400 text-rose-900';
+                              }
+                              return (
+                                <button
+                                  key={optIdx}
+                                  type="button"
+                                  onClick={() =>
+                                    setQuickPickByQuestionId((prev) => ({
+                                      ...prev,
+                                      [quickQuestion.id]: optIdx,
+                                    }))
+                                  }
+                                  className={`px-3 py-2 rounded-xl border text-left text-xs flex items-start gap-2 transition-colors cursor-pointer ${cls}`}
+                                >
+                                  <span className="font-extrabold text-[#B45309] shrink-0">
+                                    [{letter}]
+                                  </span>
+                                  <span className="min-w-0 leading-snug">
+                                    <MathText text={opt} inline />
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2">
+                            {([true, false] as const).map((val) => {
+                              const selected = picked === val;
+                              const correct = val === quickQuestion.correctBool;
+                              let cls =
+                                'bg-white border-[#DFCFAF] text-[#3E240D] hover:border-[#B45309]';
+                              if (hasPicked && correct) {
+                                cls = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-bold';
+                              } else if (hasPicked && selected && !correct) {
+                                cls = 'bg-rose-50 border-rose-400 text-rose-900';
+                              }
+                              return (
+                                <button
+                                  key={String(val)}
+                                  type="button"
+                                  onClick={() =>
+                                    setQuickPickByQuestionId((prev) => ({
+                                      ...prev,
+                                      [quickQuestion.id]: val,
+                                    }))
+                                  }
+                                  className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${cls}`}
+                                >
+                                  {val ? 'Đúng' : 'Sai'}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {hasPicked && (
+                          <div
+                            className={`rounded-lg px-3 py-2 text-xs leading-relaxed border ${
+                              isCorrect
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                                : 'bg-amber-50 border-amber-200 text-amber-950'
+                            }`}
+                          >
+                            <strong className="mr-1">
+                              {isCorrect ? 'Chính xác!' : 'Chưa đúng:'}
+                            </strong>
+                            <MathText text={quickQuestion.explanation} inline />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* Supplementary Teacher Reference Summaries (collapsible) */}
+        {theorySummariesFromBank.length > 0 && (
+          <div className="mt-5 rounded-2xl bg-[#FFFDF8]/95 border border-[#E4D5BC] p-4 sm:p-5 space-y-3 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#4A2611]">
+                <Sparkles className="w-4 h-4 text-[#D97706]" />
+                <span>Ghi chú lí thuyết bổ sung từ Kho chuẩn ({theorySummariesFromBank.length})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRefSummaries((v) => !v)}
+                className="px-3 py-1 rounded-full bg-[#F5E7CE] border border-[#DEC9A5] text-xs font-bold text-[#5B3A1B] cursor-pointer"
+              >
+                {showRefSummaries ? 'Thu gọn' : 'Xem ghi chú'}
+              </button>
+            </div>
+            {showRefSummaries && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {theorySummariesFromBank.map((mat) => (
+                  <div
+                    key={mat.id}
+                    className="p-3.5 rounded-xl bg-[#FAF4E8] border border-[#E5D5B8] space-y-1.5"
+                  >
+                    <div className="flex items-start gap-2">
+                      <FileText className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#4A2611] truncate">{mat.title}</div>
+                        <div className="text-[10px] text-[#7C5F3B]">{mat.subject} · {mat.topic}</div>
+                      </div>
+                    </div>
+                    <MathText
+                      text={mat.knowledgeSummary}
+                      className="text-xs text-[#3E240D] leading-relaxed whitespace-pre-line"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* ============ FLOATING BOTTOM PILL NAVIGATION BAR ============ */}
+      {flatVisibleTopics.length > 0 && activeEntry && activeForm && (
+        <nav
+          aria-label="Điều hướng bài học"
+          className="sticky bottom-3 z-30 mx-auto max-w-fit pt-1"
+        >
+          <div className="rounded-2xl sm:rounded-full bg-[#FFFDF8]/95 backdrop-blur-md border border-[#DFCFAF] shadow-[0_14px_34px_-12px_rgba(74,42,16,0.38)] px-2.5 sm:px-3.5 py-2 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              disabled={activeEntryIndex <= 0}
+              onClick={handleGoPrev}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#E2D2B6] bg-[#FAF4E8] hover:bg-[#F2E4CB] text-xs font-bold text-[#4A2611] disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span>Bài trước</span>
+            </button>
+
+            <span className="px-2 text-xs font-extrabold text-[#6B4E2E] tabular-nums whitespace-nowrap">
+              Trang {activeEntryIndex + 1} / {flatVisibleTopics.length}
+            </span>
+
+            <button
+              type="button"
+              disabled={activeEntryIndex < 0 || activeEntryIndex >= flatVisibleTopics.length - 1}
+              onClick={handleGoNext}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#E2D2B6] bg-[#FAF4E8] hover:bg-[#F2E4CB] text-xs font-bold text-[#4A2611] disabled:opacity-40 cursor-pointer whitespace-nowrap"
+            >
+              <span>Bài tiếp theo</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openMiniQuiz(activeForm, activeEntry.chapter)}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#D97706] to-[#C2410C] text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer whitespace-nowrap"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>{ctaLabel}</span>
+            </button>
+          </div>
+        </nav>
       )}
 
-      {/* Main Split Workspace */}
-      {flatVisibleTopics.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
-          <BookOpen className="w-8 h-8 text-sky-500 mx-auto" />
-          <div className="font-serif text-lg font-semibold text-slate-900">
-            Không tìm thấy chủ đề phù hợp trong {activeGradeMeta.label}
-          </div>
-          <p className="text-xs text-slate-600">
-            Thử nhập từ khóa ngắn hơn hoặc chuyển sang khối lớp bên dưới nếu từ khóa thuộc chương trình khác.
-          </p>
-          {otherGradeSearchMatches.length > 0 && (
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-              {otherGradeSearchMatches.map((m) => (
+      {/* ============ COLLAPSIBLE MỤC LỤC DRAWER ============ */}
+      {isTocOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex justify-start"
+          onClick={() => setIsTocOpen(false)}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mục lục chủ đề Vật lí"
+            className="w-full max-w-sm h-full bg-[#FFFDF8] border-r border-[#E2D2B6] shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-[#EFE3CE] bg-[#FAF2E1] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-[#4A2611]">
+                  <Layers className="w-4 h-4 text-[#B45309]" />
+                  <span>Mục lục {activeGradeMeta.label}</span>
+                </div>
                 <button
-                  key={m.grade}
                   type="button"
-                  onClick={() => handleSelectGrade(m.grade)}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                  onClick={() => setIsTocOpen(false)}
+                  aria-label="Đóng mục lục"
+                  className="p-1.5 rounded-lg text-[#6B4E2E] hover:bg-[#EFE1C6] cursor-pointer"
                 >
-                  Tìm thấy {m.count} chủ đề ở {m.label} →
+                  <X className="w-5 h-5" />
                 </button>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* LEFT NAVIGATION RAIL: Chương -> Chủ đề -> Dạng bài */}
-          <aside className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 space-y-4 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto shadow-2xs">
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-800">
-                <Layers className="w-4 h-4 text-sky-600" />
-                <span>Mục lục Chủ đề &amp; Dạng</span>
               </div>
-              <span className="text-[11px] font-medium text-slate-500 tabular-nums">
-                {flatVisibleTopics.length} chủ đề
-              </span>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#9C7A54] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm định luật, công thức, chủ đề..."
+                  className="w-full pl-9 pr-8 py-2 rounded-xl border border-[#DFCFAF] bg-white text-xs text-[#3E240D] focus:outline-none focus:border-[#B45309]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-900 cursor-pointer"
+                    aria-label="Xóa tìm kiếm"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Chapter filter chips */}
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                <button
+                  type="button"
+                  onClick={() => setSelectedChapterId('all')}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${
+                    selectedChapterId === 'all'
+                      ? 'bg-[#B45309] border-[#B45309] text-white'
+                      : 'bg-white border-[#DFCFAF] text-[#5B3A1B]'
+                  }`}
+                >
+                  Tất cả ({gradeChapters.length})
+                </button>
+                {gradeChapters.map((ch) => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => setSelectedChapterId(ch.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${
+                      selectedChapterId === ch.id
+                        ? 'bg-[#7C3A16] border-[#7C3A16] text-white'
+                        : 'bg-white border-[#DFCFAF] text-[#5B3A1B]'
+                    }`}
+                  >
+                    {ch.code}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="space-y-4">
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+              {otherGradeSearchMatches.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {otherGradeSearchMatches.map((m) => (
+                    <button
+                      key={m.grade}
+                      type="button"
+                      onClick={() => handleSelectGrade(m.grade)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 cursor-pointer"
+                    >
+                      {m.count} chủ đề ở {m.label} →
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {filteredChapters.map((chapter) => {
                 const chTheme = getChapterTheme(chapter.id);
                 return (
-                  <div key={chapter.id} className="space-y-2">
-                    <div className={`px-2 text-[11px] font-bold uppercase tracking-wider ${chTheme.kickerColorClass}`}>
+                  <div key={chapter.id} className="space-y-1.5">
+                    <div className={`px-1 text-[11px] font-extrabold uppercase tracking-wider ${chTheme.kickerColorClass}`}>
                       {chapter.code} · {chapter.title}
                     </div>
-
-                    <div className="space-y-1.5">
-                      {chapter.topics.map((topic) => {
-                        const isTopicSelected = activeEntry?.topic.id === topic.id;
-                        const doneInTopic = topic.forms.filter((f) =>
-                          completedIds.has(f.id)
-                        ).length;
-
-                        return (
-                          <div key={topic.id} className="space-y-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedTopicId(topic.id);
-                                setActiveFormFilterId(null);
-                              }}
-                              className={`w-full text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer ${
-                                isTopicSelected
-                                  ? chTheme.activeTopicCardClass
-                                  : 'bg-slate-50/75 border-slate-200/80 text-slate-700 hover:bg-white hover:border-slate-300'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
-                                <span
-                                  className={
-                                    isTopicSelected ? chTheme.kickerColorClass : 'text-slate-500'
-                                  }
-                                >
-                                  {topic.order}
-                                </span>
-                                <span className="tabular-nums text-slate-500">
-                                  {doneInTopic}/{topic.forms.length} dạng
-                                </span>
-                              </div>
-                              <div className="text-xs font-semibold mt-0.5 leading-snug">
-                                {topic.title}
-                              </div>
-                            </button>
-
-                            {/* Nested Forms inside active Topic */}
-                            {isTopicSelected && (
-                              <div className="pl-3 space-y-1 pt-0.5">
-                                {topic.forms.map((form) => {
-                                  const isFormDone = completedIds.has(form.id);
-                                  const isFormFocused = activeFormFilterId === form.id;
-                                  return (
-                                    <button
-                                      key={form.id}
-                                      type="button"
-                                      onClick={() =>
-                                        setActiveFormFilterId((prev) =>
-                                          prev === form.id ? null : form.id
-                                        )
-                                      }
-                                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-[11px] transition-colors cursor-pointer ${
-                                        isFormFocused
-                                          ? chTheme.activeFormRowClass
-                                          : 'text-slate-700 hover:bg-slate-100'
-                                      }`}
-                                    >
-                                      <span className="truncate">
-                                        <strong className="mr-1">{form.code}:</strong>
-                                        {form.title}
-                                      </span>
-                                      {isFormDone && (
-                                        <CheckCircle2
-                                          className={`w-3.5 h-3.5 shrink-0 ${
-                                            isFormFocused ? 'text-white' : 'text-emerald-600'
-                                          }`}
-                                        />
-                                      )}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
+                    {chapter.topics.map((topic) => {
+                      const isSel = activeEntry?.topic.id === topic.id;
+                      const doneInTopic = topic.forms.filter((f) => completedIds.has(f.id)).length;
+                      return (
+                        <button
+                          key={topic.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedTopicId(topic.id);
+                            setActiveFormFilterId(null);
+                            setIsTocOpen(false);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className={`w-full text-left px-3 py-2.5 rounded-xl border transition-colors cursor-pointer ${
+                            isSel
+                              ? 'bg-[#FBF0D9] border-[#D6A661] text-[#4A2611]'
+                              : 'bg-[#FAF6EE] border-[#EAE0CC] text-[#5B3A1B] hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between text-[10px] font-bold text-[#8C6D46]">
+                            <span>{topic.order}</span>
+                            <span className="tabular-nums">
+                              {doneInTopic}/{topic.forms.length} dạng
+                            </span>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="text-xs font-bold leading-snug mt-0.5">{topic.title}</div>
+                        </button>
+                      );
+                    })}
                   </div>
                 );
               })}
             </div>
           </aside>
-
-          {/* RIGHT READING CANVAS: Selected Topic Banner + Custom Illustration + Theory Forms */}
-          {activeEntry && (
-            <section className="lg:col-span-8 space-y-5 min-w-0">
-              {/* Topic Hero Banner with Scientific Illustration */}
-              <div
-                className={`rounded-2xl border ${activeTheme.softBorderClass} ${activeTheme.heroWashClass} p-5 sm:p-6 shadow-2xs`}
-              >
-                <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-                  <div className="xl:col-span-7 flex flex-col justify-between space-y-3">
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className={`text-xs font-bold ${activeTheme.kickerColorClass}`}>
-                          {activeEntry.chapter.code}: {activeEntry.chapter.title} ·{' '}
-                          {activeEntry.topic.order} · {activeEntry.topic.forms.length} dạng kiến thức
-                        </div>
-                        {activeFormFilterId && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveFormFilterId(null)}
-                            className={`text-xs font-bold hover:underline whitespace-nowrap shrink-0 cursor-pointer ${activeTheme.kickerColorClass}`}
-                          >
-                            Hiện toàn bộ {activeEntry.topic.forms.length} dạng
-                          </button>
-                        )}
-                      </div>
-
-                      <h2 className="font-serif text-2xl sm:text-[26px] font-semibold text-slate-900 leading-snug text-balance">
-                        {activeEntry.topic.title}
-                      </h2>
-                      <p className="text-sm text-slate-700 leading-relaxed">
-                        {activeEntry.topic.summary}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Topic Scientific Illustration / Vector Schematic Card */}
-                  {activeIllustration ? (
-                    <div className="xl:col-span-5 flex flex-col">
-                      <div
-                        className={`relative flex-1 min-h-[190px] rounded-xl overflow-hidden border ${activeTheme.illustrationFrameClass} group`}
-                      >
-                        {!failedImages[activeIllustration.imageSrc] ? (
-                          <img
-                            src={activeIllustration.imageSrc}
-                            alt={activeIllustration.alt}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setFailedImages((prev) => ({
-                                ...prev,
-                                [activeIllustration.imageSrc]: true,
-                              }))
-                            }
-                            className="w-full h-full object-cover min-h-[190px] max-h-[240px] xl:max-h-full transition-transform duration-300 group-hover:scale-[1.02]"
-                          />
-                        ) : (
-                          <div
-                            className={`w-full h-full min-h-[190px] bg-gradient-to-br ${activeTheme.fallbackGradientClass} flex flex-col items-center justify-center p-5 text-white text-center`}
-                          >
-                            <FlaskConical className="w-9 h-9 mb-2 opacity-90" />
-                            <div className="font-serif text-sm font-semibold">
-                              {activeIllustration.captionTitle}
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/60 to-transparent p-3.5 text-white">
-                          <div className="text-xs font-bold leading-snug">
-                            {activeIllustration.captionTitle}
-                          </div>
-                          <div className="text-[11px] text-slate-200 leading-snug line-clamp-2 mt-0.5">
-                            {activeIllustration.captionSubtitle}
-                          </div>
-                        </div>
-
-                        {!failedImages[activeIllustration.imageSrc] && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setZoomedIllustration({
-                                src: activeIllustration.imageSrc,
-                                alt: activeIllustration.alt,
-                                title: activeIllustration.captionTitle,
-                                subtitle: activeIllustration.captionSubtitle,
-                              })
-                            }
-                            aria-label="Phóng to hình minh họa bài học"
-                            className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-slate-950/90 text-white text-[11px] font-semibold backdrop-blur-xs cursor-pointer transition-colors"
-                          >
-                            <Maximize2 className="w-3 h-3" />
-                            <span>Phóng to</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="xl:col-span-5 flex flex-col">
-                      <TheoryTopicSchematic
-                        chapterId={activeEntry.chapter.id}
-                        captionTitle={activeEntry.topic.title}
-                        captionSubtitle={activeEntry.topic.summary}
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Forms List inside Topic */}
-              {visibleForms.map((form) => {
-                const isCompleted = completedIds.has(form.id);
-                const needsReview = !isCompleted && needsReviewIds.has(form.id);
-                const formQuizQuestions = getMiniQuizQuestionsForForm(
-                  form.id,
-                  activeEntry.chapter.id
-                );
-                return (
-                  <article
-                    key={form.id}
-                    className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xs"
-                  >
-                    {/* Form Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100">
-                      <div className="space-y-1 min-w-0">
-                        <div className={`text-xs font-bold ${activeTheme.kickerColorClass}`}>
-                          {form.code}
-                        </div>
-                        <h3 className="font-serif text-xl font-semibold text-slate-900">
-                          {form.title}
-                        </h3>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {isCompleted ? (
-                          <>
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border bg-emerald-50 border-emerald-300 text-emerald-800 text-xs font-bold whitespace-nowrap">
-                              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                              <span>
-                                {roleLabel === 'student'
-                                  ? 'Đã hoàn thành · Đã nhận XP'
-                                  : 'Đã hoàn thành kiểm tra'}
-                              </span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => openMiniQuiz(form, activeEntry.chapter)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                              <span>Ôn lại câu hỏi</span>
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold whitespace-nowrap ${
-                                needsReview
-                                  ? 'bg-amber-50 border-amber-300 text-amber-800'
-                                  : 'bg-slate-100 border-slate-200 text-slate-600'
-                              }`}
-                            >
-                              <HelpCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span>{needsReview ? 'Cần ôn lại' : 'Chưa kiểm tra'}</span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => openMiniQuiz(form, activeEntry.chapter)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-xs font-bold shadow-xs hover:brightness-105 whitespace-nowrap cursor-pointer transition-all"
-                            >
-                              <ClipboardCheck className="w-4 h-4 shrink-0" />
-                              <span>
-                                {roleLabel === 'student'
-                                  ? `Kiểm tra nhanh (${formQuizQuestions.length} câu)`
-                                  : `Xem kiểm tra nhanh (${formQuizQuestions.length} câu)`}
-                              </span>
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Dấu hiệu nhận dạng */}
-                    <div className="p-3.5 rounded-xl bg-amber-50/85 border border-amber-200 text-xs sm:text-sm text-amber-950 leading-relaxed flex items-start gap-2.5">
-                      <Compass className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-bold text-amber-900 mr-1.5">
-                          Nhận dạng &amp; trọng tâm:
-                        </span>
-                        <MathText text={form.recognition} inline />
-                      </div>
-                    </div>
-
-                    {/* Kiến thức lí thuyết cốt lõi */}
-                    <div className="space-y-3">
-                      <div className={`text-xs font-bold uppercase tracking-wider ${activeTheme.kickerColorClass}`}>
-                        1. Nội dung lí thuyết trọng tâm
-                      </div>
-                      <ul className="space-y-2.5 text-sm text-slate-800 leading-relaxed">
-                        {form.corePoints.map((pt, idx) => (
-                          <li key={idx} className="flex items-start gap-2.5">
-                            <span
-                              className={`w-6 h-6 rounded-lg font-mono text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums ${activeTheme.numberBadgeClass}`}
-                            >
-                              {idx + 1}
-                            </span>
-                            <MathText text={pt} className="flex-1 leading-relaxed" />
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    {/* Hệ thống công thức & Đơn vị */}
-                    {form.formulas.length > 0 && (
-                      <div className="space-y-3">
-                        <div className={`text-xs font-bold uppercase tracking-wider ${activeTheme.kickerColorClass}`}>
-                          2. Công thức &amp; Đơn vị chuẩn
-                        </div>
-                        <div className="space-y-2.5">
-                          {form.formulas.map((f, fIdx) => (
-                            <div
-                              key={fIdx}
-                              className={`p-4 rounded-xl border ${activeTheme.softBorderClass} ${activeTheme.softBgClass} space-y-2`}
-                            >
-                              <div className={`text-xs font-bold ${activeTheme.titleColorClass}`}>
-                                {f.label}
-                              </div>
-                              <div className="p-3 rounded-lg bg-white border border-slate-200/90 overflow-x-auto text-slate-950">
-                                <MathText text={`$$${f.latex}$$`} />
-                              </div>
-                              <div className="text-xs text-slate-700 space-y-1 leading-relaxed">
-                                <div>
-                                  <strong className="text-sky-800">Đại lượng &amp; đơn vị:</strong>{' '}
-                                  <MathText text={f.variables} inline />
-                                </div>
-                                {f.condition && (
-                                  <div>
-                                    <strong className="text-amber-800">Điều kiện áp dụng:</strong>{' '}
-                                    <MathText text={f.condition} inline />
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Interactive Colorful Physics Diagram */}
-                    {form.diagram && <TheoryDiagram kind={form.diagram} />}
-
-                    {/* Tables */}
-                    {form.tables &&
-                      form.tables.map((tb, tIdx) => (
-                        <div key={tIdx} className="space-y-2">
-                          <div className={`text-xs font-bold uppercase tracking-wider ${activeTheme.kickerColorClass}`}>
-                            {tb.title}
-                          </div>
-                          <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                            <table className="w-full text-left border-collapse text-xs">
-                              <thead>
-                                <tr className={activeTheme.tableHeaderClass}>
-                                  {tb.headers.map((h, hIdx) => (
-                                    <th key={hIdx} className="px-3.5 py-2.5 font-bold">
-                                      {h}
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100 bg-white">
-                                {tb.rows.map((row, rIdx) => (
-                                  <tr
-                                    key={rIdx}
-                                    className={
-                                      rIdx % 2 === 1
-                                        ? 'bg-slate-50/70 hover:bg-slate-100/70'
-                                        : 'hover:bg-slate-50/80'
-                                    }
-                                  >
-                                    {row.map((cell, cIdx) => (
-                                      <td
-                                        key={cIdx}
-                                        className={`px-3.5 py-2.5 text-slate-800 leading-relaxed ${
-                                          cIdx === 0 ? 'font-semibold text-slate-950' : ''
-                                        }`}
-                                      >
-                                        <MathText text={cell} inline />
-                                      </td>
-                                    ))}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      ))}
-
-                    {/* Lỗi sai hay gặp */}
-                    {form.pitfalls.length > 0 && (
-                      <div className="p-4 rounded-xl bg-rose-50/85 border border-rose-200 space-y-2">
-                        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-800">
-                          <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
-                          <span>Lỗi sai hay gặp &amp; Cách tránh</span>
-                        </div>
-                        <ul className="space-y-1.5 text-xs text-rose-950 leading-relaxed list-disc pl-5">
-                          {form.pitfalls.map((p, pIdx) => (
-                            <li key={pIdx}>
-                              <MathText text={p} inline />
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-
-              {/* Prev / Next Topic Footer Navigation */}
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <button
-                  type="button"
-                  disabled={activeEntryIndex <= 0}
-                  onClick={() => {
-                    if (activeEntryIndex > 0) {
-                      setSelectedTopicId(flatVisibleTopics[activeEntryIndex - 1].topic.id);
-                      setActiveFormFilterId(null);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-900 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>Chủ đề trước</span>
-                </button>
-
-                <div className="text-xs font-medium text-slate-500 tabular-nums hidden sm:block">
-                  Chủ đề {activeEntryIndex + 1} / {flatVisibleTopics.length}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={
-                    activeEntryIndex < 0 ||
-                    activeEntryIndex >= flatVisibleTopics.length - 1
-                  }
-                  onClick={() => {
-                    if (
-                      activeEntryIndex >= 0 &&
-                      activeEntryIndex < flatVisibleTopics.length - 1
-                    ) {
-                      setSelectedTopicId(flatVisibleTopics[activeEntryIndex + 1].topic.id);
-                      setActiveFormFilterId(null);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold border disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer ${activeTheme.activeTabClass}`}
-                >
-                  <span>Chủ đề tiếp theo</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </section>
-          )}
         </div>
       )}
 
-
-
-      {/* Optional Supplementary Theory Notes from Teacher's Reference Bank */}
-      {theorySummariesFromBank.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-2xs">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
-              <div>
-                <h2 className="font-serif text-lg font-semibold text-slate-900">
-                  Ghi chú lí thuyết bổ sung từ Kho chuẩn của Giáo viên ({theorySummariesFromBank.length})
-                </h2>
-                <p className="text-xs text-slate-600">
-                  Chỉ hiển thị phần tóm tắt kiến thức lí thuyết cốt lõi từ tài liệu đã nạp (đã ẩn toàn bộ câu hỏi bài tập).
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowRefSummaries((v) => !v)}
-              className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {showRefSummaries ? 'Thu gọn ghi chú' : 'Xem ghi chú kho chuẩn'}
-            </button>
-          </div>
-
-          {showRefSummaries && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
-              {theorySummariesFromBank.map((mat) => (
-                <div
-                  key={mat.id}
-                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
-                >
-                  <div className="flex items-start gap-2">
-                    <FileText className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 truncate">
-                        {mat.title}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {mat.subject} · {mat.topic}
-                      </div>
-                    </div>
-                  </div>
-                  <MathText
-                    text={mat.knowledgeSummary}
-                    className="text-xs text-slate-700 leading-relaxed whitespace-pre-line"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Mini-Quiz Modal for Theory Verification */}
+      {/* ============ MINI-QUIZ MODAL (with try/catch/finally) ============ */}
       {activeQuizModal && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4"
-          onClick={() => setActiveQuizModal(null)}
+          onClick={() => {
+            if (!isSubmittingQuiz) setActiveQuizModal(null);
+          }}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label={`Kiểm tra nhanh ${activeQuizModal.form.title}`}
-            className="w-full max-w-2xl max-h-[92vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-2xl max-h-[92vh] bg-[#FFFDF8] rounded-2xl border border-[#E2D2B6] shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Modal Header */}
-            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-gradient-to-r from-indigo-50/90 via-white to-violet-50/80 flex items-start justify-between gap-3 shrink-0">
+            <div className="px-4 sm:px-6 py-4 border-b border-[#EFE3CE] bg-gradient-to-r from-[#FBF1DF] via-[#FFFDF8] to-[#F7E8CC] flex items-start justify-between gap-3 shrink-0">
               <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#B45309]">
                   <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {activeQuizModal.form.code} · {activeQuizModal.chapter.code}
                   </span>
                 </div>
-                <h3 className="font-serif text-lg sm:text-xl font-semibold text-slate-900 break-words">
+                <h3 className="text-base sm:text-lg font-extrabold text-[#4A2611] break-words">
                   Kiểm tra nhanh: {activeQuizModal.form.title}
                 </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
+                <p className="text-xs text-[#6B4E2E]">
                   {completedIds.has(activeQuizModal.form.id) ? (
-                    <span>
-                      Bạn đã hoàn thành dạng lí thuyết này trước đó. Lượt ôn lại giúp củng cố kiến thức (không cộng trùng XP).
-                    </span>
+                    'Bạn đã hoàn thành dạng này trước đó (không cộng trùng XP).'
                   ) : (
-                    <span>
-                      Trả lời đúng tối thiểu{' '}
+                    <>
+                      Đúng tối thiểu{' '}
                       <strong>
                         {getMiniQuizPassThreshold(activeQuizModal.questions.length)}/
                         {activeQuizModal.questions.length} câu
                       </strong>{' '}
-                      để được công nhận Đã nắm vững
-                      {roleLabel === 'student' ? ' và nhận +25 XP' : ''}.
-                    </span>
+                      để hoàn thành{roleLabel === 'student' ? ' và nhận +25 XP' : ''}.
+                    </>
                   )}
                 </p>
               </div>
               <button
                 type="button"
+                disabled={isSubmittingQuiz}
                 onClick={() => setActiveQuizModal(null)}
-                aria-label="Đóng hộp thoại kiểm tra nhanh"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 shrink-0 cursor-pointer"
+                aria-label="Đóng hộp thoại"
+                className="p-1.5 rounded-lg text-[#6B4E2E] hover:bg-[#EFE1C6] cursor-pointer shrink-0 disabled:opacity-50"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Modal Questions Body */}
-            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 bg-slate-50/50">
+            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 bg-[#FBF6EC]">
               {activeQuizModal.questions.map((q, qIdx) => {
                 const chosen = quizAnswers[q.id];
                 const isSubmitted = Boolean(quizResult?.submitted);
@@ -1421,18 +1421,13 @@ export function TheoryReviewView({
                         ? isRight
                           ? 'border-emerald-300 bg-emerald-50/30'
                           : 'border-rose-300 bg-rose-50/25'
-                        : 'border-slate-200'
+                        : 'border-[#E5D5B8]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 text-[11px] font-bold tabular-nums">
-                          Câu {qIdx + 1}/{activeQuizModal.questions.length}
-                        </span>
-                        <span className="text-[11px] font-semibold text-slate-500">
-                          {q.type === 'mcq' ? 'Trắc nghiệm' : 'Đúng / Sai'}
-                        </span>
-                      </div>
+                      <span className="px-2 py-0.5 rounded-lg bg-[#F5E7CE] text-[#78350F] text-[11px] font-bold tabular-nums">
+                        Câu {qIdx + 1}/{activeQuizModal.questions.length}
+                      </span>
                       {isSubmitted && (
                         <span
                           className={`inline-flex items-center gap-1 text-xs font-bold ${
@@ -1441,12 +1436,12 @@ export function TheoryReviewView({
                         >
                           {isRight ? (
                             <>
-                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <CheckCircle2 className="w-4 h-4" />
                               <span>Đúng</span>
                             </>
                           ) : (
                             <>
-                              <XCircle className="w-4 h-4 shrink-0" />
+                              <XCircle className="w-4 h-4" />
                               <span>Chưa đúng</span>
                             </>
                           )}
@@ -1454,7 +1449,7 @@ export function TheoryReviewView({
                       )}
                     </div>
 
-                    <div className="text-sm font-semibold text-slate-900 leading-relaxed break-words [overflow-wrap:anywhere]">
+                    <div className="text-sm font-semibold text-[#3E240D] leading-relaxed">
                       <MathText text={q.prompt} />
                     </div>
 
@@ -1464,49 +1459,33 @@ export function TheoryReviewView({
                           const letter = String.fromCharCode(65 + optIdx);
                           const isSelected = chosen === optIdx;
                           const isCorrectOpt = q.correctOption === optIdx;
-
                           let btnClass =
-                            'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/40';
+                            'border-[#E5D5B8] bg-[#FCF9F2] text-[#3E240D] hover:border-[#B45309]';
                           if (!isSubmitted && isSelected) {
-                            btnClass =
-                              'border-indigo-600 bg-indigo-50 text-indigo-950 ring-1 ring-indigo-500/30';
+                            btnClass = 'border-[#B45309] bg-[#FEF3C7] text-[#4A2611] font-semibold';
                           } else if (isSubmitted) {
                             if (isCorrectOpt) {
-                              btnClass =
-                                'border-emerald-500 bg-emerald-50 text-emerald-950 font-semibold';
+                              btnClass = 'border-emerald-500 bg-emerald-50 text-emerald-950 font-semibold';
                             } else if (isSelected && !isCorrectOpt) {
                               btnClass = 'border-rose-400 bg-rose-50 text-rose-900';
                             } else {
-                              btnClass = 'border-slate-200 bg-white text-slate-500 opacity-80';
+                              btnClass = 'border-slate-200 bg-white text-slate-500 opacity-75';
                             }
                           }
-
                           return (
                             <button
                               key={optIdx}
                               type="button"
-                              disabled={isSubmitted}
+                              disabled={isSubmitted || isSubmittingQuiz}
                               onClick={() =>
                                 setQuizAnswers((prev) => ({ ...prev, [q.id]: optIdx }))
                               }
-                              className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border text-left text-xs sm:text-sm flex items-start gap-2.5 transition-all whitespace-normal break-words [overflow-wrap:anywhere] ${
-                                isSubmitted ? 'cursor-default' : 'cursor-pointer'
-                              } ${btnClass}`}
+                              className={`w-full px-3.5 py-2.5 rounded-xl border text-left text-xs sm:text-sm flex items-start gap-2.5 cursor-pointer ${btnClass}`}
                             >
-                              <span
-                                className={`w-6 h-6 rounded-lg text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 ${
-                                  isSubmitted && isCorrectOpt
-                                    ? 'bg-emerald-600 text-white'
-                                    : isSubmitted && isSelected && !isCorrectOpt
-                                      ? 'bg-rose-600 text-white'
-                                      : isSelected
-                                        ? 'bg-indigo-600 text-white'
-                                        : 'bg-white border border-slate-300 text-slate-700'
-                                }`}
-                              >
-                                {letter}
+                              <span className="font-extrabold text-[#B45309] shrink-0">
+                                {letter}.
                               </span>
-                              <span className="flex-1 min-w-0 leading-relaxed">
+                              <span className="min-w-0 leading-relaxed">
                                 <MathText text={opt} inline />
                               </span>
                             </button>
@@ -1518,36 +1497,27 @@ export function TheoryReviewView({
                         {([true, false] as const).map((boolVal) => {
                           const isSelected = chosen === boolVal;
                           const isCorrectBool = q.correctBool === boolVal;
-
-                          let btnClass =
-                            'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/40';
+                          let btnClass = 'border-[#E5D5B8] bg-[#FCF9F2] text-[#3E240D]';
                           if (!isSubmitted && isSelected) {
-                            btnClass =
-                              'border-indigo-600 bg-indigo-50 text-indigo-950 ring-1 ring-indigo-500/30';
+                            btnClass = 'border-[#B45309] bg-[#FEF3C7] text-[#4A2611] font-bold';
                           } else if (isSubmitted) {
                             if (isCorrectBool) {
-                              btnClass =
-                                'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold';
+                              btnClass = 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold';
                             } else if (isSelected && !isCorrectBool) {
                               btnClass = 'border-rose-400 bg-rose-50 text-rose-900';
-                            } else {
-                              btnClass = 'border-slate-200 bg-white text-slate-500 opacity-80';
                             }
                           }
-
                           return (
                             <button
                               key={String(boolVal)}
                               type="button"
-                              disabled={isSubmitted}
+                              disabled={isSubmitted || isSubmittingQuiz}
                               onClick={() =>
                                 setQuizAnswers((prev) => ({ ...prev, [q.id]: boolVal }))
                               }
-                              className={`min-h-[46px] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-all ${
-                                isSubmitted ? 'cursor-default' : 'cursor-pointer'
-                              } ${btnClass}`}
+                              className={`py-2.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer ${btnClass}`}
                             >
-                              <span>{boolVal ? 'Đúng' : 'Sai'}</span>
+                              {boolVal ? 'Đúng' : 'Sai'}
                             </button>
                           );
                         })}
@@ -1556,14 +1526,14 @@ export function TheoryReviewView({
 
                     {isSubmitted && (
                       <div
-                        className={`p-3 rounded-xl border text-xs leading-relaxed break-words ${
+                        className={`p-3 rounded-xl border text-xs leading-relaxed ${
                           isRight
-                            ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
-                            : 'bg-amber-50/90 border-amber-200 text-amber-950'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                            : 'bg-amber-50 border-amber-200 text-amber-950'
                         }`}
                       >
                         <strong className="mr-1">
-                          {isRight ? 'Giải thích:' : 'Gợi ý ôn lại:'}
+                          {isRight ? 'Giải thích:' : 'Gợi ý:'}
                         </strong>
                         <MathText text={q.explanation} inline />
                       </div>
@@ -1573,8 +1543,14 @@ export function TheoryReviewView({
               })}
             </div>
 
-            {/* Modal Footer */}
-            <div className="px-4 sm:px-6 py-4 border-t border-slate-200 bg-white space-y-3 shrink-0">
+            <div className="px-4 sm:px-6 py-4 border-t border-[#EFE3CE] bg-white space-y-3 shrink-0">
+              {quizError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 font-semibold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{quizError}</span>
+                </div>
+              )}
+
               {quizResult?.submitted && (
                 <div
                   className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2.5 ${
@@ -1593,29 +1569,15 @@ export function TheoryReviewView({
                       {quizResult.passed
                         ? quizResult.xpGained > 0
                           ? `Xuất sắc! Đúng ${quizResult.correctCount}/${quizResult.totalCount} câu — Nhận +${quizResult.xpGained} XP!`
-                          : roleLabel === 'student'
-                            ? `Hoàn thành ôn tập (${quizResult.correctCount}/${quizResult.totalCount} câu đúng)!`
-                            : `Đạt yêu cầu (${quizResult.correctCount}/${quizResult.totalCount} câu đúng)!`
-                        : `Chưa đạt (${quizResult.correctCount}/${quizResult.totalCount} câu đúng — cần tối thiểu ${quizResult.requiredCount}/${quizResult.totalCount} câu).`}
+                          : `Hoàn thành (${quizResult.correctCount}/${quizResult.totalCount} câu đúng)!`
+                        : `Chưa đạt (${quizResult.correctCount}/${quizResult.totalCount} — cần ${quizResult.requiredCount}/${quizResult.totalCount} câu).`}
                     </div>
                     <div className="text-xs opacity-90">
-                      {quizResult.passed ? (
-                        quizResult.xpGained > 0 ? (
-                          <span>
-                            Dạng lí thuyết đã được ghi nhận "Đã nắm vững".
-                            {quizResult.chapterBonus ? ' Đã mở khóa +50 XP thưởng trọn chương!' : ''}
-                            {quizResult.newRankTitle
-                              ? ` Chúc mừng thăng cấp: ${quizResult.newRankTitle}!`
-                              : ''}
-                          </span>
-                        ) : roleLabel === 'student' ? (
-                          'Dạng này đã được công nhận và cộng XP trước đó (không cộng trùng XP).'
-                        ) : (
-                          'Chế độ xem trước của Giáo viên.'
-                        )
-                      ) : (
-                        'Bạn chưa được cộng XP (0 XP). Hãy đọc lại gợi ý ở trên và bấm Thử lại nhé!'
-                      )}
+                      {quizResult.passed
+                        ? quizResult.chapterBonus
+                          ? 'Đã mở khóa +50 XP thưởng trọn chương và cập nhật chuỗi ngày!'
+                          : 'Đã cập nhật tiến độ học tập và chuỗi ngày.'
+                        : 'Đọc lại gợi ý và bấm Thử lại để nhận XP nhé!'}
                     </div>
                   </div>
                 </div>
@@ -1626,33 +1588,35 @@ export function TheoryReviewView({
                   <>
                     <button
                       type="button"
+                      disabled={isSubmittingQuiz}
                       onClick={() => setActiveQuizModal(null)}
-                      className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      className="px-4 py-2 rounded-full border border-[#DFCFAF] bg-white text-xs font-bold text-[#5B3A1B] cursor-pointer disabled:opacity-50"
                     >
                       Đóng
                     </button>
                     <button
                       type="button"
-                      disabled={activeQuizModal.questions.some(
-                        (q) => quizAnswers[q.id] === undefined
-                      )}
-                      onClick={handleSubmitMiniQuiz}
-                      className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#4F46E5] text-white text-xs font-bold shadow-xs hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+                      disabled={isSubmittingQuiz}
+                      onClick={() => void handleSubmitMiniQuiz()}
+                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-gradient-to-r from-[#D97706] to-[#B45309] text-white text-xs font-extrabold shadow-xs hover:brightness-105 disabled:opacity-50 cursor-pointer"
                     >
-                      Kiểm tra kết quả (
-                      {
-                        activeQuizModal.questions.filter(
-                          (q) => quizAnswers[q.id] !== undefined
-                        ).length
-                      }
-                      /{activeQuizModal.questions.length})
+                      {isSubmittingQuiz && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>
+                        {isSubmittingQuiz
+                          ? 'Đang nộp bài...'
+                          : `Kiểm tra kết quả (${
+                              activeQuizModal.questions.filter(
+                                (q) => quizAnswers[q.id] !== undefined
+                              ).length
+                            }/${activeQuizModal.questions.length})`}
+                      </span>
                     </button>
                   </>
                 ) : quizResult.passed ? (
                   <button
                     type="button"
                     onClick={() => setActiveQuizModal(null)}
-                    className="px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+                    className="px-5 py-2 rounded-full bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
                   >
                     Hoàn tất
                   </button>
@@ -1661,14 +1625,14 @@ export function TheoryReviewView({
                     <button
                       type="button"
                       onClick={() => setActiveQuizModal(null)}
-                      className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      className="px-4 py-2 rounded-full border border-[#DFCFAF] bg-white text-xs font-bold text-[#5B3A1B] cursor-pointer"
                     >
                       Đóng để ôn lại
                     </button>
                     <button
                       type="button"
                       onClick={handleRetryMiniQuiz}
-                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Thử lại</span>
@@ -1681,28 +1645,28 @@ export function TheoryReviewView({
         </div>
       )}
 
-      {/* Lightbox Modal for Zooming Topic Illustration */}
+      {/* ============ ILLUSTRATION ZOOM MODAL ============ */}
       {zoomedIllustration && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setZoomedIllustration(null)}
         >
           <div
-            className="max-w-4xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl border border-slate-200"
+            className="max-w-4xl w-full bg-[#FFFDF8] rounded-2xl overflow-hidden shadow-2xl border border-[#DFCFAF]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#EFE3CE]">
               <div>
-                <div className="font-serif text-base font-semibold text-slate-900">
+                <div className="text-sm font-extrabold text-[#4A2611]">
                   {zoomedIllustration.title}
                 </div>
-                <div className="text-xs text-slate-600">{zoomedIllustration.subtitle}</div>
+                <div className="text-xs text-[#6B4E2E]">{zoomedIllustration.subtitle}</div>
               </div>
               <button
                 type="button"
                 onClick={() => setZoomedIllustration(null)}
                 aria-label="Đóng hình minh họa"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                className="p-1.5 rounded-lg text-[#6B4E2E] hover:bg-[#EFE1C6] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>

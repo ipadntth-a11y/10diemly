@@ -46,6 +46,41 @@ const TOPICS = [
 
 const INLINE_VIDEO_MAX_BYTES = 10 * 1024 * 1024; // 10 MB raw (~13.3 MB base64)
 const LOCAL_FILE_MAX_BYTES = 80 * 1024 * 1024; // 80 MB local preview + keyframe extraction
+const AUTO_QUIZ_ENDPOINT = '/api/ai/video-auto-quiz';
+const AUTO_QUIZ_TIMEOUT_MS = 75_000;
+
+const QUESTION_TYPE_META: Record<string, { label: string; className: string }> = {
+  hien_tuong: {
+    label: 'Hiện tượng',
+    className: 'bg-sky-50 border-sky-200 text-sky-800',
+  },
+  du_doan: {
+    label: 'Dự đoán',
+    className: 'bg-violet-50 border-violet-200 text-violet-800',
+  },
+  dung_sai: {
+    label: 'Đúng / Sai',
+    className: 'bg-teal-50 border-teal-200 text-teal-800',
+  },
+  bay_sai_lam: {
+    label: 'Bẫy sai lầm',
+    className: 'bg-rose-50 border-rose-200 text-rose-800',
+  },
+  cong_thuc_si: {
+    label: 'Công thức / SI',
+    className: 'bg-amber-50 border-amber-200 text-amber-800',
+  },
+};
+
+function stripHtmlSnippet(raw: string): string {
+  return raw
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220);
+}
 
 interface PhysicsLifeAutoQuizStudioProps {
   teacherId: string;
@@ -81,6 +116,7 @@ export function PhysicsLifeAutoQuizStudio({
   const [questions, setQuestions] = useState<VideoQuizQuestion[]>(
     editingVideo?.questions || []
   );
+  const [questionTypesById, setQuestionTypesById] = useState<Record<string, string>>({});
   const [videoSummary, setVideoSummary] = useState<string>('');
   const [analyzedMode, setAnalyzedMode] = useState<string>('');
   const [showJsonMode, setShowJsonMode] = useState(false);
@@ -155,6 +191,10 @@ export function PhysicsLifeAutoQuizStudio({
     }
 
     setIsGenerating(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), AUTO_QUIZ_TIMEOUT_MS);
+    const method = 'POST';
+
     try {
       let videoBase64 = '';
       let videoMimeType = '';
@@ -174,12 +214,16 @@ export function PhysicsLifeAutoQuizStudio({
           setDurationSec(extracted.durationSec);
         }
       } else {
-        setStatusMsg('Gemini đang phân tích thông tin video và soạn bộ câu hỏi Vật lí đời sống...');
+        setStatusMsg('Gemini đang phân tích video và soạn đa dạng câu hỏi Vật lí đời sống...');
       }
 
-      const resp = await fetch('/api/ai/video-auto-quiz', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const resp = await fetch(AUTO_QUIZ_ENDPOINT, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
         body: JSON.stringify({
           videoUrl: inputMode === 'link' ? sanitizeVideoHttpUrl(videoUrl) : '',
           title: title.trim(),
@@ -193,18 +237,61 @@ export function PhysicsLifeAutoQuizStudio({
         }),
       });
 
-      const data = (await resp.json().catch(() => ({}))) as {
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      const rawText = await resp.text();
+      let data: {
         error?: string;
         videoTitle?: string;
         videoSummary?: string;
         analyzedMode?: string;
         youtubeAuthor?: string;
-        questions?: VideoQuizQuestion[];
-      };
+        questions?: Array<VideoQuizQuestion & { questionType?: string }>;
+      } = {};
+
+      if (rawText && contentType.includes('application/json')) {
+        try {
+          data = JSON.parse(rawText) as typeof data;
+        } catch {
+          data = {};
+        }
+      } else if (rawText) {
+        try {
+          data = JSON.parse(rawText) as typeof data;
+        } catch {
+          // Non-JSON response (often HTML error page or SPA rewrite)
+        }
+      }
 
       if (!resp.ok) {
-        throw new Error(data.error || `Máy chủ AI trả về lỗi HTTP ${resp.status}.`);
+        const serverDetail =
+          data.error ||
+          (rawText ? stripHtmlSnippet(rawText) : '') ||
+          resp.statusText ||
+          'Không rõ nguyên nhân';
+        const hint =
+          resp.status === 405
+            ? ' Nguyên nhân thường gặp: trên Vercel, rewrite tĩnh đã chặn POST hoặc chưa deploy serverless function tại api/ai/video-auto-quiz.ts.'
+            : resp.status === 404
+              ? ' Không tìm thấy route API trên máy chủ.'
+              : '';
+        throw new Error(
+          `[${method} ${AUTO_QUIZ_ENDPOINT} → HTTP ${resp.status}] ${serverDetail}${hint}`
+        );
       }
+
+      if (!Array.isArray(data.questions)) {
+        const snippet = rawText ? stripHtmlSnippet(rawText) : 'phản hồi rỗng';
+        throw new Error(
+          `[${method} ${AUTO_QUIZ_ENDPOINT} → HTTP ${resp.status}] Máy chủ trả về dữ liệu không phải JSON hợp lệ (${contentType || 'unknown'}): ${snippet}`
+        );
+      }
+
+      const rawTypeMap: Record<string, string> = {};
+      data.questions.forEach((item) => {
+        if (item && typeof item.id === 'string' && typeof item.questionType === 'string') {
+          rawTypeMap[item.id] = item.questionType;
+        }
+      });
 
       const generated = sanitizeVideoQuizQuestions(data.questions, 10);
       if (generated.length === 0) {
@@ -212,7 +299,17 @@ export function PhysicsLifeAutoQuizStudio({
       }
 
       setQuestions(generated);
-      setJsonDraftText(JSON.stringify(generated, null, 2));
+      setQuestionTypesById(rawTypeMap);
+      setJsonDraftText(
+        JSON.stringify(
+          generated.map((q) => ({
+            ...q,
+            ...(rawTypeMap[q.id] ? { questionType: rawTypeMap[q.id] } : {}),
+          })),
+          null,
+          2
+        )
+      );
       setShowJsonMode(false);
       if (!title.trim() && data.videoTitle) {
         setTitle(data.videoTitle);
@@ -225,13 +322,19 @@ export function PhysicsLifeAutoQuizStudio({
       }
       setAnalyzedMode(data.analyzedMode || 'metadata');
       setStatusMsg(
-        `Đã tự soạn ${generated.length} câu hỏi Vật lí Khối ${grade}! Thầy/cô kiểm tra bản nháp bên dưới rồi bấm «Duyệt đăng».`
+        `Đã tự soạn ${generated.length} câu hỏi đa dạng (Khối ${grade}) và đổ thẳng vào Bước 2! Thầy/cô kiểm tra bản nháp rồi bấm «Duyệt đăng».`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setErrorMsg(msg || 'Không thể kết nối AI Auto-Quiz lúc này.');
+      let msg = '';
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        msg = `[${method} ${AUTO_QUIZ_ENDPOINT}] Quá thời gian chờ (${Math.round(AUTO_QUIZ_TIMEOUT_MS / 1000)}s). Vui lòng thử lại hoặc giảm dung lượng video.`;
+      } else {
+        msg = err instanceof Error ? err.message : String(err);
+      }
+      setErrorMsg(msg || `[${method} ${AUTO_QUIZ_ENDPOINT}] Không thể kết nối AI Auto-Quiz lúc này.`);
       setStatusMsg(null);
     } finally {
+      window.clearTimeout(timeoutId);
       setIsGenerating(false);
     }
   };
@@ -732,10 +835,19 @@ export function PhysicsLifeAutoQuizStudio({
                     className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-2xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2.5 py-1 rounded-lg bg-[#0F4C3F] text-white text-xs font-extrabold">
                           Câu {qIdx + 1}
                         </span>
+                        {questionTypesById[q.id] && QUESTION_TYPE_META[questionTypesById[q.id]] && (
+                          <span
+                            className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${
+                              QUESTION_TYPE_META[questionTypesById[q.id]].className
+                            }`}
+                          >
+                            {QUESTION_TYPE_META[questionTypesById[q.id]].label}
+                          </span>
+                        )}
                         <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
                           <Clock className="w-3.5 h-3.5 text-amber-600" />
                           <span>Mốc giây:</span>

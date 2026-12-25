@@ -9,7 +9,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-app.use(express.json({ limit: '8mb' }));
+const defaultJsonParser = express.json({ limit: '8mb' });
+app.use((req, res, next) => {
+  if (req.path === '/api/ai/video-auto-quiz') {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 
 interface TutorHistoryTurn {
   role: 'user' | 'assistant';
@@ -826,16 +833,32 @@ app.post(
           ? 'keyframes'
           : 'metadata';
 
+      const validQTypes = [
+        'hien_tuong',
+        'du_doan',
+        'dung_sai',
+        'bay_sai_lam',
+        'cong_thuc_si',
+      ] as const;
+
       const systemInstruction = [
         `Bạn là giáo viên Vật lí sáng tạo của nền tảng 10điểmly, chuyên xây dựng câu hỏi tương tác cho chuyên mục "Vật lí & Đời sống" (chương trình Vật lí THPT Khối ${grade} - GDPT 2018 Việt Nam).`,
-        `Hãy phân tích nội dung video và tự soạn ĐÚNG ${questionCount} câu hỏi trắc nghiệm ngắn gọn, thú vị, gắn với hiện tượng Vật lí trong đời sống thực tế.`,
-        'Yêu cầu bắt buộc cho mỗi câu hỏi:',
-        `- timestampSec: số nguyên (giây) tăng dần hợp lý nằm trong khoảng từ 3 đến ${Math.max(10, durationSec - 2)}, đặt đúng thời điểm người xem vừa quan sát hiện tượng liên quan.`,
-        '- question: câu hỏi tiếng Việt tự nhiên, rõ ràng, hấp dẫn, ưu tiên câu hỏi hiểu bản chất "Vì sao?", "Hiện tượng gì xảy ra?", "Yếu tố nào quyết định?".',
+        `Hãy phân tích nội dung video và tự soạn ĐÚNG ${questionCount} câu hỏi tương tác đa dạng, sắc bén, giàu tính gợi mở cho học sinh.`,
+        'BẮT BUỘC phối hợp ĐA DẠNG các dạng câu hỏi sau (mỗi câu thuộc 1 dạng khác nhau, không lặp kiểu hỏi):',
+        '1. "hien_tuong" — Trắc nghiệm hiện tượng thực tế: giải thích bản chất "Vì sao?", cơ chế Vật lí đằng sau hình ảnh trong video.',
+        '2. "du_doan" — Dự đoán trước mốc thời gian: tạm dừng ngay trước bước ngoặt thí nghiệm/tình huống và hỏi "Theo em, điều gì sắp xảy ra ngay sau khoảnh khắc này?".',
+        '3. "dung_sai" — Nhận định Đúng / Sai: kiểm tra khả năng phân biệt phát biểu chính xác nhất (bắt buộc trình bày thành 4 lựa chọn A/B/C/D dạng "Đúng vì..." / "Sai vì..." để học sinh không đoán mò).',
+        '4. "bay_sai_lam" — Bẫy sai lầm thường gặp: khai thác hiểu lầm phổ biến của học sinh THPT (nhầm chiều vectơ, nhầm dấu nhiệt/công, nhầm khối lượng và trọng lượng, quên điều kiện áp dụng...).',
+        ...(questionCount >= 5
+          ? ['5. "cong_thuc_si" — Liên hệ công thức & đơn vị SI: gắn hiện tượng trong video với công thức định lượng (LaTeX trong dấu $...$) và đơn vị chuẩn hệ SI.']
+          : []),
+        'Yêu cầu định dạng JSON cho mỗi câu hỏi:',
+        `- timestampSec: số nguyên (giây) tăng dần hợp lý nằm trong khoảng từ 3 đến ${Math.max(10, durationSec - 2)}, đặt đúng thời điểm người xem vừa quan sát (hoặc ngay trước bước ngoặt đối với câu dự đoán).`,
+        '- questionType: một trong 5 giá trị "hien_tuong" | "du_doan" | "dung_sai" | "bay_sai_lam" | "cong_thuc_si".',
+        '- question: câu hỏi tiếng Việt tự nhiên, rõ ràng, hấp dẫn, không ghi tiền tố "Câu 1:".',
         '- options: ĐÚNG 4 phương án ngắn gọn (không ghi tiền tố A./B./C./D.). Các phương án nhiễu phải hợp lý về Vật lí.',
-        '- answerIndex: số nguyên từ 0 đến 3 chỉ phương án đúng.',
-        '- explanation: lời giải thích ngắn gọn (1–2 câu), dễ hiểu, có thể dùng công thức LaTeX trong dấu $...$ nếu cần.',
-        'Đảm bảo phân bổ đáp án đúng answerIndex đa dạng giữa 0, 1, 2, 3.',
+        '- answerIndex: số nguyên từ 0 đến 3 chỉ phương án đúng. Phân bổ đáp án đúng đa dạng giữa 0, 1, 2, 3.',
+        '- explanation: lời giải thích ngắn gọn (1–2 câu), dễ hiểu, có thể dùng công thức LaTeX trong dấu $...$ và nêu rõ đơn vị chuẩn SI nếu liên quan.',
       ].join('\n');
 
       const contextText = [
@@ -911,6 +934,11 @@ app.post(
                       type: 'integer',
                       description: 'Mốc thời gian (giây) xuất hiện câu hỏi trong video.',
                     },
+                    questionType: {
+                      type: 'string',
+                      enum: ['hien_tuong', 'du_doan', 'dung_sai', 'bay_sai_lam', 'cong_thuc_si'],
+                      description: 'Dạng câu hỏi tương tác Vật lí đời sống.',
+                    },
                     question: {
                       type: 'string',
                       description: 'Nội dung câu hỏi tiếng Việt.',
@@ -929,7 +957,14 @@ app.post(
                       description: 'Giải thích Vật lí ngắn gọn, dễ hiểu.',
                     },
                   },
-                  required: ['timestampSec', 'question', 'options', 'answerIndex', 'explanation'],
+                  required: [
+                    'timestampSec',
+                    'questionType',
+                    'question',
+                    'options',
+                    'answerIndex',
+                    'explanation',
+                  ],
                 },
               },
             },
@@ -982,9 +1017,14 @@ app.post(
             : fallbackTs;
 
           if (!question || options.length < 4) return null;
+          const rawType = String(q?.questionType ?? '').trim().toLowerCase();
+          const questionType = (validQTypes as readonly string[]).includes(rawType)
+            ? rawType
+            : validQTypes[idx % validQTypes.length];
           return {
             id: `vq_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
             timestampSec,
+            questionType,
             question,
             options,
             answerIndex,
@@ -995,6 +1035,7 @@ app.post(
           (x): x is {
             id: string;
             timestampSec: number;
+            questionType: string;
             question: string;
             options: string[];
             answerIndex: number;
@@ -1030,6 +1071,18 @@ app.post(
     }
   }
 );
+
+app.all('/api/ai/video-auto-quiz', (req: Request, res: Response) => {
+  res.setHeader('Allow', 'POST, OPTIONS');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  res.status(405).json({
+    error: `Phương thức ${req.method} không được hỗ trợ tại /api/ai/video-auto-quiz. Vui lòng dùng POST.`,
+    allowedMethods: ['POST', 'OPTIONS'],
+  });
+});
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok' });
