@@ -227,25 +227,31 @@ export function StudentAvatarBuilderModal({
                 </h2>
               </div>
 
-              {/* Live Avatar inside the golden circular medallion */}
+              {/* Live Avatar inside the golden circular medallion (overflow-hidden only on inner circle mask) */}
               <div
-                className="absolute z-10 rounded-full overflow-hidden shadow-inner flex items-center justify-center"
+                className="absolute z-10 rounded-full flex items-center justify-center"
                 style={{
                   left: '50%',
                   top: '50%',
                   width: '21.8%',
                   aspectRatio: '1 / 1',
                   transform: 'translate(-50%, -50%)',
-                  background:
-                    'radial-gradient(circle at 50% 35%, #FFFBEB 0%, #FDE68A 65%, #F59E0B 100%)',
                 }}
               >
-                <StudentAvatarSvg config={config} className="w-full h-full scale-[1.03]" />
+                <div
+                  className="relative w-full h-full rounded-full overflow-hidden shadow-inner"
+                  style={{
+                    background:
+                      'radial-gradient(circle at 50% 35%, #FFFBEB 0%, #FDE68A 65%, #F59E0B 100%)',
+                  }}
+                >
+                  <StudentAvatarSvg config={config} className="w-full h-full" />
+                </div>
               </div>
 
-              {/* Student name & rank rendered inside the cream ribbon banner */}
+              {/* Student name & rank rendered inside the cream ribbon banner at outer z-7 layer */}
               <div
-                className="absolute z-20 left-1/2 -translate-x-1/2 flex flex-col items-center justify-center text-center px-3 pointer-events-none"
+                className="absolute z-[7] left-1/2 -translate-x-1/2 flex flex-col items-center justify-center text-center px-3 pointer-events-none"
                 style={{ bottom: '8.5%', width: '36%', height: '14%' }}
               >
                 <div className="text-[11px] sm:text-[14px] font-black text-[#6D2315] leading-tight truncate w-full">
@@ -257,8 +263,8 @@ export function StudentAvatarBuilderModal({
               </div>
             </div>
           ) : (
-            /* Standard / Christmas Preview Stage */
-            <div className="relative px-4 pt-6 pb-5 bg-gradient-to-b from-[#FFFDF7] via-[#F9EED4] to-[#F3DEA9]/75 border-b border-amber-200/90 text-center overflow-hidden">
+            /* Standard / Christmas Preview Stage (overflow-visible so golden ring & ribbon are never clipped) */
+            <div className="relative px-4 pt-6 pb-5 bg-gradient-to-b from-[#FFFDF7] via-[#F9EED4] to-[#F3DEA9]/75 border-b border-amber-200/90 text-center overflow-visible">
               <div
                 className="pointer-events-none absolute inset-0 opacity-60"
                 style={{
@@ -284,7 +290,7 @@ export function StudentAvatarBuilderModal({
                   <Sparkles className="w-4 h-4 text-amber-300 absolute -right-9 bottom-8 pointer-events-none" />
 
                   <div
-                    className={`relative w-[132px] h-[132px] sm:w-[144px] sm:h-[144px] rounded-full p-[6px] shadow-[0_12px_28px_-8px_rgba(180,83,9,0.45)] transition-all ${
+                    className={`relative z-[7] w-[132px] h-[132px] sm:w-[144px] sm:h-[144px] rounded-full p-[6px] shadow-[0_12px_28px_-8px_rgba(180,83,9,0.45)] transition-all overflow-visible ${
                       equippedFrameMeta
                         ? equippedFrameMeta.avatarRingClass
                         : 'ring-[3px] ring-amber-400/90'
@@ -296,26 +302,29 @@ export function StudentAvatarBuilderModal({
                     }}
                   >
                     <div className="w-full h-full rounded-full overflow-hidden border-2 border-white/80 bg-gradient-to-b from-[#0E5238] via-[#1B6C49] to-[#0B3B28] relative shadow-inner">
-                      <div
-                        className="pointer-events-none absolute inset-0 opacity-50"
-                        style={{
-                          background:
-                            'radial-gradient(circle at 22% 24%, #FEF08A 0%, transparent 16%), radial-gradient(circle at 78% 28%, #FEF08A 0%, transparent 14%), radial-gradient(circle at 82% 72%, #FDE047 0%, transparent 18%), radial-gradient(circle at 20% 76%, #FDE047 0%, transparent 14%)',
-                        }}
+                      <StudentAvatarSvg
+                        config={config}
+                        className="w-full h-full"
+                        backdrop={
+                          <div
+                            className="w-full h-full opacity-50"
+                            style={{
+                              background:
+                                'radial-gradient(circle at 22% 24%, #FEF08A 0%, transparent 16%), radial-gradient(circle at 78% 28%, #FEF08A 0%, transparent 14%), radial-gradient(circle at 82% 72%, #FDE047 0%, transparent 18%), radial-gradient(circle at 20% 76%, #FDE047 0%, transparent 14%)',
+                            }}
+                          />
+                        }
                       />
-                      <div className="relative z-10 w-full h-full">
-                        <StudentAvatarSvg config={config} className="w-full h-full" />
-                      </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="relative -mt-4 flex flex-col items-center w-[240px] sm:w-[270px]">
+                <div className="relative z-[7] -mt-4 flex flex-col items-center w-[240px] sm:w-[270px]">
                   <div className="w-[152px] sm:w-[172px] h-4 rounded-[50%] bg-gradient-to-r from-[#C88B20] via-[#FFF6B8] to-[#C88B20] border border-[#B7791F]/60 shadow-inner" />
                   <div className="w-[196px] sm:w-[222px] h-5 -mt-2 rounded-[50%] bg-gradient-to-r from-[#B87B16] via-[#FFE88B] to-[#B87B16] border border-[#92400E]/40 shadow-[0_6px_14px_-4px_rgba(180,83,9,0.5)]" />
                   <div className="w-[224px] sm:w-[254px] h-5 -mt-2.5 rounded-[50%] bg-gradient-to-r from-[#9E6610] via-[#F9D45C] to-[#9E6610] shadow-[0_10px_18px_-8px_rgba(120,53,15,0.55)]" />
 
-                  <div className="-mt-7 relative z-20 px-4 py-1.5 rounded-xl bg-gradient-to-b from-[#FFFDF8] to-[#FAF0D7] border-2 border-[#E0A948] shadow-[0_6px_16px_-6px_rgba(146,64,14,0.38)] min-w-[164px] max-w-[238px]">
+                  <div className="-mt-7 relative z-[7] px-4 py-1.5 rounded-xl bg-gradient-to-b from-[#FFFDF8] to-[#FAF0D7] border-2 border-[#E0A948] shadow-[0_6px_16px_-6px_rgba(146,64,14,0.38)] min-w-[164px] max-w-[238px]">
                     <div className="text-[13px] sm:text-sm font-black text-[#4B2C0A] truncate">
                       {studentName}
                     </div>
