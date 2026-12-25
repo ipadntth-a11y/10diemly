@@ -12,6 +12,7 @@ import {
   Crown,
   Eye,
   EyeOff,
+  Film,
   Flag,
   Flame,
   FlaskConical,
@@ -166,6 +167,7 @@ import {
 } from './RemedialPracticePanel';
 import { RetryWrongQuestionsPanel } from './RetryWrongQuestionsPanel';
 import { PhysicsLabView } from './PhysicsLabView';
+import { PhysicsLifeView } from './PhysicsLifeView';
 import { ClassLeaderboardView } from './ClassLeaderboardView';
 import { StudentExploreHome } from './StudentExploreHome';
 import { StudentGuideAndPrivacyView } from './StudentGuideAndPrivacyView';
@@ -652,6 +654,7 @@ export function StudentExamView({
     | 'wrong_bank'
     | 'theory'
     | 'lab'
+    | 'physics_life'
     | 'progress'
     | 'leaderboard'
     | 'inbox'
@@ -1269,7 +1272,8 @@ export function StudentExamView({
       totalXp:
         canonicalMetrics.totalXp +
         Math.max(0, Math.round(rewardState.practiceXpTotal || 0)) +
-        Math.max(0, Math.round(rewardState.quests?.claimedQuestXpTotal || 0)),
+        Math.max(0, Math.round(rewardState.quests?.claimedQuestXpTotal || 0)) +
+        Math.max(0, Math.round(rewardState.videoXpTotal || 0)),
       examXp: canonicalMetrics.xpLamBai,
       theoryXp: canonicalMetrics.xpLiThuyet,
       labXp: canonicalMetrics.xpThucHanh,
@@ -1279,6 +1283,7 @@ export function StudentExamView({
       canonicalMetrics,
       rewardState.practiceXpTotal,
       rewardState.quests?.claimedQuestXpTotal,
+      rewardState.videoXpTotal,
     ]
   );
 
@@ -4124,6 +4129,7 @@ export function StudentExamView({
       | 'wrong_bank'
       | 'theory'
       | 'lab'
+      | 'physics_life'
       | 'exam'
       | 'review_submissions'
       | 'progress'
@@ -4139,6 +4145,7 @@ export function StudentExamView({
     { id: 'wrong_bank', label: 'Sổ tay câu sai', icon: Flag },
     { id: 'theory', label: 'Ôn luyện lí thuyết', icon: Lightbulb },
     { id: 'lab', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
+    { id: 'physics_life', label: 'Vật lí & Đời sống', icon: Film },
     { id: 'exam', label: 'Phòng thi', icon: BookOpen },
     { id: 'review_submissions', label: 'Xem lại bài đã nộp', icon: Lock },
     { id: 'progress', label: 'Tiến độ & Danh hiệu', icon: Crown },
@@ -5699,6 +5706,17 @@ export function StudentExamView({
             initialLabTab={labTabIntent}
             onOpenProgress={() => setStudentPage('progress')}
             onLabChallengeCompleted={(nextState) => persistAndSyncRewards(nextState)}
+          />
+        ) : phase !== 'taking' && studentPage === 'physics_life' ? (
+          <PhysicsLifeView
+            roleLabel="student"
+            teacherId={isGuestMode ? undefined : loadedRoster?.teacherId}
+            userId={!isTeacherPreview && !isGuestMode ? user?.uid : undefined}
+            studentKey={studentJournalKey}
+            studentGrade={resolvedStudentGrade}
+            awardedVideoIds={rewardState.awardedVideoIds || []}
+            onOpenProgress={() => setStudentPage('progress')}
+            onVideoCompleted={(nextState) => persistAndSyncRewards(nextState)}
           />
         ) : phase !== 'taking' && studentPage === 'progress' ? (
           <StudentProgressView

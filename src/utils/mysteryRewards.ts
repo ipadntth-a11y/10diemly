@@ -186,6 +186,8 @@ export interface StudentRewardState {
   practiceXpDate?: string | null;
   practiceXpToday?: number;
   practiceXpTotal?: number;
+  awardedVideoIds?: string[];
+  videoXpTotal?: number;
   quests?: StudentQuestState;
 }
 
@@ -214,6 +216,8 @@ export function createEmptyRewardState(): StudentRewardState {
     practiceXpDate: null,
     practiceXpToday: 0,
     practiceXpTotal: 0,
+    awardedVideoIds: [],
+    videoXpTotal: 0,
     quests: createEmptyQuestState(),
   };
 }
@@ -365,6 +369,19 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
     practiceXpTotal:
       typeof rec.practiceXpTotal === 'number' && Number.isFinite(rec.practiceXpTotal)
         ? Math.max(0, Math.round(rec.practiceXpTotal))
+        : 0,
+    awardedVideoIds: Array.isArray(rec.awardedVideoIds)
+      ? Array.from(
+          new Set(
+            rec.awardedVideoIds.filter(
+              (x): x is string => typeof x === 'string' && x.trim().length > 0
+            )
+          )
+        ).slice(0, 200)
+      : [],
+    videoXpTotal:
+      typeof rec.videoXpTotal === 'number' && Number.isFinite(rec.videoXpTotal)
+        ? Math.max(0, Math.round(rec.videoXpTotal))
         : 0,
     quests: sanitizeQuestState(rec.quests),
   };
@@ -559,6 +576,13 @@ export function mergeCloudRewardState(
       avatarConfig: local.avatarConfig || cloud.avatarConfig || null,
       ...mergeStreakState(local, cloud),
       ...mergePracticeXpState(local, cloud),
+      awardedVideoIds: Array.from(
+        new Set([...(cloud.awardedVideoIds || []), ...(local.awardedVideoIds || [])])
+      ).slice(0, 200),
+      videoXpTotal: Math.max(
+        Math.max(0, Math.round(local.videoXpTotal || 0)),
+        Math.max(0, Math.round(cloud.videoXpTotal || 0))
+      ),
       quests: mergeQuestStates(local.quests, cloud.quests),
     };
     return saveStudentRewardState(studentKey, merged);
@@ -1280,6 +1304,71 @@ export function awardLabChallengeCompletion(params: {
     state: nextState,
     xpGained,
     awardedNow,
+  };
+}
+
+export interface AwardPhysicsVideoResult {
+  state: StudentRewardState;
+  xpGained: number;
+  awardedNow: boolean;
+  streak: number;
+  lastActiveDate: string | null;
+}
+
+export function awardPhysicsVideoCompletion(params: {
+  studentKey: string;
+  videoId: string;
+  xpReward?: number;
+}): AwardPhysicsVideoResult {
+  const { studentKey, videoId, xpReward = 25 } = params;
+  const cleanId = (videoId || '').trim();
+  const prev = loadStudentRewardState(studentKey);
+  const now = new Date();
+
+  const awardedSet = new Set(prev.awardedVideoIds || []);
+  let xpGained = 0;
+  let awardedNow = false;
+  if (cleanId && !awardedSet.has(cleanId)) {
+    awardedSet.add(cleanId);
+    xpGained = Math.max(0, Math.min(200, Math.round(xpReward || 25)));
+    awardedNow = true;
+  }
+
+  const draftState: StudentRewardState = {
+    ...prev,
+    awardedVideoIds: Array.from(awardedSet).slice(0, 200),
+    videoXpTotal: Math.max(0, Math.round(prev.videoXpTotal || 0)) + xpGained,
+    quests: incrementQuestActionInState(
+      prev.quests,
+      'complete_quiz_or_practice',
+      1,
+      now
+    ),
+  };
+
+  const outcome =
+    xpGained > 0
+      ? awardXPAndUpdateStreak({
+          studentKey,
+          amount: xpGained,
+          source: 'physics_life_video',
+          now,
+          state: draftState,
+        })
+      : {
+          state: saveStudentRewardState(studentKey, draftState),
+          xpAwarded: 0,
+          streak: draftState.streak || 0,
+          lastActiveDate: draftState.lastActiveDate || null,
+          streakUpdated: false,
+        };
+
+  return {
+    state: outcome.state,
+    xpGained: outcome.xpAwarded,
+    awardedNow,
+    streak: outcome.streak,
+    lastActiveDate: outcome.lastActiveDate,
   };
 }
 

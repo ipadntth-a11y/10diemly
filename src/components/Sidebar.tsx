@@ -6,6 +6,7 @@ import {
   Camera,
   ClipboardCheck,
   Download,
+  Film,
   FlaskConical,
   GraduationCap,
   Layers,
@@ -64,6 +65,7 @@ const DASHBOARD_NAV_GROUPS: NavGroup[] = [
       { id: 'reference_bank', label: 'Kho chuẩn AI', icon: BookMarked },
       { id: 'theory_review', label: 'Ôn luyện lí thuyết', icon: Layers },
       { id: 'lab_sim', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
+      { id: 'physics_life', label: 'Vật lí & Đời sống', icon: Film },
     ],
   },
   {
@@ -85,6 +87,7 @@ const SEASONAL_NAV_ITEMS: { id: TeacherNavTab; label: string; icon: typeof Layou
   { id: 'reference_bank', label: 'Kho chuẩn AI', icon: BookMarked },
   { id: 'theory_review', label: 'Ôn luyện lí thuyết', icon: Layers },
   { id: 'lab_sim', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
+  { id: 'physics_life', label: 'Vật lí & Đời sống', icon: Film },
   { id: 'student_feedback', label: 'Phản hồi & Tin nhắn HS', icon: MessageSquareHeart },
   { id: 'messages', label: 'Tin nhắn phụ huynh', icon: MessageSquare },
   { id: 'themes', label: 'Giao diện & Lễ hội', icon: Palette },

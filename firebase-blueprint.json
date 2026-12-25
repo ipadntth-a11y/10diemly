@@ -1001,6 +1001,28 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "examId", "questionId", "sourceHash", "format", "gamePrompt", "explanation", "createdAt"]
+    },
+    "PhysicsLifeVideo": {
+      "title": "PhysicsLifeVideo",
+      "description": "Short everyday physics video with teacher-approved timestamped AI Auto-Quiz questions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grade": { "type": "string", "enum": ["10", "11", "12"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "topic": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "sourceKind": { "type": "string", "enum": ["youtube", "direct_url", "uploaded_file"] },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "durationSec": { "type": "integer" },
+        "xpReward": { "type": "integer" },
+        "isPublished": { "type": "boolean" },
+        "questions": { "type": "array", "items": { "type": "object" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "grade", "title", "sourceKind", "videoUrl", "xpReward", "isPublished", "questions", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1071,6 +1093,10 @@
     "/essayGameVariants/{variantId}": {
       "schema": { "$ref": "#/entities/EssayGameVariant" },
       "description": "Non-PII cached AI conversions of essay questions into fast game formats keyed by deterministic doc ID"
+    },
+    "/physicsLifeVideos/{videoId}": {
+      "schema": { "$ref": "#/entities/PhysicsLifeVideo" },
+      "description": "Short everyday physics videos with interactive timestamped quiz questions"
     }
   }
 }

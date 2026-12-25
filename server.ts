@@ -673,6 +673,364 @@ app.post('/api/drive/upload-essay-image', async (req: Request, res: Response) =>
   }
 });
 
+interface VideoAutoQuizPayload {
+  videoUrl?: unknown;
+  title?: unknown;
+  description?: unknown;
+  grade?: unknown;
+  topic?: unknown;
+  durationSec?: unknown;
+  questionCount?: unknown;
+  videoBase64?: unknown;
+  videoMimeType?: unknown;
+  frames?: unknown;
+}
+
+function extractYouTubeVideoIdServer(rawUrl: string): string | null {
+  if (!rawUrl) return null;
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    const host = u.hostname.toLowerCase();
+    const allowedHosts = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']);
+    if (!allowedHosts.has(host)) return null;
+    let id = '';
+    if (host === 'youtu.be') {
+      id = u.pathname.replace(/^\//, '').split('/')[0] || '';
+    } else if (u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/embed/') || u.pathname.startsWith('/live/')) {
+      id = u.pathname.split('/')[2] || '';
+    } else {
+      id = u.searchParams.get('v') || '';
+    }
+    return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchYouTubeOembedInfo(videoId: string): Promise<{ title: string; author: string } | null> {
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  try {
+    const safeWatchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(safeWatchUrl)}&format=json`;
+    const r = await fetch(oembedUrl, { signal: controller.signal });
+    if (!r.ok) return null;
+    const data = (await r.json()) as { title?: unknown; author_name?: unknown };
+    const title = String(data.title ?? '').trim().slice(0, 200);
+    const author = String(data.author_name ?? '').trim().slice(0, 120);
+    return title ? { title, author } : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function isSafeHttpUrlServer(raw: string): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+app.post(
+  '/api/ai/video-auto-quiz',
+  express.json({ limit: '24mb' }),
+  async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error:
+            'Chưa cấu hình GEMINI_API_KEY trên máy chủ. Vui lòng kiểm tra mục Settings > Secrets.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as VideoAutoQuizPayload;
+      const rawUrl = String(body.videoUrl ?? '').trim().slice(0, 1000);
+      const videoUrl = isSafeHttpUrlServer(rawUrl) ? rawUrl : '';
+      let title = String(body.title ?? '').trim().slice(0, 200);
+      const description = String(body.description ?? '').trim().slice(0, 2000);
+      const gradeRaw = String(body.grade ?? '12').trim();
+      const grade: '10' | '11' | '12' =
+        gradeRaw === '10' || gradeRaw === '11' ? gradeRaw : '12';
+      const topic = String(body.topic ?? 'Vật lí & Đời sống').trim().slice(0, 120);
+      const durationRaw = Number(body.durationSec);
+      const durationSec =
+        Number.isFinite(durationRaw) && durationRaw >= 10
+          ? Math.min(3600, Math.round(durationRaw))
+          : 90;
+      const qCountRaw = Number(body.questionCount);
+      const questionCount =
+        Number.isFinite(qCountRaw) && qCountRaw >= 4 ? Math.min(5, Math.round(qCountRaw)) : 5;
+
+      // Inline short video (up to ~12 MB raw => ~16 MB base64)
+      const rawVideoBase64 = String(body.videoBase64 ?? '')
+        .replace(/^data:[^;]+;base64,/i, '')
+        .trim();
+      const rawVideoMime = String(body.videoMimeType ?? 'video/mp4').trim().toLowerCase();
+      const hasInlineVideo =
+        rawVideoBase64.length > 0 &&
+        rawVideoBase64.length <= 16_500_000 &&
+        /^video\/(mp4|webm|quicktime|mov)$/i.test(rawVideoMime);
+      const safeVideoMime =
+        rawVideoMime === 'video/mov' ? 'video/quicktime' : rawVideoMime;
+
+      // Extracted keyframe images fallback (for larger uploaded videos)
+      const rawFrames = Array.isArray(body.frames) ? body.frames.slice(0, 8) : [];
+      const safeFrames = rawFrames
+        .map((f) => {
+          const rec = f as { timestampSec?: unknown; base64?: unknown; mimeType?: unknown };
+          const base64 = String(rec?.base64 ?? '')
+            .replace(/^data:[^;]+;base64,/i, '')
+            .trim();
+          const mimeType = String(rec?.mimeType ?? 'image/jpeg').trim().toLowerCase();
+          const tsRaw = Number(rec?.timestampSec);
+          const ts = Number.isFinite(tsRaw) ? Math.max(0, Math.min(durationSec, Math.round(tsRaw))) : 0;
+          if (!base64 || base64.length > 1_500_000) return null;
+          if (!/^image\/(jpeg|jpg|png|webp)$/i.test(mimeType)) return null;
+          return {
+            timestampSec: ts,
+            base64,
+            mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+          };
+        })
+        .filter(
+          (x): x is { timestampSec: number; base64: string; mimeType: string } => x !== null
+        );
+
+      let youtubeMeta: { title: string; author: string } | null = null;
+      const ytId = extractYouTubeVideoIdServer(videoUrl);
+      if (ytId) {
+        youtubeMeta = await fetchYouTubeOembedInfo(ytId);
+        if (!title && youtubeMeta?.title) {
+          title = youtubeMeta.title;
+        }
+      }
+
+      if (!videoUrl && !hasInlineVideo && safeFrames.length === 0 && !title && !description) {
+        res.status(400).json({
+          error: 'Vui lòng nhập link video, tải tệp video ngắn, hoặc điền tiêu đề / mô tả video.',
+        });
+        return;
+      }
+
+      const analyzedMode: 'inline_video' | 'keyframes' | 'metadata' = hasInlineVideo
+        ? 'inline_video'
+        : safeFrames.length > 0
+          ? 'keyframes'
+          : 'metadata';
+
+      const systemInstruction = [
+        `Bạn là giáo viên Vật lí sáng tạo của nền tảng 10điểmly, chuyên xây dựng câu hỏi tương tác cho chuyên mục "Vật lí & Đời sống" (chương trình Vật lí THPT Khối ${grade} - GDPT 2018 Việt Nam).`,
+        `Hãy phân tích nội dung video và tự soạn ĐÚNG ${questionCount} câu hỏi trắc nghiệm ngắn gọn, thú vị, gắn với hiện tượng Vật lí trong đời sống thực tế.`,
+        'Yêu cầu bắt buộc cho mỗi câu hỏi:',
+        `- timestampSec: số nguyên (giây) tăng dần hợp lý nằm trong khoảng từ 3 đến ${Math.max(10, durationSec - 2)}, đặt đúng thời điểm người xem vừa quan sát hiện tượng liên quan.`,
+        '- question: câu hỏi tiếng Việt tự nhiên, rõ ràng, hấp dẫn, ưu tiên câu hỏi hiểu bản chất "Vì sao?", "Hiện tượng gì xảy ra?", "Yếu tố nào quyết định?".',
+        '- options: ĐÚNG 4 phương án ngắn gọn (không ghi tiền tố A./B./C./D.). Các phương án nhiễu phải hợp lý về Vật lí.',
+        '- answerIndex: số nguyên từ 0 đến 3 chỉ phương án đúng.',
+        '- explanation: lời giải thích ngắn gọn (1–2 câu), dễ hiểu, có thể dùng công thức LaTeX trong dấu $...$ nếu cần.',
+        'Đảm bảo phân bổ đáp án đúng answerIndex đa dạng giữa 0, 1, 2, 3.',
+      ].join('\n');
+
+      const contextText = [
+        `Khối lớp mục tiêu: Vật lí ${grade}`,
+        `Chủ đề: ${topic}`,
+        title ? `Tiêu đề video: ${title}` : '',
+        youtubeMeta?.author ? `Kênh / Tác giả video: ${youtubeMeta.author}` : '',
+        videoUrl ? `Đường dẫn video: ${videoUrl}` : '',
+        `Thời lượng video ước tính: ${durationSec} giây`,
+        description ? `Mô tả / ghi chú của giáo viên:\n${description}` : '',
+        analyzedMode === 'inline_video'
+          ? '\nHãy quan sát kỹ hình ảnh, âm thanh và các khoảnh khắc thực tế trong tệp video đính kèm để chọn mốc timestampSec chính xác.'
+          : analyzedMode === 'keyframes'
+            ? `\nĐã trích xuất ${safeFrames.length} khung hình thực tế từ video kèm mốc thời gian tương ứng. Hãy quan sát các khung hình để đặt câu hỏi sát với video và timestampSec hợp lý.`
+            : '\nLưu ý: Hãy bám sát tiêu đề, kênh, đường dẫn và mô tả video để thiết kế câu hỏi Vật lí đời sống chính xác, hấp dẫn và phù hợp thời lượng video.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const contentBlocks: Array<
+        | { type: 'video'; mime_type: string; data: string }
+        | { type: 'image'; mime_type: string; data: string }
+        | { type: 'text'; text: string }
+      > = [];
+
+      if (hasInlineVideo) {
+        contentBlocks.push({
+          type: 'video',
+          mime_type: safeVideoMime,
+          data: rawVideoBase64,
+        });
+      } else if (safeFrames.length > 0) {
+        for (const frame of safeFrames) {
+          contentBlocks.push({
+            type: 'text',
+            text: `[Khung hình tại giây ${frame.timestampSec}]`,
+          });
+          contentBlocks.push({
+            type: 'image',
+            mime_type: frame.mimeType,
+            data: frame.base64,
+          });
+        }
+      }
+      contentBlocks.push({ type: 'text', text: contextText });
+
+      const interaction = await geminiClient.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: hasInlineVideo || safeFrames.length > 0 ? contentBlocks : contextText,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              videoTitle: {
+                type: 'string',
+                description: 'Tiêu đề ngắn gọn, hấp dẫn tiếng Việt cho video Vật lí đời sống.',
+              },
+              videoSummary: {
+                type: 'string',
+                description: 'Tóm tắt 1–2 câu hiện tượng Vật lí nổi bật trong video.',
+              },
+              questions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    timestampSec: {
+                      type: 'integer',
+                      description: 'Mốc thời gian (giây) xuất hiện câu hỏi trong video.',
+                    },
+                    question: {
+                      type: 'string',
+                      description: 'Nội dung câu hỏi tiếng Việt.',
+                    },
+                    options: {
+                      type: 'array',
+                      items: { type: 'string' },
+                      description: 'Đúng 4 lựa chọn ngắn gọn (không ghi tiền tố A./B./C./D.).',
+                    },
+                    answerIndex: {
+                      type: 'integer',
+                      description: 'Chỉ số đáp án đúng từ 0 đến 3.',
+                    },
+                    explanation: {
+                      type: 'string',
+                      description: 'Giải thích Vật lí ngắn gọn, dễ hiểu.',
+                    },
+                  },
+                  required: ['timestampSec', 'question', 'options', 'answerIndex', 'explanation'],
+                },
+              },
+            },
+            required: ['videoTitle', 'videoSummary', 'questions'],
+          },
+        },
+      });
+
+      const jsonText = extractSafeJsonText(interaction.output_text);
+      if (!jsonText) {
+        res.status(502).json({
+          error: 'Gemini chưa trả về bộ câu hỏi cho video này. Thầy/cô vui lòng thử lại.',
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(jsonText) as {
+        videoTitle?: unknown;
+        videoSummary?: unknown;
+        questions?: Array<Record<string, unknown>>;
+      };
+
+      const rawList = Array.isArray(parsed.questions) ? parsed.questions : [];
+      const cleaned = rawList
+        .map((q, idx) => {
+          const question = String(q?.question ?? '').trim().slice(0, 600);
+          const options = Array.isArray(q?.options)
+            ? q.options
+                .map((o) =>
+                  String(o ?? '')
+                    .trim()
+                    .replace(/^[A-D]\s*[.):]\s*/i, '')
+                    .slice(0, 260)
+                )
+                .filter(Boolean)
+                .slice(0, 4)
+            : [];
+          const explanation = String(q?.explanation ?? '').trim().slice(0, 800);
+          const ansRaw = Number(q?.answerIndex);
+          const answerIndex = Number.isFinite(ansRaw)
+            ? Math.max(0, Math.min(3, Math.round(ansRaw)))
+            : 0;
+          const fallbackTs = Math.max(
+            3,
+            Math.round(((idx + 1) / (Math.max(1, rawList.length) + 1)) * durationSec)
+          );
+          const tsRaw = Number(q?.timestampSec);
+          const timestampSec = Number.isFinite(tsRaw)
+            ? Math.max(0, Math.min(Math.max(10, durationSec), Math.round(tsRaw)))
+            : fallbackTs;
+
+          if (!question || options.length < 4) return null;
+          return {
+            id: `vq_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+            timestampSec,
+            question,
+            options,
+            answerIndex,
+            explanation: explanation || 'Quan sát kỹ hiện tượng Vật lí trong video để rút ra kết luận chính xác.',
+          };
+        })
+        .filter(
+          (x): x is {
+            id: string;
+            timestampSec: number;
+            question: string;
+            options: string[];
+            answerIndex: number;
+            explanation: string;
+          } => x !== null
+        )
+        .slice(0, 5)
+        .sort((a, b) => a.timestampSec - b.timestampSec);
+
+      if (cleaned.length === 0) {
+        res.status(502).json({
+          error:
+            'Gemini chưa tạo đủ 4 lựa chọn hợp lệ cho câu hỏi. Thầy/cô bổ sung mô tả ngắn về video rồi thử lại nhé.',
+        });
+        return;
+      }
+
+      const resolvedTitle =
+        title ||
+        String(parsed.videoTitle ?? '').trim().slice(0, 200) ||
+        'Video Vật lí & Đời sống';
+      const resolvedSummary = String(parsed.videoSummary ?? '').trim().slice(0, 1000);
+
+      res.json({
+        videoTitle: resolvedTitle,
+        videoSummary: resolvedSummary,
+        analyzedMode,
+        youtubeAuthor: youtubeMeta?.author || '',
+        questions: cleaned,
+      });
+    } catch (err) {
+      handleGeminiRouteError('video-auto-quiz', err, res);
+    }
+  }
+);
+
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok' });
 });

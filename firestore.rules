@@ -410,6 +410,31 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPhysicsLifeVideo(data) {
+      return data.keys().hasAll(['id', 'teacherId', 'grade', 'title', 'sourceKind', 'videoUrl', 'xpReward', 'isPublished', 'questions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'grade', 'title', 'topic', 'description',
+          'sourceKind', 'videoUrl', 'durationSec', 'xpReward', 'isPublished',
+          'questions', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && data.teacherId == request.auth.uid
+        && data.grade in ['10', '11', '12']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (!('topic' in data) || (data.topic is string && data.topic.size() <= 120))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1200))
+        && data.sourceKind in ['youtube', 'direct_url', 'uploaded_file']
+        && data.videoUrl is string && data.videoUrl.size() <= 1000
+        && (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 36000))
+        && data.xpReward is int && data.xpReward >= 0 && data.xpReward <= 200
+        && data.isPublished is bool
+        && data.questions is list && data.questions.size() <= 10
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // /users/{userId}
     match /users/{userId} {
       allow get: if isVerified() && isValidId(userId) && (
@@ -871,6 +896,31 @@ service cloud.firestore {
         && isValidId(variantId)
         && exists(/databases/$(database)/documents/exams/$(existing().examId))
         && get(/databases/$(database)/documents/exams/$(existing().examId)).data.teacherId == request.auth.uid;
+    }
+
+    // /physicsLifeVideos/{videoId}
+    match /physicsLifeVideos/{videoId} {
+      allow get: if isValidId(videoId)
+        && ((isVerified() && existing().teacherId == request.auth.uid) || existing().isPublished == true);
+      allow list: if (isVerified() && existing().teacherId == request.auth.uid)
+        || existing().isPublished == true;
+      allow create: if isVerified() && isValidId(videoId)
+        && isValidPhysicsLifeVideo(incoming())
+        && incoming().id == videoId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(videoId)
+        && existing().teacherId == request.auth.uid
+        && isValidPhysicsLifeVideo(incoming())
+        && incoming().id == existing().id
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'grade', 'title', 'topic', 'description', 'sourceKind', 'videoUrl',
+          'durationSec', 'xpReward', 'isPublished', 'questions', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(videoId) && existing().teacherId == request.auth.uid;
     }
   }
 }

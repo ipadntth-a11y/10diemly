@@ -15,6 +15,7 @@ import { OralCheckAiView } from './components/OralCheckAiView';
 import { OverviewView } from './components/OverviewView';
 import { ParentMessagesView } from './components/ParentMessagesView';
 import { PhysicsLabView } from './components/PhysicsLabView';
+import { PhysicsLifeView } from './components/PhysicsLifeView';
 import { ReferenceBankView } from './components/ReferenceBankView';
 import { SeasonalBackdropParticles } from './components/SeasonalBackdropParticles';
 import { Sidebar } from './components/Sidebar';
@@ -1016,6 +1017,11 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
               roleLabel="teacher"
               teacherId={user.uid}
               onOpenAiKeySettings={() => setShowAiKeyModal(true)}
+            />
+          ) : activeTab === 'physics_life' ? (
+            <PhysicsLifeView
+              roleLabel="teacher"
+              teacherId={user.uid}
             />
           ) : activeTab === 'student_feedback' ? (
             <TeacherFeedbackMessagesView

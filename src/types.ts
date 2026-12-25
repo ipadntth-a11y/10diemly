@@ -291,6 +291,7 @@ export type TeacherNavTab =
   | 'reference_bank'
   | 'theory_review'
   | 'lab_sim'
+  | 'physics_life'
   | 'messages'
   | 'student_feedback'
   | 'themes';
@@ -515,6 +516,34 @@ export interface AppThemeSettings {
   examTargetDate?: string;
   examLabel?: string;
   isPublic: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type PhysicsLifeVideoSourceKind = 'youtube' | 'direct_url' | 'uploaded_file';
+
+export interface VideoQuizQuestion {
+  id: string;
+  timestampSec: number;
+  question: string;
+  options: string[];
+  answerIndex: number;
+  explanation: string;
+}
+
+export interface PhysicsLifeVideo {
+  id: string;
+  teacherId: string;
+  grade: '10' | '11' | '12';
+  title: string;
+  topic?: string;
+  description?: string;
+  sourceKind: PhysicsLifeVideoSourceKind;
+  videoUrl: string;
+  durationSec?: number;
+  xpReward: number;
+  isPublished: boolean;
+  questions: VideoQuizQuestion[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
