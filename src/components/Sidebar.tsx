@@ -105,7 +105,7 @@ export function Sidebar({
   const [mobileOpen, setMobileOpen] = useState(false);
   const { effectiveTheme } = useAppTheme();
 
-  const isCleanDark = forceCleanDashboard || effectiveTheme === 'default';
+  const isCleanDark = forceCleanDashboard;
   const isChristmas = !isCleanDark && effectiveTheme === 'christmas';
   const isTet = !isCleanDark && effectiveTheme === 'tet';
 

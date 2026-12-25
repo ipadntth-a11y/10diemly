@@ -103,6 +103,7 @@ export function StudentExploreHome({
   onGoToProgress,
 }: StudentExploreHomeProps) {
   const { effectiveTheme, themeMeta, examCountdown } = useAppTheme();
+  const isTet = effectiveTheme === 'tet';
   const [searchQuery, setSearchQuery] = useState('');
   const [exploreMode, setExploreMode] = useState<ExploreMode>('sim');
   const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
@@ -325,13 +326,21 @@ export function StudentExploreHome({
       {/* Top Search Bar & Rank Quick Link */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative w-full sm:max-w-md">
-          <Search className="w-4 h-4 text-[#6D28D9]/70 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search
+            className={`w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none ${
+              isTet ? 'text-[#B88224]' : 'text-[#B45309]/70'
+            }`}
+          />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm mô phỏng 3D, chuyên đề, mã đề kiểm tra..."
-            className="w-full h-11 pl-10 pr-10 rounded-full bg-white border border-indigo-100 text-sm text-[#1E1B4B] placeholder:text-slate-400 focus:outline-none focus:border-[#6D28D9] shadow-2xs"
+            className={`w-full h-11 pl-10 pr-10 rounded-full text-sm focus:outline-none shadow-2xs ${
+              isTet
+                ? 'bg-[#FFFDF7] border border-[#E4C585] text-[#4E1A10] placeholder:text-[#9C7D56] focus:border-[#C2871E]'
+                : 'bg-white border border-amber-200 text-[#4B2C0A] placeholder:text-slate-400 focus:border-amber-500'
+            }`}
           />
           {searchQuery && (
             <button
@@ -353,15 +362,15 @@ export function StudentExploreHome({
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer whitespace-nowrap ${
                 effectiveTheme === 'christmas'
                   ? 'bg-gradient-to-r from-[#DC2626] to-[#15803D]'
-                  : effectiveTheme === 'tet'
-                    ? 'bg-gradient-to-r from-[#E11D48] to-[#F59E0B]'
-                    : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500]'
+                  : isTet
+                    ? 'bg-gradient-to-r from-[#DC2F1F] to-[#A91610] border border-[#E8B84E]'
+                    : 'bg-gradient-to-r from-[#F59E0B] to-[#EA580C]'
               }`}
             >
               {effectiveTheme === 'christmas' ? (
                 <Christmas3DGiftBox className="w-4 h-4 shrink-0" />
-              ) : effectiveTheme === 'tet' ? (
-                <span className="text-sm leading-none">{themeMeta.giftBoxEmoji}</span>
+              ) : isTet ? (
+                <span className="text-sm leading-none">🧧</span>
               ) : (
                 <Gift className="w-3.5 h-3.5 shrink-0" />
               )}
@@ -376,13 +385,19 @@ export function StudentExploreHome({
               <button
                 type="button"
                 onClick={onOpenRewardBag ?? onGoToProgress}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold text-[#1E1B4B] cursor-pointer transition-colors tabular-nums whitespace-nowrap ${
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors tabular-nums whitespace-nowrap ${
                   activeFrame
                     ? activeFrame.containerClass
-                    : 'bg-white border border-indigo-100 hover:border-[#6D28D9] shadow-2xs'
+                    : isTet
+                      ? 'bg-transparent text-[#5A120E] hover:bg-[#FFF2D2]/80'
+                      : 'bg-white border border-amber-200 text-[#4B2C0A] hover:border-amber-400 shadow-2xs'
                 }`}
               >
-                <Award className="w-4 h-4 text-[#FF7A00] shrink-0" />
+                {isTet ? (
+                  <span className="text-sm leading-none shrink-0">🧧</span>
+                ) : (
+                  <Award className="w-4 h-4 text-[#D97706] shrink-0" />
+                )}
                 <span>
                   Chào {greetingName} · Cấp {progression.currentRank.level} ·{' '}
                   {progression.totalXp.toLocaleString('vi-VN')} XP
@@ -393,91 +408,161 @@ export function StudentExploreHome({
         </div>
       </div>
 
-      {/* Radiant Outer-Cover-Matched Hero Banner */}
-      <section className="relative overflow-hidden rounded-3xl theme-student-hero christmas-card-frame border-2 border-white shadow-[0_18px_42px_-16px_rgba(79,70,229,0.28)] grid grid-cols-1 lg:grid-cols-12 items-stretch">
-        {effectiveTheme === 'christmas' && (
-          <ChristmasPineGarlandCorner
-            side="left"
-            className="absolute -top-1 -left-2 w-24 h-14 opacity-90 z-20"
+      {/* Hero Banner */}
+      {isTet ? (
+        <section className="relative overflow-hidden rounded-3xl border border-[#E4C27D] shadow-[0_16px_38px_-16px_rgba(120,40,12,0.28)] min-h-[268px] sm:min-h-[296px] flex items-center">
+          <img
+            src="/assets/aistudio/tet_student/hero_banner_tet.jpg"
+            alt="Mô phỏng nam châm và cuộn dây Vật lí 3D chủ đề Tết"
+            className="absolute inset-0 w-full h-full object-cover object-right select-none pointer-events-none"
           />
-        )}
-        <div className="lg:col-span-6 p-6 sm:p-8 flex flex-col justify-center space-y-3.5 z-10">
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              className="text-[11px] font-extrabold tracking-[0.08em] uppercase"
-              style={{ color: 'var(--student-accent-primary)' }}
-            >
-              {effectiveTheme !== 'default' ? `${themeMeta.giftBoxEmoji} ` : ''}
-              HỌC QUA TRẢI NGHIỆM · VẬT LÍ {effectiveGradeKey}
+          <div className="relative z-10 max-w-xl p-6 sm:p-8 flex flex-col justify-center space-y-3.5 bg-gradient-to-r from-[#FFF6E4]/85 via-[#FFF6E4]/65 to-transparent lg:bg-none">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-[0.08em] uppercase text-[#9A2118]">
+              <span aria-hidden="true">🌸</span>
+              <span>HỌC QUA TRẢI NGHIỆM · VẬT LÍ {effectiveGradeKey} · XUÂN ĐINH MÙI 2027</span>
             </div>
-            {effectiveTheme === 'exam' && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-700 text-white text-[11px] font-extrabold shadow-2xs tabular-nums">
-                <Flame className="w-3.5 h-3.5 text-amber-300" />
-                <span>
-                  Đếm ngược {examCountdown.label}: {examCountdown.statusText} ({examCountdown.formattedDate})
-                </span>
+            <h1 className="text-2xl sm:text-[38px] font-black leading-[1.13] tracking-tight text-[#5E0F0C] text-balance">
+              Chạm vào khoa học,
+              <br />
+              hiểu sâu Vật lí!
+            </h1>
+            <p className="text-xs sm:text-sm text-[#4F2C1B] max-w-md leading-relaxed font-medium">
+              Quan sát mô phỏng 3D trực quan · Thực hành PTN Ảo · Vận dụng làm bài kiểm tra tích lũy XP và nâng cấp danh hiệu mỗi ngày.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => (onGoToPracticeRoom ? onGoToPracticeRoom() : onGoToExamRoom())}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#DC2F1F] via-[#C12217] to-[#A61710] border border-[#EAB851] hover:brightness-105 text-[#FFFDF5] text-xs sm:text-sm font-extrabold shadow-[0_8px_18px_-6px_rgba(140,18,12,0.55)] transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5 fill-[#FFFDF5]" />
+                <span>Luyện tập chinh phục (&gt;80%)</span>
+              </button>
+              <button
+                type="button"
+                onClick={onGoToExamRoom}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#FFFDF7]/95 border border-[#DFBE7B] hover:border-[#C28E28] hover:bg-white text-[#5E1A12] text-xs sm:text-sm font-bold shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="w-4 h-4 text-[#9A2118]" />
+                <span>Vào phòng thi</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="relative overflow-hidden rounded-3xl theme-student-hero christmas-card-frame border-2 border-white shadow-[0_18px_42px_-16px_rgba(180,83,9,0.22)] grid grid-cols-1 lg:grid-cols-12 items-stretch">
+          {effectiveTheme === 'christmas' && (
+            <ChristmasPineGarlandCorner
+              side="left"
+              className="absolute -top-1 -left-2 w-24 h-14 opacity-90 z-20"
+            />
+          )}
+          <div className="lg:col-span-6 p-6 sm:p-8 flex flex-col justify-center space-y-3.5 z-10">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="text-[11px] font-extrabold tracking-[0.08em] uppercase"
+                style={{ color: 'var(--student-accent-primary)' }}
+              >
+                {effectiveTheme !== 'default' ? `${themeMeta.giftBoxEmoji} ` : ''}
+                HỌC QUA TRẢI NGHIỆM · VẬT LÍ {effectiveGradeKey}
+              </div>
+              {effectiveTheme === 'exam' && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-700 text-white text-[11px] font-extrabold shadow-2xs tabular-nums">
+                  <Flame className="w-3.5 h-3.5 text-amber-300" />
+                  <span>
+                    Đếm ngược {examCountdown.label}: {examCountdown.statusText} ({examCountdown.formattedDate})
+                  </span>
+                </div>
+              )}
+            </div>
+            <h1 className="text-2xl sm:text-4xl font-extrabold leading-[1.15] text-balance">
+              <span className="text-[#4B2C0A]">Chạm vào khoa học, </span>
+              <span style={{ color: 'var(--student-accent-warm)' }}>hiểu sâu Vật lí!</span>
+            </h1>
+            <p className="text-xs sm:text-sm text-[#5C3A16]/85 max-w-lg leading-relaxed font-medium">
+              Quan sát mô phỏng 3D trực quan · Thực hành PTN Ảo · Vận dụng làm bài kiểm tra tích lũy XP và nâng cấp danh hiệu mỗi ngày.
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => (onGoToPracticeRoom ? onGoToPracticeRoom() : onGoToExamRoom())}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#EA580C] hover:brightness-105 text-white text-xs sm:text-sm font-extrabold shadow-[0_8px_20px_-6px_rgba(234,88,12,0.5)] transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5 fill-white" />
+                <span>Luyện tập chinh phục (&gt;80%)</span>
+              </button>
+              <button
+                type="button"
+                onClick={onGoToExamRoom}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/95 border border-amber-300 hover:border-amber-500 text-[#92400E] text-xs sm:text-sm font-bold shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="w-4 h-4 text-[#D97706]" />
+                <span>Vào phòng thi</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 relative min-h-[210px]">
+            {!failedImgs.studentBanner ? (
+              <img
+                src={PHYSICS_SHOWCASE_IMAGES.studentBanner}
+                alt="Mô phỏng nam châm và cuộn dây Vật lí 3D"
+                referrerPolicy="no-referrer"
+                onError={() => markFailed('studentBanner')}
+                className="w-full h-full object-cover block"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center p-8 text-[#B45309]">
+                <FlaskConical className="w-14 h-14" />
               </div>
             )}
           </div>
-          <h1 className="text-2xl sm:text-4xl font-extrabold leading-[1.15] text-balance">
-            <span className="text-[#1E1B4B]">Chạm vào khoa học, </span>
-            <span style={{ color: 'var(--student-accent-warm)' }}>hiểu sâu Vật lí!</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-[#312E81]/85 max-w-lg leading-relaxed font-medium">
-            Quan sát mô phỏng 3D trực quan · Thực hành PTN Ảo · Vận dụng làm bài kiểm tra tích lũy XP và nâng cấp danh hiệu mỗi ngày.
-          </p>
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => (onGoToPracticeRoom ? onGoToPracticeRoom() : onGoToExamRoom())}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:brightness-105 text-white text-xs sm:text-sm font-extrabold shadow-[0_8px_20px_-6px_rgba(255,85,0,0.5)] transition-all cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Play className="w-3.5 h-3.5 fill-white" />
-              <span>Luyện tập chinh phục (&gt;80%)</span>
-            </button>
-            <button
-              type="button"
-              onClick={onGoToExamRoom}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/95 border border-[#C4B5FD] hover:border-[#6D28D9] text-[#4C1D95] text-xs sm:text-sm font-bold shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <BookOpen className="w-4 h-4 text-[#6D28D9]" />
-              <span>Vào phòng thi</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="lg:col-span-6 relative min-h-[210px]">
-          {!failedImgs.studentBanner ? (
-            <img
-              src={PHYSICS_SHOWCASE_IMAGES.studentBanner}
-              alt="Mô phỏng nam châm và cuộn dây Vật lí 3D"
-              referrerPolicy="no-referrer"
-              onError={() => markFailed('studentBanner')}
-              className="w-full h-full object-cover block"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center p-8 text-[#5B21B6]">
-              <FlaskConical className="w-14 h-14" />
-            </div>
-          )}
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* 4-Card Progress Strip (Streak / Conquered Questions / Rank & XP / Honor Badges) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="rounded-2xl bg-white border border-indigo-100 christmas-card-frame px-4 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FFEDD5] to-[#FED7AA] border border-orange-200 flex items-center justify-center shrink-0">
-            <Flame className="w-6 h-6 text-[#FF5500] fill-[#FF8A00]" />
+        <div
+          className={`relative overflow-hidden rounded-2xl px-4 py-3.5 flex items-center gap-3.5 ${
+            isTet
+              ? 'tet-student-card'
+              : 'bg-white border border-amber-200/90 christmas-card-frame shadow-[0_8px_22px_-12px_rgba(180,83,9,0.16)]'
+          }`}
+        >
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -bottom-1 -left-1 w-12 h-auto opacity-85 -scale-y-100"
+            />
+          )}
+          <div
+            className={`relative z-10 w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
+              isTet
+                ? 'bg-gradient-to-br from-[#FFE8DE] to-[#FFD4C2] border-[#F2B7A0]'
+                : 'bg-gradient-to-br from-[#FFEDD5] to-[#FED7AA] border-orange-200'
+            }`}
+          >
+            <Flame className="w-6 h-6 text-[#EA580C] fill-[#F59E0B]" />
           </div>
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-[#9A3412] uppercase tracking-wider">
+          <div className="relative z-10 min-w-0">
+            <div
+              className={`text-[11px] font-extrabold uppercase tracking-wider ${
+                isTet ? 'text-[#9A2118]' : 'text-[#9A3412]'
+              }`}
+            >
               Chuỗi ngày ôn tập
             </div>
-            <div className="text-base font-extrabold text-[#1E1B4B] tabular-nums">
+            <div className={`text-base font-extrabold tabular-nums ${isTet ? 'text-[#5A120E]' : 'text-[#4B2C0A]'}`}>
               {streak.streakCount} ngày liên tiếp
             </div>
-            <div className="text-[11px] text-slate-500">
-              {streak.todayCompleted ? 'Đã hoàn thành hôm nay' : 'Làm 1 câu để giữ chuỗi'}
+            <div className="text-[11px] text-[#7A5B3A]">
+              {streak.todayCompleted
+                ? 'Đã hoàn thành hôm nay'
+                : isTet
+                  ? 'Làm 1 câu để giữ chuỗi lộc xuân!'
+                  : 'Làm 1 câu để giữ chuỗi'}
             </div>
           </div>
         </div>
@@ -485,15 +570,27 @@ export function StudentExploreHome({
         <button
           type="button"
           onClick={() => (onGoToPracticeRoom ? onGoToPracticeRoom() : onGoToLab('practice'))}
-          className="text-left rounded-2xl bg-white border border-indigo-100 hover:border-[#7C3AED]/50 px-4 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5 transition-colors cursor-pointer"
+          className={`relative overflow-hidden text-left rounded-2xl px-4 py-3.5 flex items-center gap-3.5 transition-colors cursor-pointer ${
+            isTet
+              ? 'tet-student-card hover:border-[#C28E28]'
+              : 'bg-white border border-amber-200/90 hover:border-amber-400 shadow-[0_8px_22px_-12px_rgba(180,83,9,0.16)]'
+          }`}
         >
-          <svg viewBox="0 0 40 40" className="w-11 h-11 shrink-0" aria-hidden="true">
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-1 -right-1 w-14 h-auto opacity-85"
+            />
+          )}
+          <svg viewBox="0 0 40 40" className="relative z-10 w-11 h-11 shrink-0" aria-hidden="true">
             <circle
               cx="20"
               cy="20"
               r="16"
               fill="none"
-              stroke="#E0E7FF"
+              stroke={isTet ? '#F9DCCB' : '#FEF3C7'}
               strokeWidth="4.5"
             />
             <circle
@@ -501,7 +598,7 @@ export function StudentExploreHome({
               cy="20"
               r="16"
               fill="none"
-              stroke="#6D28D9"
+              stroke={isTet ? '#B91C1C' : '#D97706'}
               strokeWidth="4.5"
               strokeLinecap="round"
               strokeDasharray={ringCircumference}
@@ -509,14 +606,14 @@ export function StudentExploreHome({
               transform="rotate(-90 20 20)"
             />
           </svg>
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-[#6D28D9] uppercase tracking-wider">
+          <div className="relative z-10 min-w-0">
+            <div className={`text-[11px] font-extrabold uppercase tracking-wider ${isTet ? 'text-[#9A2118]' : 'text-[#B45309]'}`}>
               Câu đã chinh phục
             </div>
-            <div className="text-base font-extrabold text-[#1E1B4B] tabular-nums">
+            <div className={`text-base font-extrabold tabular-nums ${isTet ? 'text-[#5A120E]' : 'text-[#4B2C0A]'}`}>
               {progression.conqueredQuestionsCount} câu
             </div>
-            <div className="text-[11px] text-slate-500 tabular-nums">
+            <div className="text-[11px] text-[#7A5B3A] tabular-nums">
               Gồm {solvedCount}/{totalPracticeQuestions} câu thí nghiệm
             </div>
           </div>
@@ -525,27 +622,39 @@ export function StudentExploreHome({
         <button
           type="button"
           onClick={onGoToProgress}
-          className="text-left rounded-2xl bg-white border border-indigo-100 hover:border-[#7C3AED]/50 px-4 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5 transition-colors cursor-pointer"
+          className={`relative overflow-hidden text-left rounded-2xl px-4 py-3.5 flex items-center gap-3.5 transition-colors cursor-pointer ${
+            isTet
+              ? 'tet-student-card hover:border-[#C28E28]'
+              : 'bg-white border border-amber-200/90 hover:border-amber-400 shadow-[0_8px_22px_-12px_rgba(180,83,9,0.16)]'
+          }`}
         >
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#EDE9FE] to-[#DDD6FE] border border-indigo-200 flex items-center justify-center shrink-0">
-            <Star className="w-6 h-6 text-[#6D28D9] fill-[#7C3AED]" />
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -bottom-1 -left-1 w-11 h-auto opacity-80 -scale-y-100"
+            />
+          )}
+          <div className="relative z-10 w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] border border-amber-200 flex items-center justify-center shrink-0">
+            <Star className="w-6 h-6 text-[#D97706] fill-[#F59E0B]" />
           </div>
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="relative z-10 min-w-0 flex-1 space-y-1">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-base font-extrabold text-[#1E1B4B] tabular-nums">
+              <span className={`text-base font-extrabold tabular-nums ${isTet ? 'text-[#5A120E]' : 'text-[#4B2C0A]'}`}>
                 {progression.totalXp.toLocaleString('vi-VN')} XP
               </span>
-              <span className="text-[11px] font-semibold text-[#6D28D9] tabular-nums truncate">
+              <span className={`text-[11px] font-bold tabular-nums truncate ${isTet ? 'text-[#9A2118]' : 'text-[#B45309]'}`}>
                 Cấp {progression.currentRank.level}/8
               </span>
             </div>
-            <div className="w-full h-2 rounded-full bg-indigo-50 overflow-hidden">
+            <div className={`w-full h-2 rounded-full overflow-hidden ${isTet ? 'bg-[#F5E4C3]' : 'bg-amber-100'}`}>
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#FF8A00] to-[#6D28D9] transition-all duration-300"
+                className="h-full rounded-full theme-student-xp-bar transition-all duration-300"
                 style={{ width: `${Math.max(6, progression.levelProgressPct)}%` }}
               />
             </div>
-            <div className="text-[11px] text-slate-600 truncate tabular-nums">
+            <div className="text-[11px] text-[#7A5B3A] truncate tabular-nums">
               {progression.nextRank
                 ? `Còn ${progression.xpNeededForNext.toLocaleString('vi-VN')} XP lên Cấp ${progression.nextRank.level}`
                 : `${progression.currentRank.title} · Đỉnh cao Cấp 8`}
@@ -556,19 +665,31 @@ export function StudentExploreHome({
         <button
           type="button"
           onClick={onGoToProgress}
-          className="text-left rounded-2xl bg-white border border-indigo-100 hover:border-[#7C3AED]/50 px-4 py-3.5 shadow-[0_8px_22px_-12px_rgba(79,70,229,0.18)] flex items-center gap-3.5 transition-colors cursor-pointer"
+          className={`relative overflow-hidden text-left rounded-2xl px-4 py-3.5 flex items-center gap-3.5 transition-colors cursor-pointer ${
+            isTet
+              ? 'tet-student-card hover:border-[#C28E28]'
+              : 'bg-white border border-amber-200/90 hover:border-amber-400 shadow-[0_8px_22px_-12px_rgba(180,83,9,0.16)]'
+          }`}
         >
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] border border-amber-200 flex items-center justify-center shrink-0">
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-1 -right-1 w-14 h-auto opacity-85"
+            />
+          )}
+          <div className="relative z-10 w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] border border-amber-200 flex items-center justify-center shrink-0">
             <Award className="w-6 h-6 text-[#D97706]" />
           </div>
-          <div className="min-w-0">
-            <div className="text-[11px] font-bold text-[#B45309] uppercase tracking-wider">
+          <div className="relative z-10 min-w-0">
+            <div className={`text-[11px] font-extrabold uppercase tracking-wider ${isTet ? 'text-[#9A2118]' : 'text-[#B45309]'}`}>
               Huy hiệu đạt được
             </div>
-            <div className="text-base font-extrabold text-[#1E1B4B] tabular-nums">
+            <div className={`text-base font-extrabold tabular-nums ${isTet ? 'text-[#5A120E]' : 'text-[#4B2C0A]'}`}>
               {progression.unlockedBadgesCount}/{progression.badges.length} huy hiệu
             </div>
-            <div className="text-[11px] text-slate-500 truncate">
+            <div className="text-[11px] text-[#7A5B3A] truncate">
               Bấm xem bộ sưu tập danh hiệu
             </div>
           </div>
@@ -581,22 +702,38 @@ export function StudentExploreHome({
         className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
       >
         {/* Left: Honor Badges Showcase */}
-        <div className="lg:col-span-5 rounded-3xl bg-white border border-indigo-100 p-5 shadow-[0_12px_26px_-14px_rgba(79,70,229,0.18)] space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base sm:text-lg font-extrabold text-[#1E1B4B] flex items-center gap-2">
-              <Award className="w-5 h-5 text-[#F59E0B] shrink-0" />
+        <div
+          className={`relative overflow-hidden lg:col-span-5 rounded-3xl p-5 space-y-3.5 ${
+            isTet
+              ? 'tet-student-card'
+              : 'bg-white border border-amber-200/90 shadow-[0_12px_26px_-14px_rgba(180,83,9,0.16)]'
+          }`}
+        >
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-1 -left-1 w-16 h-auto opacity-80 -scale-x-100"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <h2 className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${isTet ? 'text-[#6E1610]' : 'text-[#4B2C0A]'}`}>
+              <Award className={`w-5 h-5 shrink-0 ${isTet ? 'text-[#C8251C]' : 'text-[#F59E0B]'}`} />
               <span>Huy hiệu chinh phục</span>
             </h2>
             <button
               type="button"
               onClick={onGoToProgress}
-              className="text-xs font-bold text-[#6D28D9] hover:underline cursor-pointer whitespace-nowrap"
+              className={`text-xs font-bold hover:underline cursor-pointer whitespace-nowrap ${
+                isTet ? 'text-[#9A2118]' : 'text-[#B45309]'
+              }`}
             >
               Xem tất cả →
             </button>
           </div>
 
-          <div className="divide-y divide-indigo-50">
+          <div className={`relative z-10 divide-y ${isTet ? 'divide-[#F0DFB7]' : 'divide-amber-100'}`}>
             {progression.badges.slice(0, 5).map((badge) => (
               <div
                 key={badge.id}
@@ -607,7 +744,9 @@ export function StudentExploreHome({
                     className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
                       badge.unlocked
                         ? 'bg-emerald-100 text-emerald-700'
-                        : 'bg-slate-100 text-slate-400'
+                        : isTet
+                          ? 'bg-[#F7EEDB] text-[#A18868]'
+                          : 'bg-slate-100 text-slate-400'
                     }`}
                   >
                     <CheckCircle2 className="w-4 h-4" />
@@ -615,19 +754,23 @@ export function StudentExploreHome({
                   <div className="min-w-0">
                     <div
                       className={`text-xs font-extrabold truncate ${
-                        badge.unlocked ? 'text-[#1E1B4B]' : 'text-slate-600'
+                        badge.unlocked
+                          ? isTet ? 'text-[#5A120E]' : 'text-[#4B2C0A]'
+                          : 'text-[#6B5439]'
                       }`}
                     >
                       {badge.title}
                     </div>
-                    <div className="text-[11px] text-slate-500 line-clamp-1">
+                    <div className="text-[11px] text-[#7A5B3A] line-clamp-1">
                       {badge.description}
                     </div>
                   </div>
                 </div>
                 <span
                   className={`text-[11px] font-bold tabular-nums shrink-0 ${
-                    badge.unlocked ? 'text-emerald-700' : 'text-[#6D28D9]'
+                    badge.unlocked
+                      ? 'text-emerald-700'
+                      : isTet ? 'text-[#9A2118]' : 'text-[#B45309]'
                   }`}
                 >
                   {badge.unlocked ? 'Đã mở' : badge.progressLabel}
@@ -638,14 +781,28 @@ export function StudentExploreHome({
         </div>
 
         {/* Right: Class 'Top bứt phá' Leaderboard */}
-        <div className="lg:col-span-7 rounded-3xl bg-white border border-indigo-100 p-5 shadow-[0_12px_26px_-14px_rgba(79,70,229,0.18)] space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className={`relative overflow-hidden lg:col-span-7 rounded-3xl p-5 space-y-3.5 ${
+            isTet
+              ? 'tet-student-card'
+              : 'bg-white border border-amber-200/90 shadow-[0_12px_26px_-14px_rgba(180,83,9,0.16)]'
+          }`}
+        >
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet_student/leaderboard_corner_mai.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-1 -right-1 w-28 sm:w-32 h-auto opacity-95"
+            />
+          )}
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pr-14 sm:pr-24">
             <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-[#1E1B4B] flex items-center gap-2">
-                <Trophy className="w-5 h-5 text-[#FF5500] shrink-0" />
+              <h2 className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${isTet ? 'text-[#6E1610]' : 'text-[#4B2C0A]'}`}>
+                <Trophy className={`w-5 h-5 shrink-0 ${isTet ? 'text-[#D97706]' : 'text-[#EA580C]'}`} />
                 <span>Bảng xếp hạng «Top bứt phá»</span>
               </h2>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-[11px] text-[#7A5B3A] mt-0.5">
                 Xếp theo mức tăng điểm qua các lần luyện tập &amp; tỷ lệ câu chinh phục thực tế của lớp
               </p>
             </div>
@@ -656,7 +813,11 @@ export function StudentExploreHome({
                   aria-label="Chọn lớp xem bảng xếp hạng"
                   value={effectiveLeaderboardRoster?.joinCode || ''}
                   onChange={(e) => setSelectedLeaderboardJoinCode(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-xl border border-indigo-200 bg-[#F5F7FF] text-xs font-bold text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5]"
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold focus:outline-none ${
+                    isTet
+                      ? 'border-[#DFBE7B] bg-[#FFF8E6] text-[#5A120E] focus:border-[#B88224]'
+                      : 'border-amber-200 bg-amber-50 text-[#4B2C0A] focus:border-amber-500'
+                  }`}
                 >
                   {selectableClassRosters.map((r) => (
                     <option key={r.joinCode} value={r.joinCode}>
@@ -671,7 +832,11 @@ export function StudentExploreHome({
                   disabled={leaderboardLoading}
                   onClick={() => setLeaderboardReloadTick((t) => t + 1)}
                   aria-label="Làm mới bảng xếp hạng lớp"
-                  className="p-1.5 rounded-xl border border-indigo-100 bg-white text-[#4F46E5] hover:bg-[#F5F7FF] cursor-pointer disabled:opacity-50"
+                  className={`p-1.5 rounded-xl border bg-white cursor-pointer disabled:opacity-50 ${
+                    isTet
+                      ? 'border-[#DFBE7B] text-[#9A2118] hover:bg-[#FFF5DC]'
+                      : 'border-amber-200 text-[#B45309] hover:bg-amber-50'
+                  }`}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${leaderboardLoading ? 'animate-spin' : ''}`} />
                 </button>
@@ -680,21 +845,39 @@ export function StudentExploreHome({
           </div>
 
           {!effectiveLeaderboardRoster ? (
-            <div className="py-6 text-center text-xs text-slate-500">
+            <div
+              className={`relative z-10 rounded-2xl py-6 px-4 text-center text-xs ${
+                isTet
+                  ? 'bg-[#FBF1DA]/85 border border-[#EED9A8] text-[#7A5B3A]'
+                  : 'text-slate-500'
+              }`}
+            >
               Chọn lớp học trong Phòng thi hoặc đăng nhập tài khoản học sinh để xem bảng xếp hạng Top bứt phá của lớp.
             </div>
           ) : leaderboardLoading ? (
-            <div className="py-6 flex items-center justify-center gap-2 text-xs font-semibold text-[#4F46E5]">
+            <div
+              className={`relative z-10 rounded-2xl py-6 px-4 flex items-center justify-center gap-2 text-xs font-semibold ${
+                isTet
+                  ? 'bg-[#FBF1DA]/85 border border-[#EED9A8] text-[#9A2118]'
+                  : 'text-[#B45309]'
+              }`}
+            >
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Đang tổng hợp dữ liệu bứt phá Lớp {effectiveLeaderboardRoster.className}...</span>
             </div>
           ) : leaderboardError ? (
-            <div className="py-5 text-center text-xs text-[#B91C1C]">
+            <div className="relative z-10 py-5 text-center text-xs text-[#B91C1C]">
               {leaderboardError}
             </div>
           ) : leaderboardRows.length === 0 ? (
-            <div className="py-6 text-center space-y-1.5 text-xs text-slate-500">
-              <div className="font-bold text-[#1E1B4B]">
+            <div
+              className={`relative z-10 rounded-2xl py-6 px-4 text-center space-y-1.5 text-xs ${
+                isTet
+                  ? 'bg-[#FBF1DA]/85 border border-[#EED9A8] text-[#7A5B3A]'
+                  : 'bg-amber-50/70 border border-amber-200/70 text-slate-600'
+              }`}
+            >
+              <div className={`font-bold ${isTet ? 'text-[#5A120E]' : 'text-[#4B2C0A]'}`}>
                 Lớp {effectiveLeaderboardRoster.className} chưa có bài nộp trên hệ thống
               </div>
               <p>

@@ -8,43 +8,43 @@
 
 :root,
 [data-app-theme="default"] {
-  --app-bg: #F4F7FB;
+  --app-bg: #FCF9F1;
   --app-surface: #FFFFFF;
-  --app-surface-soft: #EEF4FF;
-  --app-border: #E2E8F0;
+  --app-surface-soft: #FEF3C7;
+  --app-border: #FDE68A;
 
-  --teacher-sidebar-bg: #1E2433;
-  --teacher-sidebar-border: rgba(255, 255, 255, 0.08);
-  --teacher-nav-from: #2563EB;
-  --teacher-nav-to: #2563EB;
+  --teacher-sidebar-bg: #FFFDF7;
+  --teacher-sidebar-border: #FCD34D;
+  --teacher-nav-from: #F59E0B;
+  --teacher-nav-to: #D97706;
   --teacher-nav-text: #FFFFFF;
-  --teacher-nav-icon: #94A3B8;
-  --teacher-nav-active-icon: #FFFFFF;
-  --teacher-nav-hover: rgba(255, 255, 255, 0.07);
-  --teacher-accent-label: #2563EB;
-  --teacher-board-border: #E2E8F0;
+  --teacher-nav-icon: #B45309;
+  --teacher-nav-active-icon: #FEF08A;
+  --teacher-nav-hover: #FEF3C7;
+  --teacher-accent-label: #B45309;
+  --teacher-board-border: #F59E0B;
 
-  --student-sidebar-bg: rgba(255, 255, 255, 0.96);
-  --student-sidebar-border: #E0E7FF;
-  --student-nav-from: #7C3AED;
-  --student-nav-to: #4F46E5;
+  --student-sidebar-bg: rgba(255, 253, 245, 0.97);
+  --student-sidebar-border: #FDE68A;
+  --student-nav-from: #F59E0B;
+  --student-nav-to: #EA580C;
   --student-nav-text: #FFFFFF;
-  --student-nav-icon: #6D28D9;
-  --student-nav-active-icon: #FDE68A;
-  --student-nav-hover: #F5F7FF;
-  --student-hero-from: #D8F3FF;
-  --student-hero-via: #E8EAFF;
-  --student-hero-to: #EAE0FF;
-  --student-accent-primary: #6D28D9;
-  --student-accent-warm: #FF5500;
-  --student-xp-from: #7C3AED;
-  --student-xp-via: #6D28D9;
-  --student-xp-to: #3B82F6;
+  --student-nav-icon: #B45309;
+  --student-nav-active-icon: #FEF08A;
+  --student-nav-hover: #FEF3C7;
+  --student-hero-from: #FEF9E7;
+  --student-hero-via: #FEF3C7;
+  --student-hero-to: #FFEDD5;
+  --student-accent-primary: #B45309;
+  --student-accent-warm: #D97706;
+  --student-xp-from: #F59E0B;
+  --student-xp-via: #D97706;
+  --student-xp-to: #EA580C;
 
-  --landing-bg: linear-gradient(180deg, #F4F7FF 0%, #F7F5FF 50%, #F4F8FF 100%);
-  --landing-hero-from: #D8F3FF;
-  --landing-hero-via: #E8EAFF;
-  --landing-hero-to: #EAE0FF;
+  --landing-bg: linear-gradient(180deg, #FCF9F1 0%, #FEF6DF 50%, #FFFBEB 100%);
+  --landing-hero-from: #FEF9E7;
+  --landing-hero-via: #FEF3C7;
+  --landing-hero-to: #FFEDD5;
 }
 
 [data-app-theme="christmas"] {
@@ -104,22 +104,22 @@
   --teacher-accent-label: #9F1B18;
   --teacher-board-border: #D9A842;
 
-  --student-sidebar-bg: rgba(255, 251, 240, 0.96);
-  --student-sidebar-border: #E7C983;
-  --student-nav-from: #C8251C;
-  --student-nav-to: #9E1410;
+  --student-sidebar-bg: #9C1713;
+  --student-sidebar-border: #D9A842;
+  --student-nav-from: #E85E1E;
+  --student-nav-to: #C62B19;
   --student-nav-text: #FFFDF5;
-  --student-nav-icon: #C8251C;
-  --student-nav-active-icon: #FEF08A;
-  --student-nav-hover: #FFF2D8;
+  --student-nav-icon: #F6CF75;
+  --student-nav-active-icon: #FFF3B8;
+  --student-nav-hover: rgba(255, 224, 150, 0.14);
   --student-hero-from: #FFF5DE;
   --student-hero-via: #FFFBF0;
   --student-hero-to: #FDEAC4;
-  --student-accent-primary: #B41E1A;
+  --student-accent-primary: #8C1B14;
   --student-accent-warm: #C48A18;
-  --student-xp-from: #B91C1C;
-  --student-xp-via: #DC2626;
-  --student-xp-to: #D97706;
+  --student-xp-from: #DC2626;
+  --student-xp-via: #EA580C;
+  --student-xp-to: #EAB308;
 
   --landing-bg: linear-gradient(180deg, #FFF9E9 0%, #FFF4DD 55%, #FDEEC9 100%);
   --landing-hero-from: #FFF6E2;
@@ -314,6 +314,17 @@
 [data-app-theme="tet"] .tet-btn-secondary:hover {
   background: linear-gradient(180deg, #FFF9EB 0%, #FDE7B8 100%);
   border-color: #C8962E;
+}
+
+[data-app-theme="tet"] .tet-student-sidebar-surface {
+  background: linear-gradient(180deg, #BF211B 0%, #9E1612 48%, #730A0D 100%);
+  border-color: rgba(232, 184, 78, 0.45);
+}
+
+[data-app-theme="tet"] .tet-student-card {
+  background: linear-gradient(180deg, #FFFDF8 0%, #FFF9EC 100%);
+  border: 1px solid #E4C585;
+  box-shadow: 0 10px 26px -14px rgba(120, 40, 12, 0.2), 0 1px 4px rgba(217, 168, 66, 0.14);
 }
 
 .theme-landing-bg {

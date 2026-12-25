@@ -3905,7 +3905,11 @@ export function StudentExamView({
       {phase !== 'taking' && (
         <aside
           aria-label="Thanh điều hướng Học sinh"
-          className="relative overflow-x-clip hidden md:flex flex-col justify-between w-[276px] theme-student-sidebar backdrop-blur-md border-r py-5 px-3.5 shrink-0 sticky top-0 h-screen z-30 shadow-[4px_0_24px_rgba(15,23,42,0.05)] overflow-y-auto"
+          className={`relative overflow-x-clip hidden md:flex flex-col justify-between w-[276px] border-r shrink-0 sticky top-0 h-screen z-30 shadow-[4px_0_24px_rgba(15,23,42,0.08)] overflow-y-auto ${
+            effectiveTheme === 'tet'
+              ? 'tet-student-sidebar-surface pb-4 pt-0 px-0'
+              : 'theme-student-sidebar backdrop-blur-md py-5 px-3.5'
+          }`}
         >
           {effectiveTheme === 'christmas' && (
             <>
@@ -3919,54 +3923,83 @@ export function StudentExamView({
               />
             </>
           )}
-          <div className="space-y-6">
-            {/* Brand Logo matching LandingView */}
-            <button
-              type="button"
-              onClick={() => setStudentPage('home')}
-              aria-label="10diemly — Không gian học tập"
-              className="flex flex-col items-start w-full px-1 py-0.5 text-left cursor-pointer group"
-            >
-              <span className="relative inline-block">
-                {effectiveTheme === 'christmas' && (
-                  <ChristmasSantaHatOverlay className="absolute -top-2.5 -left-1.5 w-7 h-6 -rotate-12 z-10" />
-                )}
-                <img
-                  src="/assets/aistudio/image_fe8d2b1f.png"
-                  alt="10diemly"
-                  className="h-11 w-auto object-contain rounded-xl group-hover:scale-[1.02] transition-transform"
-                />
-              </span>
-              <div
-                className="text-[11px] font-bold mt-1 px-1 truncate"
-                style={{ color: 'var(--student-accent-primary)' }}
+          <div className={effectiveTheme === 'tet' ? 'space-y-3' : 'space-y-6'}>
+            {/* Brand Logo */}
+            {effectiveTheme === 'tet' ? (
+              <button
+                type="button"
+                onClick={() => setStudentPage('home')}
+                aria-label="10điểmly — Xuân Đinh Mùi 2027"
+                className="flex flex-col items-center w-full text-center cursor-pointer group pb-1"
               >
-                {isGuestMode ? 'Chế độ Luyện tập tự do (Khách)' : 'Không gian học tập'}
-              </div>
-              {isGuestMode && (
-                <div className="mt-1.5 mx-1 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-[10px] font-bold text-teal-800 leading-snug">
-                  Tiến độ lưu trên thiết bị này · Không ghi lớp
+                <div className="relative w-full overflow-hidden">
+                  <img
+                    src="/assets/aistudio/tet_student/sidebar_top_tet.png"
+                    alt="10điểmly Xuân Đinh Mùi 2027"
+                    className="w-full h-auto object-cover block group-hover:scale-[1.02] transition-transform"
+                  />
                 </div>
-              )}
-            </button>
+                <div className="text-[12px] font-bold text-[#FFE8B3] -mt-1 tracking-wide drop-shadow-[0_1px_2px_rgba(50,0,0,0.45)]">
+                  {isGuestMode ? 'Luyện tập tự do (Khách)' : 'Không gian học tập'}
+                </div>
+                {isGuestMode && (
+                  <div className="mt-1.5 mx-3 px-2.5 py-1 rounded-lg bg-[#FFF3D1]/15 border border-[#F2C96B]/40 text-[10px] font-bold text-[#FFF0C8] leading-snug">
+                    Tiến độ lưu trên thiết bị này · Không ghi lớp
+                  </div>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStudentPage('home')}
+                aria-label="10diemly — Không gian học tập"
+                className="flex flex-col items-start w-full px-1 py-0.5 text-left cursor-pointer group"
+              >
+                <span className="relative inline-block">
+                  {effectiveTheme === 'christmas' && (
+                    <ChristmasSantaHatOverlay className="absolute -top-2.5 -left-1.5 w-7 h-6 -rotate-12 z-10" />
+                  )}
+                  <img
+                    src="/assets/aistudio/image_fe8d2b1f.png"
+                    alt="10diemly"
+                    className="h-11 w-auto object-contain rounded-xl group-hover:scale-[1.02] transition-transform"
+                  />
+                </span>
+                <div
+                  className="text-[11px] font-bold mt-1 px-1 truncate"
+                  style={{ color: 'var(--student-accent-primary)' }}
+                >
+                  {isGuestMode ? 'Chế độ Luyện tập tự do (Khách)' : 'Không gian học tập'}
+                </div>
+                {isGuestMode && (
+                  <div className="mt-1.5 mx-1 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-[10px] font-bold text-teal-800 leading-snug">
+                    Tiến độ lưu trên thiết bị này · Không ghi lớp
+                  </div>
+                )}
+              </button>
+            )}
 
             {/* Labeled Primary Navigation */}
-            <nav className="flex flex-col gap-1.5">
+            <nav className={`flex flex-col gap-1 ${effectiveTheme === 'tet' ? 'px-3' : 'gap-1.5'}`}>
               {studentNavItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = studentPage === item.id;
                 const useChristmasActiveFrame = isActive && effectiveTheme === 'christmas';
+                const useTetActiveFrame = isActive && effectiveTheme === 'tet';
+                const isTet = effectiveTheme === 'tet';
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setStudentPage(item.id)}
-                    className={`relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
-                      useChristmasActiveFrame
-                        ? 'overflow-visible bg-transparent text-white min-h-[42px]'
+                    className={`relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13.5px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      useChristmasActiveFrame || useTetActiveFrame
+                        ? 'overflow-visible bg-transparent text-[#FFFDF5] min-h-[42px]'
                         : isActive
                           ? 'theme-student-nav-active'
-                          : 'text-[#312E81] theme-student-nav-idle hover:text-[#1E1B4B]'
+                          : isTet
+                            ? 'text-[#FFEEC8] hover:text-white hover:bg-[#FFE396]/14'
+                            : 'text-[#312E81] theme-student-nav-idle hover:text-[#1E1B4B]'
                     }`}
                   >
                     {useChristmasActiveFrame && (
@@ -3977,7 +4010,19 @@ export function StudentExamView({
                         className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none drop-shadow-[0_4px_10px_rgba(185,28,28,0.28)]"
                       />
                     )}
-                    <span className="relative z-10 flex items-center gap-3 w-full pr-1.5">
+                    {useTetActiveFrame && (
+                      <img
+                        src="/assets/aistudio/tet/nav_pill_active.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none drop-shadow-[0_4px_12px_rgba(40,0,0,0.45)]"
+                      />
+                    )}
+                    <span
+                      className={`relative z-10 flex items-center gap-3 w-full ${
+                        useTetActiveFrame ? 'px-2' : 'pr-1.5'
+                      }`}
+                    >
                       {effectiveTheme === 'christmas' ? (
                         <Christmas3DNavIcon
                           iconId={item.id}
@@ -3990,15 +4035,17 @@ export function StudentExamView({
                           style={{
                             color: isActive
                               ? 'var(--student-nav-active-icon)'
-                              : 'var(--student-nav-icon)',
+                              : isTet
+                                ? '#F6CF75'
+                                : 'var(--student-nav-icon)',
                           }}
                           strokeWidth={2.2}
                         />
                       )}
                       <span
                         className={`truncate flex-1 text-left ${
-                          useChristmasActiveFrame
-                            ? 'drop-shadow-[0_1px_1px_rgba(127,29,29,0.55)]'
+                          useChristmasActiveFrame || useTetActiveFrame
+                            ? 'drop-shadow-[0_1px_2px_rgba(70,0,0,0.55)]'
                             : ''
                         }`}
                       >
@@ -4007,7 +4054,11 @@ export function StudentExamView({
                       {item.id === 'wrong_bank' && wrongNotebookItems.length > 0 && (
                         <span
                           className={`text-[11px] font-extrabold tabular-nums shrink-0 ${
-                            isActive ? 'text-amber-200' : 'text-[#B91C1C]'
+                            isTet
+                              ? 'px-2 py-0.5 rounded-full bg-[#F8DF9D] text-[#6E1610] shadow-2xs leading-tight'
+                              : isActive
+                                ? 'text-amber-200'
+                                : 'text-[#B91C1C]'
                           }`}
                         >
                           {wrongNotebookItems.length}
@@ -4026,28 +4077,44 @@ export function StudentExamView({
           </div>
 
           {/* Bottom Study Companion Card & Return Button */}
-          <div className="space-y-2.5 pt-4 border-t border-indigo-100">
+          <div
+            className={`space-y-2.5 pt-3 border-t ${
+              effectiveTheme === 'tet'
+                ? 'px-3 border-[#E8B84E]/35'
+                : 'pt-4 border-indigo-100'
+            }`}
+          >
             {rewardState.pendingBoxes.length > 0 && (
               <button
                 type="button"
                 onClick={() => setActiveMysteryBox(rewardState.pendingBoxes[0])}
-                className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-white text-xs font-extrabold shadow-xs hover:brightness-105 cursor-pointer ${
-                  effectiveTheme === 'christmas'
-                    ? 'bg-gradient-to-r from-[#DC2626] to-[#15803D]'
-                    : effectiveTheme === 'tet'
-                      ? 'bg-gradient-to-r from-[#E11D48] to-[#F59E0B]'
-                      : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500]'
+                className={`relative w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-extrabold cursor-pointer overflow-hidden transition-transform hover:scale-[1.01] ${
+                  effectiveTheme === 'tet'
+                    ? 'min-h-[44px] rounded-xl text-[#FFFDF2] uppercase tracking-wide'
+                    : effectiveTheme === 'christmas'
+                      ? 'rounded-xl text-white shadow-xs bg-gradient-to-r from-[#DC2626] to-[#15803D]'
+                      : 'rounded-xl text-white shadow-xs bg-gradient-to-r from-[#FF8A00] to-[#FF5500]'
                 }`}
               >
+                {effectiveTheme === 'tet' && (
+                  <img
+                    src="/assets/aistudio/tet/nav_pill_active.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none drop-shadow-[0_4px_12px_rgba(40,0,0,0.45)]"
+                  />
+                )}
                 {effectiveTheme === 'christmas' ? (
                   <Christmas3DGiftBox className="w-5 h-5 shrink-0" />
                 ) : effectiveTheme === 'tet' ? (
-                  <span className="text-sm leading-none shrink-0">{themeMeta.giftBoxEmoji}</span>
+                  <span className="relative z-10 text-sm leading-none shrink-0">🧧</span>
                 ) : (
                   <Gift className="w-4 h-4 shrink-0" />
                 )}
-                <span className="truncate">
-                  Mở {themeMeta.giftBoxName} ({rewardState.pendingBoxes.length})
+                <span className="relative z-10 truncate">
+                  {effectiveTheme === 'tet'
+                    ? `Hái lộc đầu xuân (${rewardState.pendingBoxes.length})`
+                    : `Mở ${themeMeta.giftBoxName} (${rewardState.pendingBoxes.length})`}
                 </span>
               </button>
             )}
@@ -4219,6 +4286,61 @@ export function StudentExamView({
                   </div>
                 </button>
               </div>
+            ) : effectiveTheme === 'tet' ? (
+              <button
+                type="button"
+                onClick={() => setStudentPage('progress')}
+                className="w-full text-left pt-1 pb-1.5 px-1 transition-transform hover:scale-[1.01] cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    title="Bấm để tự tạo Avatar Tết ✨"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsAvatarBuilderOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsAvatarBuilderOpen(true);
+                      }
+                    }}
+                    className="relative w-[70px] h-[70px] shrink-0 cursor-pointer hover:scale-105 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                  >
+                    <div
+                      className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden bg-gradient-to-br from-[#F59E0B] to-[#C2410C] flex items-center justify-center text-white font-extrabold text-sm shadow-inner z-0"
+                      style={{ top: '52.5%', left: '55%', width: '56%', height: '56%' }}
+                    >
+                      {rewardState.avatarConfig ? (
+                        <StudentAvatarSvg config={rewardState.avatarConfig} className="w-full h-full" />
+                      ) : (
+                        studentInitials
+                      )}
+                    </div>
+                    <img
+                      src="/assets/aistudio/tet_student/avatar_wreath_tet.png"
+                      alt=""
+                      aria-hidden="true"
+                      className="relative z-10 w-full h-full object-contain pointer-events-none select-none"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-[12.5px] font-extrabold text-[#FFFDF5] truncate leading-tight">
+                      {maskedStudentName}
+                    </div>
+                    <div className="text-[10.5px] font-bold text-[#FDE68A] truncate tabular-nums">
+                      Cấp {studentProgression.currentRank.level} ·{' '}
+                      {studentProgression.totalXp.toLocaleString('vi-VN')} XP ★
+                    </div>
+                    <div className="px-2 py-0.5 rounded-lg bg-gradient-to-r from-[#FFF5D2] to-[#F5D689] border border-[#D9A842] text-[9.5px] font-extrabold text-[#5E2A0B] text-center leading-tight whitespace-normal">
+                      {studentProgression.currentRank.title}
+                    </div>
+                  </div>
+                </div>
+              </button>
             ) : (
               <button
                 type="button"
@@ -4226,7 +4348,7 @@ export function StudentExamView({
                 className={`w-full text-left rounded-2xl p-3 transition-colors cursor-pointer ${
                   equippedNameFrame
                     ? equippedNameFrame.containerClass
-                    : 'bg-gradient-to-br from-[#D8F3FF]/85 via-[#E8EAFF]/90 to-[#FEF3C7]/75 border border-indigo-200/70 hover:border-indigo-300'
+                    : 'bg-gradient-to-br from-[#FEF9E7] via-[#FEF3C7]/90 to-[#FFEDD5]/85 border border-amber-200/90 hover:border-amber-400'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
@@ -4245,7 +4367,7 @@ export function StudentExamView({
                         setIsAvatarBuilderOpen(true);
                       }
                     }}
-                    className={`relative w-10 h-10 rounded-full bg-gradient-to-br from-[#FF8A00] to-[#FF5500] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                    className={`relative w-10 h-10 rounded-full bg-gradient-to-br from-[#F59E0B] to-[#EA580C] text-white font-extrabold text-xs flex items-center justify-center shadow-xs shrink-0 overflow-hidden cursor-pointer hover:scale-105 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
                       equippedNameFrame ? equippedNameFrame.avatarRingClass : ''
                     }`}
                   >
@@ -4256,16 +4378,16 @@ export function StudentExamView({
                     )}
                   </span>
                   <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
+                    <div className="text-xs font-extrabold text-[#4B2C0A] truncate">
                       {maskedStudentName}
                     </div>
-                    <div className="text-[11px] font-semibold text-[#5B21B6] truncate tabular-nums">
+                    <div className="text-[11px] font-semibold text-[#B45309] truncate tabular-nums">
                       Cấp {studentProgression.currentRank.level} ·{' '}
                       {studentProgression.totalXp.toLocaleString('vi-VN')} XP
                     </div>
                   </div>
                 </div>
-                <div className="mt-2 pt-2 border-t border-indigo-200/60 flex items-center justify-between gap-2 text-[10.5px] font-bold text-[#4338CA] tabular-nums">
+                <div className="mt-2 pt-2 border-t border-amber-200/80 flex items-center justify-between gap-2 text-[10.5px] font-bold text-[#92400E] tabular-nums">
                   <span className="whitespace-normal text-left leading-tight">
                     {studentProgression.currentRank.title}
                   </span>
@@ -4306,7 +4428,11 @@ export function StudentExamView({
                 await exitFullscreenSafe();
                 onExit();
               }}
-              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-[#4338CA] hover:bg-[#F5F7FF] cursor-pointer transition-colors"
+              className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                effectiveTheme === 'tet'
+                  ? 'border-[#F2C96B]/45 bg-[#FFF3D1]/12 text-[#FFF3D1] hover:bg-[#FFF3D1]/22'
+                  : 'border-amber-300/90 bg-white text-[#92400E] hover:bg-amber-50'
+              }`}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>
@@ -4405,8 +4531,14 @@ export function StudentExamView({
           </header>
         ) : (
           <>
-            {/* Mobile bright header matching LandingView */}
-            <header className="md:hidden theme-student-sidebar backdrop-blur-md border-b px-3.5 py-2.5 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-2xs">
+            {/* Mobile header */}
+            <header
+              className={`md:hidden border-b px-3.5 py-2.5 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-2xs ${
+                effectiveTheme === 'tet'
+                  ? 'tet-student-sidebar-surface'
+                  : 'theme-student-sidebar backdrop-blur-md'
+              }`}
+            >
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
@@ -4415,7 +4547,11 @@ export function StudentExamView({
                     onExit();
                   }}
                   aria-label={isTeacherPreview ? 'Quay lại Giáo viên' : 'Về đăng nhập'}
-                  className="p-1.5 rounded-lg border border-indigo-100 bg-[#F5F7FF] text-[#4338CA] cursor-pointer shrink-0"
+                  className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${
+                    effectiveTheme === 'tet'
+                      ? 'border-[#F2C96B]/45 bg-[#FFF3D1]/15 text-[#FFE8B3]'
+                      : 'border-amber-200 bg-amber-50 text-[#92400E]'
+                  }`}
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
@@ -4424,7 +4560,11 @@ export function StudentExamView({
                     <ChristmasSantaHatOverlay className="absolute -top-2 -left-1.5 w-6 h-5 -rotate-12 z-10" />
                   )}
                   <img
-                    src="/assets/aistudio/image_fe8d2b1f.png"
+                    src={
+                      effectiveTheme === 'tet'
+                        ? '/assets/aistudio/tet_student/logo_tet_compact.png'
+                        : '/assets/aistudio/image_fe8d2b1f.png'
+                    }
                     alt="10diemly"
                     className="h-8 w-auto object-contain rounded-lg block"
                   />
@@ -4449,7 +4589,9 @@ export function StudentExamView({
                       className={`relative p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
                         active
                           ? 'theme-student-nav-active shadow-2xs'
-                          : 'text-[#4338CA] theme-student-nav-idle'
+                          : effectiveTheme === 'tet'
+                            ? 'text-[#FFEEC8]'
+                            : 'text-[#B45309] theme-student-nav-idle'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
@@ -4472,13 +4614,25 @@ export function StudentExamView({
               </div>
             )}
 
-            {/* Desktop Top Breadcrumb & Context Strip matching reference */}
-            <div className="hidden md:flex items-center justify-between gap-4 px-8 pt-4 pb-1 max-w-6xl w-full mx-auto">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#475569]">
+            {/* Desktop Top Breadcrumb & Context Strip */}
+            <div
+              className={`relative hidden md:flex items-center justify-between gap-4 px-8 pt-4 pb-2 max-w-6xl w-full mx-auto ${
+                effectiveTheme === 'tet' ? 'border-b border-[#EED7A1]/70 mb-1' : ''
+              }`}
+            >
+              {effectiveTheme === 'tet' && (
+                <img
+                  src="/assets/aistudio/tet_student/top_right_blossom.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute top-[100%] right-0 w-24 lg:w-28 h-auto z-20"
+                />
+              )}
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#6E563B]">
                 <button
                   type="button"
                   onClick={() => setStudentPage('home')}
-                  className="hover:opacity-80 cursor-pointer"
+                  className="hover:opacity-80 cursor-pointer font-bold"
                   style={{ color: 'var(--student-accent-primary)' }}
                 >
                   {activeStudentGrade
@@ -4488,9 +4642,19 @@ export function StudentExamView({
                       : 'Vật lí THPT'}
                 </button>
                 <span aria-hidden="true">/</span>
-                <span className="font-extrabold text-[#1E1B4B]">
+                <span
+                  className={`font-extrabold ${
+                    effectiveTheme === 'tet' ? 'text-[#5A120E]' : 'text-[#4B2C0A]'
+                  }`}
+                >
                   {activeNavMeta.label}
                 </span>
+                {effectiveTheme === 'tet' && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9A3412] ml-1">
+                    <span aria-hidden="true">🌸</span>
+                    <span>Xuân Đinh Mùi 2027</span>
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2.5">
@@ -4518,9 +4682,13 @@ export function StudentExamView({
                           ? 'Bật hiệu ứng rơi nhẹ theo mùa'
                           : 'Tạm tắt hiệu ứng rơi để nhẹ máy'
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-50 cursor-pointer whitespace-nowrap shadow-2xs"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF7] border border-[#E5C886] text-[11px] font-bold text-[#6B4218] hover:bg-[#FFF5DC] cursor-pointer whitespace-nowrap shadow-2xs"
                     >
-                      <Snowflake className="w-3.5 h-3.5 text-sky-600" />
+                      {effectiveTheme === 'tet' ? (
+                        <span className="text-xs leading-none">🌸</span>
+                      ) : (
+                        <Snowflake className="w-3.5 h-3.5 text-sky-600" />
+                      )}
                       <span>{localParticlesMuted ? 'Bật hiệu ứng' : 'Tắt hiệu ứng'}</span>
                     </button>
                   )}
@@ -4528,32 +4696,38 @@ export function StudentExamView({
                   <button
                     type="button"
                     onClick={() => setActiveMysteryBox(rewardState.pendingBoxes[0])}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-white text-xs font-extrabold hover:brightness-105 cursor-pointer whitespace-nowrap shadow-xs ${
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-white text-xs font-extrabold hover:brightness-105 cursor-pointer whitespace-nowrap shadow-xs ${
                       effectiveTheme === 'christmas'
                         ? 'bg-gradient-to-r from-[#DC2626] to-[#15803D]'
                         : effectiveTheme === 'tet'
-                          ? 'bg-gradient-to-r from-[#E11D48] to-[#F59E0B]'
-                          : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500]'
+                          ? 'bg-gradient-to-r from-[#DC2F1F] to-[#A91610] border border-[#E8B84E]'
+                          : 'bg-gradient-to-r from-[#F59E0B] to-[#EA580C]'
                     }`}
                   >
                     {effectiveTheme === 'christmas' ? (
                       <Christmas3DGiftBox className="w-4 h-4 shrink-0" />
                     ) : effectiveTheme === 'tet' ? (
-                      <span className="text-sm leading-none">{themeMeta.giftBoxEmoji}</span>
+                      <span className="text-sm leading-none">🧧</span>
                     ) : (
                       <Gift className="w-3.5 h-3.5" />
                     )}
                     <span>
-                      Mở {themeMeta.giftBoxShortName} ({rewardState.pendingBoxes.length})
+                      {effectiveTheme === 'tet'
+                        ? `Nhận Lì Xì Tết (${rewardState.pendingBoxes.length})`
+                        : `Mở ${themeMeta.giftBoxShortName} (${rewardState.pendingBoxes.length})`}
                     </span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setStudentPage('progress')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-bold text-[#B45309] hover:bg-amber-100/80 cursor-pointer whitespace-nowrap tabular-nums"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-bold cursor-pointer whitespace-nowrap tabular-nums ${
+                    effectiveTheme === 'tet'
+                      ? 'bg-[#FFF3D1] border-[#E4C27D] text-[#7A3F0A] hover:bg-[#FEE9B2]'
+                      : 'bg-amber-50 border-amber-200 text-[#B45309] hover:bg-amber-100/80'
+                  }`}
                 >
-                  <Crown className="w-3.5 h-3.5 text-[#F59E0B]" />
+                  <Crown className="w-3.5 h-3.5 text-[#D97706]" />
                   <span>
                     {studentProgression.totalXp.toLocaleString('vi-VN')} XP · Cấp{' '}
                     {studentProgression.currentRank.level}
@@ -4569,7 +4743,11 @@ export function StudentExamView({
                       await exitFullscreenSafe();
                       onExit();
                     }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-indigo-200 text-xs font-bold text-[#4338CA] hover:bg-[#F5F7FF] cursor-pointer whitespace-nowrap shadow-2xs"
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-bold cursor-pointer whitespace-nowrap shadow-2xs ${
+                      effectiveTheme === 'tet'
+                        ? 'bg-[#FFFDF6] border-[#E4C27D] text-[#6E1610] hover:bg-[#FFF3D8]'
+                        : 'bg-white border-amber-300 text-[#92400E] hover:bg-amber-50'
+                    }`}
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Quay lại giao diện Giáo viên</span>
