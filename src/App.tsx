@@ -24,6 +24,7 @@ import { SubmissionDetailView } from './components/SubmissionDetailView';
 import { TeacherFeedbackMessagesView } from './components/TeacherFeedbackMessagesView';
 import { TeacherQuickThemeSwitches } from './components/TeacherQuickThemeSwitches';
 import { TeacherThemeView } from './components/TeacherThemeView';
+import { TetBlossomBloomOverlay } from './components/TetBlossomBloomOverlay';
 import { TheoryReviewView } from './components/TheoryReviewView';
 import { AppThemeProvider, useAppTheme } from './contexts/AppThemeContext';
 import { auth, buildGoogleProvider, testConnection } from './firebase';
@@ -229,7 +230,11 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   }, [route, user, sessionRole, studentThemeTeacherId, onResolveThemeTeacherId]);
 
   useEffect(() => {
-    const clean = route === 'teacher' && sessionRole === 'teacher' && activeTab === 'overview';
+    const clean =
+      route === 'teacher' &&
+      sessionRole === 'teacher' &&
+      activeTab === 'overview' &&
+      effectiveTheme === 'default';
     if (clean) {
       document.documentElement.setAttribute('data-overview-clean', 'true');
     } else {
@@ -238,7 +243,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
     return () => {
       document.documentElement.removeAttribute('data-overview-clean');
     };
-  }, [route, sessionRole, activeTab]);
+  }, [route, sessionRole, activeTab, effectiveTheme]);
 
   useEffect(() => {
     testConnection();
@@ -692,7 +697,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   // Re-evaluate key readiness whenever aiKeyVersion changes
   const aiDiagnostics = aiKeyVersion >= 0 ? getAiKeyDiagnostics() : getAiKeyDiagnostics();
 
-  const isOverviewClean = activeTab === 'overview';
+  const isOverviewClean = activeTab === 'overview' && effectiveTheme === 'default';
   const unreadStudentFeedbackCount =
     examFeedbacks.filter((f) => !f.readByTeacher).length +
     studentChatMessages.filter((m) => m.senderRole === 'student' && !m.readByTeacher).length;
@@ -732,19 +737,22 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
 
       <main
         className={`relative flex-1 min-w-0 overflow-x-clip ${
-          isOverviewClean ? 'px-4 sm:px-6 lg:px-8 py-5' : 'px-5 sm:px-8 lg:px-10 py-6'
+          activeTab === 'overview'
+            ? 'px-4 sm:px-6 lg:px-8 py-5'
+            : 'px-5 sm:px-8 lg:px-10 py-6'
         }`}
       >
-        {isTet && !isOverviewClean && (
-          <img
-            src="/assets/aistudio/tet_student/top_right_blossom.png"
-            alt=""
-            aria-hidden="true"
-            className="hidden md:block pointer-events-none select-none absolute top-0 right-0 w-28 lg:w-32 h-auto opacity-95 z-0"
-          />
-        )}
-        <div className={`relative z-10 mx-auto ${isOverviewClean ? 'max-w-[1440px]' : 'max-w-6xl'}`}>
-          {!isOverviewClean && (
+        <TetBlossomBloomOverlay
+          enabled={isTet}
+          hasLeftSidebar
+          sidebarOffsetClass="left-0 lg:left-[264px]"
+        />
+        <div
+          className={`relative z-20 mx-auto ${
+            activeTab === 'overview' ? 'max-w-[1440px]' : 'max-w-6xl'
+          }`}
+        >
+          {activeTab !== 'overview' && (
           <div
             className={`mb-5 flex flex-wrap items-center justify-between gap-2.5 ${
               isTet

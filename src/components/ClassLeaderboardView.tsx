@@ -997,9 +997,10 @@ export function ClassLeaderboardView({
                         frame={frameMeta}
                         name={row.displayName}
                         subtext={`Cấp ${row.level} · ${row.rankInfo.title}`}
+                        avatarConfig={row.avatarConfig}
                         level={row.level}
                         size="sm"
-                        className="w-full mx-auto"
+                        className="w-full max-w-[250px] mx-auto"
                       />
                     ) : (
                       <>

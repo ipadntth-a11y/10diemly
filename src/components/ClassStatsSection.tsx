@@ -9,6 +9,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import {
   deleteOrphanedClassData,
   extractFriendlyFirestoreError,
@@ -56,6 +57,8 @@ export function ClassStatsSection({
   assignedClassNames,
   filterAssignedByDefault = false,
 }: ClassStatsSectionProps) {
+  const { effectiveTheme } = useAppTheme();
+  const isTet = effectiveTheme === 'tet';
   const [teacherRosters, setTeacherRosters] = useState<ClassRoster[]>([]);
   const [showUnassignedClasses, setShowUnassignedClasses] = useState(false);
   const [confirmCleanAll, setConfirmCleanAll] = useState(false);
@@ -180,13 +183,27 @@ export function ClassStatsSection({
   };
 
   return (
-    <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(10,54,44,0.03)]">
+    <section
+      className={`rounded-2xl p-6 space-y-5 ${
+        isTet
+          ? 'tet-student-card'
+          : 'bg-white border border-[#DAE5E0] shadow-[0_1px_2px_rgba(10,54,44,0.03)]'
+      }`}
+    >
       {/* Header row */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-[#EBF1EE]">
+      <div
+        className={`flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b ${
+          isTet ? 'border-[#EED9A1]' : 'border-[#EBF1EE]'
+        }`}
+      >
         <div>
           <div className="flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-[#C89B2B] shrink-0" />
-            <h2 className="font-serif text-lg sm:text-xl font-semibold text-[#0D221D]">
+            <BarChart3 className={`w-4 h-4 shrink-0 ${isTet ? 'text-[#B45309]' : 'text-[#C89B2B]'}`} />
+            <h2
+              className={`font-serif text-lg sm:text-xl font-semibold ${
+                isTet ? 'text-[#5A120E]' : 'text-[#0D221D]'
+              }`}
+            >
               {title}
             </h2>
           </div>

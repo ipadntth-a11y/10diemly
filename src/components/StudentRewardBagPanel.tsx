@@ -384,6 +384,7 @@ export function StudentRewardBagPanel({
                   subtext={`Đang đeo · ${activeFrame.shortTag}`}
                   avatarConfig={rewardState.avatarConfig}
                   size="sm"
+                  className="w-[220px] sm:w-[245px]"
                 />
               ) : (
                 <div
@@ -449,6 +450,7 @@ export function StudentRewardBagPanel({
                   key={frame.id}
                   cardBgUrl={frame.tetCardBgUrl}
                   locked={!owned}
+                  className="min-h-[250px]"
                   topRightPill={
                     <span
                       className={`px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold shadow-xs ${
@@ -463,14 +465,14 @@ export function StudentRewardBagPanel({
                     </span>
                   }
                 >
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <TetNameFrameBanner
                       frame={frame}
                       name={studentName || 'Học sinh'}
                       subtext={frame.shortTag}
                       avatarConfig={rewardState.avatarConfig}
                       size="sm"
-                      className="w-full"
+                      className="w-full max-w-[235px] mx-auto"
                     />
                     <div className="space-y-0.5">
                       <div className="text-xs sm:text-sm font-extrabold text-white truncate drop-shadow-xs">

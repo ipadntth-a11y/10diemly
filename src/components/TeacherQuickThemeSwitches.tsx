@@ -12,7 +12,13 @@ interface TeacherQuickThemeSwitchesProps {
 export function TeacherQuickThemeSwitches({
   teacherId,
 }: TeacherQuickThemeSwitchesProps) {
-  const { settings, effectiveTheme, applySavedSettingsLocally } = useAppTheme();
+  const {
+    settings,
+    effectiveTheme,
+    applySavedSettingsLocally,
+    setLocalParticlesMuted,
+    triggerTetBloom,
+  } = useAppTheme();
   const [savingKind, setSavingKind] = useState<'theme' | 'particles' | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -38,6 +44,12 @@ export function TeacherQuickThemeSwitches({
     nextParticles: boolean
   ) => {
     setSavingKind(kind);
+    if (nextSelection === 'tet' || nextParticles) {
+      if (nextParticles) {
+        setLocalParticlesMuted(false);
+      }
+      triggerTetBloom();
+    }
     const optimistic = {
       id: teacherId,
       teacherId,
@@ -83,7 +95,11 @@ export function TeacherQuickThemeSwitches({
     void persistQuick('particles', settings.themeSelection, !particlesOn);
   };
 
-  const particleLabel = isChristmas ? 'Tuyết rơi' : 'Hoa rơi';
+  const particleLabel = isChristmas
+    ? 'Tuyết rơi'
+    : isTet
+      ? 'Hoa nở & Theo chuột'
+      : 'Hiệu ứng mùa';
   const primaryLabel = isChristmas ? 'Chế độ Giáng sinh' : 'Chế độ Tết';
   const primaryActive = isTet || isChristmas;
 

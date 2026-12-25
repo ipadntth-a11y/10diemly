@@ -273,12 +273,20 @@ export function OverviewView({
   onExportBackup,
   onImportBackup,
 }: OverviewViewProps) {
-  const { settings, effectiveTheme, applySavedSettingsLocally } = useAppTheme();
+  const {
+    settings,
+    effectiveTheme,
+    localParticlesMuted,
+    applySavedSettingsLocally,
+    setLocalParticlesMuted,
+    triggerTetBloom,
+  } = useAppTheme();
   const isTetActive = effectiveTheme === 'tet';
-  const particlesActive = settings.particlesEnabled;
+  const particlesActive = settings.particlesEnabled && !localParticlesMuted;
 
-  const cardSurfaceClass =
-    'bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
+  const cardSurfaceClass = isTetActive
+    ? 'tet-student-card rounded-2xl'
+    : 'bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [savingSettingKind, setSavingSettingKind] = useState<'theme' | 'particles' | null>(null);
@@ -308,6 +316,12 @@ export function OverviewView({
     nextParticles: boolean
   ) => {
     setSavingSettingKind(kind);
+    if (nextParticles) {
+      setLocalParticlesMuted(false);
+    }
+    if (nextSelection === 'tet' || nextParticles) {
+      triggerTetBloom();
+    }
     const optimistic = {
       id: teacherId,
       teacherId,
@@ -931,28 +945,67 @@ export function OverviewView({
   return (
     <div className="space-y-5">
       {/* 1. Single Compact Top Header Bar (Zero Duplicate Rows) */}
-      <header className={`${cardSurfaceClass} px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3`}>
-        <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-tight">
+      <header
+        className={`relative px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-2xl ${
+          isTetActive
+            ? 'bg-gradient-to-r from-[#FFFDF7] via-[#FFF9EA] to-[#FFF2D4] border border-[#E4C276] shadow-[0_8px_22px_-14px_rgba(120,24,18,0.28)]'
+            : cardSurfaceClass
+        }`}
+      >
+        {isTetActive && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl select-none"
+          >
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              className="absolute -top-3 -right-2 w-24 h-20 object-contain mix-blend-multiply opacity-55"
+            />
+            <img
+              src="/assets/aistudio/tet_student/kpi_lantern_mini.png"
+              alt=""
+              className="hidden sm:block absolute -top-1 right-[44%] w-7 h-auto opacity-75"
+            />
+          </div>
+        )}
+        <div className="relative z-10 min-w-0">
+          <h1
+            className={`text-xl sm:text-2xl font-bold tracking-tight leading-tight ${
+              isTetActive ? 'text-[#6E0C0C]' : 'text-slate-900'
+            }`}
+          >
             Tổng quan giảng dạy
           </h1>
-          <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 truncate">
-            Theo dõi lớp học, đề đang mở, bảng vinh danh tuần và bài nộp cần chấm.
+          <p
+            className={`text-xs sm:text-[13px] mt-0.5 truncate ${
+              isTetActive ? 'text-[#7C4B18]' : 'text-slate-500'
+            }`}
+          >
+            {isTetActive
+              ? 'Xuân Đinh Mùi 2027 · Theo dõi lớp học, đề đang mở, bảng vinh danh tuần và bài nộp cần chấm.'
+              : 'Theo dõi lớp học, đề đang mở, bảng vinh danh tuần và bài nộp cần chấm.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+        <div className="relative z-20 flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
           {onCopyGuestLink && (
             <button
               type="button"
               onClick={onCopyGuestLink}
               title="Sao chép link luyện tập tự do (/?mode=guest) cho học sinh ngoài lớp"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isTetActive
+                  ? 'tet-btn-secondary'
+                  : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+              }`}
             >
               {copiedGuestLink ? (
                 <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
               ) : (
-                <Share2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <Share2
+                  className={`w-3.5 h-3.5 shrink-0 ${isTetActive ? 'text-[#9F5A0E]' : 'text-slate-500'}`}
+                />
               )}
               <span>{copiedGuestLink ? 'Đã chép link' : 'Link Khách'}</span>
             </button>
@@ -965,53 +1018,74 @@ export function OverviewView({
               title="Cài đặt khóa Gemini API & Groq dự phòng"
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 aiKeyCount > 0
-                  ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                  ? isTetActive
+                    ? 'tet-btn-secondary'
+                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
                   : 'border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700'
               }`}
             >
               <KeyRound className="w-3.5 h-3.5 shrink-0" />
               <span>Khóa AI</span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span
+                aria-hidden="true"
+                className={isTetActive && aiKeyCount > 0 ? 'text-[#D6B164]' : 'text-slate-300'}
+              >
+                ·
+              </span>
               <span className="font-mono text-[11px] font-bold tabular-nums">
                 {aiKeyCount}
               </span>
             </button>
           )}
 
-          {/* Consolidated Settings Popover: Chế độ Tết, Hoa rơi, Sao lưu/Khôi phục, Đồng bộ bản cũ, Tính lại XP */}
+          {/* Consolidated Settings Popover: Chế độ Tết, Hoa nở & Theo chuột, Sao lưu/Khôi phục, Đồng bộ bản cũ, Tính lại XP */}
           <div ref={settingsRef} className="relative shrink-0">
             <button
               type="button"
               aria-expanded={settingsOpen}
               aria-haspopup="menu"
               onClick={() => setSettingsOpen((v) => !v)}
-              title="Cài đặt chủ đề học sinh, sao lưu dữ liệu và công cụ chuẩn hoá XP"
+              title="Cài đặt chủ đề, hiệu ứng hoa nở, sao lưu dữ liệu và chuẩn hoá XP"
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 settingsOpen
-                  ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
-                  : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                  ? isTetActive
+                    ? 'border-[#B91C1C] bg-[#FFF0D1] text-[#6E0C0C]'
+                    : 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
+                  : isTetActive
+                    ? 'tet-btn-secondary'
+                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
               }`}
             >
               {savingSettingKind || migratingLegacy || exportingBackup || computingXpRecalc ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB] shrink-0" />
+                <Loader2
+                  className={`w-3.5 h-3.5 animate-spin shrink-0 ${
+                    isTetActive ? 'text-[#B91C1C]' : 'text-[#2563EB]'
+                  }`}
+                />
               ) : (
-                <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <Settings
+                  className={`w-3.5 h-3.5 shrink-0 ${isTetActive ? 'text-[#9F5A0E]' : 'text-slate-500'}`}
+                />
               )}
               <span>Cài đặt</span>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 transition-transform shrink-0 ${
-                  settingsOpen ? 'rotate-180' : ''
-                }`}
+                className={`w-3.5 h-3.5 transition-transform shrink-0 ${
+                  isTetActive ? 'text-[#9F5A0E]' : 'text-slate-400'
+                } ${settingsOpen ? 'rotate-180' : ''}`}
               />
             </button>
 
             {settingsOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] sm:w-[320px] rounded-2xl bg-white border border-slate-200 shadow-[0_16px_38px_-12px_rgba(15,23,42,0.2)] p-2.5 space-y-2"
+                className={`absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] sm:w-[320px] rounded-2xl border shadow-[0_16px_38px_-12px_rgba(15,23,42,0.2)] p-2.5 space-y-2 ${
+                  isTetActive
+                    ? 'bg-[#FFFDF7] border-[#DEC07A]'
+                    : 'bg-white border-slate-200'
+                }`}
               >
                 <div className="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-slate-400">
-                  Giao diện Học sinh &amp; Hiệu ứng
+                  Giao diện &amp; Hiệu ứng (GV &amp; HS)
                 </div>
 
                 {/* Chế độ Tết switch */}
@@ -1034,7 +1108,9 @@ export function OverviewView({
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-slate-800">Chế độ Tết</div>
                       <div className="text-[11px] text-slate-500 truncate">
-                        {isTetActive ? 'Đang bật cho cổng Học sinh' : 'Đang dùng giao diện mặc định'}
+                        {isTetActive
+                          ? 'Đang bật Xuân Đinh Mùi (GV & HS)'
+                          : 'Đang dùng giao diện mặc định'}
                       </div>
                     </div>
                   </div>
@@ -1047,7 +1123,7 @@ export function OverviewView({
                   </span>
                 </button>
 
-                {/* Hoa rơi switch */}
+                {/* Hoa nở & bay theo chuột switch */}
                 <button
                   type="button"
                   role="switch"
@@ -1065,9 +1141,19 @@ export function OverviewView({
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Flower2 className={`w-4 h-4 shrink-0 ${particlesActive ? 'text-pink-600' : 'text-slate-400'}`} />
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-800">Hoa rơi</div>
+                      <div className="text-xs font-semibold text-slate-800">
+                        {isTetActive
+                          ? 'Hoa nở & Theo chuột'
+                          : effectiveTheme === 'christmas'
+                            ? 'Tuyết rơi nhẹ'
+                            : 'Hiệu ứng mùa'}
+                      </div>
                       <div className="text-[11px] text-slate-500 truncate">
-                        {particlesActive ? 'Đang bật hiệu ứng mùa cho HS' : 'Đã tắt hiệu ứng nền'}
+                        {particlesActive
+                          ? isTetActive
+                            ? 'Hoa đào/mai nở góc & bay theo chuột'
+                            : 'Đang bật hiệu ứng mùa (GV & HS)'
+                          : 'Đã tắt hiệu ứng nền'}
                       </div>
                     </div>
                   </div>
@@ -1166,7 +1252,11 @@ export function OverviewView({
             onClick={onOpenFeedback}
             title="Phản hồi đề thi & tin nhắn học sinh"
             aria-label="Thông báo phản hồi học sinh"
-            className="relative w-9 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className={`relative w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+              isTetActive
+                ? 'border-[#DEC07A] bg-[#FFFDF7] hover:bg-[#FFF2D6] text-[#8C1B14]'
+                : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-600'
+            }`}
           >
             <Bell className="w-4 h-4" />
             {unreadNotificationCount > 0 && (
@@ -1178,7 +1268,11 @@ export function OverviewView({
 
           <div
             title={teacherEmail || 'Giáo viên'}
-            className="w-9 h-9 rounded-xl bg-[#1E293B] text-white text-xs font-bold flex items-center justify-center shrink-0 select-none"
+            className={`w-9 h-9 rounded-xl text-xs font-bold flex items-center justify-center shrink-0 select-none ${
+              isTetActive
+                ? 'bg-gradient-to-br from-[#B91C1C] to-[#7F1D1D] border border-[#E8B84E] text-[#FEF08A] shadow-2xs'
+                : 'bg-[#1E293B] text-white'
+            }`}
           >
             {teacherInitials}
           </div>
@@ -1212,55 +1306,83 @@ export function OverviewView({
       {/* 2. Row of 4 Action-Focused KPI Cards with High-Contrast Sparklines */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Card 1: Lớp học */}
-        <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
-          <div className="flex items-center justify-between gap-2">
+        <div className={`relative overflow-hidden ${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
+          {isTetActive && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-2 -right-2 w-16 h-14 object-contain mix-blend-multiply opacity-35"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
+              <span
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  isTetActive ? 'bg-[#FEF2F2] text-[#9B1C1C]' : 'bg-blue-50 text-[#2563EB]'
+                }`}
+              >
                 <GraduationCap className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-slate-600">Lớp học đang dạy</span>
+              <span className={`text-xs font-semibold ${isTetActive ? 'text-[#5A120E]' : 'text-slate-600'}`}>
+                Lớp học đang dạy
+              </span>
             </div>
-            <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+            <span className={`text-[11px] font-medium tabular-nums ${isTetActive ? 'text-[#8B5E26]' : 'text-slate-400'}`}>
               {rosters.length} sổ lớp
             </span>
           </div>
-          <div className="flex items-end justify-between gap-3">
+          <div className="relative z-10 flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
+              <div className={`text-2xl font-bold tabular-nums leading-tight ${isTetActive ? 'text-[#5A120E]' : 'text-slate-900'}`}>
                 {classes.length}{' '}
-                <span className="text-sm font-semibold text-slate-500">lớp</span>
+                <span className={`text-sm font-semibold ${isTetActive ? 'text-[#8B5E26]' : 'text-slate-500'}`}>
+                  lớp
+                </span>
               </div>
-              <div className="text-xs text-slate-500 mt-1 tabular-nums">
+              <div className={`text-xs mt-1 tabular-nums ${isTetActive ? 'text-[#7C4B18]' : 'text-slate-500'}`}>
                 {totalStudents.toLocaleString('vi-VN')} học sinh
               </div>
             </div>
             <MiniSparkline
               values={sparklines.classSpark}
-              stroke="#2563EB"
+              stroke={isTetActive ? '#9B1C1C' : '#2563EB'}
               fillId="spark-classes"
-              fillColor="#2563EB"
+              fillColor={isTetActive ? '#9B1C1C' : '#2563EB'}
             />
           </div>
         </div>
 
         {/* Card 2: Đề đang mở (Actionable highlight) */}
-        <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
-          <div className="flex items-center justify-between gap-2">
+        <div className={`relative overflow-hidden ${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
+          {isTetActive && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-2 -right-2 w-16 h-14 object-contain mix-blend-multiply opacity-35"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
                 <BookOpen className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-slate-600">Đề đang mở</span>
+              <span className={`text-xs font-semibold ${isTetActive ? 'text-[#5A120E]' : 'text-slate-600'}`}>
+                Đề đang mở
+              </span>
             </div>
-            <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+            <span className={`text-[11px] font-medium tabular-nums ${isTetActive ? 'text-[#8B5E26]' : 'text-slate-400'}`}>
               {exams.length} tổng đề
             </span>
           </div>
-          <div className="flex items-end justify-between gap-3">
+          <div className="relative z-10 flex items-end justify-between gap-3">
             <div className="min-w-0">
               <div className="text-2xl font-bold text-emerald-700 tabular-nums leading-tight">
                 {publishedExamsCount}{' '}
-                <span className="text-sm font-semibold text-slate-500">đang mở</span>
+                <span className={`text-sm font-semibold ${isTetActive ? 'text-[#8B5E26]' : 'text-slate-500'}`}>
+                  đang mở
+                </span>
               </div>
               <div className="mt-1 flex items-center gap-1.5 text-xs tabular-nums">
                 {publishedExams.length > 0 ? (
@@ -1275,7 +1397,7 @@ export function OverviewView({
                     <ArrowRight className="w-3 h-3 shrink-0" />
                   </button>
                 ) : (
-                  <span className="text-slate-500">
+                  <span className={isTetActive ? 'text-[#7C4B18]' : 'text-slate-500'}>
                     {Math.max(0, exams.length - publishedExamsCount)} hẹn giờ / nháp
                   </span>
                 )}
@@ -1292,36 +1414,54 @@ export function OverviewView({
 
         {/* Card 3: Chờ chấm tự luận & Bài nộp (Actionable urgency) */}
         <div
-          className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3 ${
-            pendingEssayCount > 0 ? 'border-amber-300/90' : ''
+          className={`relative overflow-hidden ${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3 ${
+            pendingEssayCount > 0 ? 'border-amber-400' : ''
           }`}
         >
-          <div className="flex items-center justify-between gap-2">
+          {isTetActive && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-2 -right-2 w-16 h-14 object-contain mix-blend-multiply opacity-35"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span
                 className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                   pendingEssayCount > 0
                     ? 'bg-rose-50 text-rose-600'
-                    : 'bg-indigo-50 text-indigo-600'
+                    : isTetActive
+                      ? 'bg-[#FFF5DC] text-[#B45309]'
+                      : 'bg-indigo-50 text-indigo-600'
                 }`}
               >
                 <ClipboardCheck className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-slate-600">Chờ chấm tự luận</span>
+              <span className={`text-xs font-semibold ${isTetActive ? 'text-[#5A120E]' : 'text-slate-600'}`}>
+                Chờ chấm tự luận
+              </span>
             </div>
-            <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+            <span className={`text-[11px] font-medium tabular-nums ${isTetActive ? 'text-[#8B5E26]' : 'text-slate-500'}`}>
               {submissions.length.toLocaleString('vi-VN')} đã nộp
             </span>
           </div>
-          <div className="flex items-end justify-between gap-3">
+          <div className="relative z-10 flex items-end justify-between gap-3">
             <div className="min-w-0">
               <div
                 className={`text-2xl font-bold tabular-nums leading-tight ${
-                  pendingEssayCount > 0 ? 'text-rose-600' : 'text-slate-900'
+                  pendingEssayCount > 0
+                    ? 'text-rose-600'
+                    : isTetActive
+                      ? 'text-[#5A120E]'
+                      : 'text-slate-900'
                 }`}
               >
                 {pendingEssayCount}{' '}
-                <span className="text-sm font-semibold text-slate-500">bài chờ</span>
+                <span className={`text-sm font-semibold ${isTetActive ? 'text-[#8B5E26]' : 'text-slate-500'}`}>
+                  bài chờ
+                </span>
               </div>
               <div className="mt-1 text-xs tabular-nums">
                 {pendingEssayCount > 0 ? (
@@ -1346,21 +1486,35 @@ export function OverviewView({
             </div>
             <MiniSparkline
               values={sparklines.subSpark}
-              stroke={pendingEssayCount > 0 ? '#E11D48' : '#4F46E5'}
+              stroke={pendingEssayCount > 0 ? '#E11D48' : isTetActive ? '#B45309' : '#4F46E5'}
               fillId="spark-submissions"
-              fillColor={pendingEssayCount > 0 ? '#E11D48' : '#4F46E5'}
+              fillColor={pendingEssayCount > 0 ? '#E11D48' : isTetActive ? '#B45309' : '#4F46E5'}
             />
           </div>
         </div>
 
         {/* Card 4: Điểm trung bình */}
-        <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
-          <div className="flex items-center justify-between gap-2">
+        <div className={`relative overflow-hidden ${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
+          {isTetActive && (
+            <img
+              src="/assets/aistudio/tet/card_blossom_corner.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-2 -right-2 w-16 h-14 object-contain mix-blend-multiply opacity-35"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+              <span
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  isTetActive ? 'bg-[#FFF5DC] text-[#B45309]' : 'bg-teal-50 text-teal-700'
+                }`}
+              >
                 <TrendingUp className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-slate-600">Điểm trung bình</span>
+              <span className={`text-xs font-semibold ${isTetActive ? 'text-[#5A120E]' : 'text-slate-600'}`}>
+                Điểm trung bình
+              </span>
             </div>
             <span
               className={`text-[11px] font-semibold tabular-nums ${
@@ -1374,13 +1528,15 @@ export function OverviewView({
               {avgScore10 >= 8 ? 'Mức Tốt' : avgScore10 >= 6.5 ? 'Mức Khá' : 'Theo dõi'}
             </span>
           </div>
-          <div className="flex items-end justify-between gap-3">
+          <div className="relative z-10 flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
+              <div className={`text-2xl font-bold tabular-nums leading-tight ${isTetActive ? 'text-[#5A120E]' : 'text-slate-900'}`}>
                 {avgScore10.toFixed(2)}{' '}
-                <span className="text-sm font-semibold text-slate-500">/ 10</span>
+                <span className={`text-sm font-semibold ${isTetActive ? 'text-[#8B5E26]' : 'text-slate-500'}`}>
+                  / 10
+                </span>
               </div>
-              <div className="text-xs text-slate-500 mt-1 tabular-nums">
+              <div className={`text-xs mt-1 tabular-nums ${isTetActive ? 'text-[#7C4B18]' : 'text-slate-500'}`}>
                 {sparklines.todaySubCount > 0
                   ? `+${sparklines.todaySubCount} lượt nộp hôm nay`
                   : 'Trung bình 7 ngày gần nhất'}
@@ -1388,9 +1544,9 @@ export function OverviewView({
             </div>
             <MiniSparkline
               values={sparklines.scoreSpark}
-              stroke="#0F766E"
+              stroke={isTetActive ? '#0F766E' : '#0F766E'}
               fillId="spark-score"
-              fillColor="#0F766E"
+              fillColor={isTetActive ? '#0F766E' : '#0F766E'}
             />
           </div>
         </div>
@@ -1399,16 +1555,36 @@ export function OverviewView({
       {/* 3. Balanced 7 / 3 Grid: Weekly Recognition (Left) & Fixed-Height Feed/Schedule (Right) */}
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,7fr)_minmax(320px,3fr)] gap-5 xl:items-stretch">
         {/* LEFT COLUMN (70%): Compact Weekly Recognition Board (Max 4 per column by default + deduplicated) */}
-        <section className={`${cardSurfaceClass} p-5 flex flex-col justify-between gap-4 min-w-0`}>
-          <div className="space-y-4">
+        <section className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-4 min-w-0`}>
+          {isTetActive && (
+            <img
+              src="/assets/aistudio/tet_student/leaderboard_corner_mai.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-1 -right-1 w-24 h-auto opacity-45"
+            />
+          )}
+          <div className="relative z-10 space-y-4">
             {/* Toolbar */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
+            <div
+              className={`flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3.5 border-b ${
+                isTetActive ? 'border-[#EED9A1]' : 'border-slate-100'
+              }`}
+            >
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2563EB]">
-                  <Trophy className="w-3.5 h-3.5 shrink-0" />
+                <div
+                  className={`flex items-center gap-1.5 text-xs font-semibold ${
+                    isTetActive ? 'text-[#9B1C1C]' : 'text-[#2563EB]'
+                  }`}
+                >
+                  <Trophy className={`w-3.5 h-3.5 shrink-0 ${isTetActive ? 'text-[#B45309]' : ''}`} />
                   <span>Tuần {recognitionSummary.weekLabel}</span>
                 </div>
-                <h2 className="text-lg font-bold text-slate-900 mt-0.5 tracking-tight">
+                <h2
+                  className={`text-lg font-bold mt-0.5 tracking-tight ${
+                    isTetActive ? 'text-[#5A120E]' : 'text-slate-900'
+                  }`}
+                >
                   Bảng vinh danh tuần
                 </h2>
               </div>
@@ -1419,7 +1595,11 @@ export function OverviewView({
                     value={recognitionClassId}
                     onChange={(e) => setRecognitionClassId(e.target.value)}
                     aria-label="Lọc bảng vinh danh theo lớp"
-                    className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#2563EB] cursor-pointer"
+                    className={`px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none cursor-pointer ${
+                      isTetActive
+                        ? 'border-[#E2C278] bg-[#FFFDF7] text-[#5A120E] focus:border-[#B91C1C]'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 focus:border-[#2563EB]'
+                    }`}
                   >
                     <option value="all">Tất cả các lớp</option>
                     {classes.map((cls) => (
@@ -1436,7 +1616,9 @@ export function OverviewView({
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-2xs ${
                     copiedPraise
                       ? 'bg-emerald-600 text-white'
-                      : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                      : isTetActive
+                        ? 'tet-btn-primary'
+                        : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
                   }`}
                 >
                   {copiedPraise ? (
@@ -1457,7 +1639,13 @@ export function OverviewView({
             {/* 3 Sub-Columns: Default max 4 items + expand toggle */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 items-stretch">
               {/* Sub-column 1: Điểm 10 xuất sắc (grouped by student) */}
-              <div className="rounded-xl bg-[#F0FDF4]/70 border border-emerald-200/80 p-3.5 flex flex-col justify-between gap-2.5">
+              <div
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 ${
+                  isTetActive
+                    ? 'bg-[#F3FAF6]/95 border-[#B7DEC9]'
+                    : 'bg-[#F0FDF4]/70 border-emerald-200/80'
+                }`}
+              >
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
@@ -1525,14 +1713,32 @@ export function OverviewView({
               </div>
 
               {/* Sub-column 2: Top XP tuần */}
-              <div className="rounded-xl bg-[#EFF6FF]/75 border border-blue-200/80 p-3.5 flex flex-col justify-between gap-2.5">
+              <div
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 ${
+                  isTetActive
+                    ? 'bg-[#FFF8E6]/95 border-[#EAD08E]'
+                    : 'bg-[#EFF6FF]/75 border-blue-200/80'
+                }`}
+              >
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                      <Sparkles className="w-4 h-4 text-[#2563EB] shrink-0" />
+                    <div
+                      className={`flex items-center gap-1.5 text-xs font-bold ${
+                        isTetActive ? 'text-[#5A120E]' : 'text-slate-900'
+                      }`}
+                    >
+                      <Sparkles
+                        className={`w-4 h-4 shrink-0 ${
+                          isTetActive ? 'text-[#B45309]' : 'text-[#2563EB]'
+                        }`}
+                      />
                       <span>Top XP</span>
                     </div>
-                    <span className="text-[11px] font-semibold text-[#2563EB] tabular-nums shrink-0">
+                    <span
+                      className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                        isTetActive ? 'text-[#9B1C1C]' : 'text-[#2563EB]'
+                      }`}
+                    >
                       {uniqueTopWeeklyXp.length} HS
                     </span>
                   </div>
@@ -1549,13 +1755,17 @@ export function OverviewView({
                       ).map((item, idx) => (
                         <div
                           key={`${item.classId}_${item.studentId}`}
-                          className="px-3 py-2 rounded-lg bg-white border border-blue-100 flex items-center justify-between gap-2"
+                          className={`px-3 py-2 rounded-lg bg-white border flex items-center justify-between gap-2 ${
+                            isTetActive ? 'border-[#F2DFAF]' : 'border-blue-100'
+                          }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span
                               className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums ${
                                 idx === 0
-                                  ? 'bg-[#2563EB] text-white'
+                                  ? isTetActive
+                                    ? 'bg-[#B91C1C] text-[#FEF08A]'
+                                    : 'bg-[#2563EB] text-white'
                                   : idx === 1
                                     ? 'bg-slate-200 text-slate-800'
                                     : 'bg-slate-100 text-slate-600'
@@ -1572,7 +1782,11 @@ export function OverviewView({
                               </div>
                             </div>
                           </div>
-                          <span className="font-mono text-xs font-bold text-[#2563EB] shrink-0 tabular-nums">
+                          <span
+                            className={`font-mono text-xs font-bold shrink-0 tabular-nums ${
+                              isTetActive ? 'text-[#9B1C1C]' : 'text-[#2563EB]'
+                            }`}
+                          >
                             {item.weeklyXp.toLocaleString('vi-VN')} XP
                           </span>
                         </div>
@@ -1585,7 +1799,11 @@ export function OverviewView({
                   <button
                     type="button"
                     onClick={() => setExpandedTopXp((v) => !v)}
-                    className="w-full pt-1.5 border-t border-blue-200/60 flex items-center justify-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:text-blue-950 cursor-pointer"
+                    className={`w-full pt-1.5 border-t flex items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer ${
+                      isTetActive
+                        ? 'border-[#EAD08E]/80 text-[#7D4412] hover:text-[#5A120E]'
+                        : 'border-blue-200/60 text-[#1D4ED8] hover:text-blue-950'
+                    }`}
                   >
                     <span>
                       {expandedTopXp
@@ -1602,14 +1820,28 @@ export function OverviewView({
               </div>
 
               {/* Sub-column 3: Streak >= 5 */}
-              <div className="rounded-xl bg-slate-50/90 border border-slate-200/90 p-3.5 flex flex-col justify-between gap-2.5">
+              <div
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 ${
+                  isTetActive
+                    ? 'bg-[#FFF3F1]/95 border-[#F2C3BD]'
+                    : 'bg-slate-50/90 border-slate-200/90'
+                }`}
+              >
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <div
+                      className={`flex items-center gap-1.5 text-xs font-bold ${
+                        isTetActive ? 'text-[#5A120E]' : 'text-slate-800'
+                      }`}
+                    >
                       <Flame className="w-4 h-4 text-orange-500 shrink-0" />
                       <span>Streak ≥ 5</span>
                     </div>
-                    <span className="text-[11px] font-semibold text-slate-500 tabular-nums shrink-0">
+                    <span
+                      className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                        isTetActive ? 'text-[#9B1C1C]' : 'text-slate-500'
+                      }`}
+                    >
                       {uniqueLongStreaks.length} HS
                     </span>
                   </div>
@@ -1626,7 +1858,9 @@ export function OverviewView({
                       ).map((item) => (
                         <div
                           key={`${item.classId}_${item.studentId}`}
-                          className="px-3 py-2 rounded-lg bg-white border border-slate-200/80 flex items-center justify-between gap-2"
+                          className={`px-3 py-2 rounded-lg bg-white border flex items-center justify-between gap-2 ${
+                            isTetActive ? 'border-[#F6D5D0]' : 'border-slate-200/80'
+                          }`}
                         >
                           <div className="min-w-0">
                             <div className="text-xs font-semibold text-slate-900 truncate">
@@ -1650,7 +1884,11 @@ export function OverviewView({
                   <button
                     type="button"
                     onClick={() => setExpandedStreaks((v) => !v)}
-                    className="w-full pt-1.5 border-t border-slate-200 flex items-center justify-center gap-1 text-[11px] font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+                    className={`w-full pt-1.5 border-t flex items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer ${
+                      isTetActive
+                        ? 'border-[#F2C3BD]/80 text-[#7D1814] hover:text-[#5A120E]'
+                        : 'border-slate-200 text-slate-700 hover:text-slate-900'
+                    }`}
                   >
                     <span>
                       {expandedStreaks
@@ -1669,15 +1907,23 @@ export function OverviewView({
           </div>
 
           {/* Slim Quick Actions Strip keeping all existing utilities one click away */}
-          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-500">
+          <div
+            className={`relative z-10 pt-3 border-t flex flex-wrap items-center justify-between gap-2 ${
+              isTetActive ? 'border-[#EED9A1]' : 'border-slate-100'
+            }`}
+          >
+            <span className={`text-[11px] ${isTetActive ? 'text-[#7C4B18]' : 'text-slate-500'}`}>
               Hiển thị mặc định tối đa 4 mục mỗi nhóm để đối chiếu nhanh.
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleExportWeeklyReport}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  isTetActive
+                    ? 'tet-btn-secondary'
+                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                }`}
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                 <span>Xuất báo cáo tuần</span>
@@ -1686,9 +1932,15 @@ export function OverviewView({
                 <button
                   type="button"
                   onClick={onOpenParentMessages}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    isTetActive
+                      ? 'tet-btn-secondary'
+                      : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                  }`}
                 >
-                  <MessageSquare className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  <MessageSquare
+                    className={`w-3.5 h-3.5 shrink-0 ${isTetActive ? 'text-[#9B1C1C]' : 'text-[#2563EB]'}`}
+                  />
                   <span>Nhắn phụ huynh</span>
                 </button>
               )}
@@ -1700,19 +1952,29 @@ export function OverviewView({
         <aside className="flex flex-col gap-4 min-w-0">
           {/* Block 1 (Top): Bài nộp mới nhất (max 5 dòng, có trạng thái chấm) */}
           <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col h-[312px]`}>
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 shrink-0">
-              <h2 className="text-sm font-bold text-slate-900">Bài nộp mới nhất</h2>
-              <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+            <div
+              className={`flex items-center justify-between gap-2 pb-3 border-b shrink-0 ${
+                isTetActive ? 'border-[#EED9A1]' : 'border-slate-100'
+              }`}
+            >
+              <h2 className={`text-sm font-bold ${isTetActive ? 'text-[#5A120E]' : 'text-slate-900'}`}>
+                Bài nộp mới nhất
+              </h2>
+              <span className={`text-[11px] font-medium tabular-nums ${isTetActive ? 'text-[#8B5E26]' : 'text-slate-500'}`}>
                 Tối đa 5 dòng{pendingEssayCount > 0 ? ` · ${pendingEssayCount} chờ chấm` : ''}
               </span>
             </div>
 
             {latestSidebarSubs.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center">
+              <div className={`flex-1 flex items-center justify-center text-xs text-center ${isTetActive ? 'text-[#7C4B18]' : 'text-slate-500'}`}>
                 Chưa có bài nộp nào được ghi nhận.
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 pr-0.5 mt-1">
+              <div
+                className={`flex-1 overflow-y-auto divide-y pr-0.5 mt-1 ${
+                  isTetActive ? 'divide-[#F3E2B8]' : 'divide-slate-100'
+                }`}
+              >
                 {latestSidebarSubs.map((sub) => {
                   const isPending = sub.status === 'pending_essay';
                   const score10 = sub.maxScore > 0 ? (sub.totalScore / sub.maxScore) * 10 : 0;
@@ -1723,7 +1985,9 @@ export function OverviewView({
                       key={sub.id}
                       type="button"
                       onClick={() => onOpenSubmission(sub.id)}
-                      className="w-full py-2 first:pt-1 last:pb-1 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50 -mx-1.5 px-1.5 rounded-lg transition-colors cursor-pointer"
+                      className={`w-full py-2 first:pt-1 last:pb-1 text-left flex items-center justify-between gap-2.5 -mx-1.5 px-1.5 rounded-lg transition-colors cursor-pointer ${
+                        isTetActive ? 'hover:bg-[#FFF4D6]/80' : 'hover:bg-slate-50'
+                      }`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold text-slate-900 truncate">
@@ -1771,10 +2035,18 @@ export function OverviewView({
 
           {/* Block 2 (Bottom): Lịch trình & Đề đang mở (Fixed height, internal scroll) */}
           <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col h-[272px]`}>
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 shrink-0">
+            <div
+              className={`flex items-center justify-between gap-2 pb-3 border-b shrink-0 ${
+                isTetActive ? 'border-[#EED9A1]' : 'border-slate-100'
+              }`}
+            >
               <div className="flex items-center gap-1.5">
-                <CalendarClock className="w-4 h-4 shrink-0 text-[#2563EB]" />
-                <h2 className="text-sm font-bold text-slate-900">Lịch trình &amp; Đề đang mở</h2>
+                <CalendarClock
+                  className={`w-4 h-4 shrink-0 ${isTetActive ? 'text-[#9B1C1C]' : 'text-[#2563EB]'}`}
+                />
+                <h2 className={`text-sm font-bold ${isTetActive ? 'text-[#5A120E]' : 'text-slate-900'}`}>
+                  Lịch trình &amp; Đề đang mở
+                </h2>
               </div>
               <span className="text-[11px] font-semibold text-emerald-700 tabular-nums shrink-0">
                 {publishedExamsCount} mở · {exams.length} đề
@@ -1782,17 +2054,23 @@ export function OverviewView({
             </div>
 
             {scheduleExams.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center">
+              <div className={`flex-1 flex items-center justify-center text-xs text-center ${isTetActive ? 'text-[#7C4B18]' : 'text-slate-500'}`}>
                 Chưa có đề kiểm tra nào trong hệ thống.
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 pr-0.5 mt-1">
+              <div
+                className={`flex-1 overflow-y-auto divide-y pr-0.5 mt-1 ${
+                  isTetActive ? 'divide-[#F3E2B8]' : 'divide-slate-100'
+                }`}
+              >
                 {scheduleExams.map((exam) => (
                   <button
                     key={exam.id}
                     type="button"
                     onClick={() => onOpenExam(exam.id)}
-                    className="w-full py-2 first:pt-1 last:pb-1 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50 -mx-1.5 px-1.5 rounded-lg transition-colors cursor-pointer"
+                    className={`w-full py-2 first:pt-1 last:pb-1 text-left flex items-center justify-between gap-2.5 -mx-1.5 px-1.5 rounded-lg transition-colors cursor-pointer ${
+                      isTetActive ? 'hover:bg-[#FFF4D6]/80' : 'hover:bg-slate-50'
+                    }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-semibold text-slate-900 truncate">
@@ -1837,13 +2115,23 @@ export function OverviewView({
         }
       />
 
-      <section className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+      <section
+        className={`rounded-2xl p-6 space-y-4 ${
+          isTetActive
+            ? 'tet-student-card'
+            : 'bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)]'
+        }`}
+      >
+        <div
+          className={`flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b ${
+            isTetActive ? 'border-[#EED9A1]' : 'border-slate-100'
+          }`}
+        >
           <div>
             <div className="text-[11px] font-semibold tracking-[0.06em] text-rose-600 uppercase">
               Giám sát chất lượng làm bài
             </div>
-            <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+            <h2 className={`text-lg font-bold mt-0.5 ${isTetActive ? 'text-[#5A120E]' : 'text-slate-900'}`}>
               Phân tích &amp; Phát hiện học sinh làm bài đối phó
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">

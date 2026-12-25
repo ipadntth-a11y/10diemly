@@ -5,6 +5,7 @@ interface TetBlossomBloomOverlayProps {
   enabled?: boolean;
   bloomTrigger?: number;
   hasLeftSidebar?: boolean;
+  sidebarOffsetClass?: string;
   className?: string;
 }
 
@@ -127,6 +128,7 @@ export function TetBlossomBloomOverlay({
   enabled = true,
   bloomTrigger = 0,
   hasLeftSidebar = true,
+  sidebarOffsetClass,
   className = '',
 }: TetBlossomBloomOverlayProps) {
   const { effectiveTheme, shouldRenderParticles, bloomTrigger: contextTrigger } = useAppTheme();
@@ -140,7 +142,9 @@ export function TetBlossomBloomOverlay({
     ? 'tet-bloom-reduced'
     : `tet-bloom-${contextTrigger}-${bloomTrigger}`;
 
-  const horizontalOffsetClass = hasLeftSidebar ? 'left-0 md:left-[276px]' : 'left-0';
+  const horizontalOffsetClass = hasLeftSidebar
+    ? sidebarOffsetClass || 'left-0 md:left-[276px]'
+    : 'left-0';
 
   return (
     <div

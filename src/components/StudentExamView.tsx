@@ -51,6 +51,7 @@ import {
   ChristmasSantaHatOverlay,
 } from './Christmas3DIcons';
 import { TetBlossomBloomOverlay } from './TetBlossomBloomOverlay';
+import { TetNameFrameBanner } from './TetNameFrameAssets';
 import { StudentAvatarBuilderModal, type AvatarConfig } from './StudentAvatarBuilderModal';
 import { StudentAvatarSvg } from './StudentAvatarSvg';
 import { ExamFeedbackCard } from './ExamFeedbackCard';
@@ -4377,60 +4378,82 @@ export function StudentExamView({
                 </button>
               </div>
             ) : effectiveTheme === 'tet' ? (
-              <button
-                type="button"
-                onClick={() => setStudentPage('progress')}
-                className="w-full text-left pt-1 pb-1.5 px-1 transition-transform hover:scale-[1.01] cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5">
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    title="Bấm để tự tạo Avatar Tết ✨"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsAvatarBuilderOpen(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
+              equippedNameFrame ? (
+                <button
+                  type="button"
+                  onClick={() => setStudentPage('progress')}
+                  className="w-full text-left py-1 transition-transform hover:scale-[1.015] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 rounded-xl"
+                >
+                  <TetNameFrameBanner
+                    frame={equippedNameFrame}
+                    name={maskedStudentName}
+                    subtext={`Cấp ${studentProgression.currentRank.level} · ${studentProgression.totalXp.toLocaleString('vi-VN')} XP`}
+                    rankTitle={studentProgression.currentRank.title}
+                    showStar
+                    avatarConfig={rewardState.avatarConfig}
+                    initialsFallback={studentInitials}
+                    level={studentProgression.currentRank.level}
+                    onAvatarClick={() => setIsAvatarBuilderOpen(true)}
+                    avatarTooltip="Bấm để tự tạo Avatar Tết ✨"
+                    size="sidebar"
+                  />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setStudentPage('progress')}
+                  className="w-full text-left pt-1 pb-1.5 px-1 transition-transform hover:scale-[1.01] cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      title="Bấm để tự tạo Avatar Tết ✨"
+                      onClick={(e) => {
                         e.stopPropagation();
                         setIsAvatarBuilderOpen(true);
-                      }
-                    }}
-                    className="relative w-[70px] h-[70px] shrink-0 cursor-pointer hover:scale-105 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                  >
-                    <div
-                      className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden bg-gradient-to-br from-[#F59E0B] to-[#C2410C] flex items-center justify-center text-white font-extrabold text-sm shadow-inner z-0"
-                      style={{ top: '52.5%', left: '55%', width: '56%', height: '56%' }}
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsAvatarBuilderOpen(true);
+                        }
+                      }}
+                      className="relative w-[70px] h-[70px] shrink-0 cursor-pointer hover:scale-105 transition-transform focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                     >
-                      {rewardState.avatarConfig ? (
-                        <StudentAvatarSvg config={rewardState.avatarConfig} className="w-full h-full" />
-                      ) : (
-                        studentInitials
-                      )}
+                      <div
+                        className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full overflow-hidden bg-gradient-to-br from-[#F59E0B] to-[#C2410C] flex items-center justify-center text-white font-extrabold text-sm shadow-inner z-0"
+                        style={{ top: '52.5%', left: '55%', width: '56%', height: '56%' }}
+                      >
+                        {rewardState.avatarConfig ? (
+                          <StudentAvatarSvg config={rewardState.avatarConfig} className="w-full h-full" />
+                        ) : (
+                          studentInitials
+                        )}
+                      </div>
+                      <img
+                        src="/assets/aistudio/tet_student/avatar_wreath_tet.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="relative z-10 w-full h-full object-contain pointer-events-none select-none"
+                      />
                     </div>
-                    <img
-                      src="/assets/aistudio/tet_student/avatar_wreath_tet.png"
-                      alt=""
-                      aria-hidden="true"
-                      className="relative z-10 w-full h-full object-contain pointer-events-none select-none"
-                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-[12.5px] font-extrabold text-[#FFFDF5] truncate leading-tight">
+                        {maskedStudentName}
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#FDE68A] truncate tabular-nums">
+                        Cấp {studentProgression.currentRank.level} ·{' '}
+                        {studentProgression.totalXp.toLocaleString('vi-VN')} XP ★
+                      </div>
+                      <div className="inline-block max-w-full px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#FFF5D2] to-[#F5D689] border border-[#D9A842] text-[9.5px] font-extrabold text-[#5E2A0B] truncate whitespace-nowrap leading-tight">
+                        {studentProgression.currentRank.title}
+                      </div>
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-[12.5px] font-extrabold text-[#FFFDF5] truncate leading-tight">
-                      {maskedStudentName}
-                    </div>
-                    <div className="text-[10.5px] font-bold text-[#FDE68A] truncate tabular-nums">
-                      Cấp {studentProgression.currentRank.level} ·{' '}
-                      {studentProgression.totalXp.toLocaleString('vi-VN')} XP ★
-                    </div>
-                    <div className="px-2 py-0.5 rounded-lg bg-gradient-to-r from-[#FFF5D2] to-[#F5D689] border border-[#D9A842] text-[9.5px] font-extrabold text-[#5E2A0B] text-center leading-tight whitespace-normal">
-                      {studentProgression.currentRank.title}
-                    </div>
-                  </div>
-                </div>
-              </button>
+                </button>
+              )
             ) : (
               <button
                 type="button"
@@ -8913,19 +8936,34 @@ export function StudentExamView({
                     <span>Đã hoàn thành &amp; lưu kết quả trên thiết bị</span>
                   </div>
                   {equippedNameFrame ? (
-                    <div
-                      className={`inline-flex items-center gap-2.5 px-4 py-1.5 rounded-2xl ${equippedNameFrame.containerClass}`}
-                    >
-                      <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
-                        {maskStudentDisplayName(
+                    effectiveTheme === 'tet' ? (
+                      <TetNameFrameBanner
+                        frame={equippedNameFrame}
+                        name={maskStudentDisplayName(
                           submittedResult.studentName || 'Học sinh tự luyện',
                           privacySettings.maskIdentityOnScreen
                         )}
-                      </h1>
-                      <span className={`text-xs font-extrabold ${equippedNameFrame.pillTextClass}`}>
-                        · {equippedNameFrame.shortTag}
-                      </span>
-                    </div>
+                        subtext={equippedNameFrame.shortTag}
+                        avatarConfig={rewardState.avatarConfig}
+                        initialsFallback={studentInitials}
+                        level={studentProgression.currentRank.level}
+                        size="lg"
+                      />
+                    ) : (
+                      <div
+                        className={`inline-flex items-center gap-2.5 px-4 py-1.5 rounded-2xl ${equippedNameFrame.containerClass}`}
+                      >
+                        <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
+                          {maskStudentDisplayName(
+                            submittedResult.studentName || 'Học sinh tự luyện',
+                            privacySettings.maskIdentityOnScreen
+                          )}
+                        </h1>
+                        <span className={`text-xs font-extrabold ${equippedNameFrame.pillTextClass}`}>
+                          · {equippedNameFrame.shortTag}
+                        </span>
+                      </div>
+                    )
                   ) : (
                     <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
                       {maskStudentDisplayName(
