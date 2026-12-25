@@ -32,7 +32,17 @@ export interface NameFrameMeta {
   accentHex: string;
   shortTag: string;
   artworkId: ChristmasArtworkId;
+  tetCardBgUrl: string;
+  tetBannerUrl: string;
+  tetBannerTextClass: string;
 }
+
+export const TET_REWARD_CARD_ASSETS = {
+  crimsonTicket: '/assets/aistudio/tet_frames/card_crimson_ticket.png',
+  indigoBulb: '/assets/aistudio/tet_frames/card_indigo_bulb.png',
+  tealShield: '/assets/aistudio/tet_frames/card_teal_shield.png',
+  amberMedal: '/assets/aistudio/tet_frames/card_amber_medal.png',
+} as const;
 
 export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
   {
@@ -46,6 +56,9 @@ export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
     accentHex: '#D97706',
     shortTag: 'Quang Tử',
     artworkId: 'gift_double_xp',
+    tetCardBgUrl: TET_REWARD_CARD_ASSETS.amberMedal,
+    tetBannerUrl: '/assets/aistudio/tet_frames/banner_gold_laurel.png',
+    tetBannerTextClass: 'text-[#5B3606]',
   },
   {
     id: 'frame_plasma_violet',
@@ -58,6 +71,9 @@ export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
     accentHex: '#6D28D9',
     shortTag: 'Plasma',
     artworkId: 'gift_ai_hint',
+    tetCardBgUrl: TET_REWARD_CARD_ASSETS.indigoBulb,
+    tetBannerUrl: '/assets/aistudio/tet_frames/banner_violet_dao.png',
+    tetBannerTextClass: 'text-[#2E1A66]',
   },
   {
     id: 'frame_aurora_cyan',
@@ -70,6 +86,9 @@ export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
     accentHex: '#0284C7',
     shortTag: 'Cực Quang',
     artworkId: 'gift_streak_shield',
+    tetCardBgUrl: TET_REWARD_CARD_ASSETS.tealShield,
+    tetBannerUrl: '/assets/aistudio/tet_frames/banner_teal_lantern.png',
+    tetBannerTextClass: 'text-[#0E4A52]',
   },
   {
     id: 'frame_supernova_rose',
@@ -82,6 +101,9 @@ export const SPECIAL_NAME_FRAMES: NameFrameMeta[] = [
     accentHex: '#EA580C',
     shortTag: 'Tân Tinh',
     artworkId: 'gift_voucher_bonus',
+    tetCardBgUrl: TET_REWARD_CARD_ASSETS.crimsonTicket,
+    tetBannerUrl: '/assets/aistudio/tet_frames/banner_crimson_mai.png',
+    tetBannerTextClass: 'text-[#69100C]',
   },
 ];
 

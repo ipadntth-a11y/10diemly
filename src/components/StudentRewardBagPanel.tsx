@@ -11,6 +11,7 @@ import { useAppTheme } from '../contexts/AppThemeContext';
 import {
   getNameFrameMeta,
   SPECIAL_NAME_FRAMES,
+  TET_REWARD_CARD_ASSETS,
   type PendingMysteryBox,
   type StudentRewardState,
 } from '../utils/mysteryRewards';
@@ -19,6 +20,10 @@ import {
   ChristmasPineGarlandCorner,
 } from './Christmas3DIcons';
 import { ChristmasFullBleedRewardCard } from './ChristmasBadgeArtwork';
+import {
+  TetFullBleedRewardCard,
+  TetNameFrameBanner,
+} from './TetNameFrameAssets';
 
 interface StudentRewardBagPanelProps {
   studentName: string;
@@ -48,6 +53,7 @@ export function StudentRewardBagPanel({
   const { effectiveTheme, themeMeta } = useAppTheme();
   const activeFrame = getNameFrameMeta(rewardState.equippedFrameId);
   const isChristmas = effectiveTheme === 'christmas';
+  const isTet = effectiveTheme === 'tet';
 
   return (
     <section
@@ -129,7 +135,7 @@ export function StudentRewardBagPanel({
           </div>
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 ${
-              isChristmas ? 'lg:grid-cols-3 gap-4' : 'gap-3'
+              isChristmas || isTet ? 'lg:grid-cols-3 gap-4' : 'gap-3'
             }`}
           >
             {rewardState.pendingBoxes.map((box) =>
@@ -163,6 +169,36 @@ export function StudentRewardBagPanel({
                     Sẵn sàng mở ✨
                   </button>
                 </ChristmasFullBleedRewardCard>
+              ) : isTet ? (
+                <TetFullBleedRewardCard
+                  key={box.id}
+                  cardBgUrl={
+                    box.triggerType === 'level_up'
+                      ? TET_REWARD_CARD_ASSETS.amberMedal
+                      : TET_REWARD_CARD_ASSETS.crimsonTicket
+                  }
+                  topRightPill={
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#4A0B08]/90 border border-[#E5B84B]/60 text-[10px] font-extrabold text-[#FDE68A] shadow-xs">
+                      {box.triggerType === 'level_up' ? 'LỘC THĂNG CẤP ★' : 'LÌ XÌ HIẾM 🧧'}
+                    </span>
+                  }
+                >
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-extrabold text-white drop-shadow-xs">
+                      {box.title}
+                    </div>
+                    <div className="text-[11px] text-[#FDF8EE]/90 leading-snug line-clamp-2">
+                      {box.subtitle}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenPendingBox(box)}
+                    className="w-full py-2 px-4 rounded-xl bg-gradient-to-r from-[#FEF08A] via-[#E5B84B] to-[#F59E0B] hover:brightness-105 text-[#451A03] text-xs font-extrabold shadow-sm cursor-pointer transition-transform active:scale-95"
+                  >
+                    Mở Bao Lì Xì ✨
+                  </button>
+                </TetFullBleedRewardCard>
               ) : (
                 <div
                   key={box.id}
@@ -240,8 +276,51 @@ export function StudentRewardBagPanel({
                 <span>Chưa có thẻ — Thăng cấp hoặc Streak 5 ngày</span>
               </div>
             )}
-          </ChristmasFullBleedRewardCard>
-        ) : (
+            </ChristmasFullBleedRewardCard>
+          ) : isTet ? (
+            <TetFullBleedRewardCard
+              cardBgUrl={TET_REWARD_CARD_ASSETS.crimsonTicket}
+              locked={rewardState.doubleXpCards === 0}
+              topRightPill={
+                <span className="px-2.5 py-0.5 rounded-full bg-[#4A0B08]/90 border border-[#E5B84B]/60 text-[10px] font-extrabold text-[#FDE68A] tabular-nums shadow-xs">
+                  Số lượng: ×{rewardState.doubleXpCards}
+                </span>
+              }
+            >
+              <div className="space-y-1">
+                <div className="text-sm font-extrabold text-white drop-shadow-xs">
+                  Thẻ nhân đôi XP bài kế tiếp
+                </div>
+                <p className="text-[11px] text-[#FDF8EE]/90 leading-snug">
+                  Nhân đôi toàn bộ XP của lượt nộp bài tiếp theo khi đạt từ{' '}
+                  <strong>5,0 điểm</strong> trở lên.
+                </p>
+              </div>
+              {rewardState.doubleXpCards > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onToggleDoubleXpArmed(!rewardState.doubleXpArmed)}
+                  className={`w-full py-2 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm ${
+                    rewardState.doubleXpArmed
+                      ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                      : 'bg-gradient-to-r from-[#FEF08A] via-[#E5B84B] to-[#F59E0B] text-[#451A03] hover:brightness-105'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    {rewardState.doubleXpArmed
+                      ? 'Đang bật ×2 XP (Bấm tắt)'
+                      : 'Sử dụng ngay ⚡'}
+                  </span>
+                </button>
+              ) : (
+                <div className="w-full text-[11px] font-bold text-white bg-[#240908]/75 border border-[#E5B84B]/35 rounded-xl px-3 py-2 text-center inline-flex items-center justify-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Chưa có thẻ — Thăng cấp hoặc Streak 5 ngày</span>
+                </div>
+              )}
+            </TetFullBleedRewardCard>
+          ) : (
           <div
             className={`p-4 border-t-4 border-t-white/90 rounded-xl shadow-md flex flex-col justify-between gap-3 text-white ${
               rewardState.doubleXpCards > 0
@@ -297,13 +376,22 @@ export function StudentRewardBagPanel({
               <Crown className="w-4 h-4 text-[#6D28D9]" />
               <span>Huy hiệu khung tên đặc biệt</span>
             </div>
-            {activeFrame && (
-              <div
-                className={`px-3 py-1 rounded-full text-[11px] font-extrabold ${activeFrame.containerClass} ${activeFrame.pillTextClass}`}
-              >
-                Đang đeo: {studentName || 'Học sinh'} ({activeFrame.shortTag})
-              </div>
-            )}
+            {activeFrame &&
+              (isTet ? (
+                <TetNameFrameBanner
+                  frame={activeFrame}
+                  name={studentName || 'Học sinh'}
+                  subtext={`Đang đeo · ${activeFrame.shortTag}`}
+                  avatarConfig={rewardState.avatarConfig}
+                  size="sm"
+                />
+              ) : (
+                <div
+                  className={`px-3 py-1 rounded-full text-[11px] font-extrabold ${activeFrame.containerClass} ${activeFrame.pillTextClass}`}
+                >
+                  Đang đeo: {studentName || 'Học sinh'} ({activeFrame.shortTag})
+                </div>
+              ))}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -356,6 +444,62 @@ export function StudentRewardBagPanel({
                     </div>
                   )}
                 </ChristmasFullBleedRewardCard>
+              ) : isTet ? (
+                <TetFullBleedRewardCard
+                  key={frame.id}
+                  cardBgUrl={frame.tetCardBgUrl}
+                  locked={!owned}
+                  topRightPill={
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold shadow-xs ${
+                        equipped
+                          ? 'bg-emerald-600 text-white border-white/60'
+                          : owned
+                            ? 'bg-[#4A0B08]/90 text-[#FDE68A] border-[#E5B84B]/55'
+                            : 'bg-slate-900/80 text-slate-200 border-white/25'
+                      }`}
+                    >
+                      {equipped ? 'Đang đeo ✓' : owned ? 'Đã sở hữu' : 'Chưa mở'}
+                    </span>
+                  }
+                >
+                  <div className="space-y-1.5">
+                    <TetNameFrameBanner
+                      frame={frame}
+                      name={studentName || 'Học sinh'}
+                      subtext={frame.shortTag}
+                      avatarConfig={rewardState.avatarConfig}
+                      size="sm"
+                      className="w-full"
+                    />
+                    <div className="space-y-0.5">
+                      <div className="text-xs sm:text-sm font-extrabold text-white truncate drop-shadow-xs">
+                        {frame.name}
+                      </div>
+                      <div className="text-[11px] text-[#FDF8EE]/90 leading-snug line-clamp-1">
+                        {frame.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                  {owned ? (
+                    <button
+                      type="button"
+                      onClick={() => onEquipFrame(equipped ? null : frame.id)}
+                      className={`w-full py-1.5 px-3 rounded-xl text-[11px] font-extrabold cursor-pointer shadow-sm transition-all ${
+                        equipped
+                          ? 'bg-[#FDF8EE] text-[#9B1C1C] border border-[#E5B84B]'
+                          : 'bg-gradient-to-r from-[#FEF08A] via-[#E5B84B] to-[#F59E0B] text-[#451A03] border border-amber-500/40 hover:brightness-105'
+                      }`}
+                    >
+                      {equipped ? 'Đang áp dụng khung' : 'Áp dụng khung ✨'}
+                    </button>
+                  ) : (
+                    <div className="w-full py-1.5 px-3 rounded-xl bg-[#240908]/75 border border-white/20 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1">
+                      <Lock className="w-3 h-3" />
+                      <span>Mở khóa qua Bao lì xì</span>
+                    </div>
+                  )}
+                </TetFullBleedRewardCard>
               ) : (
                 <div
                   key={frame.id}
@@ -437,6 +581,29 @@ export function StudentRewardBagPanel({
                 </div>
               </ChristmasFullBleedRewardCard>
             </div>
+          ) : isTet ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <TetFullBleedRewardCard
+                cardBgUrl={TET_REWARD_CARD_ASSETS.amberMedal}
+                locked
+                topRightPill={
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#4A0B08]/90 border border-[#E5B84B]/55 text-[10px] font-extrabold text-[#FDE68A]">
+                    Đặc quyền GV
+                  </span>
+                }
+              >
+                <div className="text-xs sm:text-sm font-extrabold text-white">
+                  Chưa có phiếu thưởng nào
+                </div>
+                <p className="text-[11px] text-[#FDF8EE]/90 leading-snug">
+                  Duy trì chuỗi 5 ngày liên tiếp hoặc thăng cấp để mở {themeMeta.giftBoxName} nhé.
+                </p>
+                <div className="w-full py-1.5 px-3 rounded-xl bg-[#240908]/70 border border-[#E5B84B]/35 text-[11px] font-bold text-white inline-flex items-center justify-center gap-1.5">
+                  <Lock className="w-3 h-3" />
+                  <span>Chưa mở khóa</span>
+                </div>
+              </TetFullBleedRewardCard>
+            </div>
           ) : (
             <div className="bg-gradient-to-br from-stone-400 to-stone-600 text-white border-t-4 border-t-white/90 rounded-xl shadow-md px-4 py-3.5 text-xs flex items-center gap-3">
               <Lock className="w-4 h-4 text-white shrink-0" />
@@ -474,6 +641,32 @@ export function StudentRewardBagPanel({
                     </p>
                   </div>
                 </ChristmasFullBleedRewardCard>
+              ) : isTet ? (
+                <TetFullBleedRewardCard
+                  key={v.id}
+                  cardBgUrl={
+                    v.title.toLowerCase().includes('miễn')
+                      ? TET_REWARD_CARD_ASSETS.tealShield
+                      : TET_REWARD_CARD_ASSETS.amberMedal
+                  }
+                  topRightPill={
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#4A0B08]/90 border border-[#E5B84B]/60 font-mono text-[10px] font-extrabold text-[#FDE68A] shadow-xs">
+                      {v.code}
+                    </span>
+                  }
+                >
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-extrabold text-white drop-shadow-xs">
+                      {v.title}
+                    </div>
+                    <div className="text-[11px] font-bold text-[#FDE68A]">
+                      {v.reason} · {formatShortDate(v.issuedAtIso)}
+                    </div>
+                    <p className="text-[11px] text-[#FDF8EE]/90 leading-snug line-clamp-2">
+                      {v.note}
+                    </p>
+                  </div>
+                </TetFullBleedRewardCard>
               ) : (
                 <div
                   key={v.id}

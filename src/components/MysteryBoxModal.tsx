@@ -1,15 +1,20 @@
 import { Award, CheckCircle2, Crown, Gift, Sparkles, Ticket, X, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAppTheme } from '../contexts/AppThemeContext';
-import type {
-  OpenedBoxOutcome,
-  PendingMysteryBox,
+import {
+  TET_REWARD_CARD_ASSETS,
+  type OpenedBoxOutcome,
+  type PendingMysteryBox,
 } from '../utils/mysteryRewards';
 import { ChristmasPineGarlandCorner } from './Christmas3DIcons';
 import {
   ChristmasBadgeArtwork,
   ChristmasFullBleedRewardCard,
 } from './ChristmasBadgeArtwork';
+import {
+  TetFullBleedRewardCard,
+  TetNameFrameBanner,
+} from './TetNameFrameAssets';
 
 interface MysteryBoxModalProps {
   pendingBox: PendingMysteryBox | null;
@@ -260,6 +265,44 @@ export function MysteryBoxModal({
                   </div>
                 )}
               </ChristmasFullBleedRewardCard>
+            ) : effectiveTheme === 'tet' ? (
+              <TetFullBleedRewardCard
+                cardBgUrl={
+                  outcome.frameMeta
+                    ? outcome.frameMeta.tetCardBgUrl
+                    : outcome.rewardType === 'double_xp_card'
+                      ? TET_REWARD_CARD_ASSETS.crimsonTicket
+                      : TET_REWARD_CARD_ASSETS.amberMedal
+                }
+                topRightPill={
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#4A0B08]/90 border border-[#E5B84B]/60 text-[10px] font-extrabold text-[#FDE68A]">
+                    Lộc Xuân Mới ★
+                  </span>
+                }
+              >
+                <div className="space-y-1 text-white">
+                  <div className="text-base font-extrabold drop-shadow-xs">
+                    {outcome.rewardTitle}
+                  </div>
+                  <p className="text-xs text-[#FDF8EE]/90 leading-relaxed">
+                    {outcome.rewardDescription}
+                  </p>
+                </div>
+                {outcome.voucher && (
+                  <div className="inline-block mx-auto px-3 py-1 rounded-lg bg-[#FDF8EE] font-mono text-xs font-extrabold text-[#9B1C1C]">
+                    Mã phiếu: {outcome.voucher.code}
+                  </div>
+                )}
+                {outcome.frameMeta && (
+                  <TetNameFrameBanner
+                    frame={outcome.frameMeta}
+                    name={outcome.frameMeta.name}
+                    subtext={outcome.frameMeta.shortTag}
+                    size="sm"
+                    className="mx-auto"
+                  />
+                )}
+              </TetFullBleedRewardCard>
             ) : (
               <div className="rounded-2xl border-2 border-indigo-200 bg-white p-5 space-y-3 shadow-xs">
                 <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#EDE9FE] border border-amber-300 flex items-center justify-center">

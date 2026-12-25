@@ -692,7 +692,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   // Re-evaluate key readiness whenever aiKeyVersion changes
   const aiDiagnostics = aiKeyVersion >= 0 ? getAiKeyDiagnostics() : getAiKeyDiagnostics();
 
-  const isOverviewClean = false;
+  const isOverviewClean = activeTab === 'overview';
   const unreadStudentFeedbackCount =
     examFeedbacks.filter((f) => !f.readByTeacher).length +
     studentChatMessages.filter((m) => m.senderRole === 'student' && !m.readByTeacher).length;
@@ -912,6 +912,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
               aiKeyCount={aiDiagnostics.totalGeminiCount}
               onMigrateLegacy={() => void handleMigrateLegacyToDiem10Ly()}
               migratingLegacy={migratingLegacy}
+              legacyMigrationProgress={legacyMigrationProgress}
               unreadNotificationCount={unreadStudentFeedbackCount}
               exportingBackup={exportingBackup}
               onExportBackup={() => void handleExportBackup()}

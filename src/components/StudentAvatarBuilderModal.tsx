@@ -602,13 +602,23 @@ export function StudentAvatarBuilderModal({
                         }`}
                       >
                         <div className="relative">
-                          <ChristmasBadgeArtwork
-                            artworkId={frame.artworkId}
-                            alt={frame.name}
-                            rounded="xl"
-                            locked={!unlocked}
-                            className="w-11 h-11"
-                          />
+                          {isTet ? (
+                            <div className="w-24 h-10 flex items-center justify-center">
+                              <img
+                                src={frame.tetBannerUrl}
+                                alt={frame.name}
+                                className={`w-full h-full object-contain ${!unlocked ? 'grayscale opacity-75' : ''}`}
+                              />
+                            </div>
+                          ) : (
+                            <ChristmasBadgeArtwork
+                              artworkId={frame.artworkId}
+                              alt={frame.name}
+                              rounded="xl"
+                              locked={!unlocked}
+                              className="w-11 h-11"
+                            />
+                          )}
                           {!unlocked && (
                             <span className="absolute -bottom-1 -right-1 w-4.5 h-4.5 rounded-full bg-slate-700 text-white flex items-center justify-center border border-white">
                               <Lock className="w-2.5 h-2.5" />

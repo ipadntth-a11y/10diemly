@@ -1,40 +1,61 @@
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
+  ArrowRightLeft,
   Award,
   Bell,
   BookOpen,
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Copy,
+  Download,
   FileSpreadsheet,
   Flame,
+  Flower2,
   GraduationCap,
   KeyRound,
   Loader2,
   MessageSquare,
   RotateCcw,
+  Settings,
   Share2,
   ShieldAlert,
   Sparkles,
   Trash2,
   TrendingUp,
   Trophy,
+  Upload,
   X,
-  ArrowRightLeft,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppTheme } from '../contexts/AppThemeContext';
 import {
   deleteSubmission,
   extractFriendlyFirestoreError,
   fetchStudentUserProfileForTeacher,
+  saveTeacherAppTheme,
   teacherRecalculateClassRosterXp,
 } from '../services/firestoreService';
-import type { ClassRoster, Classroom, Exam, Submission, UserProfile } from '../types';
-import { buildCanonicalClassReportRows, resolveClassForSubmission } from '../utils/classStats';
+import type {
+  AppThemeSelection,
+  ClassRoster,
+  Classroom,
+  Exam,
+  Submission,
+  UserProfile,
+} from '../types';
+import { getDefaultExamTargetDate } from '../utils/appTheme';
+import {
+  buildCanonicalClassReportRows,
+  normalizeLabel,
+  normalizeStudentNameKey,
+  resolveClassForSubmission,
+} from '../utils/classStats';
 import { summarizeCohortEffort } from '../utils/effortAnalysis';
 import { inferClassGrade } from '../utils/examAssignment';
 import { downloadExcelWorkbook } from '../utils/exportReports';
@@ -46,6 +67,8 @@ import {
   formatZaloPraiseMessage,
   getCurrentWeekWindow,
   submissionToLiteEntry,
+  type LongStreakHighlight,
+  type TopWeeklyXpHighlight,
 } from '../utils/weeklyKpi';
 import { ClassStatsSection } from './ClassStatsSection';
 
@@ -99,6 +122,7 @@ interface OverviewViewProps {
   aiKeyCount?: number;
   onMigrateLegacy?: () => void;
   migratingLegacy?: boolean;
+  legacyMigrationProgress?: string;
   unreadNotificationCount?: number;
   xpRecalcTrigger?: number;
   exportingBackup?: boolean;
@@ -182,22 +206,47 @@ function MiniSparkline({
     >
       <defs>
         <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={fillColor} stopOpacity="0.28" />
-          <stop offset="100%" stopColor={fillColor} stopOpacity="0" />
+          <stop offset="0%" stopColor={fillColor} stopOpacity="0.34" />
+          <stop offset="100%" stopColor={fillColor} stopOpacity="0.02" />
         </linearGradient>
       </defs>
+      <line
+        x1={pad}
+        y1={height / 2}
+        x2={width - pad}
+        y2={height / 2}
+        stroke="#E2E8F0"
+        strokeWidth="1"
+        strokeDasharray="2 2"
+      />
       <path d={areaPath} fill={`url(#${fillId})`} />
       <path
         d={linePath}
         fill="none"
         stroke={stroke}
-        strokeWidth="2.2"
+        strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx={lastPt.x} cy={lastPt.y} r="3" fill={stroke} />
+      <circle
+        cx={lastPt.x}
+        cy={lastPt.y}
+        r="3.6"
+        fill={stroke}
+        stroke="#FFFFFF"
+        strokeWidth="1.6"
+      />
     </svg>
   );
+}
+
+interface GroupedPerfectScorer {
+  key: string;
+  latestSubmissionId: string;
+  studentName: string;
+  className: string;
+  latestExamTitle: string;
+  count: number;
 }
 
 export function OverviewView({
@@ -217,52 +266,77 @@ export function OverviewView({
   aiKeyCount = 0,
   onMigrateLegacy,
   migratingLegacy = false,
+  legacyMigrationProgress = '',
   unreadNotificationCount = 0,
   xpRecalcTrigger = 0,
+  exportingBackup = false,
+  onExportBackup,
+  onImportBackup,
 }: OverviewViewProps) {
-  const { effectiveTheme } = useAppTheme();
-  const isTet = effectiveTheme === 'tet';
-  const isChristmas = effectiveTheme === 'christmas';
-  const isExam = effectiveTheme === 'exam';
-  const isDefaultGold = effectiveTheme === 'default';
+  const { settings, effectiveTheme, applySavedSettingsLocally } = useAppTheme();
+  const isTetActive = effectiveTheme === 'tet';
+  const particlesActive = settings.particlesEnabled;
 
-  const cardSurfaceClass = isTet
-    ? 'tet-student-card rounded-2xl'
-    : isChristmas
-      ? 'bg-white border border-amber-300/80 christmas-card-frame rounded-2xl shadow-[0_10px_24px_-14px_rgba(180,83,9,0.2)]'
-      : isExam
-        ? 'bg-white border border-teal-200/90 rounded-2xl shadow-[0_8px_24px_-16px_rgba(13,148,136,0.18)]'
-        : 'bg-white border border-amber-200/90 rounded-2xl shadow-[0_8px_24px_-16px_rgba(180,83,9,0.16)]';
+  const cardSurfaceClass =
+    'bg-white border border-slate-200/90 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)]';
 
-  const primaryBtnClass = isTet
-    ? 'bg-gradient-to-r from-[#DC2F1F] to-[#A91610] border border-[#E8B84E] hover:brightness-105 text-[#FFFDF5]'
-    : isChristmas
-      ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] hover:brightness-105 text-white'
-      : isExam
-        ? 'bg-[#0D9488] hover:bg-[#0F766E] text-white'
-        : 'bg-gradient-to-r from-[#F59E0B] to-[#D97706] hover:brightness-105 text-white';
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [savingSettingKind, setSavingSettingKind] = useState<'theme' | 'particles' | null>(null);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
 
-  const accentTextClass = isTet
-    ? 'text-[#9A2118]'
-    : isChristmas
-      ? 'text-[#B91C1C]'
-      : isExam
-        ? 'text-[#0F766E]'
-        : 'text-[#B45309]';
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [settingsOpen]);
 
-  const headingTextClass = isTet
-    ? 'text-[#5A120E]'
-    : isDefaultGold
-      ? 'text-[#4B2C0A]'
-      : 'text-slate-900';
+  const persistTeacherQuickSetting = async (
+    kind: 'theme' | 'particles',
+    nextSelection: AppThemeSelection,
+    nextParticles: boolean
+  ) => {
+    setSavingSettingKind(kind);
+    const optimistic = {
+      id: teacherId,
+      teacherId,
+      themeSelection: nextSelection,
+      particlesEnabled: nextParticles,
+      examTargetDate: settings.examTargetDate || getDefaultExamTargetDate(),
+      examLabel: settings.examLabel || 'Kỳ thi Tốt nghiệp THPT',
+      isPublic: true,
+    };
+    applySavedSettingsLocally(optimistic);
+    try {
+      const saved = await saveTeacherAppTheme({
+        teacherId,
+        themeSelection: nextSelection,
+        particlesEnabled: nextParticles,
+        examTargetDate: optimistic.examTargetDate,
+        examLabel: optimistic.examLabel,
+      });
+      applySavedSettingsLocally(saved);
+    } catch {
+      // Optimistic local state stays responsive even offline
+    } finally {
+      setSavingSettingKind(null);
+    }
+  };
 
-  const topXpCardClass = isTet
-    ? 'bg-gradient-to-b from-[#C8251C] via-[#A91610] to-[#7D0E10] border border-[#E8B84E]/75 text-white shadow-[0_12px_28px_-14px_rgba(120,18,12,0.55)]'
-    : isChristmas
-      ? 'bg-gradient-to-b from-[#DC2626] to-[#991B1B] border border-amber-300/70 text-white shadow-[0_12px_28px_-14px_rgba(153,27,27,0.5)]'
-      : isExam
-        ? 'bg-gradient-to-b from-[#0D9488] to-[#0F766E] text-white shadow-[0_12px_28px_-14px_rgba(13,148,136,0.5)]'
-        : 'bg-gradient-to-b from-[#F59E0B] to-[#D97706] text-white shadow-[0_12px_28px_-14px_rgba(180,83,9,0.45)]';
+  const [expandedPerfect, setExpandedPerfect] = useState(false);
+  const [expandedTopXp, setExpandedTopXp] = useState(false);
+  const [expandedStreaks, setExpandedStreaks] = useState(false);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -608,6 +682,56 @@ export function OverviewView({
     [classes, rosters, exams, submissions, recognitionClassId]
   );
 
+  // Deduplicate / group 10/10 submissions by student so repeat submissions stay compact
+  const groupedPerfectScorers = useMemo<GroupedPerfectScorer[]>(() => {
+    const byStudent = new Map<string, GroupedPerfectScorer>();
+    for (const item of recognitionSummary.perfectScorers) {
+      const stuIdentity = item.studentCode.trim()
+        ? item.studentCode.trim().toUpperCase()
+        : normalizeStudentNameKey(item.studentName);
+      const clsIdentity = normalizeLabel(item.className);
+      const key = `${clsIdentity}::${stuIdentity}`;
+      const existing = byStudent.get(key);
+      if (!existing) {
+        byStudent.set(key, {
+          key,
+          latestSubmissionId: item.submissionId,
+          studentName: item.studentName,
+          className: item.className,
+          latestExamTitle: item.examTitle,
+          count: 1,
+        });
+      } else {
+        existing.count += 1;
+      }
+    }
+    return Array.from(byStudent.values());
+  }, [recognitionSummary.perfectScorers]);
+
+  const uniqueTopWeeklyXp = useMemo<TopWeeklyXpHighlight[]>(() => {
+    const seen = new Set<string>();
+    const out: TopWeeklyXpHighlight[] = [];
+    for (const item of recognitionSummary.topWeeklyXp) {
+      const key = `${normalizeLabel(item.className)}::${item.studentCode.trim().toUpperCase() || normalizeStudentNameKey(item.studentName)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }, [recognitionSummary.topWeeklyXp]);
+
+  const uniqueLongStreaks = useMemo<LongStreakHighlight[]>(() => {
+    const seen = new Set<string>();
+    const out: LongStreakHighlight[] = [];
+    for (const item of recognitionSummary.longStreaks) {
+      const key = `${normalizeLabel(item.className)}::${item.studentCode.trim().toUpperCase() || normalizeStudentNameKey(item.studentName)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }, [recognitionSummary.longStreaks]);
+
   const handleCopyZaloPraise = () => {
     const selectedCls =
       recognitionClassId !== 'all'
@@ -626,10 +750,8 @@ export function OverviewView({
     return Math.max(fromClasses, fromRosters);
   }, [classes, rosters]);
 
-  const publishedExamsCount = useMemo(
-    () => exams.filter((e) => e.isPublished).length,
-    [exams]
-  );
+  const publishedExams = useMemo(() => exams.filter((e) => e.isPublished), [exams]);
+  const publishedExamsCount = publishedExams.length;
 
   const avgScore10 = useMemo(() => {
     if (submissions.length === 0) return 0;
@@ -696,15 +818,19 @@ export function OverviewView({
     );
   }, [submissions]);
 
+  const pendingEssaySubs = useMemo(
+    () => sortedRecentSubmissions.filter((s) => s.status === 'pending_essay'),
+    [sortedRecentSubmissions]
+  );
+  const pendingEssayCount = pendingEssaySubs.length;
+
   const latestSidebarSubs = sortedRecentSubmissions.slice(0, 5);
 
   const scheduleExams = useMemo(() => {
-    return [...exams]
-      .sort((a, b) => {
-        if (a.isPublished !== b.isPublished) return a.isPublished ? -1 : 1;
-        return Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned));
-      })
-      .slice(0, 5);
+    return [...exams].sort((a, b) => {
+      if (a.isPublished !== b.isPublished) return a.isPublished ? -1 : 1;
+      return Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned));
+    });
   }, [exams]);
 
   const filteredRecentSource = useMemo(() => {
@@ -803,19 +929,19 @@ export function OverviewView({
   const teacherInitials = (teacherEmail ? teacherEmail.slice(0, 2) : 'GV').toUpperCase();
 
   return (
-    <div className="space-y-6">
-      {/* 1. Single-Row Top Header */}
-      <header className={`${cardSurfaceClass} px-5 py-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3`}>
+    <div className="space-y-5">
+      {/* 1. Single Compact Top Header Bar (Zero Duplicate Rows) */}
+      <header className={`${cardSurfaceClass} px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3`}>
         <div className="min-w-0">
-          <h1 className={`text-xl sm:text-2xl font-bold tracking-tight leading-tight ${headingTextClass}`}>
-            {isTet ? 'Chào thầy cô · Xuân Đinh Mùi 2027 🌸' : isChristmas ? 'Chào thầy cô · Giáng sinh an lành 🎄' : 'Chào thầy cô 👋'}
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-tight">
+            Tổng quan giảng dạy
           </h1>
-          <p className={`text-xs sm:text-[13px] mt-0.5 truncate ${isTet ? 'text-[#7A5B3A]' : 'text-slate-500'}`}>
-            Theo dõi lớp học, đề đang mở, bảng vinh danh và bài nộp mới nhất.
+          <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 truncate">
+            Theo dõi lớp học, đề đang mở, bảng vinh danh tuần và bài nộp cần chấm.
           </p>
         </div>
 
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
           {onCopyGuestLink && (
             <button
               type="button"
@@ -845,64 +971,206 @@ export function OverviewView({
             >
               <KeyRound className="w-3.5 h-3.5 shrink-0" />
               <span>Khóa AI</span>
-              <span className="text-[11px] font-bold text-slate-500 tabular-nums">
-                {aiKeyCount > 0 ? `(${aiKeyCount})` : '(0)'}
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="font-mono text-[11px] font-bold tabular-nums">
+                {aiKeyCount}
               </span>
             </button>
           )}
 
-          {onMigrateLegacy && (
+          {/* Consolidated Settings Popover: Chế độ Tết, Hoa rơi, Sao lưu/Khôi phục, Đồng bộ bản cũ, Tính lại XP */}
+          <div ref={settingsRef} className="relative shrink-0">
             <button
               type="button"
-              disabled={migratingLegacy}
-              onClick={onMigrateLegacy}
-              title="Chuyển dữ liệu từ bản cũ sang hệ thống hiện tại"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+              aria-expanded={settingsOpen}
+              aria-haspopup="menu"
+              onClick={() => setSettingsOpen((v) => !v)}
+              title="Cài đặt chủ đề học sinh, sao lưu dữ liệu và công cụ chuẩn hoá XP"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                settingsOpen
+                  ? 'border-[#2563EB] bg-blue-50 text-[#1D4ED8]'
+                  : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+              }`}
             >
-              {migratingLegacy ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              {savingSettingKind || migratingLegacy || exportingBackup || computingXpRecalc ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB] shrink-0" />
               ) : (
-                <ArrowRightLeft className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               )}
-              <span>{migratingLegacy ? 'Đang đồng bộ...' : 'Đồng bộ bản cũ'}</span>
+              <span>Cài đặt</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-400 transition-transform shrink-0 ${
+                  settingsOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
-          )}
 
-          <button
-            type="button"
-            disabled={computingXpRecalc}
-            onClick={handleOpenXpRecalc}
-            title="Tính lại XP thật từ bài làm, lí thuyết và thực hành để loại bỏ XP ảo"
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 ${
-              isTet
-                ? 'border-[#DFBE7B] bg-[#FFF3D1] hover:bg-[#FEE8B2] text-[#7A3F0A]'
-                : isChristmas
-                  ? 'border-red-200 bg-red-50 hover:bg-red-100 text-[#B91C1C]'
-                  : isExam
-                    ? 'border-teal-200 bg-teal-50 hover:bg-teal-100 text-[#0F766E]'
-                    : 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-[#B45309]'
-            }`}
-          >
-            {computingXpRecalc ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-            ) : (
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            {settingsOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-[calc(100%+8px)] z-50 w-[300px] sm:w-[320px] rounded-2xl bg-white border border-slate-200 shadow-[0_16px_38px_-12px_rgba(15,23,42,0.2)] p-2.5 space-y-2"
+              >
+                <div className="px-2 pt-1 pb-0.5 text-[11px] font-semibold text-slate-400">
+                  Giao diện Học sinh &amp; Hiệu ứng
+                </div>
+
+                {/* Chế độ Tết switch */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isTetActive}
+                  disabled={savingSettingKind === 'theme'}
+                  onClick={() =>
+                    void persistTeacherQuickSetting(
+                      'theme',
+                      isTetActive ? 'default' : 'tet',
+                      particlesActive
+                    )
+                  }
+                  className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl hover:bg-slate-50 transition-colors text-left cursor-pointer disabled:opacity-60"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Sparkles className={`w-4 h-4 shrink-0 ${isTetActive ? 'text-rose-600' : 'text-slate-400'}`} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-800">Chế độ Tết</div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {isTetActive ? 'Đang bật cho cổng Học sinh' : 'Đang dùng giao diện mặc định'}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`inline-flex items-center w-8 h-4.5 rounded-full p-0.5 transition-colors shrink-0 ${
+                      isTetActive ? 'bg-rose-600 justify-end' : 'bg-slate-300 justify-start'
+                    }`}
+                  >
+                    <span className="w-3.5 h-3.5 rounded-full bg-white shadow-2xs" />
+                  </span>
+                </button>
+
+                {/* Hoa rơi switch */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={particlesActive}
+                  disabled={savingSettingKind === 'particles'}
+                  onClick={() =>
+                    void persistTeacherQuickSetting(
+                      'particles',
+                      settings.themeSelection,
+                      !particlesActive
+                    )
+                  }
+                  className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl hover:bg-slate-50 transition-colors text-left cursor-pointer disabled:opacity-60"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Flower2 className={`w-4 h-4 shrink-0 ${particlesActive ? 'text-pink-600' : 'text-slate-400'}`} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-800">Hoa rơi</div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {particlesActive ? 'Đang bật hiệu ứng mùa cho HS' : 'Đã tắt hiệu ứng nền'}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`inline-flex items-center w-8 h-4.5 rounded-full p-0.5 transition-colors shrink-0 ${
+                      particlesActive ? 'bg-emerald-600 justify-end' : 'bg-slate-300 justify-start'
+                    }`}
+                  >
+                    <span className="w-3.5 h-3.5 rounded-full bg-white shadow-2xs" />
+                  </span>
+                </button>
+
+                <div className="border-t border-slate-100 my-1" />
+                <div className="px-2 pt-0.5 text-[11px] font-semibold text-slate-400">
+                  Dữ liệu &amp; Chuẩn hoá
+                </div>
+
+                {onExportBackup && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={exportingBackup}
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onExportBackup();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {exportingBackup ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />
+                    ) : (
+                      <Download className="w-4 h-4 text-[#2563EB] shrink-0" />
+                    )}
+                    <span>{exportingBackup ? 'Đang xuất sao lưu...' : 'Sao lưu dữ liệu (.json)'}</span>
+                  </button>
+                )}
+
+                {onImportBackup && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onImportBackup();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Khôi phục từ file (.json)</span>
+                  </button>
+                )}
+
+                {onMigrateLegacy && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={migratingLegacy}
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onMigrateLegacy();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {migratingLegacy ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-amber-600 shrink-0" />
+                    ) : (
+                      <ArrowRightLeft className="w-4 h-4 text-amber-600 shrink-0" />
+                    )}
+                    <span>{migratingLegacy ? 'Đang đồng bộ bản cũ...' : 'Đồng bộ bản cũ'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={computingXpRecalc}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    handleOpenXpRecalc();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-blue-50/70 text-xs font-semibold text-[#1D4ED8] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {computingXpRecalc ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>Tính lại XP toàn lớp</span>
+                </button>
+              </div>
             )}
-            <span>Tính lại XP toàn lớp</span>
-          </button>
+          </div>
 
           <button
             type="button"
             onClick={onOpenFeedback}
             title="Phản hồi đề thi & tin nhắn học sinh"
             aria-label="Thông báo phản hồi học sinh"
-            className={`relative w-9 h-9 rounded-xl border bg-white hover:bg-amber-50/50 text-slate-600 flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-              isTet ? 'border-[#E4C585]' : 'border-amber-200'
-            }`}
+            className="relative w-9 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             <Bell className="w-4 h-4" />
             {unreadNotificationCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none tabular-nums shadow-xs">
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center leading-none tabular-nums shadow-xs">
                 {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
               </span>
             )}
@@ -910,20 +1178,19 @@ export function OverviewView({
 
           <div
             title={teacherEmail || 'Giáo viên'}
-            className={`w-9 h-9 rounded-xl text-white text-xs font-bold flex items-center justify-center shrink-0 select-none ${
-              isTet
-                ? 'bg-gradient-to-br from-[#C8251C] to-[#8C120E] border border-[#E8B84E]'
-                : isChristmas
-                  ? 'bg-[#B91C1C]'
-                  : isExam
-                    ? 'bg-[#0F766E]'
-                    : 'bg-gradient-to-br from-[#F59E0B] to-[#D97706]'
-            }`}
+            className="w-9 h-9 rounded-xl bg-[#1E293B] text-white text-xs font-bold flex items-center justify-center shrink-0 select-none"
           >
             {teacherInitials}
           </div>
         </div>
       </header>
+
+      {migratingLegacy && legacyMigrationProgress && (
+        <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2 text-xs font-medium text-amber-900">
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+          <span>{legacyMigrationProgress}</span>
+        </div>
+      )}
 
       {/* Notice after XP Recalculation */}
       {recalcNotice && (
@@ -942,413 +1209,512 @@ export function OverviewView({
         </div>
       )}
 
-      {/* 2. Row of 4 Balanced KPI Cards with Mini Sparklines */}
+      {/* 2. Row of 4 Action-Focused KPI Cards with High-Contrast Sparklines */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Card 1: Lớp học */}
-        <div className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-3`}>
-          {isTet && (
-            <img
-              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-90"
-            />
-          )}
-          <div className="relative z-10 flex items-center justify-between gap-2">
+        <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                  isTet
-                    ? 'bg-[#FFE7DC] text-[#A91610]'
-                    : isExam
-                      ? 'bg-teal-50 text-[#0F766E]'
-                      : 'bg-amber-50 text-[#D97706]'
-                }`}
-              >
+              <span className="w-7 h-7 rounded-lg bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
                 <GraduationCap className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-[#6B5439]">Lớp học</span>
+              <span className="text-xs font-semibold text-slate-600">Lớp học đang dạy</span>
             </div>
             <span className="text-[11px] font-medium text-slate-400 tabular-nums">
-              Đang dạy
+              {rosters.length} sổ lớp
             </span>
           </div>
-          <div className="relative z-10 flex items-end justify-between gap-3">
+          <div className="flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className={`text-2xl font-bold tabular-nums leading-tight ${headingTextClass}`}>
-                {classes.length} <span className="text-base font-semibold text-slate-500">Lớp</span>
+              <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
+                {classes.length}{' '}
+                <span className="text-sm font-semibold text-slate-500">lớp</span>
               </div>
-              <div className="text-xs text-[#7A5B3A] mt-1 tabular-nums">
+              <div className="text-xs text-slate-500 mt-1 tabular-nums">
                 {totalStudents.toLocaleString('vi-VN')} học sinh
               </div>
             </div>
             <MiniSparkline
               values={sparklines.classSpark}
-              stroke={isTet ? '#B91C1C' : isExam ? '#0D9488' : '#D97706'}
+              stroke="#2563EB"
               fillId="spark-classes"
-              fillColor={isTet ? '#DC2626' : isExam ? '#0D9488' : '#F59E0B'}
+              fillColor="#2563EB"
             />
           </div>
         </div>
 
-        {/* Card 2: Đề kiểm tra */}
-        <div className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-3`}>
-          {isTet && (
-            <img
-              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-90"
-            />
-          )}
-          <div className="relative z-10 flex items-center justify-between gap-2">
+        {/* Card 2: Đề đang mở (Actionable highlight) */}
+        <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
                 <BookOpen className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-[#6B5439]">Đề kiểm tra</span>
+              <span className="text-xs font-semibold text-slate-600">Đề đang mở</span>
             </div>
-            <span className="text-[11px] font-medium text-emerald-700 tabular-nums">
-              {publishedExamsCount} đang mở
+            <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+              {exams.length} tổng đề
             </span>
           </div>
-          <div className="relative z-10 flex items-end justify-between gap-3">
+          <div className="flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className={`text-2xl font-bold tabular-nums leading-tight ${headingTextClass}`}>
-                {exams.length} <span className="text-base font-semibold text-slate-500">Đề thi</span>
+              <div className="text-2xl font-bold text-emerald-700 tabular-nums leading-tight">
+                {publishedExamsCount}{' '}
+                <span className="text-sm font-semibold text-slate-500">đang mở</span>
               </div>
-              <div className="text-xs text-[#7A5B3A] mt-1 tabular-nums">
-                {Math.max(0, exams.length - publishedExamsCount)} hẹn giờ / nháp
+              <div className="mt-1 flex items-center gap-1.5 text-xs tabular-nums">
+                {publishedExams.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenExam(publishedExams[0].id)}
+                    className="font-semibold text-emerald-700 hover:text-emerald-800 hover:underline inline-flex items-center gap-1 cursor-pointer truncate max-w-[175px]"
+                  >
+                    <span className="truncate">
+                      Mở {publishedExams[0].examCode || publishedExams[0].title}
+                    </span>
+                    <ArrowRight className="w-3 h-3 shrink-0" />
+                  </button>
+                ) : (
+                  <span className="text-slate-500">
+                    {Math.max(0, exams.length - publishedExamsCount)} hẹn giờ / nháp
+                  </span>
+                )}
               </div>
             </div>
             <MiniSparkline
               values={sparklines.examSpark}
-              stroke="#10B981"
+              stroke="#059669"
               fillId="spark-exams"
-              fillColor="#10B981"
+              fillColor="#059669"
             />
           </div>
         </div>
 
-        {/* Card 3: Bài đã nộp */}
-        <div className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-3`}>
-          {isTet && (
-            <img
-              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-90"
-            />
-          )}
-          <div className="relative z-10 flex items-center justify-between gap-2">
+        {/* Card 3: Chờ chấm tự luận & Bài nộp (Actionable urgency) */}
+        <div
+          className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3 ${
+            pendingEssayCount > 0 ? 'border-amber-300/90' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                  isTet
-                    ? 'bg-[#FEF3C7] text-[#B45309]'
-                    : 'bg-orange-50 text-orange-600'
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                  pendingEssayCount > 0
+                    ? 'bg-rose-50 text-rose-600'
+                    : 'bg-indigo-50 text-indigo-600'
                 }`}
               >
                 <ClipboardCheck className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-[#6B5439]">Bài đã nộp</span>
+              <span className="text-xs font-semibold text-slate-600">Chờ chấm tự luận</span>
             </div>
-            <span className={`text-[11px] font-medium tabular-nums ${accentTextClass}`}>
-              {sparklines.todaySubCount > 0 ? `+${sparklines.todaySubCount} hôm nay` : '7 ngày qua'}
+            <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+              {submissions.length.toLocaleString('vi-VN')} đã nộp
             </span>
           </div>
-          <div className="relative z-10 flex items-end justify-between gap-3">
+          <div className="flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className={`text-2xl font-bold tabular-nums leading-tight ${headingTextClass}`}>
-                {submissions.length.toLocaleString('vi-VN')}{' '}
-                <span className="text-base font-semibold text-slate-500">Bài</span>
+              <div
+                className={`text-2xl font-bold tabular-nums leading-tight ${
+                  pendingEssayCount > 0 ? 'text-rose-600' : 'text-slate-900'
+                }`}
+              >
+                {pendingEssayCount}{' '}
+                <span className="text-sm font-semibold text-slate-500">bài chờ</span>
               </div>
-              <div className="text-xs text-[#7A5B3A] mt-1 tabular-nums">
-                {submissions.filter((s) => s.status === 'pending_essay').length} chờ chấm tự luận
+              <div className="mt-1 text-xs tabular-nums">
+                {pendingEssayCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSubmission(pendingEssaySubs[0].id)}
+                    className="font-semibold text-rose-700 hover:text-rose-800 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <AlertCircle className="w-3 h-3 shrink-0" />
+                    <span>Chấm tự luận ngay</span>
+                    <ArrowRight className="w-3 h-3 shrink-0" />
+                  </button>
+                ) : (
+                  <span className="text-emerald-700 font-medium">
+                    Đã chấm đủ ·{' '}
+                    {sparklines.todaySubCount > 0
+                      ? `+${sparklines.todaySubCount} hôm nay`
+                      : '7 ngày qua'}
+                  </span>
+                )}
               </div>
             </div>
             <MiniSparkline
               values={sparklines.subSpark}
-              stroke={isTet ? '#C88A18' : '#EA580C'}
+              stroke={pendingEssayCount > 0 ? '#E11D48' : '#4F46E5'}
               fillId="spark-submissions"
-              fillColor={isTet ? '#E8B84E' : '#F97316'}
+              fillColor={pendingEssayCount > 0 ? '#E11D48' : '#4F46E5'}
             />
           </div>
         </div>
 
         {/* Card 4: Điểm trung bình */}
-        <div className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-3`}>
-          {isTet && (
-            <img
-              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-90"
-            />
-          )}
-          <div className="relative z-10 flex items-center justify-between gap-2">
+        <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col justify-between gap-3`}>
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center shrink-0">
+              <span className="w-7 h-7 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
                 <TrendingUp className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-[#6B5439]">Điểm trung bình</span>
+              <span className="text-xs font-semibold text-slate-600">Điểm trung bình</span>
             </div>
-            <span className="text-[11px] font-medium text-teal-700 tabular-nums">
-              {avgScore10 >= 8 ? 'Tốt' : avgScore10 >= 6.5 ? 'Khá' : 'Đang theo dõi'}
+            <span
+              className={`text-[11px] font-semibold tabular-nums ${
+                avgScore10 >= 8
+                  ? 'text-emerald-700'
+                  : avgScore10 >= 6.5
+                    ? 'text-teal-700'
+                    : 'text-amber-700'
+              }`}
+            >
+              {avgScore10 >= 8 ? 'Mức Tốt' : avgScore10 >= 6.5 ? 'Mức Khá' : 'Theo dõi'}
             </span>
           </div>
-          <div className="relative z-10 flex items-end justify-between gap-3">
+          <div className="flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className={`text-2xl font-bold tabular-nums leading-tight ${headingTextClass}`}>
+              <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
                 {avgScore10.toFixed(2)}{' '}
-                <span className="text-base font-semibold text-slate-500">/ 10</span>
+                <span className="text-sm font-semibold text-slate-500">/ 10</span>
               </div>
-              <div className="text-xs text-[#7A5B3A] mt-1 tabular-nums">
-                Thang điểm toàn trường
+              <div className="text-xs text-slate-500 mt-1 tabular-nums">
+                {sparklines.todaySubCount > 0
+                  ? `+${sparklines.todaySubCount} lượt nộp hôm nay`
+                  : 'Trung bình 7 ngày gần nhất'}
               </div>
             </div>
             <MiniSparkline
               values={sparklines.scoreSpark}
-              stroke="#0D9488"
+              stroke="#0F766E"
               fillId="spark-score"
-              fillColor="#0D9488"
+              fillColor="#0F766E"
             />
           </div>
         </div>
       </section>
 
-      {/* 3. Main Content Area — 7 / 3 Split on Large Screens */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,7fr)_minmax(310px,3fr)] gap-5 items-start">
-        {/* LEFT COLUMN (70%): Bảng vinh danh & Ghi nhận thành tích tuần */}
-        <section className={`relative overflow-hidden ${cardSurfaceClass} p-5 sm:p-6 space-y-5`}>
-          {isTet && (
-            <img
-              src="/assets/aistudio/tet_student/leaderboard_corner_mai.png"
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute -top-1 -right-1 w-28 sm:w-32 h-auto opacity-85"
-            />
-          )}
-          {/* Toolbar */}
-          <div className={`relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b ${isTet ? 'border-[#EED9A8] pr-16' : 'border-amber-100'}`}>
-            <div className="min-w-0">
-              <div className={`flex items-center gap-2 text-xs font-bold ${accentTextClass}`}>
-                <Trophy className="w-4 h-4 shrink-0" />
-                <span>Tuần {recognitionSummary.weekLabel}</span>
+      {/* 3. Balanced 7 / 3 Grid: Weekly Recognition (Left) & Fixed-Height Feed/Schedule (Right) */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,7fr)_minmax(320px,3fr)] gap-5 xl:items-stretch">
+        {/* LEFT COLUMN (70%): Compact Weekly Recognition Board (Max 4 per column by default + deduplicated) */}
+        <section className={`${cardSurfaceClass} p-5 flex flex-col justify-between gap-4 min-w-0`}>
+          <div className="space-y-4">
+            {/* Toolbar */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2563EB]">
+                  <Trophy className="w-3.5 h-3.5 shrink-0" />
+                  <span>Tuần {recognitionSummary.weekLabel}</span>
+                </div>
+                <h2 className="text-lg font-bold text-slate-900 mt-0.5 tracking-tight">
+                  Bảng vinh danh tuần
+                </h2>
               </div>
-              <h2 className={`text-lg sm:text-xl font-bold mt-0.5 tracking-tight ${headingTextClass}`}>
-                Bảng vinh danh &amp; Ghi nhận thành tích tuần
-              </h2>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              {classes.length > 0 && (
-                <select
-                  value={recognitionClassId}
-                  onChange={(e) => setRecognitionClassId(e.target.value)}
-                  className={`px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none cursor-pointer ${
-                    isTet
-                      ? 'border-[#DFBE7B] bg-[#FFF8E6] text-[#5A120E]'
-                      : 'border-amber-200 bg-amber-50/70 text-[#4B2C0A]'
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {classes.length > 0 && (
+                  <select
+                    value={recognitionClassId}
+                    onChange={(e) => setRecognitionClassId(e.target.value)}
+                    aria-label="Lọc bảng vinh danh theo lớp"
+                    className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#2563EB] cursor-pointer"
+                  >
+                    <option value="all">Tất cả các lớp</option>
+                    {classes.map((cls) => (
+                      <option key={cls.id} value={cls.id}>
+                        Lớp {cls.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleCopyZaloPraise}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shadow-2xs ${
+                    copiedPraise
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
                   }`}
                 >
-                  <option value="all">Tất cả các lớp</option>
-                  {classes.map((cls) => (
-                    <option key={cls.id} value={cls.id}>
-                      Lớp {cls.name}
-                    </option>
-                  ))}
-                </select>
-              )}
+                  {copiedPraise ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>Đã chép lời khen</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
+                      <span>Sao chép lời khen Zalo</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
 
-              <button
-                type="button"
-                onClick={handleCopyZaloPraise}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shadow-xs ${
-                  copiedPraise ? 'bg-emerald-600 text-white' : primaryBtnClass
-                }`}
-              >
-                {copiedPraise ? (
-                  <>
-                    <Check className="w-4 h-4 shrink-0" />
-                    <span>Đã chép lời khen</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4 shrink-0" />
-                    <span>Sao chép lời khen gửi nhóm lớp</span>
-                  </>
+            {/* 3 Sub-Columns: Default max 4 items + expand toggle */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 items-stretch">
+              {/* Sub-column 1: Điểm 10 xuất sắc (grouped by student) */}
+              <div className="rounded-xl bg-[#F0FDF4]/70 border border-emerald-200/80 p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                      <Award className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Điểm 10</span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-emerald-700 tabular-nums shrink-0">
+                      {groupedPerfectScorers.length} HS
+                    </span>
+                  </div>
+
+                  {groupedPerfectScorers.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-500">
+                      Chưa có bài nộp đạt 10/10.
+                    </div>
+                  ) : (
+                    <div className={`space-y-1.5 ${expandedPerfect ? 'max-h-[340px] overflow-y-auto pr-0.5' : ''}`}>
+                      {(expandedPerfect
+                        ? groupedPerfectScorers
+                        : groupedPerfectScorers.slice(0, 4)
+                      ).map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => onOpenSubmission(item.latestSubmissionId)}
+                          className="w-full text-left px-3 py-2 rounded-lg bg-white hover:bg-emerald-50/70 border border-emerald-100 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {item.studentName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {item.className ? `${item.className} · ` : ''}
+                              {item.latestExamTitle}
+                              {item.count > 1 ? ` (+${item.count - 1})` : ''}
+                            </div>
+                          </div>
+                          <span className="font-mono text-xs font-bold text-emerald-700 shrink-0 tabular-nums">
+                            {item.count > 1 ? `10 ×${item.count}` : '10/10'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {groupedPerfectScorers.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedPerfect((v) => !v)}
+                    className="w-full pt-1.5 border-t border-emerald-200/60 flex items-center justify-center gap-1 text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 cursor-pointer"
+                  >
+                    <span>
+                      {expandedPerfect
+                        ? 'Thu gọn'
+                        : `Xem thêm ${groupedPerfectScorers.length - 4} học sinh`}
+                    </span>
+                    {expandedPerfect ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 )}
-              </button>
+              </div>
+
+              {/* Sub-column 2: Top XP tuần */}
+              <div className="rounded-xl bg-[#EFF6FF]/75 border border-blue-200/80 p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <Sparkles className="w-4 h-4 text-[#2563EB] shrink-0" />
+                      <span>Top XP</span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#2563EB] tabular-nums shrink-0">
+                      {uniqueTopWeeklyXp.length} HS
+                    </span>
+                  </div>
+
+                  {uniqueTopWeeklyXp.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-500">
+                      Chưa có XP phát sinh tuần {recognitionSummary.weekLabel}.
+                    </div>
+                  ) : (
+                    <div className={`space-y-1.5 ${expandedTopXp ? 'max-h-[340px] overflow-y-auto pr-0.5' : ''}`}>
+                      {(expandedTopXp
+                        ? uniqueTopWeeklyXp
+                        : uniqueTopWeeklyXp.slice(0, 4)
+                      ).map((item, idx) => (
+                        <div
+                          key={`${item.classId}_${item.studentId}`}
+                          className="px-3 py-2 rounded-lg bg-white border border-blue-100 flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums ${
+                                idx === 0
+                                  ? 'bg-[#2563EB] text-white'
+                                  : idx === 1
+                                    ? 'bg-slate-200 text-slate-800'
+                                    : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 truncate">
+                                {item.studentName}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                                Lớp {item.className} · {item.kpiStatusLabel}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="font-mono text-xs font-bold text-[#2563EB] shrink-0 tabular-nums">
+                            {item.weeklyXp.toLocaleString('vi-VN')} XP
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {uniqueTopWeeklyXp.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedTopXp((v) => !v)}
+                    className="w-full pt-1.5 border-t border-blue-200/60 flex items-center justify-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:text-blue-950 cursor-pointer"
+                  >
+                    <span>
+                      {expandedTopXp
+                        ? 'Thu gọn'
+                        : `Xem thêm ${uniqueTopWeeklyXp.length - 4} học sinh`}
+                    </span>
+                    {expandedTopXp ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* Sub-column 3: Streak >= 5 */}
+              <div className="rounded-xl bg-slate-50/90 border border-slate-200/90 p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                      <Flame className="w-4 h-4 text-orange-500 shrink-0" />
+                      <span>Streak ≥ 5</span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-500 tabular-nums shrink-0">
+                      {uniqueLongStreaks.length} HS
+                    </span>
+                  </div>
+
+                  {uniqueLongStreaks.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-500">
+                      Chưa có học sinh đạt chuỗi 5 ngày liên tiếp.
+                    </div>
+                  ) : (
+                    <div className={`space-y-1.5 ${expandedStreaks ? 'max-h-[340px] overflow-y-auto pr-0.5' : ''}`}>
+                      {(expandedStreaks
+                        ? uniqueLongStreaks
+                        : uniqueLongStreaks.slice(0, 4)
+                      ).map((item) => (
+                        <div
+                          key={`${item.classId}_${item.studentId}`}
+                          className="px-3 py-2 rounded-lg bg-white border border-slate-200/80 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {item.studentName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              Lớp {item.className} · {item.weeklyXp} XP
+                            </div>
+                          </div>
+                          <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-orange-600 shrink-0 tabular-nums">
+                            <Flame className="w-3.5 h-3.5" />
+                            {item.streakCount}d
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {uniqueLongStreaks.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedStreaks((v) => !v)}
+                    className="w-full pt-1.5 border-t border-slate-200 flex items-center justify-center gap-1 text-[11px] font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+                  >
+                    <span>
+                      {expandedStreaks
+                        ? 'Thu gọn'
+                        : `Xem thêm ${uniqueLongStreaks.length - 4} học sinh`}
+                    </span>
+                    {expandedStreaks ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* 3 Sub-Columns */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-            {/* Sub-column 1: Vừa đạt điểm 10 xuất sắc (Soft teal background) */}
-            <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0]/80 p-4 flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-teal-900">
-                  <Award className="w-4 h-4 text-teal-600 shrink-0" />
-                  <span>Vừa đạt điểm 10 xuất sắc</span>
-                </div>
-                <span className="text-[11px] font-bold text-teal-700 tabular-nums shrink-0">
-                  {recognitionSummary.perfectScorers.length} lượt
-                </span>
-              </div>
-
-              {recognitionSummary.perfectScorers.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center py-8 text-center text-xs text-teal-800/70">
-                  Chưa có bài nộp đạt 10/10 trong phạm vi đang chọn.
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-[340px] overflow-y-auto pr-0.5">
-                  {recognitionSummary.perfectScorers.slice(0, 7).map((item) => (
-                    <button
-                      key={item.submissionId}
-                      type="button"
-                      onClick={() => onOpenSubmission(item.submissionId)}
-                      className="w-full text-left px-3 py-2.5 rounded-xl bg-white hover:bg-teal-50/60 border border-teal-100 flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-slate-900 truncate">
-                          {item.studentName}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {item.className ? `${item.className} · ` : ''}
-                          {item.examTitle}
-                        </div>
-                      </div>
-                      <span className="font-mono text-xs font-bold text-teal-700 shrink-0 tabular-nums">
-                        10/10
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Sub-column 2: Top XP tuần cao nhất (Theme-matched highlight card) */}
-            <div className={`rounded-2xl p-4 flex flex-col gap-3 ${topXpCardClass}`}>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                  <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
-                  <span>Top XP tuần cao nhất</span>
-                </div>
-                <span className="text-[11px] font-semibold text-amber-100 tabular-nums shrink-0">
-                  Top {Math.min(5, recognitionSummary.topWeeklyXp.length)}
-                </span>
-              </div>
-
-              {recognitionSummary.topWeeklyXp.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center py-8 text-center text-xs text-amber-50">
-                  Chưa có học sinh ghi nhận XP trong tuần {recognitionSummary.weekLabel}.
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-[340px] overflow-y-auto pr-0.5">
-                  {recognitionSummary.topWeeklyXp.slice(0, 5).map((item, idx) => (
-                    <div
-                      key={`${item.classId}_${item.studentId}`}
-                      className="px-3 py-2.5 rounded-xl bg-white text-slate-900 flex items-center justify-between gap-2 shadow-xs"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-6 h-6 rounded-full text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums ${
-                            idx === 0
-                              ? 'bg-amber-400 text-amber-950'
-                              : idx === 1
-                                ? 'bg-slate-200 text-slate-800'
-                                : idx === 2
-                                  ? 'bg-orange-100 text-orange-900'
-                                  : 'bg-amber-50 text-[#B45309]'
-                          }`}
-                        >
-                          {idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-900 truncate">
-                            {item.studentName}
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate">
-                            Lớp {item.className} · {item.kpiStatusLabel}
-                          </div>
-                        </div>
-                      </div>
-                      <span className={`font-mono text-xs font-bold shrink-0 tabular-nums ${accentTextClass}`}>
-                        {item.weeklyXp.toLocaleString('vi-VN')} XP
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Sub-column 3: Chăm chỉ (Streak >= 5 ngày) (Soft gray border card) */}
-            <div className="rounded-2xl bg-slate-50/70 border border-slate-200 p-4 flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                  <Flame className="w-4 h-4 text-orange-500 shrink-0" />
-                  <span>Chăm chỉ (Streak ≥ 5 ngày)</span>
-                </div>
-                <span className="text-[11px] font-bold text-slate-500 tabular-nums shrink-0">
-                  {recognitionSummary.longStreaks.length} HS
-                </span>
-              </div>
-
-              {recognitionSummary.longStreaks.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center py-8 text-center gap-2">
-                  <div className="w-9 h-9 rounded-full bg-white border border-slate-200 flex items-center justify-center text-orange-400">
-                    <Flame className="w-4 h-4" />
-                  </div>
-                  <p className="text-xs text-slate-500">
-                    Chưa có học sinh đạt chuỗi 5 ngày liên tiếp.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-[340px] overflow-y-auto pr-0.5">
-                  {recognitionSummary.longStreaks.slice(0, 7).map((item) => (
-                    <div
-                      key={`${item.classId}_${item.studentId}`}
-                      className="px-3 py-2.5 rounded-xl bg-white border border-slate-200/80 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-slate-900 truncate">
-                          {item.studentName}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                          Lớp {item.className} · {item.weeklyXp} XP
-                        </div>
-                      </div>
-                      <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-orange-600 shrink-0 tabular-nums">
-                        <Flame className="w-3.5 h-3.5" />
-                        {item.streakCount}d
-                      </span>
-                    </div>
-                  ))}
-                </div>
+          {/* Slim Quick Actions Strip keeping all existing utilities one click away */}
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-500">
+              Hiển thị mặc định tối đa 4 mục mỗi nhóm để đối chiếu nhanh.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportWeeklyReport}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Xuất báo cáo tuần</span>
+              </button>
+              {onOpenParentMessages && (
+                <button
+                  type="button"
+                  onClick={onOpenParentMessages}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  <span>Nhắn phụ huynh</span>
+                </button>
               )}
             </div>
           </div>
         </section>
 
-        {/* RIGHT COLUMN (30%): Hoạt động gần đây & Giám sát */}
-        <aside className="space-y-5">
-          {/* Block 1: Bài nộp mới nhất */}
-          <div className={`${cardSurfaceClass} p-5 space-y-3.5`}>
-            <div className={`flex items-center justify-between gap-2 pb-3 border-b ${isTet ? 'border-[#EED9A8]' : 'border-amber-100'}`}>
-              <h2 className={`text-sm font-bold ${headingTextClass}`}>Bài nộp mới nhất</h2>
-              <span className="text-[11px] font-medium text-slate-400 tabular-nums">
-                {latestSidebarSubs.length} gần đây
+        {/* RIGHT COLUMN (30%): Fixed-Height Stacked Panels (Bài nộp mới nhất + Lịch trình & Đề đang mở) */}
+        <aside className="flex flex-col gap-4 min-w-0">
+          {/* Block 1 (Top): Bài nộp mới nhất (max 5 dòng, có trạng thái chấm) */}
+          <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col h-[312px]`}>
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 shrink-0">
+              <h2 className="text-sm font-bold text-slate-900">Bài nộp mới nhất</h2>
+              <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                Tối đa 5 dòng{pendingEssayCount > 0 ? ` · ${pendingEssayCount} chờ chấm` : ''}
               </span>
             </div>
 
             {latestSidebarSubs.length === 0 ? (
-              <p className="text-xs text-slate-500 py-5 text-center">
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center">
                 Chưa có bài nộp nào được ghi nhận.
-              </p>
+              </div>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 pr-0.5 mt-1">
                 {latestSidebarSubs.map((sub) => {
+                  const isPending = sub.status === 'pending_essay';
                   const score10 = sub.maxScore > 0 ? (sub.totalScore / sub.maxScore) * 10 : 0;
                   const high = score10 >= 8;
                   const mid = score10 >= 5 && score10 < 8;
@@ -1357,27 +1723,37 @@ export function OverviewView({
                       key={sub.id}
                       type="button"
                       onClick={() => onOpenSubmission(sub.id)}
-                      className="w-full py-2.5 first:pt-0 last:pb-0 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50/80 -mx-2 px-2 rounded-xl transition-colors cursor-pointer"
+                      className="w-full py-2 first:pt-1 last:pb-1 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50 -mx-1.5 px-1.5 rounded-lg transition-colors cursor-pointer"
                     >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-slate-900 truncate">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
                           {sub.studentName}
                           {sub.className ? (
-                            <span className="font-medium text-slate-500"> · {sub.className}</span>
+                            <span className="font-normal text-slate-500"> · {sub.className}</span>
                           ) : null}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {sub.examTitle}
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5 flex items-center gap-1.5">
+                          <span className="truncate">{sub.examTitle}</span>
+                          <span aria-hidden="true" className="text-slate-300 shrink-0">·</span>
+                          <span
+                            className={`shrink-0 font-semibold ${
+                              isPending ? 'text-amber-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {isPending ? 'Chờ chấm tự luận' : 'Đã chấm'}
+                          </span>
                         </div>
                       </div>
                       <div className="text-right shrink-0">
                         <div
                           className={`font-mono text-xs font-bold tabular-nums ${
-                            high
-                              ? 'text-emerald-600'
-                              : mid
-                                ? 'text-[#2563EB]'
-                                : 'text-rose-600'
+                            isPending
+                              ? 'text-amber-700'
+                              : high
+                                ? 'text-emerald-600'
+                                : mid
+                                  ? 'text-[#2563EB]'
+                                  : 'text-rose-600'
                           }`}
                         >
                           {formatScore(sub.totalScore)}/{formatScore(sub.maxScore)}
@@ -1393,42 +1769,42 @@ export function OverviewView({
             )}
           </div>
 
-          {/* Block 2: Lịch trình & Đề đang mở */}
-          <div className={`${cardSurfaceClass} p-5 space-y-3.5`}>
-            <div className={`flex items-center justify-between gap-2 pb-3 border-b ${isTet ? 'border-[#EED9A8]' : 'border-amber-100'}`}>
+          {/* Block 2 (Bottom): Lịch trình & Đề đang mở (Fixed height, internal scroll) */}
+          <div className={`${cardSurfaceClass} p-4 sm:p-5 flex flex-col h-[272px]`}>
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-1.5">
-                <CalendarClock className={`w-4 h-4 shrink-0 ${accentTextClass}`} />
-                <h2 className={`text-sm font-bold ${headingTextClass}`}>Lịch trình &amp; Đề đang mở</h2>
+                <CalendarClock className="w-4 h-4 shrink-0 text-[#2563EB]" />
+                <h2 className="text-sm font-bold text-slate-900">Lịch trình &amp; Đề đang mở</h2>
               </div>
-              <span className="text-[11px] font-medium text-slate-400 tabular-nums">
-                {publishedExamsCount} mở
+              <span className="text-[11px] font-semibold text-emerald-700 tabular-nums shrink-0">
+                {publishedExamsCount} mở · {exams.length} đề
               </span>
             </div>
 
             {scheduleExams.length === 0 ? (
-              <p className="text-xs text-slate-500 py-5 text-center">
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-500 text-center">
                 Chưa có đề kiểm tra nào trong hệ thống.
-              </p>
+              </div>
             ) : (
-              <div className={`divide-y ${isTet ? 'divide-[#F0DFB7]' : 'divide-amber-50'}`}>
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100 pr-0.5 mt-1">
                 {scheduleExams.map((exam) => (
                   <button
                     key={exam.id}
                     type="button"
                     onClick={() => onOpenExam(exam.id)}
-                    className="w-full py-2.5 first:pt-0 last:pb-0 text-left flex items-center justify-between gap-2.5 hover:bg-amber-50/50 -mx-2 px-2 rounded-xl transition-colors cursor-pointer"
+                    className="w-full py-2 first:pt-1 last:pb-1 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50 -mx-1.5 px-1.5 rounded-lg transition-colors cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <div className={`text-xs font-semibold truncate ${headingTextClass}`}>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-slate-900 truncate">
                         {exam.title}
                       </div>
-                      <div className="text-[11px] text-[#7A5B3A] mt-0.5 tabular-nums">
+                      <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
                         {exam.examCode || 'Chưa đặt mã'} · {exam.durationMinutes} phút
                       </div>
                     </div>
                     <span
                       className={`text-[11px] font-semibold shrink-0 whitespace-nowrap ${
-                        exam.isPublished ? 'text-emerald-600' : 'text-amber-700'
+                        exam.isPublished ? 'text-emerald-700' : 'text-amber-700'
                       }`}
                     >
                       {exam.isPublished ? 'Đang mở' : 'Hẹn giờ'}
@@ -1437,30 +1813,6 @@ export function OverviewView({
                 ))}
               </div>
             )}
-          </div>
-
-          {/* Block 3: Tiện ích nhanh (2 clean buttons) */}
-          <div className={`${cardSurfaceClass} p-5 space-y-3`}>
-            <h2 className={`text-sm font-bold ${headingTextClass}`}>Tiện ích nhanh</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2.5">
-              <button
-                type="button"
-                onClick={handleExportWeeklyReport}
-                className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer shadow-xs ${primaryBtnClass}`}
-              >
-                <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                <span>Xuất báo cáo tuần</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenParentMessages}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <MessageSquare className="w-4 h-4 text-[#2563EB] shrink-0" />
-                <span>Nhắn phụ huynh</span>
-              </button>
-            </div>
           </div>
         </aside>
       </div>

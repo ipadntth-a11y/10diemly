@@ -6,6 +6,11 @@ import {
   getCertificateBadgeArtworkId,
   getKnowledgeTitleArtworkId,
 } from './ChristmasBadgeArtwork';
+import {
+  getTetCertificateBadgeArt,
+  getTetKnowledgeBadgeArt,
+  TetBadgeMedallion,
+} from './TetBadgeArtwork';
 
 export interface UnlockCelebrationItem {
   key: string;
@@ -72,6 +77,10 @@ export function UnlockCelebrationModal({
     item.kind === 'title'
       ? getKnowledgeTitleArtworkId(item.id)
       : getCertificateBadgeArtworkId(item.id);
+  const tetArt =
+    item.kind === 'title'
+      ? getTetKnowledgeBadgeArt(item.id)
+      : getTetCertificateBadgeArt(item.id);
 
   return (
     <div
@@ -106,7 +115,15 @@ export function UnlockCelebrationModal({
             </span>
           </div>
 
-          {effectiveTheme === 'christmas' ? (
+          {effectiveTheme === 'tet' ? (
+            <div className="mx-auto mb-3 flex justify-center">
+              <TetBadgeMedallion
+                src={tetArt.src}
+                alt={item.title}
+                className="w-28 h-28"
+              />
+            </div>
+          ) : effectiveTheme === 'christmas' ? (
             <div className="mx-auto mb-3 flex justify-center">
               <ChristmasBadgeArtwork
                 artworkId={artworkId}

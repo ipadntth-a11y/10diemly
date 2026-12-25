@@ -21,6 +21,7 @@ import { maskStudentDisplayName } from '../utils/studentPrivacy';
 import { getCurrentWeekWindow } from '../utils/weeklyKpi';
 import { ChristmasSantaHatOverlay } from './Christmas3DIcons';
 import { StudentAvatarSvg } from './StudentAvatarSvg';
+import { TetNameFrameBanner } from './TetNameFrameAssets';
 import { sanitizeAvatarConfig, type StudentAvatarConfig } from '../utils/studentAvatar';
 
 type LeaderboardTab = 'weekly_xp' | 'total_xp' | 'streak';
@@ -412,7 +413,7 @@ export function ClassLeaderboardView({
     <div
       className={`relative rounded-3xl border p-4 sm:p-6 space-y-5 overflow-hidden ${
         isTet
-          ? 'bg-gradient-to-b from-[#FFFDF7] via-[#FFF6E3] to-[#FDEEC9] border-[#E5C886] shadow-[0_18px_38px_-18px_rgba(120,24,18,0.22)]'
+          ? 'bg-gradient-to-b from-[#FFFDF7] via-[#FFF8E8] to-[#FDF1D6] border-[#E7CFA0] shadow-[0_18px_38px_-18px_rgba(120,24,18,0.22)]'
           : isChristmas
             ? 'bg-gradient-to-b from-[#FDFBF4] via-[#FBF7EE] to-[#F5EEDD] border-[#EAE0CC] shadow-[0_18px_38px_-18px_rgba(120,90,34,0.22)]'
             : isExam
@@ -420,7 +421,7 @@ export function ClassLeaderboardView({
               : 'bg-gradient-to-b from-white via-[#F8FAFF] to-[#EEF2FF]/70 border-indigo-100 shadow-[0_18px_38px_-18px_rgba(79,70,229,0.16)]'
       }`}
     >
-      {/* Soft warm top sheen */}
+      {/* Soft warm top sheen + subtle corner blossoms for Tet */}
       <div
         className={`pointer-events-none absolute inset-x-0 top-0 h-40 ${
           isChristmas || isTet
@@ -428,6 +429,22 @@ export function ClassLeaderboardView({
             : 'bg-[radial-gradient(ellipse_at_top,rgba(224,231,255,0.45),transparent_70%)]'
         }`}
       />
+      {isTet && (
+        <>
+          <img
+            src="/assets/aistudio/tet/card_blossom_corner.png"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute -top-2 -right-3 w-28 sm:w-36 h-auto object-contain mix-blend-multiply opacity-65 z-0"
+          />
+          <img
+            src="/assets/aistudio/tet/card_blossom_corner.png"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute -bottom-3 -left-3 w-24 sm:w-32 h-auto object-contain mix-blend-multiply opacity-55 rotate-180 z-0"
+          />
+        </>
+      )}
 
       {/* Top Title Row (matching clean minimalist header in reference) */}
       <header className="relative z-10 flex flex-wrap items-center justify-between gap-3">
@@ -464,7 +481,11 @@ export function ClassLeaderboardView({
 
       {/* Cream 3-Tab Pill Container */}
       <div
-        className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-[#EFE5D1]/90 border border-[#DFCEB2] shadow-inner"
+        className={`relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1.5 rounded-2xl border shadow-inner ${
+          isTet
+            ? 'bg-[#F7ECD7]/90 border-[#E5D3B3]'
+            : 'bg-[#EFE5D1]/90 border-[#DFCEB2]'
+        }`}
         role="tablist"
         aria-label="Bộ lọc bảng xếp hạng lớp"
       >
@@ -486,19 +507,25 @@ export function ClassLeaderboardView({
               onClick={() => setActiveTab(tab.id)}
               className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer whitespace-nowrap ${
                 active
-                  ? 'bg-gradient-to-r from-[#5B72F8] via-[#7B57F5] to-[#984CF6] text-white shadow-[0_6px_14px_-4px_rgba(99,70,229,0.58)] ring-1 ring-white/30'
+                  ? isTet
+                    ? 'bg-gradient-to-r from-[#F59E0B] via-[#FB7185] to-[#F97316] text-white shadow-[0_6px_16px_-4px_rgba(249,115,22,0.5)] ring-1 ring-white/40'
+                    : 'bg-gradient-to-r from-[#5B72F8] via-[#7B57F5] to-[#984CF6] text-white shadow-[0_6px_14px_-4px_rgba(99,70,229,0.58)] ring-1 ring-white/30'
                   : 'text-[#3B2814] hover:bg-white/45'
               }`}
             >
               <Icon
                 className={`w-4 h-4 shrink-0 ${
                   active
-                    ? 'text-[#FDE68A]'
+                    ? isTet
+                      ? 'text-[#FFFBEB]'
+                      : 'text-[#FDE68A]'
                     : tab.id === 'total_xp'
                       ? 'text-[#C28A1B]'
                       : tab.id === 'streak'
                         ? 'text-[#EA580C]'
-                        : 'text-[#6D28D9]'
+                        : isTet
+                          ? 'text-[#EA580C]'
+                          : 'text-[#6D28D9]'
                 }`}
               />
               <span className="truncate">{tab.label}</span>
@@ -605,12 +632,30 @@ export function ClassLeaderboardView({
                   </div>
 
                   <div className="min-w-0 space-y-1">
-                    <h3 className="text-lg sm:text-xl font-black text-white truncate drop-shadow-[0_1px_2px_rgba(74,44,4,0.58)]">
-                      {selfRow.displayName}
-                    </h3>
-                    <div className="text-xs font-bold text-[#FFF3C4] truncate drop-shadow-[0_1px_1px_rgba(74,44,4,0.45)]">
-                      Cấp {selfRow.level} ({selfRow.rankInfo.title})
-                    </div>
+                    {(() => {
+                      const selfFrameMeta = getNameFrameMeta(selfRow.equippedFrameId);
+                      if (isTet && selfFrameMeta) {
+                        return (
+                          <TetNameFrameBanner
+                            frame={selfFrameMeta}
+                            name={selfRow.displayName}
+                            subtext={`Cấp ${selfRow.level} · ${selfRow.rankInfo.title}`}
+                            level={selfRow.level}
+                            size="md"
+                          />
+                        );
+                      }
+                      return (
+                        <>
+                          <h3 className="text-lg sm:text-xl font-black text-white truncate drop-shadow-[0_1px_2px_rgba(74,44,4,0.58)]">
+                            {selfRow.displayName}
+                          </h3>
+                          <div className="text-xs font-bold text-[#FFF3C4] truncate drop-shadow-[0_1px_1px_rgba(74,44,4,0.45)]">
+                            Cấp {selfRow.level} ({selfRow.rankInfo.title})
+                          </div>
+                        </>
+                      );
+                    })()}
                     {(selfRow.pinnedTitleLabel || selfRow.pinnedCertBadgeLabel) && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         {selfRow.pinnedTitleLabel && (
@@ -673,7 +718,11 @@ export function ClassLeaderboardView({
 
       {/* Top 3 Real Extracted Image Podium Frames (no baked-in text) */}
       {topThree.length > 0 && (
-        <section className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-5 pt-2 items-stretch">
+        <section
+          className={`relative z-10 grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-5 pt-2 ${
+            isTet ? 'items-center md:items-end' : 'items-stretch'
+          }`}
+        >
           {topThree.map((row, idx) => {
             const rankNum = (idx + 1) as 1 | 2 | 3;
             const frameMeta = getNameFrameMeta(row.equippedFrameId);
@@ -710,12 +759,160 @@ export function ClassLeaderboardView({
                       shadow: 'drop-shadow-[0_12px_20px_rgba(154,88,38,0.28)]',
                     };
 
+            if (isTet) {
+              const tetPodium =
+                rankNum === 1
+                  ? {
+                      frameSrc: '/assets/aistudio/tet_frames/podium_rank1_gold.png',
+                      aspectClass: 'aspect-[310/322] max-w-[330px]',
+                      orderClass: 'order-1 md:order-2',
+                      tabTop: '20.8%',
+                      pillClass:
+                        'bg-gradient-to-r from-[#FDE68A]/95 to-[#FCD34D]/95 text-[#6D3F08] border border-[#D9A136]/65 shadow-2xs',
+                      medalColor: 'text-[#B45309]',
+                      ringCenter: { left: '50%', top: '45.19%', width: '28.5%' },
+                      infoInset: 'top-[61.6%] bottom-[5.8%]',
+                      avatarBg: 'bg-gradient-to-br from-[#FEF3C7] via-[#FDE68A] to-[#F59E0B] text-[#5C3A06]',
+                      shadow: 'drop-shadow-[0_14px_24px_rgba(180,120,20,0.28)]',
+                    }
+                  : rankNum === 2
+                    ? {
+                        frameSrc: '/assets/aistudio/tet_frames/podium_rank2_silver.png',
+                        aspectClass: 'aspect-square max-w-[318px]',
+                        orderClass: 'order-2 md:order-1',
+                        tabTop: '11.4%',
+                        pillClass:
+                          'bg-gradient-to-r from-[#EEF2F7] to-[#E2E8F0] text-[#334155] border border-[#94A3B8]/55 shadow-2xs',
+                        medalColor: 'text-[#475569]',
+                        ringCenter: { left: '49.84%', top: '34.25%', width: '27.6%' },
+                        infoInset: 'top-[49.5%] bottom-[5.5%]',
+                        avatarBg: 'bg-gradient-to-br from-[#E2E8F0] via-[#F1F5F9] to-[#CBD5E1] text-[#334155]',
+                        shadow: 'drop-shadow-[0_12px_20px_rgba(71,85,105,0.22)]',
+                      }
+                    : {
+                        frameSrc: '/assets/aistudio/tet_frames/podium_rank3_rose.png',
+                        aspectClass: 'aspect-square max-w-[318px]',
+                        orderClass: 'order-3 md:order-3',
+                        tabTop: '11.4%',
+                        pillClass:
+                          'bg-gradient-to-r from-[#FDE6D8] to-[#FAD3BE] text-[#6D321B] border border-[#D49576]/60 shadow-2xs',
+                        medalColor: 'text-[#B45328]',
+                        ringCenter: { left: '49.84%', top: '34.25%', width: '27.6%' },
+                        infoInset: 'top-[49.5%] bottom-[5.5%]',
+                        avatarBg: 'bg-gradient-to-br from-[#FDE7D4] via-[#F7D7B9] to-[#E9B990] text-[#4B250B]',
+                        shadow: 'drop-shadow-[0_12px_20px_rgba(166,94,68,0.22)]',
+                      };
+
+              return (
+                <div
+                  key={row.key}
+                  className={`relative w-full mx-auto transition-transform hover:-translate-y-0.5 ${tetPodium.aspectClass} ${tetPodium.orderClass}`}
+                >
+                  {/* Circular Student Avatar tucked snugly behind the ornate PNG circular bezel */}
+                  <div
+                    title={frameMeta ? frameMeta.name : levelBorder.label}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 aspect-square z-10"
+                    style={{
+                      left: tetPodium.ringCenter.left,
+                      top: tetPodium.ringCenter.top,
+                      width: tetPodium.ringCenter.width,
+                    }}
+                  >
+                    <div
+                      className={`w-full h-full rounded-full overflow-hidden flex items-center justify-center font-black text-xl sm:text-2xl ${tetPodium.avatarBg}`}
+                    >
+                      {row.avatarConfig ? (
+                        <StudentAvatarSvg config={row.avatarConfig} className="w-full h-full" />
+                      ) : (
+                        row.initials
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Cleaned Ornate Textless Frame PNG on z-20 so laurel wreath & corner blossoms wrap avatar */}
+                  <img
+                    src={tetPodium.frameSrc}
+                    alt=""
+                    aria-hidden="true"
+                    className={`pointer-events-none select-none absolute inset-0 w-full h-full object-fill z-20 ${tetPodium.shadow}`}
+                  />
+
+                  {/* Dynamic Rank Pill in top clean parchment slot */}
+                  <div
+                    className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex items-center gap-1.5 whitespace-nowrap"
+                    style={{ top: tetPodium.tabTop }}
+                  >
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-black tracking-wide ${tetPodium.pillClass}`}
+                    >
+                      {rankNum === 1 ? (
+                        <Crown className={`w-3.5 h-3.5 ${tetPodium.medalColor}`} />
+                      ) : (
+                        <Medal className={`w-3.5 h-3.5 ${tetPodium.medalColor}`} />
+                      )}
+                      <span>Hạng #{rankNum}</span>
+                    </span>
+                    {row.isSelf && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#7C3AED] text-white text-[10px] font-extrabold uppercase shadow-xs">
+                        Em
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Dynamic Student Identity, Badges & Stats inside lower clean card interior */}
+                  <div
+                    className={`absolute inset-x-[8.5%] ${tetPodium.infoInset} z-30 flex flex-col items-center justify-between text-center gap-0.5`}
+                  >
+                    <div className="w-full space-y-0.5 min-w-0">
+                      <h4 className="text-[15px] sm:text-base font-black text-[#3B2814] truncate leading-tight">
+                        {row.displayName}
+                      </h4>
+                      <p className="text-[11px] font-bold text-[#7A6245] truncate leading-tight">
+                        Cấp {row.level} · {row.rankInfo.title}
+                      </p>
+                      {(row.pinnedTitleLabel || row.pinnedCertBadgeLabel) && (
+                        <div className="flex flex-col items-center justify-center gap-1 pt-0.5">
+                          {row.pinnedTitleLabel && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9.5px] sm:text-[10px] font-extrabold max-w-full truncate shadow-2xs ${getTierPillClass(
+                                row.pinnedTitleTier
+                              )}`}
+                            >
+                              <Trophy className="w-2.5 h-2.5 opacity-80 shrink-0" />
+                              <span className="truncate">{row.pinnedTitleLabel}</span>
+                            </span>
+                          )}
+                          {row.pinnedCertBadgeLabel && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9.5px] sm:text-[10px] font-extrabold max-w-full truncate shadow-2xs ${getTierPillClass(
+                                row.pinnedCertBadgeTier
+                              )}`}
+                            >
+                              <span className="shrink-0">{row.pinnedCertBadgeEmoji || '🏅'}</span>
+                              <span className="truncate">{row.pinnedCertBadgeLabel}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="w-full space-y-0.5 pt-1.5 border-t border-[#C8B28E]/45">
+                      {renderPodiumMetricLine(row)}
+                      <div className="inline-flex items-center gap-1 text-xs font-extrabold text-[#C2410C] tabular-nums">
+                        <Flame className="w-3.5 h-3.5 text-[#F97316] fill-[#FDBA74]" />
+                        <span>{row.streak} ngày</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
             const modernRankTheme =
               rankNum === 1
                 ? {
-                    cardClass: isTet
-                      ? 'tet-gold-card-selected'
-                      : 'bg-gradient-to-b from-[#FFFDF2] via-[#FFF8DB] to-[#FDEEC2] border-2 border-amber-400 shadow-[0_14px_26px_-14px_rgba(180,130,20,0.42)]',
+                    cardClass:
+                      'bg-gradient-to-b from-[#FFFDF2] via-[#FFF8DB] to-[#FDEEC2] border-2 border-amber-400 shadow-[0_14px_26px_-14px_rgba(180,130,20,0.42)]',
                     pillClass: 'bg-gradient-to-r from-[#FDE68A] to-[#F59E0B] text-[#5C3A06] border border-amber-500/40',
                     ringClass: 'ring-4 ring-amber-300/90 shadow-md',
                     avatarBg: 'bg-gradient-to-br from-[#FEF3C7] via-[#FDE68A] to-[#F59E0B] text-[#5C3A06]',
@@ -723,18 +920,16 @@ export function ClassLeaderboardView({
                   }
                 : rankNum === 2
                   ? {
-                      cardClass: isTet
-                        ? 'tet-card-idle'
-                        : 'bg-gradient-to-b from-white via-slate-50 to-slate-100/90 border-2 border-slate-300 shadow-[0_12px_22px_-14px_rgba(71,85,105,0.28)]',
+                      cardClass:
+                        'bg-gradient-to-b from-white via-slate-50 to-slate-100/90 border-2 border-slate-300 shadow-[0_12px_22px_-14px_rgba(71,85,105,0.28)]',
                       pillClass: 'bg-slate-200 text-slate-800 border border-slate-300',
                       ringClass: 'ring-4 ring-slate-300 shadow-sm',
                       avatarBg: 'bg-gradient-to-br from-[#E2E8F0] via-[#F1F5F9] to-[#CBD5E1] text-[#334155]',
                       medalColor: 'text-[#475569]',
                     }
                   : {
-                      cardClass: isTet
-                        ? 'tet-card-idle'
-                        : 'bg-gradient-to-b from-[#FFFBF6] via-[#FFF4E8] to-[#FBE8D3] border-2 border-[#E0A976] shadow-[0_12px_22px_-14px_rgba(154,88,38,0.28)]',
+                      cardClass:
+                        'bg-gradient-to-b from-[#FFFBF6] via-[#FFF4E8] to-[#FBE8D3] border-2 border-[#E0A976] shadow-[0_12px_22px_-14px_rgba(154,88,38,0.28)]',
                       pillClass: 'bg-[#F8DEC4] text-[#5C2D0C] border border-[#D99B66]',
                       ringClass: 'ring-4 ring-[#E5B07F] shadow-sm',
                       avatarBg: 'bg-gradient-to-br from-[#FDE7D4] via-[#F7D7B9] to-[#E9B990] text-[#4B250B]',
@@ -797,12 +992,25 @@ export function ClassLeaderboardView({
                   </div>
 
                   <div className="relative z-10 w-full space-y-1 min-w-0">
-                    <h4 className="text-base font-black text-[#3B2814] truncate leading-tight">
-                      {row.displayName}
-                    </h4>
-                    <p className="text-xs font-bold text-[#7A6245] truncate">
-                      Cấp {row.level} · {row.rankInfo.title}
-                    </p>
+                    {isTet && frameMeta ? (
+                      <TetNameFrameBanner
+                        frame={frameMeta}
+                        name={row.displayName}
+                        subtext={`Cấp ${row.level} · ${row.rankInfo.title}`}
+                        level={row.level}
+                        size="sm"
+                        className="w-full mx-auto"
+                      />
+                    ) : (
+                      <>
+                        <h4 className="text-base font-black text-[#3B2814] truncate leading-tight">
+                          {row.displayName}
+                        </h4>
+                        <p className="text-xs font-bold text-[#7A6245] truncate">
+                          Cấp {row.level} · {row.rankInfo.title}
+                        </p>
+                      </>
+                    )}
                     {(row.pinnedTitleLabel || row.pinnedCertBadgeLabel) && (
                       <div className="flex flex-wrap items-center justify-center gap-1 pt-0.5">
                         {row.pinnedTitleLabel && (
@@ -1000,10 +1208,20 @@ export function ClassLeaderboardView({
                       )}
                     </div>
 
-                    <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="text-sm font-black text-[#3B2814] truncate">
-                        {row.displayName}
-                      </span>
+                    <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      {isTet && frameMeta ? (
+                        <TetNameFrameBanner
+                          frame={frameMeta}
+                          name={row.displayName}
+                          subtext={frameMeta.shortTag}
+                          level={row.level}
+                          size="sm"
+                        />
+                      ) : (
+                        <span className="text-sm font-black text-[#3B2814] truncate">
+                          {row.displayName}
+                        </span>
+                      )}
                       {row.isSelf && (
                         <span className="px-1.5 py-0.5 rounded-md bg-[#7C3AED] text-white text-[10px] font-extrabold">
                           Em
@@ -1029,7 +1247,7 @@ export function ClassLeaderboardView({
                           <span>{row.pinnedCertBadgeLabel}</span>
                         </span>
                       )}
-                      {frameMeta && (
+                      {frameMeta && !isTet && (
                         <span
                           className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/85 border border-black/10 ${frameMeta.pillTextClass}`}
                         >

@@ -46,6 +46,13 @@ import {
   getKnowledgeTitleArtworkId,
 } from './ChristmasBadgeArtwork';
 import {
+  getTetCertificateBadgeArt,
+  getTetHonorBadgeArt,
+  getTetKnowledgeBadgeArt,
+  TetBadgeMedallion,
+} from './TetBadgeArtwork';
+import { TetNameFrameBanner } from './TetNameFrameAssets';
+import {
   analyzeStudentProgressWithAi,
   type AnalyzeStudentProgressOutput,
 } from '../services/geminiService';
@@ -1055,16 +1062,27 @@ export function StudentProgressView({
 
             <div className="flex flex-wrap items-center gap-2.5">
               {equippedFrame ? (
-                <div
-                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl ${equippedFrame.containerClass}`}
-                >
-                  <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
-                    {studentName || 'Học sinh'}
-                  </h1>
-                  <span className={`text-[11px] font-extrabold ${equippedFrame.pillTextClass}`}>
-                    · {equippedFrame.shortTag}
-                  </span>
-                </div>
+                effectiveTheme === 'tet' ? (
+                  <TetNameFrameBanner
+                    frame={equippedFrame}
+                    name={studentName || 'Học sinh'}
+                    subtext={`${equippedFrame.shortTag} · Cấp ${progression.currentRank.level}`}
+                    avatarConfig={rewardState?.avatarConfig}
+                    level={progression.currentRank.level}
+                    size="lg"
+                  />
+                ) : (
+                  <div
+                    className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl ${equippedFrame.containerClass}`}
+                  >
+                    <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
+                      {studentName || 'Học sinh'}
+                    </h1>
+                    <span className={`text-[11px] font-extrabold ${equippedFrame.pillTextClass}`}>
+                      · {equippedFrame.shortTag}
+                    </span>
+                  </div>
+                )
               ) : (
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1E1B4B]">
                   {studentName || 'Học sinh'}
@@ -1164,7 +1182,13 @@ export function StudentProgressView({
         {/* 3 Distinct Recognition Tiers */}
         <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-3.5">
           {/* Tier 1: Account Level (3-year XP) */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+          <div
+            className={`relative overflow-hidden rounded-2xl text-white p-4 shadow-md flex flex-col justify-between gap-2.5 ${
+              effectiveTheme === 'tet'
+                ? 'bg-gradient-to-br from-[#8F1D1D] via-[#B4251E] to-[#6E1212] border border-[#E8B84E]/80'
+                : 'bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 border-t-4 border-t-white/90'
+            }`}
+          >
             {effectiveTheme === 'christmas' && (
               <div className="absolute inset-y-0 right-0 pointer-events-none opacity-95">
                 <ChristmasBadgeArtwork
@@ -1174,16 +1198,36 @@ export function StudentProgressView({
                 />
               </div>
             )}
-            <div className={`relative z-10 flex items-start justify-between gap-2 ${effectiveTheme === 'christmas' ? 'pr-24' : ''}`}>
+            {effectiveTheme === 'tet' && (
+              <div className="absolute inset-y-0 right-2 flex items-center pointer-events-none opacity-95">
+                <TetBadgeMedallion
+                  src="/assets/aistudio/tet_badges/honor_all_rounder.png"
+                  className="w-20 h-20"
+                />
+              </div>
+            )}
+            <div
+              className={`relative z-10 flex items-start justify-between gap-2 ${
+                effectiveTheme === 'christmas'
+                  ? 'pr-24'
+                  : effectiveTheme === 'tet'
+                    ? 'pr-20'
+                    : ''
+              }`}
+            >
               <div className="space-y-0.5">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-100">
+                <div
+                  className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                    effectiveTheme === 'tet' ? 'text-[#FDE68A]' : 'text-indigo-100'
+                  }`}
+                >
                   Tầng 1 · Cấp độ Tài khoản (3 năm)
                 </div>
                 <div className="text-lg font-extrabold leading-snug">
                   Cấp {progression.currentRank.level} · {progression.currentRank.title}
                 </div>
               </div>
-              {effectiveTheme !== 'christmas' && (
+              {effectiveTheme !== 'christmas' && effectiveTheme !== 'tet' && (
                 <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
                   <Trophy className="w-5 h-5 text-amber-300" />
                 </div>
@@ -1194,7 +1238,7 @@ export function StudentProgressView({
                 <span className="text-amber-200">
                   {progression.totalXp.toLocaleString('vi-VN')} XP tích lũy
                 </span>
-                <span className="text-indigo-100">
+                <span className={effectiveTheme === 'tet' ? 'text-[#FEF3C7]' : 'text-indigo-100'}>
                   {progression.nextRank
                     ? `Còn ${progression.xpNeededForNext} XP → Cấp ${progression.nextRank.level}`
                     : 'Đỉnh cao'}
@@ -1215,8 +1259,15 @@ export function StudentProgressView({
               activePinnedTitle.tier,
               activePinnedTitle.isSupreme
             );
+            const tetKnowledgeArt = getTetKnowledgeBadgeArt(activePinnedTitle.id);
             return (
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-amber-400 via-orange-400 to-red-500 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+              <div
+                className={`relative overflow-hidden rounded-2xl text-white p-4 shadow-md flex flex-col justify-between gap-2.5 ${
+                  effectiveTheme === 'tet'
+                    ? 'bg-gradient-to-br from-[#A84308] via-[#CF6A11] to-[#7D2B05] border border-[#FDE68A]/80'
+                    : 'bg-gradient-to-br from-amber-400 via-orange-400 to-red-500 border-t-4 border-t-white/90'
+                }`}
+              >
                 {effectiveTheme === 'christmas' && (
                   <div className="absolute inset-y-0 right-0 pointer-events-none opacity-90">
                     <ChristmasBadgeArtwork
@@ -1226,13 +1277,25 @@ export function StudentProgressView({
                     />
                   </div>
                 )}
-                <div className={`relative z-10 flex items-start justify-between gap-2 ${effectiveTheme === 'christmas' ? 'pr-20' : ''}`}>
+                {effectiveTheme === 'tet' && (
+                  <div className="absolute inset-y-0 right-2 flex items-center pointer-events-none opacity-95">
+                    <TetBadgeMedallion
+                      src={tetKnowledgeArt.src}
+                      className="w-20 h-20"
+                    />
+                  </div>
+                )}
+                <div
+                  className={`relative z-10 flex items-start justify-between gap-2 ${
+                    effectiveTheme === 'christmas' || effectiveTheme === 'tet' ? 'pr-20' : ''
+                  }`}
+                >
                   <div className="space-y-0.5 min-w-0">
                     <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-50">
                       Tầng 2 · Danh hiệu Kiến thức Khối {studentGrade}
                     </div>
                     <div className="text-lg font-extrabold leading-snug text-white">
-                      {effectiveTheme === 'christmas'
+                      {effectiveTheme === 'christmas' || effectiveTheme === 'tet'
                         ? activePinnedTitle.displayTitle
                         : `${activePinnedTitle.emoji} ${activePinnedTitle.displayTitle}`}
                     </div>
@@ -1262,7 +1325,13 @@ export function StudentProgressView({
           })()}
 
           {/* Tier 3: Featured Special Badge + Frame */}
-          <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-700 text-white p-4 border-t-4 border-t-white/90 shadow-md flex flex-col justify-between gap-2.5">
+          <div
+            className={`relative overflow-hidden rounded-2xl text-white p-4 shadow-md flex flex-col justify-between gap-2.5 ${
+              effectiveTheme === 'tet'
+                ? 'bg-gradient-to-br from-[#0F5243] via-[#136F5B] to-[#083B30] border border-[#E8B84E]/80'
+                : 'bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-700 border-t-4 border-t-white/90'
+            }`}
+          >
             {effectiveTheme === 'christmas' && (
               <div className="absolute inset-y-0 right-0 pointer-events-none opacity-90">
                 <ChristmasBadgeArtwork
@@ -1278,21 +1347,39 @@ export function StudentProgressView({
                 />
               </div>
             )}
-            <div className={`relative z-10 flex items-start justify-between gap-2 ${effectiveTheme === 'christmas' ? 'pr-20' : ''}`}>
+            {effectiveTheme === 'tet' && (
+              <div className="absolute inset-y-0 right-2 flex items-center pointer-events-none opacity-95">
+                <TetBadgeMedallion
+                  src={
+                    featuredCertBadge
+                      ? getTetCertificateBadgeArt(featuredCertBadge.id).src
+                      : topHonorBadge
+                        ? getTetHonorBadgeArt(topHonorBadge.id).src
+                        : '/assets/aistudio/tet_badges/honor_score_9.png'
+                  }
+                  className="w-20 h-20"
+                />
+              </div>
+            )}
+            <div
+              className={`relative z-10 flex items-start justify-between gap-2 ${
+                effectiveTheme === 'christmas' || effectiveTheme === 'tet' ? 'pr-20' : ''
+              }`}
+            >
               <div className="space-y-0.5 min-w-0">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-100">
                   Tầng 3 · Huy hiệu Đặc biệt Nổi bật
                 </div>
                 <div className="text-lg font-extrabold leading-snug">
                   {featuredCertBadge
-                    ? effectiveTheme === 'christmas'
+                    ? effectiveTheme === 'christmas' || effectiveTheme === 'tet'
                       ? featuredCertBadge.title
                       : `${featuredCertBadge.emoji} ${featuredCertBadge.title}`
                     : topHonorBadge
-                      ? effectiveTheme === 'christmas'
+                      ? effectiveTheme === 'christmas' || effectiveTheme === 'tet'
                         ? topHonorBadge.title
                         : `${getHonorBadgeVisualStyle(topHonorBadge.id, true).emoji} ${topHonorBadge.title}`
-                      : effectiveTheme === 'christmas'
+                      : effectiveTheme === 'christmas' || effectiveTheme === 'tet'
                         ? 'Chinh phục Chứng nhận đầu tiên'
                         : '🏅 Chinh phục Chứng nhận đầu tiên'}
                 </div>
@@ -1953,6 +2040,131 @@ export function StudentProgressView({
               const titleArtId = getKnowledgeTitleArtworkId(item.id);
               const titleSpec = ARTWORK_SPECS[titleArtId];
 
+              if (effectiveTheme === 'tet') {
+                const tetKnowledge = getTetKnowledgeBadgeArt(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    className={`relative overflow-hidden rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 min-h-[250px] transition-all ${
+                      tetKnowledge.cardBgClass
+                    } ${tetKnowledge.darkText ? 'text-[#3B2814]' : 'text-white'} ${
+                      unlocked
+                        ? 'shadow-[0_10px_22px_-10px_rgba(120,24,18,0.42)] hover:-translate-y-0.5'
+                        : 'opacity-90'
+                    }`}
+                  >
+                    <img
+                      src="/assets/aistudio/tet/card_blossom_corner.png"
+                      alt=""
+                      aria-hidden="true"
+                      className={`pointer-events-none select-none absolute -top-2 -right-2 w-16 h-auto object-contain ${
+                        tetKnowledge.darkText ? 'mix-blend-multiply opacity-65' : 'opacity-25'
+                      }`}
+                    />
+
+                    <div className="relative z-10 flex items-center justify-between gap-1">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide ${
+                          tetKnowledge.darkText
+                            ? 'bg-[#7A1812]/12 text-[#7A1812] border border-[#D99E1F]/40'
+                            : 'bg-black/30 text-[#FEF3C7] border border-white/25'
+                        }`}
+                      >
+                        #{item.order} · K{item.grade}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap ${tStyle.pill}`}
+                      >
+                        {tStyle.shortLabel}
+                      </span>
+                    </div>
+
+                    <div className="relative z-10 flex justify-center py-0.5">
+                      <TetBadgeMedallion
+                        src={tetKnowledge.src}
+                        alt={item.displayTitle}
+                        className="w-24 h-24"
+                        locked={!unlocked}
+                        showLockBadge={!unlocked}
+                      />
+                    </div>
+
+                    <div className="relative z-10 space-y-2 text-center">
+                      <div className="space-y-0.5">
+                        <div className="font-extrabold text-xs leading-snug">
+                          {item.displayTitle}
+                        </div>
+                        <p
+                          className={`text-[10.5px] leading-snug line-clamp-1 ${
+                            tetKnowledge.darkText ? 'text-[#7A6245]' : 'text-white/85'
+                          }`}
+                        >
+                          {item.focusDomain}
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div
+                          className={`flex justify-between text-[10px] font-bold tabular-nums ${
+                            tetKnowledge.darkText ? 'text-[#6F5B42]' : 'text-white/90'
+                          }`}
+                        >
+                          <span>60% · 80% · 100%</span>
+                          <span>{item.pct}%</span>
+                        </div>
+                        <div
+                          className={`h-1.5 rounded-full overflow-hidden ${
+                            tetKnowledge.darkText ? 'bg-black/10' : 'bg-black/25'
+                          }`}
+                        >
+                          <div
+                            className={`h-full rounded-full ${
+                              item.tier === 'gold'
+                                ? 'bg-amber-300'
+                                : item.tier === 'silver'
+                                  ? 'bg-slate-200'
+                                  : item.tier === 'bronze'
+                                    ? 'bg-orange-300'
+                                    : tetKnowledge.darkText
+                                      ? 'bg-[#B45309]'
+                                      : 'bg-[#FDE68A]'
+                            }`}
+                            style={{ width: `${Math.max(4, item.pct)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {unlocked && onPinShowcase ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPinShowcase({ pinnedTitleId: isPinned ? null : item.id })
+                          }
+                          className={`w-full py-1 px-2 rounded-lg text-[10px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                            isPinned
+                              ? 'bg-[#DC2626] text-white shadow-xs'
+                              : tetKnowledge.darkText
+                                ? 'bg-white/90 border border-[#D99E1F]/50 text-[#5C3A06] hover:bg-amber-100'
+                                : 'bg-white/95 text-[#5C3A06] hover:bg-amber-100 shadow-xs'
+                          }`}
+                        >
+                          <Pin className="w-3 h-3" />
+                          <span>{isPinned ? 'Đang ghim trên BXH' : 'Ghim cạnh tên'}</span>
+                        </button>
+                      ) : (
+                        <div
+                          className={`text-[10px] font-bold text-center ${
+                            tetKnowledge.darkText ? 'text-[#7A6245]' : 'text-white/85'
+                          }`}
+                        >
+                          Đạt 60% để mở bậc Đồng
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
               if (effectiveTheme === 'christmas') {
                 return (
                   <div
@@ -2160,10 +2372,13 @@ export function StudentProgressView({
                 cert_theory: 'bg-gradient-to-br from-purple-500 to-indigo-600',
                 cert_exam: 'bg-gradient-to-br from-yellow-500 to-amber-600',
               };
+              const tetCert = getTetCertificateBadgeArt(cert.id);
               const cardGradientClass =
-                effectiveTheme === 'christmas'
-                  ? christmasGradientMap[cert.id] || cert.gradientClass
-                  : cert.gradientClass;
+                effectiveTheme === 'tet'
+                  ? tetCert.cardBgClass
+                  : effectiveTheme === 'christmas'
+                    ? christmasGradientMap[cert.id] || cert.gradientClass
+                    : cert.gradientClass;
               return (
                 <div key={cert.id} className="relative overflow-visible">
                   {effectiveTheme === 'christmas' && (
@@ -2174,14 +2389,32 @@ export function StudentProgressView({
                   )}
                   <div
                     className={`relative overflow-hidden rounded-2xl p-4 text-white flex flex-col justify-between gap-3 transition-transform h-full shadow-md ${cardGradientClass} ${
-                      effectiveTheme === 'christmas'
-                        ? 'border border-white/25'
-                        : `border-t-4 border-t-white/90 ${cStyle.frame}`
+                      effectiveTheme === 'tet'
+                        ? 'border'
+                        : effectiveTheme === 'christmas'
+                          ? 'border border-white/25'
+                          : `border-t-4 border-t-white/90 ${cStyle.frame}`
                     } ${unlocked ? 'hover:-translate-y-0.5' : 'opacity-95'}`}
                   >
-                    <div className="flex items-center justify-between gap-2.5">
+                    {effectiveTheme === 'tet' && (
+                      <img
+                        src="/assets/aistudio/tet/card_blossom_corner.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none select-none absolute -top-2 -right-2 w-20 h-auto object-contain opacity-25"
+                      />
+                    )}
+                    <div className="relative z-10 flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-3 min-w-0 flex-1">
-                        {effectiveTheme === 'christmas' ? (
+                        {effectiveTheme === 'tet' ? (
+                          <TetBadgeMedallion
+                            src={tetCert.src}
+                            alt={cert.title}
+                            className="w-16 h-16"
+                            locked={!unlocked}
+                            showLockBadge={!unlocked}
+                          />
+                        ) : effectiveTheme === 'christmas' ? (
                           <ChristmasCertificateIcon
                             certId={cert.id}
                             alt={cert.title}
@@ -2217,9 +2450,9 @@ export function StudentProgressView({
                       </span>
                     </div>
 
-                    <p className="text-[11px] text-white/95 leading-snug">{cert.description}</p>
+                    <p className="relative z-10 text-[11px] text-white/95 leading-snug">{cert.description}</p>
 
-                    <div className="space-y-2">
+                    <div className="relative z-10 space-y-2">
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[11px] font-bold tabular-nums text-white/95">
                           <span>{cert.progressLabel}</span>
@@ -2275,7 +2508,7 @@ export function StudentProgressView({
 
           <div
             className={`grid gap-3 ${
-              effectiveTheme === 'christmas'
+              effectiveTheme === 'christmas' || effectiveTheme === 'tet'
                 ? 'grid-cols-1 md:grid-cols-3'
                 : 'grid-cols-2 md:grid-cols-5'
             }`}
@@ -2284,6 +2517,74 @@ export function StudentProgressView({
               const vStyle = getHonorBadgeVisualStyle(badge.id, badge.unlocked);
               const honorArtId = getHonorBadgeArtworkId(badge.id);
               const honorSpec = ARTWORK_SPECS[honorArtId];
+
+              if (effectiveTheme === 'tet') {
+                const tetHonor = getTetHonorBadgeArt(badge.id);
+                return (
+                  <div
+                    key={badge.id}
+                    title={badge.description}
+                    className={`relative overflow-hidden rounded-2xl border p-3.5 shadow-sm flex items-center gap-3 min-h-[144px] h-full transition-transform ${
+                      tetHonor.cardBgClass
+                    } ${tetHonor.darkText ? 'text-[#3B2814]' : 'text-white'} ${
+                      badge.unlocked
+                        ? 'shadow-[0_10px_22px_-12px_rgba(120,24,18,0.4)] hover:-translate-y-0.5'
+                        : 'opacity-85'
+                    }`}
+                  >
+                    <img
+                      src="/assets/aistudio/tet/card_blossom_corner.png"
+                      alt=""
+                      aria-hidden="true"
+                      className={`pointer-events-none select-none absolute -top-2 -right-2 w-16 h-auto object-contain ${
+                        tetHonor.darkText ? 'mix-blend-multiply opacity-60' : 'opacity-25'
+                      }`}
+                    />
+                    <TetBadgeMedallion
+                      src={tetHonor.src}
+                      alt={badge.title}
+                      className="w-20 h-20 z-10"
+                      locked={!badge.unlocked}
+                      showLockBadge={!badge.unlocked}
+                    />
+                    <div className="relative z-10 min-w-0 flex-1 flex flex-col justify-between gap-1.5 h-full">
+                      <div className="flex items-start justify-between gap-1.5">
+                        <div className="font-extrabold text-xs sm:text-[13px] leading-snug">
+                          {badge.title}
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold shrink-0 border ${
+                            badge.unlocked
+                              ? 'bg-emerald-600 text-white border-emerald-400/70'
+                              : tetHonor.darkText
+                                ? 'bg-[#7A6245]/15 text-[#5C4527] border-[#BFA888]'
+                                : 'bg-black/35 text-white/90 border-white/25'
+                          }`}
+                        >
+                          {!badge.unlocked && <Lock className="w-2.5 h-2.5" />}
+                          <span>{badge.unlocked ? 'ĐÃ ĐẠT' : 'CHƯA ĐẠT'}</span>
+                        </span>
+                      </div>
+
+                      <p
+                        className={`text-[11px] leading-snug line-clamp-2 ${
+                          tetHonor.darkText ? 'text-[#6F5B42]' : 'text-white/90'
+                        }`}
+                      >
+                        {badge.description}
+                      </p>
+
+                      <div
+                        className={`text-[11px] font-extrabold tabular-nums ${
+                          tetHonor.darkText ? 'text-[#9A3412]' : 'text-[#FDE68A]'
+                        }`}
+                      >
+                        {badge.progressLabel}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
 
               if (effectiveTheme === 'christmas') {
                 return (

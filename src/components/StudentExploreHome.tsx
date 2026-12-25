@@ -53,6 +53,7 @@ import {
   Christmas3DGiftBox,
   ChristmasPineGarlandCorner,
 } from './Christmas3DIcons';
+import { TetNameFrameBanner } from './TetNameFrameAssets';
 
 interface StudentExploreHomeProps {
   studentName: string;
@@ -381,6 +382,24 @@ export function StudentExploreHome({
           )}
           {(() => {
             const activeFrame = getNameFrameMeta(rewardState?.equippedFrameId);
+            if (isTet && activeFrame) {
+              return (
+                <button
+                  type="button"
+                  onClick={onOpenRewardBag ?? onGoToProgress}
+                  className="cursor-pointer transition-transform hover:scale-[1.01] text-left"
+                >
+                  <TetNameFrameBanner
+                    frame={activeFrame}
+                    name={`Chào ${greetingName}`}
+                    subtext={`Cấp ${progression.currentRank.level} · ${progression.totalXp.toLocaleString('vi-VN')} XP`}
+                    avatarConfig={rewardState?.avatarConfig}
+                    level={progression.currentRank.level}
+                    size="md"
+                  />
+                </button>
+              );
+            }
             return (
               <button
                 type="button"

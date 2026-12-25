@@ -289,7 +289,7 @@ export function StudentGuideAndPrivacyView({
                 <div className="text-[11px] text-slate-500">
                   {themeSettings.particlesEnabled
                     ? effectiveTheme === 'tet'
-                      ? 'Cụm hoa đào & hoa mai nở nhẹ ở góc viền khi vào trang hoặc nhận thưởng.'
+                      ? 'Hoa đào & hoa mai nở bay theo con trỏ chuột và nở nhẹ ở góc viền (không rơi liên tục).'
                       : 'Tự động kích hoạt khi lớp chuyển sang chủ đề Tết (tôn trọng Giảm chuyển động của thiết bị).'
                     : 'Giáo viên đang tạm tắt hiệu ứng theo mùa cho toàn lớp.'}
                 </div>

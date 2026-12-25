@@ -4102,15 +4102,15 @@ export function StudentExamView({
                     )}
                     {useTetActiveFrame && (
                       <img
-                        src="/assets/aistudio/tet/nav_pill_active.png"
+                        src="/assets/aistudio/tet/nav_tab_frame.png"
                         alt=""
                         aria-hidden="true"
                         className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none drop-shadow-[0_4px_12px_rgba(40,0,0,0.45)]"
                       />
                     )}
                     <span
-                      className={`relative z-10 flex items-center gap-3 w-full ${
-                        useTetActiveFrame ? 'px-2' : 'pr-1.5'
+                      className={`relative z-10 flex items-center gap-2.5 w-full ${
+                        useTetActiveFrame ? 'px-3.5' : 'pr-1.5'
                       }`}
                     >
                       {effectiveTheme === 'christmas' ? (
@@ -4188,7 +4188,7 @@ export function StudentExamView({
               >
                 {effectiveTheme === 'tet' && (
                   <img
-                    src="/assets/aistudio/tet/nav_pill_active.png"
+                    src="/assets/aistudio/tet/nav_tab_frame.png"
                     alt=""
                     aria-hidden="true"
                     className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none drop-shadow-[0_4px_12px_rgba(40,0,0,0.45)]"
@@ -4763,7 +4763,7 @@ export function StudentExamView({
                       title={
                         effectiveTheme === 'tet'
                           ? localParticlesMuted
-                            ? 'Bật hiệu ứng hoa nở ở góc viền'
+                            ? 'Bật hiệu ứng hoa nở bay theo con trỏ chuột'
                             : 'Tắt hiệu ứng hoa nở chủ đề Tết'
                           : localParticlesMuted
                             ? 'Bật hiệu ứng tuyết rơi nhẹ theo mùa'

@@ -437,7 +437,7 @@ export function TeacherThemeView({ teacherId }: TeacherThemeViewProps) {
               Bật / Tắt hiệu ứng theo mùa (Tuyết rơi &amp; Hoa đào/mai nở)
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Hiển thị tuyết rơi rất nhẹ khi giao diện <strong>Giáng sinh</strong> bật, hoặc cụm <strong>hoa đào &amp; hoa mai nở êm ở góc viền</strong> cho chủ đề <strong>Tết Nguyên Đán</strong> (không rơi kín màn hình), và tự ẩn khi học sinh đang làm bài thi bấm giờ.
+              Hiển thị tuyết rơi rất nhẹ khi giao diện <strong>Giáng sinh</strong> bật, hoặc chế độ <strong>hoa đào &amp; hoa mai nở bay theo con trỏ chuột</strong> cùng hoa nở góc viền cho chủ đề <strong>Tết Nguyên Đán</strong> (không rơi kín màn hình), và tự ẩn khi học sinh đang làm bài thi bấm giờ.
             </p>
           </div>
 

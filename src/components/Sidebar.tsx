@@ -379,8 +379,8 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={() => handleNavClick(item.id)}
-                  className={`relative overflow-hidden w-full flex items-center gap-3 ${
-                    isTet && isActive ? 'px-5 py-2.5' : 'px-3.5 py-2.5'
+                  className={`relative overflow-visible w-full flex items-center gap-2.5 ${
+                    isTet && isActive ? 'px-5 py-2.5 min-h-[42px]' : 'px-3.5 py-2.5'
                   } rounded-2xl text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     isActive
                       ? isTet
@@ -395,10 +395,10 @@ export function Sidebar({
                 >
                   {isTet && isActive && (
                     <img
-                      src="/assets/aistudio/tet/nav_pill_active.png"
+                      src="/assets/aistudio/tet/nav_tab_frame.png"
                       alt=""
                       aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none z-0"
+                      className="absolute inset-0 w-full h-full object-fill pointer-events-none select-none drop-shadow-[0_4px_10px_rgba(40,0,0,0.4)] z-0"
                     />
                   )}
                   {isChristmas && isActive && (
