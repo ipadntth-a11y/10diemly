@@ -32,8 +32,10 @@ interface AppThemeContextValue {
   examCountdown: ExamCountdownInfo;
   shouldRenderParticles: boolean;
   localParticlesMuted: boolean;
+  bloomTrigger: number;
   setLocalParticlesMuted: (muted: boolean) => void;
   setParticlesPausedForExam: (paused: boolean) => void;
+  triggerTetBloom: () => void;
   applySavedSettingsLocally: (next: AppThemeSettings) => void;
 }
 
@@ -65,6 +67,7 @@ export function AppThemeProvider({
     readStudentParticlesMuted()
   );
   const [particlesPausedForExam, setParticlesPausedForExam] = useState(false);
+  const [bloomTrigger, setBloomTrigger] = useState(0);
 
   useEffect(() => {
     let unsub: () => void;
@@ -113,6 +116,13 @@ export function AppThemeProvider({
   const setLocalParticlesMuted = useCallback((muted: boolean) => {
     setLocalParticlesMutedState(muted);
     writeStudentParticlesMuted(muted);
+    if (!muted) {
+      setBloomTrigger((c) => c + 1);
+    }
+  }, []);
+
+  const triggerTetBloom = useCallback(() => {
+    setBloomTrigger((c) => c + 1);
   }, []);
 
   const applySavedSettingsLocally = useCallback((next: AppThemeSettings) => {
@@ -128,8 +138,10 @@ export function AppThemeProvider({
       examCountdown,
       shouldRenderParticles,
       localParticlesMuted,
+      bloomTrigger,
       setLocalParticlesMuted,
       setParticlesPausedForExam,
+      triggerTetBloom,
       applySavedSettingsLocally,
     }),
     [
@@ -139,7 +151,9 @@ export function AppThemeProvider({
       examCountdown,
       shouldRenderParticles,
       localParticlesMuted,
+      bloomTrigger,
       setLocalParticlesMuted,
+      triggerTetBloom,
       applySavedSettingsLocally,
     ]
   );
@@ -161,8 +175,10 @@ export function useAppTheme(): AppThemeContextValue {
     ),
     shouldRenderParticles: false,
     localParticlesMuted: false,
+    bloomTrigger: 0,
     setLocalParticlesMuted: () => {},
     setParticlesPausedForExam: () => {},
+    triggerTetBloom: () => {},
     applySavedSettingsLocally: () => {},
   };
 }

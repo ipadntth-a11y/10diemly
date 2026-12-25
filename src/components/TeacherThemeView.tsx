@@ -434,10 +434,10 @@ export function TeacherThemeView({ teacherId }: TeacherThemeViewProps) {
               <span>HIỆU ỨNG NỀN NHẸ NHÀNG</span>
             </div>
             <h3 className="text-base sm:text-lg font-extrabold text-[#1E1B4B]">
-              Bật / Tắt hiệu ứng hạt rơi (Tuyết &amp; Hoa đào/mai)
+              Bật / Tắt hiệu ứng theo mùa (Tuyết rơi &amp; Hoa đào/mai nở)
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Chỉ hiển thị tối đa 12 hạt rơi rất nhẹ trên nền khi giao diện <strong>Giáng sinh</strong> (tuyết rơi) hoặc <strong>Tết Nguyên Đán</strong> (cánh hoa đào/mai) đang bật, và tự tạm ẩn khi học sinh đang làm bài thi bấm giờ. Có thể tắt hoàn toàn nếu lớp dùng điện thoại cấu hình thấp.
+              Hiển thị tuyết rơi rất nhẹ khi giao diện <strong>Giáng sinh</strong> bật, hoặc cụm <strong>hoa đào &amp; hoa mai nở êm ở góc viền</strong> cho chủ đề <strong>Tết Nguyên Đán</strong> (không rơi kín màn hình), và tự ẩn khi học sinh đang làm bài thi bấm giờ.
             </p>
           </div>
 

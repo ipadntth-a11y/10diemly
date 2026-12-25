@@ -50,6 +50,7 @@ import {
   ChristmasPineGarlandCorner,
   ChristmasSantaHatOverlay,
 } from './Christmas3DIcons';
+import { TetBlossomBloomOverlay } from './TetBlossomBloomOverlay';
 import { StudentAvatarBuilderModal, type AvatarConfig } from './StudentAvatarBuilderModal';
 import { StudentAvatarSvg } from './StudentAvatarSvg';
 import { ExamFeedbackCard } from './ExamFeedbackCard';
@@ -430,6 +431,7 @@ export function StudentExamView({
     localParticlesMuted,
     setLocalParticlesMuted,
     setParticlesPausedForExam,
+    triggerTetBloom,
   } = useAppTheme();
   const [availableExams, setAvailableExams] = useState<Exam[]>([]);
   const [loadingExams, setLoadingExams] = useState(false);
@@ -1430,6 +1432,7 @@ export function StudentExamView({
     });
     setRewardState(nextState);
     if (newBoxesAdded > 0) {
+      triggerTetBloom();
       if (user?.uid && !isTeacherPreview) {
         void saveStudentGamificationToProfile(user.uid, JSON.stringify(nextState));
       }
@@ -1447,6 +1450,7 @@ export function StudentExamView({
     user?.uid,
     isTeacherPreview,
     activeMysteryBox,
+    triggerTetBloom,
   ]);
 
 
@@ -1515,6 +1519,75 @@ export function StudentExamView({
     rewardState.pinnedCertBadgeId,
     studentGradeKnowledge,
     studentCertificateBadges,
+  ]);
+
+  const totalUnlockedAchievementsCount = useMemo(
+    () =>
+      studentProgression.badges.filter((b) => b.unlocked).length +
+      studentCertificateBadges.filter((b) => b.tier !== 'locked').length +
+      studentGradeKnowledge.titles.filter((t) => t.tier !== 'locked').length,
+    [studentProgression.badges, studentCertificateBadges, studentGradeKnowledge.titles]
+  );
+
+  const prevStudentPageRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevStudentPageRef.current === null) {
+      prevStudentPageRef.current = studentPage;
+      return;
+    }
+    if (prevStudentPageRef.current !== studentPage) {
+      prevStudentPageRef.current = studentPage;
+      if (phase !== 'taking' && effectiveTheme === 'tet') {
+        triggerTetBloom();
+      }
+    }
+  }, [studentPage, phase, effectiveTheme, triggerTetBloom]);
+
+  const milestoneBloomRef = useRef<{
+    studentKey: string;
+    hydrated: boolean;
+    level: number;
+    unlockedCount: number;
+  }>({
+    studentKey: '',
+    hydrated: false,
+    level: 1,
+    unlockedCount: 0,
+  });
+
+  useEffect(() => {
+    if (journalLoading || !journalHasHydratedOnce) return;
+    const currentLevel = studentProgression.currentRank.level;
+    const currentUnlocked = totalUnlockedAchievementsCount;
+    const prev = milestoneBloomRef.current;
+
+    if (!prev.hydrated || prev.studentKey !== studentJournalKey) {
+      milestoneBloomRef.current = {
+        studentKey: studentJournalKey,
+        hydrated: true,
+        level: currentLevel,
+        unlockedCount: currentUnlocked,
+      };
+      return;
+    }
+
+    if (currentLevel > prev.level || currentUnlocked > prev.unlockedCount) {
+      triggerTetBloom();
+    }
+
+    milestoneBloomRef.current = {
+      studentKey: studentJournalKey,
+      hydrated: true,
+      level: currentLevel,
+      unlockedCount: currentUnlocked,
+    };
+  }, [
+    journalLoading,
+    journalHasHydratedOnce,
+    studentJournalKey,
+    studentProgression.currentRank.level,
+    totalUnlockedAchievementsCount,
+    triggerTetBloom,
   ]);
 
   // Record today's login activity & sync canonical Firestore-derived XP + Streak snapshot to classRoster
@@ -1593,10 +1666,11 @@ export function StudentExamView({
       const outcome = openPendingMysteryBox(studentJournalKey, boxId);
       if (outcome) {
         persistAndSyncRewards(outcome.state);
+        triggerTetBloom();
       }
       return outcome;
     },
-    [studentJournalKey, persistAndSyncRewards]
+    [studentJournalKey, persistAndSyncRewards, triggerTetBloom]
   );
 
   const handleToggleDoubleXpArmed = useCallback(
@@ -4459,7 +4533,8 @@ export function StudentExamView({
         </aside>
       )}
 
-      <div className="flex-1 min-w-0 max-w-full flex flex-col">
+      <div className="flex-1 min-w-0 max-w-full flex flex-col relative">
+        <TetBlossomBloomOverlay enabled={phase !== 'taking'} hasLeftSidebar={phase !== 'taking'} />
         {/* Top Bar: Full Exam Timer Header (when taking) OR Bright Header Bar (when browsing) */}
         {phase === 'taking' ? (
           <header className="bg-gradient-to-r from-[#312E81] via-[#3730A3] to-[#4338CA] text-white border-b border-indigo-400/30 px-2.5 sm:px-4 md:px-6 min-h-14 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30 shadow-xs w-full max-w-full">
@@ -4636,14 +4711,6 @@ export function StudentExamView({
                 effectiveTheme === 'tet' ? 'border-b border-[#EED7A1]/70 mb-1' : ''
               }`}
             >
-              {effectiveTheme === 'tet' && (
-                <img
-                  src="/assets/aistudio/tet_student/top_right_blossom.png"
-                  alt=""
-                  aria-hidden="true"
-                  className="pointer-events-none select-none absolute top-[100%] right-0 w-24 lg:w-28 h-auto z-20"
-                />
-              )}
               <div className="flex items-center gap-2 text-xs font-semibold text-[#6E563B]">
                 <button
                   type="button"
@@ -4694,9 +4761,13 @@ export function StudentExamView({
                       type="button"
                       onClick={() => setLocalParticlesMuted(!localParticlesMuted)}
                       title={
-                        localParticlesMuted
-                          ? 'Bật hiệu ứng rơi nhẹ theo mùa'
-                          : 'Tạm tắt hiệu ứng rơi để nhẹ máy'
+                        effectiveTheme === 'tet'
+                          ? localParticlesMuted
+                            ? 'Bật hiệu ứng hoa nở ở góc viền'
+                            : 'Tắt hiệu ứng hoa nở chủ đề Tết'
+                          : localParticlesMuted
+                            ? 'Bật hiệu ứng tuyết rơi nhẹ theo mùa'
+                            : 'Tạm tắt hiệu ứng tuyết rơi để nhẹ máy'
                       }
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFDF7] border border-[#E5C886] text-[11px] font-bold text-[#6B4218] hover:bg-[#FFF5DC] cursor-pointer whitespace-nowrap shadow-2xs"
                     >
@@ -4705,7 +4776,15 @@ export function StudentExamView({
                       ) : (
                         <Snowflake className="w-3.5 h-3.5 text-sky-600" />
                       )}
-                      <span>{localParticlesMuted ? 'Bật hiệu ứng' : 'Tắt hiệu ứng'}</span>
+                      <span>
+                        {effectiveTheme === 'tet'
+                          ? localParticlesMuted
+                            ? 'Hoa nở: Tắt'
+                            : 'Hoa nở: Bật'
+                          : localParticlesMuted
+                            ? 'Bật hiệu ứng'
+                            : 'Tắt hiệu ứng'}
+                      </span>
                     </button>
                   )}
                 {rewardState.pendingBoxes.length > 0 && (

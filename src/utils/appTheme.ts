@@ -70,7 +70,7 @@ export const APP_THEME_CATALOG: Record<AppThemeMode, AppThemeMeta> = {
     giftBoxReadyText: 'Bao lì xì may mắn (Sẵn sàng mở! 🧧)',
     giftBoxButtonLabel: 'Mở Bao Lì Xì May Mắn Ngay',
     particleKind: 'petals',
-    particleLabel: 'Cánh hoa đào & hoa mai rơi nhẹ',
+    particleLabel: 'Hoa đào & hoa mai nở ở góc viền (không rơi liên tục)',
     seasonScheduleNote: 'Tự động kích hoạt vào dịp Tết Âm lịch (tháng 1 – tháng 2).',
   },
   exam: {

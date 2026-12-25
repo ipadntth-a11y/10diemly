@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import type { StudentJournalEntry } from '../types';
 import {
   inspectOnDeviceStudentData,
@@ -49,6 +50,13 @@ export function StudentGuideAndPrivacyView({
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [wipeNotice, setWipeNotice] = useState<string | null>(null);
   const [storageInfo, setStorageInfo] = useState(() => inspectOnDeviceStudentData());
+  const {
+    settings: themeSettings,
+    effectiveTheme,
+    localParticlesMuted,
+    setLocalParticlesMuted,
+  } = useAppTheme();
+  const blossomEffectEnabled = !localParticlesMuted;
 
   const shownName = privacySettings.maskIdentityOnScreen
     ? maskStudentDisplayName(studentName, true)
@@ -271,6 +279,48 @@ export function StudentGuideAndPrivacyView({
                 </div>
               </div>
             </label>
+
+            <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-white border border-indigo-100">
+              <div className="min-w-0">
+                <div className="font-bold text-[#1E1B4B] flex items-center gap-1.5">
+                  <span aria-hidden="true">🌸</span>
+                  <span>Hiệu ứng hoa nở</span>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {themeSettings.particlesEnabled
+                    ? effectiveTheme === 'tet'
+                      ? 'Cụm hoa đào & hoa mai nở nhẹ ở góc viền khi vào trang hoặc nhận thưởng.'
+                      : 'Tự động kích hoạt khi lớp chuyển sang chủ đề Tết (tôn trọng Giảm chuyển động của thiết bị).'
+                    : 'Giáo viên đang tạm tắt hiệu ứng theo mùa cho toàn lớp.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={blossomEffectEnabled}
+                aria-label="Hiệu ứng hoa nở"
+                onClick={() => setLocalParticlesMuted(blossomEffectEnabled)}
+                className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full border text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+                  blossomEffectEnabled
+                    ? 'bg-[#FDF8EE] border-[#E5B84B] text-[#9B1C1C]'
+                    : 'bg-slate-100 border-slate-200 text-slate-600'
+                }`}
+              >
+                <span>{blossomEffectEnabled ? 'Bật' : 'Tắt'}</span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                    blossomEffectEnabled ? 'bg-[#9B1C1C]' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                      blossomEffectEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
           </div>
         </div>
 

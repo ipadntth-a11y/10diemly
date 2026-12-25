@@ -352,46 +352,77 @@
   }
 }
 
-@keyframes seasonalFallPetal {
-  0% {
-    transform: translate3d(0, -10vh, 0) rotate(0deg);
-    opacity: 0;
-  }
-  10% {
-    opacity: 0.8;
-  }
-  50% {
-    transform: translate3d(var(--drift-x, 30px), 52vh, 0) rotate(140deg);
-  }
-  90% {
-    opacity: 0.72;
-  }
-  100% {
-    transform: translate3d(calc(var(--drift-x, 30px) * -0.5), 108vh, 0) rotate(300deg);
-    opacity: 0;
-  }
-}
-
 .seasonal-particle-snow {
   will-change: transform, opacity;
   animation: seasonalFallSnow var(--fall-dur, 12s) linear var(--fall-delay, 0s) infinite;
 }
 
-.seasonal-particle-petal {
+@keyframes tetBlossomBloom {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes tetStamenGlint {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.85);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+  100% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+}
+
+.tet-blossom-cluster {
   will-change: transform, opacity;
-  animation: seasonalFallPetal var(--fall-dur, 13s) ease-in-out var(--fall-delay, 0s) infinite;
+  animation-name: tetBlossomBloom;
+  animation-duration: var(--bloom-dur, 760ms);
+  animation-delay: var(--bloom-delay, 0ms);
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+  animation-iteration-count: 1;
+}
+
+.tet-stamen-glint {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation-name: tetStamenGlint;
+  animation-duration: 580ms;
+  animation-delay: var(--glint-delay, 480ms);
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+  animation-iteration-count: 1;
 }
 
 [data-overview-clean="true"] .seasonal-particle-snow,
-[data-overview-clean="true"] .seasonal-particle-petal {
+[data-overview-clean="true"] .tet-blossom-overlay {
   display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .seasonal-particle-snow,
-  .seasonal-particle-petal {
+  .seasonal-particle-snow {
     display: none !important;
     animation: none !important;
+  }
+  .tet-blossom-cluster {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: scale(1) !important;
+  }
+  .tet-stamen-glint {
+    animation: none !important;
+    opacity: 0.92 !important;
+    transform: scale(1) !important;
   }
 }
 

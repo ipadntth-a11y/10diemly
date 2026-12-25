@@ -326,7 +326,7 @@ export function StudentProgressView({
   onOpenGuidePrivacy,
   onRetakeExam,
 }: StudentProgressViewProps) {
-  const { effectiveTheme, themeMeta, examCountdown } = useAppTheme();
+  const { effectiveTheme, themeMeta, examCountdown, triggerTetBloom } = useAppTheme();
   const [expandedId, setExpandedId] = useState<string | null>(
     entries[0]?.submissionId ?? null
   );
@@ -971,6 +971,7 @@ export function StudentProgressView({
 
       if (newItems.length > 0) {
         window.localStorage.setItem(storageKey, JSON.stringify(currentSnapshot));
+        triggerTetBloom();
         setUnlockQueue((q) => {
           const existingKeys = new Set(q.map((x) => x.key));
           const merged = [...q];
@@ -991,6 +992,7 @@ export function StudentProgressView({
     studentGrade,
     gradeKnowledge,
     certificateBadges,
+    triggerTetBloom,
   ]);
 
   const activeUnlockModal = unlockQueue[0] ?? null;
