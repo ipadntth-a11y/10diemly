@@ -8,21 +8,21 @@
 
 :root,
 [data-app-theme="default"] {
-  --app-bg: #F8FAFC;
+  --app-bg: #F4F7FB;
   --app-surface: #FFFFFF;
-  --app-surface-soft: #F5F7FF;
+  --app-surface-soft: #EEF4FF;
   --app-border: #E2E8F0;
 
-  --teacher-sidebar-bg: #FFFDF7;
-  --teacher-sidebar-border: #FDE68A;
-  --teacher-nav-from: #FDE68A;
-  --teacher-nav-to: #FBBF24;
-  --teacher-nav-text: #451A03;
-  --teacher-nav-icon: #D97706;
-  --teacher-nav-active-icon: #92400E;
-  --teacher-nav-hover: rgba(254, 243, 199, 0.6);
-  --teacher-accent-label: #B45309;
-  --teacher-board-border: #FCD34D;
+  --teacher-sidebar-bg: #1E2433;
+  --teacher-sidebar-border: rgba(255, 255, 255, 0.08);
+  --teacher-nav-from: #2563EB;
+  --teacher-nav-to: #2563EB;
+  --teacher-nav-text: #FFFFFF;
+  --teacher-nav-icon: #94A3B8;
+  --teacher-nav-active-icon: #FFFFFF;
+  --teacher-nav-hover: rgba(255, 255, 255, 0.07);
+  --teacher-accent-label: #2563EB;
+  --teacher-board-border: #E2E8F0;
 
   --student-sidebar-bg: rgba(255, 255, 255, 0.96);
   --student-sidebar-border: #E0E7FF;
@@ -88,43 +88,43 @@
 }
 
 [data-app-theme="tet"] {
-  --app-bg: #FFFBF0;
-  --app-surface: #FFFFFF;
-  --app-surface-soft: #FFF1F2;
-  --app-border: #FDE68A;
+  --app-bg: #FFF9E9;
+  --app-surface: #FFFDF6;
+  --app-surface-soft: #FFF2D6;
+  --app-border: #E5C886;
 
-  --teacher-sidebar-bg: #FFFDF5;
-  --teacher-sidebar-border: #FCD34D;
-  --teacher-nav-from: #E11D48;
-  --teacher-nav-to: #F59E0B;
-  --teacher-nav-text: #FFFFFF;
-  --teacher-nav-icon: #E11D48;
+  --teacher-sidebar-bg: #580608;
+  --teacher-sidebar-border: #C99738;
+  --teacher-nav-from: #DC2B1D;
+  --teacher-nav-to: #A7150F;
+  --teacher-nav-text: #FFFDF5;
+  --teacher-nav-icon: #F6CF75;
   --teacher-nav-active-icon: #FEF08A;
-  --teacher-nav-hover: #FFF1F2;
-  --teacher-accent-label: #BE123C;
-  --teacher-board-border: #F59E0B;
+  --teacher-nav-hover: rgba(255, 224, 150, 0.14);
+  --teacher-accent-label: #9F1B18;
+  --teacher-board-border: #D9A842;
 
-  --student-sidebar-bg: rgba(255, 253, 246, 0.96);
-  --student-sidebar-border: #FDE68A;
-  --student-nav-from: #E11D48;
-  --student-nav-to: #F59E0B;
-  --student-nav-text: #FFFFFF;
-  --student-nav-icon: #E11D48;
+  --student-sidebar-bg: rgba(255, 251, 240, 0.96);
+  --student-sidebar-border: #E7C983;
+  --student-nav-from: #C8251C;
+  --student-nav-to: #9E1410;
+  --student-nav-text: #FFFDF5;
+  --student-nav-icon: #C8251C;
   --student-nav-active-icon: #FEF08A;
-  --student-nav-hover: #FFF1F2;
-  --student-hero-from: #FFF1F2;
-  --student-hero-via: #FFFBEB;
-  --student-hero-to: #FEF3C7;
-  --student-accent-primary: #E11D48;
-  --student-accent-warm: #D97706;
-  --student-xp-from: #E11D48;
-  --student-xp-via: #F97316;
-  --student-xp-to: #F59E0B;
+  --student-nav-hover: #FFF2D8;
+  --student-hero-from: #FFF5DE;
+  --student-hero-via: #FFFBF0;
+  --student-hero-to: #FDEAC4;
+  --student-accent-primary: #B41E1A;
+  --student-accent-warm: #C48A18;
+  --student-xp-from: #B91C1C;
+  --student-xp-via: #DC2626;
+  --student-xp-to: #D97706;
 
-  --landing-bg: linear-gradient(180deg, #FFFBF0 0%, #FFF1F2 50%, #FEF9C3 100%);
-  --landing-hero-from: #FFF1F2;
-  --landing-hero-via: #FFFBEB;
-  --landing-hero-to: #FEF3C7;
+  --landing-bg: linear-gradient(180deg, #FFF9E9 0%, #FFF4DD 55%, #FDEEC9 100%);
+  --landing-hero-from: #FFF6E2;
+  --landing-hero-via: #FFFDF4;
+  --landing-hero-to: #FBE6BA;
 }
 
 [data-app-theme="exam"] {
@@ -261,6 +261,61 @@
   box-shadow: 0 6px 16px -4px rgba(220, 38, 38, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
+/* Tết Nguyên Đán — real raster image frames (no vector/SVG frames) */
+[data-app-theme="tet"] .tet-gold-frame-surface {
+  background-color: #FFFDF6;
+  border: 18px solid transparent;
+  border-image-source: url("/assets/aistudio/tet/gold_parchment_frame.jpg");
+  border-image-slice: 112 112 112 112 fill;
+  border-image-width: 24px;
+  border-image-repeat: round;
+  box-shadow: 0 12px 28px -14px rgba(110, 12, 12, 0.2), 0 2px 6px rgba(196, 138, 24, 0.14);
+}
+
+[data-app-theme="tet"] .tet-gold-card-selected {
+  background-color: #FFFDF6;
+  border: 16px solid transparent;
+  border-image-source: url("/assets/aistudio/tet/gold_parchment_frame.jpg");
+  border-image-slice: 112 112 112 112 fill;
+  border-image-width: 22px;
+  border-image-repeat: round;
+  box-shadow: 0 14px 30px -12px rgba(145, 20, 16, 0.26), 0 0 0 1px rgba(217, 168, 66, 0.38);
+}
+
+[data-app-theme="tet"] .tet-card-idle {
+  background: linear-gradient(155deg, #FFFDF7 0%, #FFF7E4 100%);
+  border: 1px solid #E5C886;
+  box-shadow: 0 8px 22px -14px rgba(120, 62, 12, 0.22);
+}
+
+[data-app-theme="tet"] .tet-card-idle:hover {
+  border-color: #C9952D;
+  box-shadow: 0 10px 26px -12px rgba(140, 24, 18, 0.22);
+}
+
+[data-app-theme="tet"] .tet-btn-primary {
+  background: linear-gradient(180deg, #DC2F1F 0%, #A91610 100%);
+  border: 1px solid #E8B84E;
+  color: #FFFDF5;
+  box-shadow: 0 6px 16px -6px rgba(140, 18, 12, 0.45), inset 0 1px 0 rgba(255, 232, 173, 0.45);
+}
+
+[data-app-theme="tet"] .tet-btn-primary:hover {
+  background: linear-gradient(180deg, #E83828 0%, #BC1A13 100%);
+}
+
+[data-app-theme="tet"] .tet-btn-secondary {
+  background: linear-gradient(180deg, #FFFDF7 0%, #FFF2D6 100%);
+  border: 1px solid #DEC07A;
+  color: #6B3C0A;
+  box-shadow: 0 3px 10px -6px rgba(120, 62, 12, 0.22);
+}
+
+[data-app-theme="tet"] .tet-btn-secondary:hover {
+  background: linear-gradient(180deg, #FFF9EB 0%, #FDE7B8 100%);
+  border-color: #C8962E;
+}
+
 .theme-landing-bg {
   background-image: var(--landing-bg);
 }
@@ -314,6 +369,11 @@
 .seasonal-particle-petal {
   will-change: transform, opacity;
   animation: seasonalFallPetal var(--fall-dur, 13s) ease-in-out var(--fall-delay, 0s) infinite;
+}
+
+[data-overview-clean="true"] .seasonal-particle-snow,
+[data-overview-clean="true"] .seasonal-particle-petal {
+  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

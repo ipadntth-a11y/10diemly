@@ -8,6 +8,9 @@ import type {
 import {
   DEFAULT_STUDENT_AVATAR_CONFIG,
   getSkinOptionMeta,
+  isTetAccessoryId,
+  isTetEyeId,
+  isTetHairId,
 } from '../utils/studentAvatar';
 
 interface StudentAvatarSvgProps {
@@ -15,7 +18,7 @@ interface StudentAvatarSvgProps {
   className?: string;
 }
 
-const HAIR_BACK_COLORS: Record<AvatarHairId, { main: string; shade: string; highlight: string }> = {
+const HAIR_BACK_COLORS: Record<string, { main: string; shade: string; highlight: string }> = {
   hair_brown_curly: { main: '#5C3A21', shade: '#3E2514', highlight: '#85583A' },
   hair_bangs: { main: '#4E311E', shade: '#331E11', highlight: '#734C32' },
   hair_undercut: { main: '#563621', shade: '#372113', highlight: '#7E5337' },
@@ -24,7 +27,191 @@ const HAIR_BACK_COLORS: Record<AvatarHairId, { main: string; shade: string; high
   hair_spiky: { main: '#262B38', shade: '#141720', highlight: '#4B5568' },
 };
 
+const TET_HAIR_LAYOUT: Record<
+  string,
+  { url: string; faceW: number; aspect: number; chin: number; scaleBias?: number }
+> = {
+  hair_tet_f_man_do: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_f_man_do.png',
+    faceW: 0.59,
+    aspect: 0.84,
+    chin: 0.86,
+    scaleBias: 0.96,
+  },
+  hair_tet_f_bun_mai: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_f_bun_mai.png',
+    faceW: 0.45,
+    aspect: 1.17,
+    chin: 0.97,
+    scaleBias: 0.95,
+  },
+  hair_tet_f_bun_dao: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_f_bun_dao.png',
+    faceW: 0.45,
+    aspect: 1.17,
+    chin: 0.97,
+    scaleBias: 0.95,
+  },
+  hair_tet_f_braid_bow: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_f_braid_bow.png',
+    faceW: 0.52,
+    aspect: 0.82,
+    chin: 0.72,
+    scaleBias: 0.95,
+  },
+  hair_tet_f_headband_red: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_f_headband_red.png',
+    faceW: 0.49,
+    aspect: 0.90,
+    chin: 0.94,
+    scaleBias: 0.95,
+  },
+  hair_tet_f_wave_dao: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_f_wave_dao.png',
+    faceW: 0.46,
+    aspect: 0.88,
+    chin: 0.94,
+    scaleBias: 0.95,
+  },
+  hair_tet_f_lowbun_lantern: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_f_lowbun_lantern.png',
+    faceW: 0.54,
+    aspect: 0.91,
+    chin: 0.88,
+    scaleBias: 0.96,
+  },
+  hair_tet_f_wavy_lantern: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_f_wavy_lantern.png',
+    faceW: 0.43,
+    aspect: 1.04,
+    chin: 0.94,
+    scaleBias: 0.95,
+  },
+  hair_tet_m_khandong: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_m_khandong.png',
+    faceW: 0.62,
+    aspect: 0.90,
+    chin: 0.96,
+    scaleBias: 1.0,
+  },
+  hair_tet_m_layer_mai: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_m_layer_mai.png',
+    faceW: 0.49,
+    aspect: 0.97,
+    chin: 0.96,
+    scaleBias: 0.96,
+  },
+  hair_tet_m_part_sparkle: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_m_part_sparkle.png',
+    faceW: 0.65,
+    aspect: 0.88,
+    chin: 0.96,
+    scaleBias: 1.02,
+  },
+  hair_tet_m_undercut_ribbon: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_m_undercut_ribbon.png',
+    faceW: 0.53,
+    aspect: 1.05,
+    chin: 0.96,
+    scaleBias: 0.97,
+  },
+  hair_tet_m_twopart_mai: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_m_twopart_mai.png',
+    faceW: 0.57,
+    aspect: 0.95,
+    chin: 0.96,
+    scaleBias: 0.98,
+  },
+  hair_tet_m_curly_band: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_m_curly_band.png',
+    faceW: 0.59,
+    aspect: 0.91,
+    chin: 0.96,
+    scaleBias: 0.99,
+  },
+  hair_tet_m_clips_mai: {
+    url: '/assets/aistudio/avatar_tet/hair_tet_m_clips_mai.png',
+    faceW: 0.57,
+    aspect: 0.94,
+    chin: 0.96,
+    scaleBias: 0.98,
+  },
+};
+
+const TET_OUTFIT_URLS: Record<string, { url: string; isFullSet: boolean }> = {
+  outfit_tet_top_red: { url: '/assets/aistudio/avatar_tet/outfit_tet_top_red.png', isFullSet: false },
+  outfit_tet_top_gold: { url: '/assets/aistudio/avatar_tet/outfit_tet_top_gold.png', isFullSet: false },
+  outfit_tet_top_pink: { url: '/assets/aistudio/avatar_tet/outfit_tet_top_pink.png', isFullSet: false },
+  outfit_tet_top_navy: { url: '/assets/aistudio/avatar_tet/outfit_tet_top_navy.png', isFullSet: false },
+  outfit_tet_top_fur_red: { url: '/assets/aistudio/avatar_tet/outfit_tet_top_fur_red.png', isFullSet: false },
+  outfit_tet_top_jade: { url: '/assets/aistudio/avatar_tet/outfit_tet_top_jade.png', isFullSet: false },
+  outfit_tet_red_jacket: { url: '/assets/aistudio/avatar_tet/outfit_tet_red_jacket.png', isFullSet: true },
+  outfit_tet_tweed_skirt: { url: '/assets/aistudio/avatar_tet/outfit_tet_tweed_skirt.png', isFullSet: true },
+  outfit_tet_aodai_gold: { url: '/assets/aistudio/avatar_tet/outfit_tet_aodai_gold.png', isFullSet: true },
+  outfit_tet_navy_bomber: { url: '/assets/aistudio/avatar_tet/outfit_tet_navy_bomber.png', isFullSet: true },
+  outfit_tet_pink_hanbok: { url: '/assets/aistudio/avatar_tet/outfit_tet_pink_hanbok.png', isFullSet: true },
+  outfit_tet_jade_gam: { url: '/assets/aistudio/avatar_tet/outfit_tet_jade_gam.png', isFullSet: true },
+};
+
+const TET_EYE_URLS: Record<string, string> = {
+  eyes_tet_sparkle: '/assets/aistudio/avatar_tet/eyes_tet_sparkle.png',
+  eyes_tet_happy: '/assets/aistudio/avatar_tet/eyes_tet_happy.png',
+  eyes_tet_amber: '/assets/aistudio/avatar_tet/eyes_tet_amber.png',
+  eyes_tet_bold: '/assets/aistudio/avatar_tet/eyes_tet_bold.png',
+  eyes_tet_round_cute: '/assets/aistudio/avatar_tet/eyes_tet_round_cute.png',
+  eyes_tet_calm: '/assets/aistudio/avatar_tet/eyes_tet_calm.png',
+};
+
+const TET_ACCESSORY_LAYOUT: Record<
+  string,
+  { url: string; x: number; y: number; w: number; h: number }
+> = {
+  acc_tet_lixi: {
+    url: '/assets/aistudio/avatar_tet/acc_tet_lixi.png',
+    x: 68,
+    y: 66,
+    w: 25,
+    h: 31,
+  },
+  acc_tet_hairpin_mai: {
+    url: '/assets/aistudio/avatar_tet/acc_tet_hairpin_mai.png',
+    x: 56,
+    y: 12,
+    w: 29,
+    h: 28,
+  },
+  acc_tet_fan: {
+    url: '/assets/aistudio/avatar_tet/acc_tet_fan.png',
+    x: 60,
+    y: 67,
+    w: 35,
+    h: 28,
+  },
+  acc_tet_lantern: {
+    url: '/assets/aistudio/avatar_tet/acc_tet_lantern.png',
+    x: 73,
+    y: 12,
+    w: 22,
+    h: 35,
+  },
+  acc_tet_ingot: {
+    url: '/assets/aistudio/avatar_tet/acc_tet_ingot.png',
+    x: 64,
+    y: 71,
+    w: 29,
+    h: 24,
+  },
+  acc_tet_glasses: {
+    url: '/assets/aistudio/avatar_tet/acc_tet_glasses.png',
+    x: 24,
+    y: 42,
+    w: 52,
+    h: 30,
+  },
+};
+
 function HairBackLayer({ hair }: { hair: AvatarHairId }) {
+  if (isTetHairId(hair)) return null;
   const c = HAIR_BACK_COLORS[hair] || HAIR_BACK_COLORS.hair_undercut;
   switch (hair) {
     case 'hair_brown_curly':
@@ -70,6 +257,25 @@ function HairBackLayer({ hair }: { hair: AvatarHairId }) {
 }
 
 function HairFrontLayer({ hair }: { hair: AvatarHairId }) {
+  const tetMeta = TET_HAIR_LAYOUT[hair];
+  if (tetMeta) {
+    const targetFaceW = 43 * (tetMeta.scaleBias ?? 1);
+    const imgW = Math.min(96, targetFaceW / tetMeta.faceW);
+    const imgH = imgW / tetMeta.aspect;
+    const imgX = 50 - imgW / 2;
+    const imgY = Math.max(-4, 71.5 - tetMeta.chin * imgH);
+    return (
+      <image
+        href={tetMeta.url}
+        x={imgX}
+        y={imgY}
+        width={imgW}
+        height={imgH}
+        preserveAspectRatio="xMidYMid meet"
+      />
+    );
+  }
+
   const c = HAIR_BACK_COLORS[hair] || HAIR_BACK_COLORS.hair_undercut;
   switch (hair) {
     case 'hair_brown_curly':
@@ -159,26 +365,49 @@ function HairFrontLayer({ hair }: { hair: AvatarHairId }) {
           <path d="M55 24 L60 16 L63 24" fill="none" stroke={c.highlight} strokeWidth="2" strokeLinecap="round" opacity="0.5" />
         </g>
       );
+    default:
+      return null;
   }
 }
 
 function OutfitLayer({ outfit }: { outfit: AvatarOutfitId }) {
+  const tetMeta = TET_OUTFIT_URLS[outfit];
+  if (tetMeta) {
+    if (tetMeta.isFullSet) {
+      return (
+        <image
+          href={tetMeta.url}
+          x="13"
+          y="67"
+          width="74"
+          height="74"
+          preserveAspectRatio="xMidYMin meet"
+        />
+      );
+    }
+    return (
+      <image
+        href={tetMeta.url}
+        x="11"
+        y="66"
+        width="78"
+        height="48"
+        preserveAspectRatio="xMidYMin meet"
+      />
+    );
+  }
+
   switch (outfit) {
     case 'outfit_uniform':
       return (
         <g>
-          {/* White school shirt */}
           <path d="M16 102 C18 82 32 76 50 76 C68 76 82 82 84 102 Z" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="1.4" />
-          {/* Blazer/Vest shoulders */}
           <path d="M15 102 C17 83 28 77 38 76 L44 96 L38 102 Z" fill="#334155" />
           <path d="M85 102 C83 83 72 77 62 76 L56 96 L62 102 Z" fill="#334155" />
-          {/* Collar */}
           <path d="M40 76 L50 86 L42 89 L36 78 Z" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1" />
           <path d="M60 76 L50 86 L58 89 L64 78 Z" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1" />
-          {/* Blue Tie */}
           <path d="M47.5 82 L52.5 82 L51.5 87 L48.5 87 Z" fill="#2563EB" />
           <path d="M48.5 87 L51.5 87 L53.5 102 L46.5 102 Z" fill="#1D4ED8" />
-          {/* Pocket badge */}
           <rect x="65" y="88" width="8" height="4" rx="1.5" fill="#F59E0B" />
         </g>
       );
@@ -186,15 +415,11 @@ function OutfitLayer({ outfit }: { outfit: AvatarOutfitId }) {
       return (
         <g>
           <path d="M14 102 C16 81 30 74 50 74 C70 74 84 81 86 102 Z" fill="#2563EB" stroke="#1E3A8A" strokeWidth="1.4" />
-          {/* Hood rim */}
           <path d="M32 76 C38 85 62 85 68 76 C64 72 36 72 32 76 Z" fill="#1D4ED8" />
-          {/* Inner shirt */}
           <path d="M42 75 L50 83 L58 75 Z" fill="#EFF6FF" />
-          {/* Drawstrings */}
           <path d="M44 82 L43 93 M56 82 L57 93" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
           <circle cx="43" cy="94" r="1.3" fill="#FDE047" />
           <circle cx="57" cy="94" r="1.3" fill="#FDE047" />
-          {/* Subtle atom emblem */}
           <g transform="translate(50 93) scale(0.75)" opacity="0.9">
             <ellipse rx="7.5" ry="2.8" fill="none" stroke="#93C5FD" strokeWidth="1.2" transform="rotate(28)" />
             <ellipse rx="7.5" ry="2.8" fill="none" stroke="#93C5FD" strokeWidth="1.2" transform="rotate(-28)" />
@@ -205,13 +430,10 @@ function OutfitLayer({ outfit }: { outfit: AvatarOutfitId }) {
     case 'outfit_christmas_sweater':
       return (
         <g>
-          {/* Red knit sweater */}
           <path d="M15 102 C17 81 31 75 50 75 C69 75 83 81 85 102 Z" fill="#C9382B" stroke="#8E2219" strokeWidth="1.4" />
-          {/* Shirt & V-neck */}
           <path d="M38 75 L50 92 L62 75 Z" fill="#F8FAFC" />
           <path d="M43 75 L50 85 L57 75 Z" fill="#94A3B8" opacity="0.45" />
           <path d="M38 75 L50 92 L62 75" fill="none" stroke="#9F241A" strokeWidth="2.6" strokeLinejoin="round" />
-          {/* Festive green & gold knit zig-zag */}
           <path d="M21 90 L26 86 L31 90 L36 86 L41 90" fill="none" stroke="#15803D" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M59 90 L64 86 L69 90 L74 86 L79 90" fill="none" stroke="#15803D" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
           <circle cx="26" cy="94" r="1.6" fill="#FDE047" />
@@ -224,21 +446,34 @@ function OutfitLayer({ outfit }: { outfit: AvatarOutfitId }) {
       return (
         <g>
           <path d="M14 102 C16 80 30 74 50 74 C70 74 84 80 86 102 Z" fill="#DC2626" stroke="#991B1B" strokeWidth="1.4" />
-          {/* Fluffy white trim along center and neck */}
           <path d="M32 75 C38 80 62 80 68 75" fill="none" stroke="#FFFFFF" strokeWidth="6" strokeLinecap="round" />
           <rect x="46" y="77" width="8" height="25" rx="3.5" fill="#FFFFFF" />
-          {/* Golden buckle button */}
           <circle cx="50" cy="88" r="2.2" fill="#F59E0B" />
           <circle cx="50" cy="96" r="2.2" fill="#F59E0B" />
         </g>
       );
+    default:
+      return null;
   }
 }
 
 function EyesLayer({ eyes }: { eyes: AvatarEyeId }) {
+  const tetUrl = TET_EYE_URLS[eyes];
+  if (tetUrl) {
+    return (
+      <image
+        href={tetUrl}
+        x="30"
+        y="38.5"
+        width="40"
+        height="24.5"
+        preserveAspectRatio="xMidYMid meet"
+      />
+    );
+  }
+
   return (
     <g>
-      {/* Eyebrows */}
       <path d="M33 43.5 Q38.5 40 43.5 43" fill="none" stroke="#4A2E1A" strokeWidth="2.5" strokeLinecap="round" />
       <path d="M56.5 43 Q61.5 40 67 43.5" fill="none" stroke="#4A2E1A" strokeWidth="2.5" strokeLinecap="round" />
 
@@ -249,16 +484,12 @@ function EyesLayer({ eyes }: { eyes: AvatarEyeId }) {
         </g>
       ) : (
         <g>
-          {/* Whites */}
           <ellipse cx="38.5" cy="51.2" rx="4.6" ry="5.1" fill="#FFFFFF" stroke="#3B2416" strokeWidth="1.1" />
           <ellipse cx="61.5" cy="51.2" rx="4.6" ry="5.1" fill="#FFFFFF" stroke="#3B2416" strokeWidth="1.1" />
-          {/* Irises */}
           <circle cx="38.8" cy="51.6" r="3.2" fill="#3B2214" />
           <circle cx="61.2" cy="51.6" r="3.2" fill="#3B2214" />
-          {/* Pupils */}
           <circle cx="38.8" cy="51.6" r="1.6" fill="#140B06" />
           <circle cx="61.2" cy="51.6" r="1.6" fill="#140B06" />
-          {/* Catchlights */}
           <circle cx="37.4" cy="49.9" r="1.2" fill="#FFFFFF" />
           <circle cx="59.8" cy="49.9" r="1.2" fill="#FFFFFF" />
           <circle cx="40" cy="53.1" r="0.6" fill="#FFFFFF" opacity="0.85" />
@@ -266,7 +497,6 @@ function EyesLayer({ eyes }: { eyes: AvatarEyeId }) {
         </g>
       )}
 
-      {/* Glasses overlay */}
       {eyes === 'eyes_glasses' && (
         <g fill="none" stroke="#1E293B" strokeWidth="2">
           <rect x="30.5" y="45.2" width="16" height="12" rx="4" fill="#E0F2FE" fillOpacity="0.22" />
@@ -290,6 +520,20 @@ function EyesLayer({ eyes }: { eyes: AvatarEyeId }) {
 }
 
 function AccessoryLayer({ accessory }: { accessory: AvatarAccessoryId }) {
+  const tetAcc = TET_ACCESSORY_LAYOUT[accessory];
+  if (tetAcc) {
+    return (
+      <image
+        href={tetAcc.url}
+        x={tetAcc.x}
+        y={tetAcc.y}
+        width={tetAcc.w}
+        height={tetAcc.h}
+        preserveAspectRatio="xMidYMid meet"
+      />
+    );
+  }
+
   switch (accessory) {
     case 'acc_noel_hat':
       return (
@@ -352,6 +596,8 @@ function AccessoryLayer({ accessory }: { accessory: AvatarAccessoryId }) {
 export function StudentAvatarSvg({ config, className = 'w-full h-full' }: StudentAvatarSvgProps) {
   const c = config || DEFAULT_STUDENT_AVATAR_CONFIG;
   const skinMeta = getSkinOptionMeta(c.skin);
+  const usingTetHair = isTetHairId(c.hair);
+  const usingTetEyes = isTetEyeId(c.eyes);
 
   return (
     <svg
@@ -360,7 +606,7 @@ export function StudentAvatarSvg({ config, className = 'w-full h-full' }: Studen
       role="img"
       aria-label="Avatar học sinh"
     >
-      {/* Back hair layer */}
+      {/* Back hair layer (classic only; Tết hair PNGs draw behind/around face naturally) */}
       <HairBackLayer hair={c.hair} />
 
       {/* Neck */}
@@ -369,39 +615,71 @@ export function StudentAvatarSvg({ config, className = 'w-full h-full' }: Studen
       {/* Outfit */}
       <OutfitLayer outfit={c.outfit} />
 
-      {/* Ears */}
-      <circle cx="26.5" cy="52" r="5.2" fill={skinMeta.color} stroke={skinMeta.shadowColor} strokeWidth="1.2" />
-      <circle cx="73.5" cy="52" r="5.2" fill={skinMeta.color} stroke={skinMeta.shadowColor} strokeWidth="1.2" />
+      {/* Ears (hidden for Tết hair PNGs which already include illustrated ears) */}
+      {!usingTetHair && (
+        <>
+          <circle cx="26.5" cy="52" r="5.2" fill={skinMeta.color} stroke={skinMeta.shadowColor} strokeWidth="1.2" />
+          <circle cx="73.5" cy="52" r="5.2" fill={skinMeta.color} stroke={skinMeta.shadowColor} strokeWidth="1.2" />
+        </>
+      )}
 
-      {/* Face */}
+      {/* Face base */}
       <path
-        d="M27 45 C27 29 37 23 50 23 C63 23 73 29 73 45 C73 61 63 72.5 50 72.5 C37 72.5 27 61 27 45 Z"
+        d={
+          usingTetHair
+            ? 'M29.5 46 C29.5 31 39 26 50 26 C61 26 70.5 31 70.5 46 C70.5 60 61.5 70.5 50 70.5 C38.5 70.5 29.5 60 29.5 46 Z'
+            : 'M27 45 C27 29 37 23 50 23 C63 23 73 29 73 45 C73 61 63 72.5 50 72.5 C37 72.5 27 61 27 45 Z'
+        }
         fill={skinMeta.color}
-        stroke={skinMeta.shadowColor}
-        strokeWidth="1.4"
+        stroke={usingTetHair ? 'none' : skinMeta.shadowColor}
+        strokeWidth={usingTetHair ? 0 : 1.4}
       />
 
-      {/* Rosy cheeks */}
-      <ellipse cx="33.5" cy="58" rx="4.2" ry="2.2" fill="#F87171" opacity="0.28" />
-      <ellipse cx="66.5" cy="58" rx="4.2" ry="2.2" fill="#F87171" opacity="0.28" />
+      {/* Rosy cheeks (skip for Tết eyes which already include soft blush) */}
+      {!usingTetEyes && (
+        <>
+          <ellipse cx="33.5" cy="58" rx="4.2" ry="2.2" fill="#F87171" opacity="0.28" />
+          <ellipse cx="66.5" cy="58" rx="4.2" ry="2.2" fill="#F87171" opacity="0.28" />
+        </>
+      )}
 
       {/* Eyes / Glasses */}
       <EyesLayer eyes={c.eyes} />
 
-      {/* Subtle nose */}
-      <path d="M49.5 55.5 Q51 58.2 48.6 59" fill="none" stroke={skinMeta.shadowColor} strokeWidth="1.5" strokeLinecap="round" />
+      {/* Subtle nose (skip for Tết eyes which already draw a delicate nose) */}
+      {!usingTetEyes && (
+        <path
+          d="M49.5 55.5 Q51 58.2 48.6 59"
+          fill="none"
+          stroke={skinMeta.shadowColor}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      )}
 
       {/* Cheerful smile */}
-      <path
-        d="M42.5 62.5 Q50 70 57.5 62.5 Q50 64.2 42.5 62.5 Z"
-        fill="#B91C1C"
-        stroke="#7F1D1D"
-        strokeWidth="0.9"
-        strokeLinejoin="round"
-      />
-      <path d="M44.5 63.1 Q50 64.6 55.5 63.1 L54.5 64.4 Q50 65.5 45.5 64.4 Z" fill="#FFFFFF" />
+      {usingTetEyes ? (
+        <path
+          d="M44 62 Q50 66.8 56 62"
+          fill="none"
+          stroke="#9F3B2E"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      ) : (
+        <>
+          <path
+            d="M42.5 62.5 Q50 70 57.5 62.5 Q50 64.2 42.5 62.5 Z"
+            fill="#B91C1C"
+            stroke="#7F1D1D"
+            strokeWidth="0.9"
+            strokeLinejoin="round"
+          />
+          <path d="M44.5 63.1 Q50 64.6 55.5 63.1 L54.5 64.4 Q50 65.5 45.5 64.4 Z" fill="#FFFFFF" />
+        </>
+      )}
 
-      {/* Front hair layer */}
+      {/* Front hair layer (renders full Tết hair PNG cleanly framing the face!) */}
       <HairFrontLayer hair={c.hair} />
 
       {/* Accessories */}
@@ -411,9 +689,20 @@ export function StudentAvatarSvg({ config, className = 'w-full h-full' }: Studen
 }
 
 /**
- * Compact standalone mini-SVGs for option tiles inside StudentAvatarBuilderModal
+ * Compact standalone option previews inside StudentAvatarBuilderModal
  */
 export function AvatarHairPreviewSvg({ hair }: { hair: AvatarHairId }) {
+  const tetMeta = TET_HAIR_LAYOUT[hair];
+  if (tetMeta) {
+    return (
+      <img
+        src={tetMeta.url}
+        alt=""
+        className="w-12 h-12 object-contain select-none"
+        draggable={false}
+      />
+    );
+  }
   return (
     <svg viewBox="0 0 100 90" className="w-12 h-11" aria-hidden="true">
       <HairBackLayer hair={hair} />
@@ -424,6 +713,17 @@ export function AvatarHairPreviewSvg({ hair }: { hair: AvatarHairId }) {
 }
 
 export function AvatarOutfitPreviewSvg({ outfit }: { outfit: AvatarOutfitId }) {
+  const tetMeta = TET_OUTFIT_URLS[outfit];
+  if (tetMeta) {
+    return (
+      <img
+        src={tetMeta.url}
+        alt=""
+        className="w-14 h-12 object-contain select-none"
+        draggable={false}
+      />
+    );
+  }
   return (
     <svg viewBox="10 70 80 34" className="w-14 h-10" aria-hidden="true">
       <OutfitLayer outfit={outfit} />
@@ -432,6 +732,17 @@ export function AvatarOutfitPreviewSvg({ outfit }: { outfit: AvatarOutfitId }) {
 }
 
 export function AvatarEyePreviewSvg({ eyes }: { eyes: AvatarEyeId }) {
+  const tetUrl = TET_EYE_URLS[eyes];
+  if (tetUrl) {
+    return (
+      <img
+        src={tetUrl}
+        alt=""
+        className="w-14 h-10 object-contain select-none"
+        draggable={false}
+      />
+    );
+  }
   return (
     <svg viewBox="22 36 56 30" className="w-14 h-9" aria-hidden="true">
       <EyesLayer eyes={eyes} />
@@ -446,6 +757,17 @@ export function AvatarAccessoryPreviewSvg({ accessory }: { accessory: AvatarAcce
         <circle cx="32" cy="24" r="16" fill="#F1F5F9" stroke="#CBD5E1" strokeWidth="2.5" strokeDasharray="5 4" />
         <line x1="21" y1="35" x2="43" y2="13" stroke="#94A3B8" strokeWidth="3" strokeLinecap="round" />
       </svg>
+    );
+  }
+  if (isTetAccessoryId(accessory)) {
+    const tetAcc = TET_ACCESSORY_LAYOUT[accessory];
+    return (
+      <img
+        src={tetAcc.url}
+        alt=""
+        className="w-12 h-11 object-contain select-none"
+        draggable={false}
+      />
     );
   }
   const viewBox =

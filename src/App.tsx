@@ -25,7 +25,7 @@ import { TeacherFeedbackMessagesView } from './components/TeacherFeedbackMessage
 import { TeacherQuickThemeSwitches } from './components/TeacherQuickThemeSwitches';
 import { TeacherThemeView } from './components/TeacherThemeView';
 import { TheoryReviewView } from './components/TheoryReviewView';
-import { AppThemeProvider } from './contexts/AppThemeContext';
+import { AppThemeProvider, useAppTheme } from './contexts/AppThemeContext';
 import { auth, buildGoogleProvider, testConnection } from './firebase';
 import {
   exportTeacherBackupJson,
@@ -126,6 +126,8 @@ interface AppShellProps {
 }
 
 function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
+  const { effectiveTheme } = useAppTheme();
+  const isTet = effectiveTheme === 'tet';
   const [initialHints] = useState(() => readInitialUrlHints());
   const [guestProfile, setGuestProfile] = useState<GuestProfile | null>(() => readGuestProfile());
   const [isGuestMode, setIsGuestMode] = useState<boolean>(initialHints.isGuestMode);
@@ -225,6 +227,18 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
     }
     onResolveThemeTeacherId(user && sessionRole === 'teacher' ? user.uid : null);
   }, [route, user, sessionRole, studentThemeTeacherId, onResolveThemeTeacherId]);
+
+  useEffect(() => {
+    const clean = route === 'teacher' && sessionRole === 'teacher' && activeTab === 'overview';
+    if (clean) {
+      document.documentElement.setAttribute('data-overview-clean', 'true');
+    } else {
+      document.documentElement.removeAttribute('data-overview-clean');
+    }
+    return () => {
+      document.documentElement.removeAttribute('data-overview-clean');
+    };
+  }, [route, sessionRole, activeTab]);
 
   useEffect(() => {
     testConnection();
@@ -678,8 +692,17 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   // Re-evaluate key readiness whenever aiKeyVersion changes
   const aiDiagnostics = aiKeyVersion >= 0 ? getAiKeyDiagnostics() : getAiKeyDiagnostics();
 
+  const isOverviewClean = activeTab === 'overview';
+  const unreadStudentFeedbackCount =
+    examFeedbacks.filter((f) => !f.readByTeacher).length +
+    studentChatMessages.filter((m) => m.senderRole === 'student' && !m.readByTeacher).length;
+
   return (
-    <div className="min-h-screen theme-app-bg text-[#1E1B4B] flex flex-col lg:flex-row transition-colors duration-200">
+    <div
+      className={`min-h-screen flex flex-col lg:flex-row transition-colors duration-200 ${
+        isOverviewClean ? 'bg-[#F4F7FB] text-slate-900' : 'theme-app-bg text-[#1E1B4B]'
+      }`}
+    >
       <input
         ref={backupFileInputRef}
         type="file"
@@ -703,15 +726,40 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
         exportingBackup={exportingBackup}
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={handleTriggerImportBackup}
-        unreadStudentFeedbackCount={
-          examFeedbacks.filter((f) => !f.readByTeacher).length +
-          studentChatMessages.filter((m) => m.senderRole === 'student' && !m.readByTeacher).length
-        }
+        unreadStudentFeedbackCount={unreadStudentFeedbackCount}
+        forceCleanDashboard={isOverviewClean}
       />
 
-      <main className="flex-1 min-w-0 px-5 sm:px-8 lg:px-10 py-6">
-        <div className="max-w-6xl mx-auto">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-2.5">
+      <main
+        className={`relative flex-1 min-w-0 overflow-x-clip ${
+          isOverviewClean ? 'px-4 sm:px-6 lg:px-8 py-5' : 'px-5 sm:px-8 lg:px-10 py-6'
+        }`}
+      >
+        {isTet && !isOverviewClean && (
+          <>
+            <img
+              src="/assets/aistudio/tet/header_left_lantern.png"
+              alt=""
+              aria-hidden="true"
+              className="hidden md:block pointer-events-none select-none absolute top-0 left-0 w-36 lg:w-44 h-auto mix-blend-multiply opacity-95 z-0"
+            />
+            <img
+              src="/assets/aistudio/tet/header_right_lixi.png"
+              alt=""
+              aria-hidden="true"
+              className="hidden md:block pointer-events-none select-none absolute top-0 right-0 w-36 lg:w-48 h-auto mix-blend-multiply opacity-95 z-0"
+            />
+          </>
+        )}
+        <div className={`relative z-10 mx-auto ${isOverviewClean ? 'max-w-[1440px]' : 'max-w-6xl'}`}>
+          {!isOverviewClean && (
+          <div
+            className={`mb-5 flex flex-wrap items-center justify-between gap-2.5 ${
+              isTet
+                ? 'px-3 sm:px-4 py-2.5 rounded-2xl bg-[#FFFBF0]/82 border border-[#E7C983]/80 backdrop-blur-[2px] shadow-[0_8px_22px_-16px_rgba(120,24,18,0.3)]'
+                : ''
+            }`}
+          >
             <TeacherQuickThemeSwitches teacherId={user.uid} />
             <div className="flex flex-wrap items-center justify-end gap-2.5">
               {migratingLegacy && legacyMigrationProgress && (
@@ -719,67 +767,84 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
                   {legacyMigrationProgress}
                 </span>
               )}
-            <button
-              type="button"
-              onClick={() => {
-                const url = buildGuestShareUrl();
-                void navigator.clipboard?.writeText(url);
-                setCopiedGuestLink(true);
-                window.setTimeout(() => setCopiedGuestLink(false), 2000);
-              }}
-              title="Sao chép link /?mode=guest để chia sẻ cho học sinh ngoài lớp luyện tập tự do (không ghi Firestore/Drive)"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs sm:text-sm font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs"
-            >
-              {copiedGuestLink ? (
-                <Check className="w-4 h-4 text-teal-700 shrink-0" />
-              ) : (
-                <Share2 className="w-4 h-4 text-teal-700 shrink-0" />
-              )}
-              <span>{copiedGuestLink ? 'Đã chép link Khách' : 'Link Khách'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAiKeyModal(true)}
-              title="Dán trực tiếp khóa Gemini API (AIzaSy...) và Groq dự phòng để chấm bài không bị lỗi 401"
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
-                aiDiagnostics.totalGeminiCount > 0
-                  ? 'bg-white hover:bg-[#EFF7F3] border-[#CEDCD6] text-[#0F4C3F]'
-                  : 'bg-[#FEF2F2] hover:bg-[#FEE2E2] border-[#FECACA] text-[#B91C1C]'
-              }`}
-            >
-              <KeyRound className="w-4 h-4 shrink-0" />
-              <span>Cài đặt khóa AI</span>
-              <span
-                className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
-                  aiDiagnostics.totalGeminiCount > 0
-                    ? 'bg-[#E3F2EB] text-[#0F4C3F]'
-                    : 'bg-[#FEE2E2] text-[#991B1B]'
+              <button
+                type="button"
+                onClick={() => {
+                  const url = buildGuestShareUrl();
+                  void navigator.clipboard?.writeText(url);
+                  setCopiedGuestLink(true);
+                  window.setTimeout(() => setCopiedGuestLink(false), 2000);
+                }}
+                title="Sao chép link /?mode=guest để chia sẻ cho học sinh ngoài lớp luyện tập tự do (không ghi Firestore/Drive)"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+                  isTet
+                    ? 'tet-btn-secondary'
+                    : 'border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800'
                 }`}
               >
-                {aiDiagnostics.totalGeminiCount > 0
-                  ? `${aiDiagnostics.totalGeminiCount} khóa`
-                  : 'Chưa có khóa'}
-              </span>
-            </button>
-            <button
-              type="button"
-              disabled={migratingLegacy}
-              onClick={() => void handleMigrateLegacyToDiem10Ly()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FDE68A] to-[#FBBF24] hover:brightness-95 border border-[#D97706]/50 text-xs sm:text-sm font-bold text-[#451A03] shadow-xs transition-all disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              {migratingLegacy ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              ) : (
-                <ArrowRightLeft className="w-4 h-4 shrink-0 text-[#92400E]" />
-              )}
-              <span>
-                {migratingLegacy
-                  ? 'Đang chuyển dữ liệu sang diem10-ly...'
-                  : 'Chuyển dữ liệu từ bản cũ sang diem10-ly'}
-              </span>
-            </button>
+                {copiedGuestLink ? (
+                  <Check className={`w-4 h-4 shrink-0 ${isTet ? 'text-[#1D7F5E]' : 'text-teal-700'}`} />
+                ) : (
+                  <Share2 className={`w-4 h-4 shrink-0 ${isTet ? 'text-[#9F5A0E]' : 'text-teal-700'}`} />
+                )}
+                <span>{copiedGuestLink ? 'Đã chép link Khách' : 'Link Khách'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAiKeyModal(true)}
+                title="Dán trực tiếp khóa Gemini API (AIzaSy...) và Groq dự phòng để chấm bài không bị lỗi 401"
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+                  isTet
+                    ? aiDiagnostics.totalGeminiCount > 0
+                      ? 'tet-btn-secondary'
+                      : 'bg-[#FEF2F2] hover:bg-[#FEE2E2] border-[#E08A8A] text-[#9B1B1B]'
+                    : aiDiagnostics.totalGeminiCount > 0
+                      ? 'bg-white hover:bg-[#EFF7F3] border-[#CEDCD6] text-[#0F4C3F]'
+                      : 'bg-[#FEF2F2] hover:bg-[#FEE2E2] border-[#FECACA] text-[#B91C1C]'
+                }`}
+              >
+                <KeyRound className="w-4 h-4 shrink-0" />
+                <span>Cài đặt khóa AI</span>
+                <span
+                  className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
+                    isTet
+                      ? aiDiagnostics.totalGeminiCount > 0
+                        ? 'bg-[#FCE8BC] text-[#7D4408]'
+                        : 'bg-[#FEE2E2] text-[#991B1B]'
+                      : aiDiagnostics.totalGeminiCount > 0
+                        ? 'bg-[#E3F2EB] text-[#0F4C3F]'
+                        : 'bg-[#FEE2E2] text-[#991B1B]'
+                  }`}
+                >
+                  {aiDiagnostics.totalGeminiCount > 0
+                    ? `${aiDiagnostics.totalGeminiCount} khóa`
+                    : 'Chưa có khóa'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={migratingLegacy}
+                onClick={() => void handleMigrateLegacyToDiem10Ly()}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-all disabled:opacity-60 cursor-pointer whitespace-nowrap ${
+                  isTet
+                    ? 'tet-btn-secondary'
+                    : 'bg-gradient-to-r from-[#FDE68A] to-[#FBBF24] hover:brightness-95 border border-[#D97706]/50 text-[#451A03]'
+                }`}
+              >
+                {migratingLegacy ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <ArrowRightLeft className={`w-4 h-4 shrink-0 ${isTet ? 'text-[#9F5A0E]' : 'text-[#92400E]'}`} />
+                )}
+                <span>
+                  {migratingLegacy
+                    ? 'Đang chuyển dữ liệu sang diem10-ly...'
+                    : 'Chuyển dữ liệu từ bản cũ sang diem10-ly'}
+                </span>
+              </button>
             </div>
           </div>
+          )}
 
           {backupNotice && (
             <div
@@ -815,6 +880,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
           ) : activeTab === 'overview' ? (
             <OverviewView
               teacherId={user.uid}
+              teacherEmail={user.email || user.displayName || 'Giáo viên'}
               classes={classes}
               rosters={teacherRosters}
               exams={exams}
@@ -841,6 +907,20 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
                 setRoute('student');
               }}
               onOpenTheoryReview={() => setActiveTab('theory_review')}
+              onOpenParentMessages={() => setActiveTab('messages')}
+              onOpenFeedback={() => setActiveTab('student_feedback')}
+              onCopyGuestLink={() => {
+                const url = buildGuestShareUrl();
+                void navigator.clipboard?.writeText(url);
+                setCopiedGuestLink(true);
+                window.setTimeout(() => setCopiedGuestLink(false), 2000);
+              }}
+              copiedGuestLink={copiedGuestLink}
+              onOpenAiKeySettings={() => setShowAiKeyModal(true)}
+              aiKeyCount={aiDiagnostics.totalGeminiCount}
+              onMigrateLegacy={() => void handleMigrateLegacyToDiem10Ly()}
+              migratingLegacy={migratingLegacy}
+              unreadNotificationCount={unreadStudentFeedbackCount}
               exportingBackup={exportingBackup}
               onExportBackup={() => void handleExportBackup()}
               onImportBackup={handleTriggerImportBackup}

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import {
   addStudentsToClass,
   createClassroom,
@@ -128,6 +129,9 @@ export function ClassesView({
   openCreateModalSignal = 0,
   onConsumeCreateSignal,
 }: ClassesViewProps) {
+  const { effectiveTheme } = useAppTheme();
+  const isTet = effectiveTheme === 'tet';
+  const isChristmas = effectiveTheme === 'christmas';
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [classStatsExamId, setClassStatsExamId] = useState<string>('all');
   const [detailStudent, setDetailStudent] = useState<StudentRecord | null>(null);
@@ -1133,14 +1137,29 @@ export function ClassesView({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <div className="text-xs font-semibold tracking-[0.12em] text-[#8A630D] uppercase">
-            Quản lý lớp học
+          <div
+            className={`text-xs font-semibold tracking-[0.12em] uppercase ${
+              isTet ? 'text-[#9F1B18]' : 'text-[#8A630D]'
+            }`}
+          >
+            {isTet ? 'LỚP HỌC ĐANG QUẢN LÝ' : 'Quản lý lớp học'}
           </div>
-          <h1 className="font-serif text-3xl font-semibold text-[#0D221D] mt-1">
+          <h1
+            className={`font-serif text-3xl font-semibold mt-1 ${
+              isTet ? 'text-[#3D0C0A]' : 'text-[#0D221D]'
+            }`}
+          >
             Lớp &amp; học sinh
+            {isTet && (
+              <span className="ml-2 font-serif text-2xl sm:text-3xl font-semibold text-[#A11D18]">
+                🌸 Mừng Xuân Đinh Mùi 2027
+              </span>
+            )}
           </h1>
-          <p className="text-sm text-[#4A615A] mt-1">
-            Tạo lớp, nhập danh sách học sinh và cập nhật số điện thoại phụ huynh.
+          <p className={`text-sm mt-1 ${isTet ? 'text-[#6E4726]' : 'text-[#4A615A]'}`}>
+            {isTet
+              ? 'Tạo lớp, nhập danh sách học sinh và cập nhật số điện thoại phụ huynh · Chúc mừng năm mới Đinh Mùi 2027!'
+              : 'Tạo lớp, nhập danh sách học sinh và cập nhật số điện thoại phụ huynh.'}
           </p>
         </div>
 
@@ -1150,9 +1169,15 @@ export function ClassesView({
             setCreateClassError(null);
             setShowCreateClass(true);
           }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F4C3F] border border-[#C89B2B]/40 text-white text-sm font-medium hover:bg-[#0A362C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+            isTet
+              ? 'tet-btn-primary'
+              : isChristmas
+                ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] border border-amber-300/70 text-white hover:brightness-105 shadow-xs'
+                : 'bg-[#0F4C3F] border border-[#C89B2B]/40 text-white hover:bg-[#0A362C]'
+          }`}
         >
-          <Plus className="w-4 h-4 text-[#E5C665]" />
+          <Plus className={`w-4 h-4 ${isTet ? 'text-[#FFE59A]' : isChristmas ? 'text-amber-200' : 'text-[#E5C665]'}`} />
           <span>Tạo lớp mới</span>
         </button>
       </div>
@@ -1373,18 +1398,66 @@ export function ClassesView({
               <div
                 key={cls.id}
                 onClick={() => setSelectedClassId(cls.id)}
-                className={`rounded-2xl p-5 border transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-gradient-to-br from-white to-[#EFF7F3] border-[#0F4C3F] ring-1 ring-[#C89B2B]/50'
-                    : 'bg-white border-[#DAE5E0] hover:border-[#A8C1B6]'
+                className={`relative rounded-2xl transition-all cursor-pointer ${
+                  isTet
+                    ? isSelected
+                      ? 'tet-gold-card-selected p-3.5 overflow-hidden'
+                      : 'tet-card-idle p-5 overflow-hidden'
+                    : isChristmas
+                      ? isSelected
+                        ? 'p-5 border-2 bg-gradient-to-br from-[#FFFDF9] via-[#FEF2F2] to-[#FFFBEB] border-[#DC2626]/70 ring-1 ring-amber-400/60 overflow-visible shadow-[0_12px_26px_-14px_rgba(220,38,38,0.28)]'
+                        : 'p-5 border bg-[#FFFDF9] border-[#FDE68A] hover:border-[#FCA5A5] overflow-hidden'
+                      : isSelected
+                        ? 'p-5 border bg-gradient-to-br from-white to-[#EFF7F3] border-[#0F4C3F] ring-1 ring-[#C89B2B]/50 overflow-hidden'
+                        : 'p-5 border bg-white border-[#DAE5E0] hover:border-[#A8C1B6] overflow-hidden'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-serif text-xl font-semibold text-[#0D221D]">
+                {isChristmas && isSelected && (
+                  <>
+                    <img
+                      src="/assets/aistudio/frames/card_corner_left.png"
+                      alt=""
+                      aria-hidden="true"
+                      className="pointer-events-none select-none absolute -top-2 -left-2 w-16 h-auto z-20"
+                    />
+                    <img
+                      src="/assets/aistudio/frames/card_corner_right.png"
+                      alt=""
+                      aria-hidden="true"
+                      className="pointer-events-none select-none absolute -top-2 -right-2 w-16 h-auto z-20"
+                    />
+                  </>
+                )}
+                {isTet && (
+                  <>
+                    <img
+                      src="/assets/aistudio/tet/card_blossom_corner.png"
+                      alt=""
+                      aria-hidden="true"
+                      className={`pointer-events-none select-none absolute -top-2 -right-2 object-contain mix-blend-multiply z-0 ${
+                        isSelected ? 'w-24 h-20 opacity-85' : 'w-20 h-16 opacity-75'
+                      }`}
+                    />
+                    {isSelected && (
+                      <img
+                        src="/assets/aistudio/tet/card_red_seal.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none select-none absolute -top-3 right-1 w-9 h-auto drop-shadow-md z-20"
+                      />
+                    )}
+                  </>
+                )}
+                <div className="relative z-10 flex items-start justify-between gap-2">
+                  <div className={isTet && isSelected ? 'pr-7' : ''}>
+                    <h3
+                      className={`font-serif text-xl font-semibold ${
+                        isTet ? 'text-[#5A120E]' : 'text-[#0D221D]'
+                      }`}
+                    >
                       Lớp {cls.name}
                     </h3>
-                    <p className="text-xs text-[#597169] mt-0.5">
+                    <p className={`text-xs mt-0.5 ${isTet ? 'text-[#7A512D]' : 'text-[#597169]'}`}>
                       {cls.subject} · {cls.grade || 'THPT'}
                     </p>
                   </div>
@@ -1396,7 +1469,11 @@ export function ClassesView({
                         openEditClassModal(cls);
                       }}
                       title="Sửa tên lớp & mã lớp"
-                      className="p-1.5 rounded-lg text-[#4A615A] hover:text-[#0F4C3F] hover:bg-[#EFF7F3] transition-colors cursor-pointer"
+                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                        isTet
+                          ? 'text-[#7D4412] hover:text-[#9F1B18] hover:bg-[#FFF0CC]/80'
+                          : 'text-[#4A615A] hover:text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                      }`}
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
@@ -1446,9 +1523,13 @@ export function ClassesView({
                   </div>
                 )}
 
-                <div className="mt-4 pt-3 border-t border-[#EBF1EE] flex items-center justify-between gap-2 text-xs">
+                <div
+                  className={`relative z-10 mt-4 pt-3 border-t flex items-center justify-between gap-2 text-xs ${
+                    isTet ? 'border-[#EBD6A7]' : 'border-[#EBF1EE]'
+                  }`}
+                >
                   <div className="space-y-0.5">
-                    <div className="text-[#3A524A] font-medium tabular-nums">
+                    <div className={`font-medium tabular-nums ${isTet ? 'text-[#5C3A1B]' : 'text-[#3A524A]'}`}>
                       {isSelected ? students.length : cls.studentCount} học sinh
                     </div>
                     {(() => {
@@ -1474,7 +1555,11 @@ export function ClassesView({
                       e.stopPropagation();
                       handleCopyCode(cls.joinCode);
                     }}
-                    className="inline-flex items-center gap-1.5 text-[#0F4C3F] font-mono font-medium hover:text-[#8A630D] cursor-pointer"
+                    className={`inline-flex items-center gap-1.5 font-mono font-medium cursor-pointer ${
+                      isTet
+                        ? 'px-2 py-0.5 rounded-lg bg-[#FFF5DE] border border-[#E2C37E] text-[#7D4412] hover:bg-[#FCE8BA]'
+                        : 'text-[#0F4C3F] hover:text-[#8A630D]'
+                    }`}
                   >
                     {copiedCode === cls.joinCode ? (
                       <>
@@ -1497,13 +1582,23 @@ export function ClassesView({
 
       {/* Selected Class Roster */}
       {activeClass && (
-        <section className="bg-white border border-[#DAE5E0] rounded-2xl p-6 space-y-5">
+        <section
+          className={`rounded-2xl space-y-5 ${
+            isTet
+              ? 'tet-gold-frame-surface p-3 sm:p-4'
+              : 'bg-white border border-[#DAE5E0] p-6'
+          }`}
+        >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h2 className="font-serif text-xl font-semibold text-[#0D221D]">
+              <h2
+                className={`font-serif text-xl font-semibold ${
+                  isTet ? 'text-[#5A120E]' : 'text-[#0D221D]'
+                }`}
+              >
                 Danh sách học sinh — Lớp {activeClass.name}
               </h2>
-              <div className="text-xs text-[#597169] mt-1 flex flex-wrap items-center gap-2">
+              <div className={`text-xs mt-1 flex flex-wrap items-center gap-2 ${isTet ? 'text-[#7A512D]' : 'text-[#597169]'}`}>
                 <span>
                   {students.length} học sinh · Môn {activeClass.subject} · Năm học{' '}
                   {activeClass.academicYear}
@@ -1571,9 +1666,11 @@ export function ClassesView({
                 disabled={mergingDuplicates}
                 onClick={() => setConfirmMergeDuplicates((prev) => !prev)}
                 className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  duplicatePreview?.hasIssues
-                    ? 'bg-[#FDF8EB] border-[#D9A73A] text-[#7A580B] hover:bg-[#F9EED2]'
-                    : 'bg-white border-[#CEDCD6] text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                  isTet
+                    ? 'tet-btn-secondary'
+                    : duplicatePreview?.hasIssues
+                      ? 'bg-[#FDF8EB] border-[#D9A73A] text-[#7A580B] hover:bg-[#F9EED2]'
+                      : 'bg-white border-[#CEDCD6] text-[#0F4C3F] hover:bg-[#EFF7F3]'
                 }`}
                 title="Gom bài nộp và xoá các dòng trùng tên trắng mã về bản ghi chính (ưu tiên mã G...)"
               >
@@ -1593,9 +1690,13 @@ export function ClassesView({
                   setImportError(null);
                   setShowImportModal(true);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-sm font-medium hover:bg-[#0A362C] transition-colors whitespace-nowrap cursor-pointer"
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  isTet
+                    ? 'tet-btn-primary'
+                    : 'bg-[#0F4C3F] text-white hover:bg-[#0A362C]'
+                }`}
               >
-                <Upload className="w-4 h-4 text-[#E5C665]" />
+                <Upload className={`w-4 h-4 ${isTet ? 'text-[#FFE59A]' : 'text-[#E5C665]'}`} />
                 <span>Thêm / Nhập danh sách</span>
               </button>
             </div>
@@ -1753,13 +1854,29 @@ export function ClassesView({
             };
 
             return (
-              <div className="p-4 rounded-2xl bg-[#F8FAF9] border border-[#E6EEEA] space-y-3">
+              <div
+                className={`p-4 rounded-2xl border space-y-3 ${
+                  isTet
+                    ? 'bg-[#FFF8E8]/85 border-[#E6CA8C]'
+                    : 'bg-[#F8FAF9] border-[#E6EEEA]'
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-[#0F4C3F]">
+                  <div
+                    className={`text-xs font-semibold uppercase tracking-wider ${
+                      isTet ? 'text-[#7B1E18]' : 'text-[#0F4C3F]'
+                    }`}
+                  >
                     Thống kê điểm lớp {activeClass.name}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-medium text-[#4A615A] bg-white border border-[#DAE5E0] rounded-lg px-2.5 py-1">
+                    <span
+                      className={`text-[11px] font-medium border rounded-lg px-2.5 py-1 ${
+                        isTet
+                          ? 'text-[#7A512D] bg-[#FFFDF7] border-[#E7CB8D]'
+                          : 'text-[#4A615A] bg-white border-[#DAE5E0]'
+                      }`}
+                    >
                       Nhấp vào tên học sinh để mở hồ sơ chi tiết, biểu đồ tiến bộ &amp; báo cáo phụ huynh
                     </span>
 
@@ -1767,7 +1884,11 @@ export function ClassesView({
                       <select
                         value={classStatsExamId}
                         onChange={(e) => setClassStatsExamId(e.target.value)}
-                        className="px-3 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-medium text-[#0D221D] focus:outline-none focus:border-[#0F4C3F] max-w-[230px]"
+                        className={`px-3 py-1 rounded-lg border text-xs font-medium focus:outline-none max-w-[230px] ${
+                          isTet
+                            ? 'border-[#DFBF7A] bg-[#FFFDF7] text-[#4D120E] focus:border-[#A91610]'
+                            : 'border-[#CEDCD6] bg-white text-[#0D221D] focus:border-[#0F4C3F]'
+                        }`}
                       >
                         <option value="all">Tất cả các đề</option>
                         {exams.map((ex) => (
@@ -1781,9 +1902,13 @@ export function ClassesView({
                     <button
                       type="button"
                       onClick={handleExportActiveClassExcel}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                        isTet
+                          ? 'tet-btn-secondary'
+                          : 'border-[#CEDCD6] bg-white text-[#0F4C3F] hover:bg-[#EFF7F3]'
+                      }`}
                     >
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F4C3F]" />
+                      <FileSpreadsheet className={`w-3.5 h-3.5 ${isTet ? 'text-[#8C550E]' : 'text-[#0F4C3F]'}`} />
                       <span>Xuất bảng điểm (.xls)</span>
                     </button>
 
@@ -1793,7 +1918,11 @@ export function ClassesView({
                         disabled={computingXpRecalc}
                         onClick={() => void handleOpenXpRecalcPreview()}
                         title="Tính lại XP thật từ bài làm, lí thuyết và thực hành duy nhất để loại bỏ XP ảo"
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-[#EAD8A6] bg-[#FDF8EB] text-xs font-semibold text-[#7A580B] hover:bg-[#F9EED2] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                          isTet
+                            ? 'tet-btn-secondary'
+                            : 'border-[#EAD8A6] bg-[#FDF8EB] text-[#7A580B] hover:bg-[#F9EED2]'
+                        }`}
                       >
                         {computingXpRecalc ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-[#8A630D]" />
@@ -1810,36 +1939,118 @@ export function ClassesView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-white border border-[#DAE5E0]">
-                    <div className="text-[#597169]">Số bài đã nộp</div>
-                    <div className="font-serif text-xl font-semibold text-[#0D221D] mt-0.5 tabular-nums">
-                      {clsStat?.submissionCount || 0} bài
+                {isTet ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    {/* Card 1: Crimson lacquer + Gift box */}
+                    <div className="relative overflow-hidden rounded-2xl p-3.5 min-h-[82px] flex flex-col justify-center shadow-md border border-[#E6B856]/45 bg-[#A91A12]">
+                      <img
+                        src="/assets/aistudio/tet/kpi_1_crimson.jpg"
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover object-right pointer-events-none select-none"
+                      />
+                      <div className="relative z-10 pr-12 text-white">
+                        <div className="text-[11px] font-semibold text-[#FFECC5]">Số bài đã nộp</div>
+                        <div className="font-serif text-2xl font-bold mt-0.5 tabular-nums drop-shadow-xs">
+                          {clsStat?.submissionCount || 0} bài
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card 2: Golden amber + Apricot blossoms */}
+                    <div className="relative overflow-hidden rounded-2xl p-3.5 min-h-[82px] flex flex-col justify-center shadow-md border border-[#E5B84B]/70 bg-[#E6AA24]">
+                      <img
+                        src="/assets/aistudio/tet/kpi_2_gold.jpg"
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover object-right pointer-events-none select-none"
+                      />
+                      <div className="relative z-10 pr-12 text-[#FFFDF5]">
+                        <div className="text-[11px] font-bold text-[#FFF5D1] drop-shadow-[0_1px_2px_rgba(120,62,0,0.45)]">
+                          Điểm TB (thang 10)
+                        </div>
+                        <div className="font-serif text-2xl font-bold mt-0.5 tabular-nums drop-shadow-[0_1px_3px_rgba(120,62,0,0.45)]">
+                          {clsStat && clsStat.submissionCount > 0
+                            ? `${clsStat.avgScore10.toFixed(2)}/10`
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card 3: Jade emerald + Golden leaping goat */}
+                    <div className="relative overflow-hidden rounded-2xl p-3.5 min-h-[82px] flex flex-col justify-center shadow-md border border-[#D8B45B]/50 bg-[#157256]">
+                      <img
+                        src="/assets/aistudio/tet/kpi_3_jade.jpg"
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover object-right pointer-events-none select-none"
+                      />
+                      <div className="relative z-10 pr-12 text-white">
+                        <div className="text-[11px] font-semibold text-[#E3FFF4]">
+                          Tỉ lệ đạt (≥ 5,0)
+                        </div>
+                        <div className="font-serif text-2xl font-bold mt-0.5 tabular-nums drop-shadow-xs">
+                          {clsStat && clsStat.submissionCount > 0
+                            ? `${clsStat.passRate}%`
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card 4: Deep burgundy crimson + Firecrackers */}
+                    <div className="relative overflow-hidden rounded-2xl p-3.5 min-h-[82px] flex flex-col justify-center shadow-md border border-[#E6B856]/45 bg-[#6E1015]">
+                      <img
+                        src="/assets/aistudio/tet/kpi_4_burgundy.jpg"
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover object-right pointer-events-none select-none"
+                      />
+                      <div className="relative z-10 pr-12 text-white">
+                        <div className="text-[11px] font-semibold text-[#FFE5BE]">
+                          Đạt KPI Tuần ({getCurrentWeekWindow().label})
+                        </div>
+                        <div className="font-serif text-2xl font-bold mt-0.5 tabular-nums drop-shadow-xs">
+                          {classKpiRows.filter((r) => r.attendanceAchieved).length}/
+                          {classKpiRows.length} HS
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#EAD8A6]">
-                    <div className="text-[#8A630D]">Điểm TB (thang 10)</div>
-                    <div className="font-serif text-xl font-semibold text-[#0A362C] mt-0.5 tabular-nums">
-                      {clsStat && clsStat.submissionCount > 0
-                        ? `${clsStat.avgScore10.toFixed(2)}/10`
-                        : '—'}
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-white border border-[#DAE5E0]">
+                      <div className="text-[#597169]">Số bài đã nộp</div>
+                      <div className="font-serif text-xl font-semibold text-[#0D221D] mt-0.5 tabular-nums">
+                        {clsStat?.submissionCount || 0} bài
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white border border-[#EAD8A6]">
+                      <div className="text-[#8A630D]">Điểm TB (thang 10)</div>
+                      <div className="font-serif text-xl font-semibold text-[#0A362C] mt-0.5 tabular-nums">
+                        {clsStat && clsStat.submissionCount > 0
+                          ? `${clsStat.avgScore10.toFixed(2)}/10`
+                          : '—'}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white border border-[#DAE5E0]">
+                      <div className="text-[#597169]">Tỉ lệ đạt (≥ 5,0)</div>
+                      <div className="font-serif text-xl font-semibold text-[#0F6D4F] mt-0.5 tabular-nums">
+                        {clsStat && clsStat.submissionCount > 0
+                          ? `${clsStat.passRate}%`
+                          : '—'}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white border border-[#DAE5E0]">
+                      <div className="text-[#597169]">
+                        Đạt KPI Tuần ({getCurrentWeekWindow().label})
+                      </div>
+                      <div className="font-serif text-xl font-semibold text-[#0F4C3F] mt-0.5 tabular-nums">
+                        {classKpiRows.filter((r) => r.attendanceAchieved).length}/
+                        {classKpiRows.length} HS
+                      </div>
                     </div>
                   </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#DAE5E0]">
-                    <div className="text-[#597169]">Tỉ lệ đạt (≥ 5,0)</div>
-                    <div className="font-serif text-xl font-semibold text-[#0F6D4F] mt-0.5 tabular-nums">
-                      {clsStat && clsStat.submissionCount > 0
-                        ? `${clsStat.passRate}%`
-                        : '—'}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white border border-[#DAE5E0]">
-                    <div className="text-[#597169]">Đạt KPI Tuần ({getCurrentWeekWindow().label})</div>
-                    <div className="font-serif text-xl font-semibold text-[#0F4C3F] mt-0.5 tabular-nums">
-                      {classKpiRows.filter((r) => r.attendanceAchieved).length}/{classKpiRows.length} HS
-                    </div>
-                  </div>
-                </div>
+                )}
 
                 {/* Per-Class Weekly KPI & Attendance Bonus Quick Settings */}
                 <div className="p-3.5 rounded-xl bg-white border border-[#DAE5E0] flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
@@ -1907,7 +2118,11 @@ export function ClassesView({
                       type="button"
                       disabled={savingQuickKpi}
                       onClick={() => void handleSaveQuickKpi()}
-                      className="px-3 py-1.5 rounded-lg bg-[#0F4C3F] hover:bg-[#0A362C] text-white font-semibold cursor-pointer disabled:opacity-60"
+                      className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer disabled:opacity-60 ${
+                        isTet
+                          ? 'tet-btn-primary'
+                          : 'bg-[#0F4C3F] hover:bg-[#0A362C] text-white'
+                      }`}
                     >
                       {savingQuickKpi ? 'Đang lưu...' : 'Lưu KPI lớp'}
                     </button>
@@ -1970,15 +2185,25 @@ export function ClassesView({
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#EBF1EE] text-xs font-semibold text-[#597169] uppercase tracking-wider">
-                    <th className="py-3 pr-3 w-10">STT</th>
+                  <tr
+                    className={`border-b text-xs font-semibold uppercase tracking-wider ${
+                      isTet
+                        ? 'bg-[#FDF1D4] border-[#E5C682] text-[#6B3314]'
+                        : 'border-[#EBF1EE] text-[#597169]'
+                    }`}
+                  >
+                    <th className={`py-3 pr-3 w-10 ${isTet ? 'pl-2.5 rounded-tl-xl' : ''}`}>STT</th>
                     <th className="py-3 pr-4">
                       <div className="flex items-center gap-2.5">
                         <button
                           type="button"
                           onClick={() => setStudentSortBy('name')}
                           className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer hover:text-[#0F4C3F] ${
-                            studentSortBy === 'name' ? 'text-[#0F4C3F]' : ''
+                            studentSortBy === 'name'
+                              ? isTet
+                                ? 'text-[#9F1B18]'
+                                : 'text-[#0F4C3F]'
+                              : ''
                           }`}
                           title="Sắp xếp theo họ và tên"
                         >
@@ -1989,7 +2214,11 @@ export function ClassesView({
                           type="button"
                           onClick={() => setStudentSortBy('code')}
                           className={`inline-flex items-center gap-1 text-[11px] uppercase tracking-wider cursor-pointer hover:text-[#0F4C3F] ${
-                            studentSortBy === 'code' ? 'text-[#0F4C3F]' : 'text-[#8DA29B]'
+                            studentSortBy === 'code'
+                              ? isTet
+                                ? 'text-[#9F1B18]'
+                                : 'text-[#0F4C3F]'
+                              : 'text-[#8DA29B]'
                           }`}
                           title="Sắp xếp theo mã học sinh"
                         >
@@ -2000,10 +2229,12 @@ export function ClassesView({
                     <th className="py-3 pr-4 whitespace-nowrap">Kết quả làm bài</th>
                     <th className="py-3 pr-4 whitespace-nowrap">XP Tuần &amp; KPI</th>
                     <th className="py-3 pr-4 whitespace-nowrap">Liên hệ PH</th>
-                    <th className="py-3 text-right whitespace-nowrap">Thao tác</th>
+                    <th className={`py-3 text-right whitespace-nowrap ${isTet ? 'pr-2.5 rounded-tr-xl' : ''}`}>
+                      Thao tác
+                    </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#EDF3F0] text-sm">
+                <tbody className={`divide-y text-sm ${isTet ? 'divide-[#F0DFB7]' : 'divide-[#EDF3F0]'}`}>
                   {(() => {
                     const examFilteredSubs =
                       classStatsExamId === 'all'

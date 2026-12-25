@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Crown,
   Download,
   FlaskConical,
   Layers,
@@ -1909,7 +1910,11 @@ export function StudentProgressView({
         <div className="space-y-3 pt-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#B45309]">
-              <Christmas3DCrown className="w-4.5 h-4.5 shrink-0" />
+              {effectiveTheme === 'christmas' ? (
+                <Christmas3DCrown className="w-4.5 h-4.5 shrink-0" />
+              ) : (
+                <Crown className="w-4 h-4 shrink-0 text-[#B45309]" />
+              )}
               <span>
                 10 Danh hiệu Kiến thức Khối {studentGrade} ({gradeKnowledge.unlockedCount}/10 đã mở ·{' '}
                 {gradeKnowledge.goldCount} Vàng)

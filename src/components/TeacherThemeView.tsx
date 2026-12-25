@@ -25,6 +25,7 @@ import {
   getExamCountdownInfo,
   resolveEffectiveTheme,
 } from '../utils/appTheme';
+import { ChristmasPineGarlandCorner } from './Christmas3DIcons';
 
 interface TeacherThemeViewProps {
   teacherId: string;
@@ -278,23 +279,96 @@ export function TeacherThemeView({ teacherId }: TeacherThemeViewProps) {
                 <div className="space-y-3 w-full">
                   {/* Mini Visual Swatch Banner */}
                   <div
-                    className="rounded-2xl p-3.5 border border-black/5 flex items-center justify-between gap-3"
-                    style={{ backgroundColor: theme.canvasHex }}
+                    className={`rounded-2xl p-3.5 border flex items-center justify-between gap-3 relative overflow-hidden ${
+                      theme.id === 'tet'
+                        ? 'border-[#D9A842]/70'
+                        : theme.id === 'christmas'
+                          ? 'border-red-200/90'
+                          : 'border-black/5'
+                    }`}
+                    style={
+                      theme.id === 'tet'
+                        ? {
+                            background: 'linear-gradient(125deg, #6E0C0C 0%, #8C1514 55%, #4A0507 100%)',
+                          }
+                        : theme.id === 'christmas'
+                          ? {
+                              background: 'linear-gradient(125deg, #FFFDF9 0%, #FEF2F2 55%, #ECFDF5 100%)',
+                            }
+                          : { backgroundColor: theme.canvasHex }
+                    }
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-2xs border border-white shrink-0"
-                        style={{
-                          background: `linear-gradient(135deg, ${theme.swatches[0]}22, ${theme.swatches[1]}30)`,
-                        }}
-                      >
-                        {theme.giftBoxEmoji}
-                      </span>
+                    {theme.id === 'tet' && (
+                      <img
+                        src="/assets/aistudio/tet/sidebar_bg.jpg"
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover object-top opacity-45 pointer-events-none select-none"
+                      />
+                    )}
+                    {theme.id === 'christmas' && (
+                      <>
+                        <ChristmasPineGarlandCorner
+                          side="left"
+                          className="absolute -top-1 -left-2 w-16 h-10 opacity-85 pointer-events-none"
+                        />
+                        <img
+                          src="/assets/aistudio/frames/card_corner_right.png"
+                          alt=""
+                          aria-hidden="true"
+                          className="absolute -top-1 -right-1 w-14 h-auto opacity-85 pointer-events-none select-none"
+                        />
+                      </>
+                    )}
+                    <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                      {theme.id === 'tet' ? (
+                        <img
+                          src="/assets/aistudio/tet/mascot_goat.png"
+                          alt="Linh vật Tết Đinh Mùi"
+                          className="w-11 h-11 rounded-full object-contain shrink-0 drop-shadow-md"
+                        />
+                      ) : theme.id === 'christmas' ? (
+                        <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">
+                          <img
+                            src="/assets/aistudio/frames/profile_avatar_frame.png"
+                            alt="Khung Giáng sinh"
+                            className="w-full h-full object-contain drop-shadow-sm"
+                          />
+                          <span className="absolute text-sm leading-none" aria-hidden="true">
+                            🎄
+                          </span>
+                        </div>
+                      ) : (
+                        <span
+                          className="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-2xs border border-white shrink-0"
+                          style={{
+                            background: `linear-gradient(135deg, ${theme.swatches[0]}22, ${theme.swatches[1]}30)`,
+                          }}
+                        >
+                          {theme.giftBoxEmoji}
+                        </span>
+                      )}
                       <div className="min-w-0">
-                        <div className="text-xs font-extrabold text-[#1E1B4B] truncate">
+                        <div
+                          className={`text-xs font-extrabold truncate ${
+                            theme.id === 'tet'
+                              ? 'text-[#FFE9A6]'
+                              : theme.id === 'christmas'
+                                ? 'text-[#991B1B]'
+                                : 'text-[#1E1B4B]'
+                          }`}
+                        >
                           {theme.name}
                         </div>
-                        <div className="text-[11px] font-semibold text-slate-600 truncate">
+                        <div
+                          className={`text-[11px] font-semibold truncate ${
+                            theme.id === 'tet'
+                              ? 'text-[#FFF2D6]/90'
+                              : theme.id === 'christmas'
+                                ? 'text-[#15803D]'
+                                : 'text-slate-600'
+                          }`}
+                        >
                           {theme.tagline}
                         </div>
                       </div>

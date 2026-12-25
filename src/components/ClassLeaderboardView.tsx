@@ -11,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import type { ClassRoster, ClassRosterEntry } from '../types';
 import { findMatchingEntryInRoster, isStrictFullNameMatch } from '../utils/googleStudentMatch';
 import { getNameFrameMeta } from '../utils/mysteryRewards';
@@ -139,6 +140,10 @@ export function ClassLeaderboardView({
   onRefresh,
   onGoToExamRoom,
 }: ClassLeaderboardViewProps) {
+  const { effectiveTheme } = useAppTheme();
+  const isChristmas = effectiveTheme === 'christmas';
+  const isTet = effectiveTheme === 'tet';
+  const isExam = effectiveTheme === 'exam';
   const [activeTab, setActiveTab] = useState<LeaderboardTab>('weekly_xp');
   const currentWeek = useMemo(() => getCurrentWeekWindow(), []);
 
@@ -404,9 +409,25 @@ export function ClassLeaderboardView({
   };
 
   return (
-    <div className="relative rounded-3xl bg-gradient-to-b from-[#FDFBF4] via-[#FBF7EE] to-[#F5EEDD] border border-[#EAE0CC] p-4 sm:p-6 space-y-5 shadow-[0_18px_38px_-18px_rgba(120,90,34,0.22)] overflow-hidden">
+    <div
+      className={`relative rounded-3xl border p-4 sm:p-6 space-y-5 overflow-hidden ${
+        isTet
+          ? 'bg-gradient-to-b from-[#FFFDF7] via-[#FFF6E3] to-[#FDEEC9] border-[#E5C886] shadow-[0_18px_38px_-18px_rgba(120,24,18,0.22)]'
+          : isChristmas
+            ? 'bg-gradient-to-b from-[#FDFBF4] via-[#FBF7EE] to-[#F5EEDD] border-[#EAE0CC] shadow-[0_18px_38px_-18px_rgba(120,90,34,0.22)]'
+            : isExam
+              ? 'bg-gradient-to-b from-[#F4FFFD] via-[#ECFEFA] to-[#E6FFFA] border-[#99F6E4] shadow-[0_18px_38px_-18px_rgba(13,148,136,0.18)]'
+              : 'bg-gradient-to-b from-white via-[#F8FAFF] to-[#EEF2FF]/70 border-indigo-100 shadow-[0_18px_38px_-18px_rgba(79,70,229,0.16)]'
+      }`}
+    >
       {/* Soft warm top sheen */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(ellipse_at_top,rgba(255,244,200,0.45),transparent_70%)]" />
+      <div
+        className={`pointer-events-none absolute inset-x-0 top-0 h-40 ${
+          isChristmas || isTet
+            ? 'bg-[radial-gradient(ellipse_at_top,rgba(255,244,200,0.45),transparent_70%)]'
+            : 'bg-[radial-gradient(ellipse_at_top,rgba(224,231,255,0.45),transparent_70%)]'
+        }`}
+      />
 
       {/* Top Title Row (matching clean minimalist header in reference) */}
       <header className="relative z-10 flex flex-wrap items-center justify-between gap-3">
@@ -486,19 +507,47 @@ export function ClassLeaderboardView({
         })}
       </div>
 
-      {/* Pinned Self-Rank Real Image Frame (no baked-in text) */}
+      {/* Pinned Self-Rank Banner — Christmas uses real extracted frame, Tet uses parchment gold frame, others use crisp gradient */}
       {selfRow && (
         <section
           aria-label="Thứ hạng hiện tại của em"
           className="relative z-10 w-full"
         >
-          <div className="relative w-full min-h-[196px] sm:min-h-[214px] flex flex-col justify-center px-5 sm:px-9 md:px-12 pt-7 sm:pt-8 pb-8 sm:pb-10">
-            <img
-              src="/assets/aistudio/frames/leaderboard_self_banner.png"
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute inset-0 w-full h-full object-fill drop-shadow-[0_14px_24px_rgba(146,102,16,0.38)]"
-            />
+          <div
+            className={`relative w-full flex flex-col justify-center overflow-hidden ${
+              isChristmas
+                ? 'min-h-[196px] sm:min-h-[214px] px-5 sm:px-9 md:px-12 pt-7 sm:pt-8 pb-8 sm:pb-10'
+                : isTet
+                  ? 'rounded-3xl min-h-[156px] px-5 sm:px-8 py-5 bg-gradient-to-r from-[#8D1612] via-[#B41E1A] to-[#6B0E0B] border-2 border-[#E8B84E] shadow-[0_14px_26px_-12px_rgba(110,12,12,0.45)]'
+                  : isExam
+                    ? 'rounded-3xl min-h-[150px] px-5 sm:px-8 py-5 bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#0E7490] border border-teal-200/70 shadow-[0_14px_28px_-12px_rgba(13,148,136,0.35)]'
+                    : 'rounded-3xl min-h-[150px] px-5 sm:px-8 py-5 bg-gradient-to-r from-[#4F46E5] via-[#6D28D9] to-[#4338CA] border border-indigo-200/60 shadow-[0_14px_28px_-12px_rgba(79,70,229,0.35)]'
+            }`}
+          >
+            {isChristmas && (
+              <img
+                src="/assets/aistudio/frames/leaderboard_self_banner.png"
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute inset-0 w-full h-full object-fill drop-shadow-[0_14px_24px_rgba(146,102,16,0.38)]"
+              />
+            )}
+            {isTet && (
+              <>
+                <img
+                  src="/assets/aistudio/tet/kpi_1_crimson.jpg"
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right opacity-90"
+                />
+                <img
+                  src="/assets/aistudio/tet/card_red_seal.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none select-none absolute -top-2 right-5 w-8 h-auto drop-shadow-md z-20"
+                />
+              </>
+            )}
 
             <div className="relative z-10 space-y-2.5 sm:space-y-3">
               {/* Top label row */}
@@ -521,10 +570,12 @@ export function ClassLeaderboardView({
                         #{selfRankIndex + 1}
                       </span>
                     </div>
-                    <div className="-mt-1.5 flex items-center gap-0.5">
-                      <span className="w-3.5 h-3.5 -rotate-12 rounded-xs bg-gradient-to-b from-[#EF4444] to-[#991B1B] shadow-xs" />
-                      <span className="w-3.5 h-3.5 rotate-12 rounded-xs bg-gradient-to-b from-[#DC2626] to-[#7F1D1D] shadow-xs" />
-                    </div>
+                    {isChristmas && (
+                      <div className="-mt-1.5 flex items-center gap-0.5">
+                        <span className="w-3.5 h-3.5 -rotate-12 rounded-xs bg-gradient-to-b from-[#EF4444] to-[#991B1B] shadow-xs" />
+                        <span className="w-3.5 h-3.5 rotate-12 rounded-xs bg-gradient-to-b from-[#DC2626] to-[#7F1D1D] shadow-xs" />
+                      </div>
+                    )}
                   </div>
 
                   <div className="relative shrink-0">
@@ -543,7 +594,7 @@ export function ClassLeaderboardView({
                               selfRow.initials
                             )}
                           </div>
-                          {selfRow.avatarConfig?.accessory !== 'acc_noel_hat' && (
+                          {isChristmas && selfRow.avatarConfig?.accessory !== 'acc_noel_hat' && (
                             <div className="absolute -top-3.5 -right-2 w-8 h-8 pointer-events-none drop-shadow-md">
                               <ChristmasSantaHatOverlay className="w-full h-full" />
                             </div>
@@ -658,6 +709,136 @@ export function ClassLeaderboardView({
                       avatarBg: 'bg-gradient-to-br from-[#FDE7D4] via-[#F7D7B9] to-[#E9B990] text-[#4B250B]',
                       shadow: 'drop-shadow-[0_12px_20px_rgba(154,88,38,0.28)]',
                     };
+
+            const modernRankTheme =
+              rankNum === 1
+                ? {
+                    cardClass: isTet
+                      ? 'tet-gold-card-selected'
+                      : 'bg-gradient-to-b from-[#FFFDF2] via-[#FFF8DB] to-[#FDEEC2] border-2 border-amber-400 shadow-[0_14px_26px_-14px_rgba(180,130,20,0.42)]',
+                    pillClass: 'bg-gradient-to-r from-[#FDE68A] to-[#F59E0B] text-[#5C3A06] border border-amber-500/40',
+                    ringClass: 'ring-4 ring-amber-300/90 shadow-md',
+                    avatarBg: 'bg-gradient-to-br from-[#FEF3C7] via-[#FDE68A] to-[#F59E0B] text-[#5C3A06]',
+                    medalColor: 'text-[#B45309]',
+                  }
+                : rankNum === 2
+                  ? {
+                      cardClass: isTet
+                        ? 'tet-card-idle'
+                        : 'bg-gradient-to-b from-white via-slate-50 to-slate-100/90 border-2 border-slate-300 shadow-[0_12px_22px_-14px_rgba(71,85,105,0.28)]',
+                      pillClass: 'bg-slate-200 text-slate-800 border border-slate-300',
+                      ringClass: 'ring-4 ring-slate-300 shadow-sm',
+                      avatarBg: 'bg-gradient-to-br from-[#E2E8F0] via-[#F1F5F9] to-[#CBD5E1] text-[#334155]',
+                      medalColor: 'text-[#475569]',
+                    }
+                  : {
+                      cardClass: isTet
+                        ? 'tet-card-idle'
+                        : 'bg-gradient-to-b from-[#FFFBF6] via-[#FFF4E8] to-[#FBE8D3] border-2 border-[#E0A976] shadow-[0_12px_22px_-14px_rgba(154,88,38,0.28)]',
+                      pillClass: 'bg-[#F8DEC4] text-[#5C2D0C] border border-[#D99B66]',
+                      ringClass: 'ring-4 ring-[#E5B07F] shadow-sm',
+                      avatarBg: 'bg-gradient-to-br from-[#FDE7D4] via-[#F7D7B9] to-[#E9B990] text-[#4B250B]',
+                      medalColor: 'text-[#9A4D1E]',
+                    };
+
+            if (!isChristmas) {
+              return (
+                <div
+                  key={row.key}
+                  className={`relative rounded-3xl p-5 flex flex-col items-center justify-between text-center gap-3 overflow-hidden transition-transform hover:-translate-y-0.5 ${modernRankTheme.cardClass}`}
+                >
+                  {isTet && (
+                    <>
+                      <img
+                        src="/assets/aistudio/tet/card_blossom_corner.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none select-none absolute -top-2 -right-2 w-20 h-16 object-contain mix-blend-multiply opacity-80 z-0"
+                      />
+                      {rankNum === 1 && (
+                        <img
+                          src="/assets/aistudio/tet/card_red_seal.png"
+                          alt=""
+                          aria-hidden="true"
+                          className="pointer-events-none select-none absolute -top-2 left-3 w-7 h-auto drop-shadow-md z-20"
+                        />
+                      )}
+                    </>
+                  )}
+                  <div className="relative z-10 flex items-center justify-center gap-2 w-full">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black tracking-wide ${modernRankTheme.pillClass}`}
+                    >
+                      {rankNum === 1 ? (
+                        <Crown className={`w-3.5 h-3.5 ${modernRankTheme.medalColor}`} />
+                      ) : (
+                        <Medal className={`w-3.5 h-3.5 ${modernRankTheme.medalColor}`} />
+                      )}
+                      <span>Hạng #{rankNum}</span>
+                    </span>
+                    {row.isSelf && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#7C3AED] text-white text-[10px] font-extrabold uppercase">
+                        Em
+                      </span>
+                    )}
+                  </div>
+
+                  <div
+                    title={frameMeta ? frameMeta.name : levelBorder.label}
+                    className={`relative z-10 w-20 h-20 rounded-full overflow-hidden flex items-center justify-center font-black text-2xl ${modernRankTheme.avatarBg} ${
+                      frameMeta ? frameMeta.avatarRingClass : modernRankTheme.ringClass
+                    }`}
+                  >
+                    {row.avatarConfig ? (
+                      <StudentAvatarSvg config={row.avatarConfig} className="w-full h-full" />
+                    ) : (
+                      row.initials
+                    )}
+                  </div>
+
+                  <div className="relative z-10 w-full space-y-1 min-w-0">
+                    <h4 className="text-base font-black text-[#3B2814] truncate leading-tight">
+                      {row.displayName}
+                    </h4>
+                    <p className="text-xs font-bold text-[#7A6245] truncate">
+                      Cấp {row.level} · {row.rankInfo.title}
+                    </p>
+                    {(row.pinnedTitleLabel || row.pinnedCertBadgeLabel) && (
+                      <div className="flex flex-wrap items-center justify-center gap-1 pt-0.5">
+                        {row.pinnedTitleLabel && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold max-w-full truncate ${getTierPillClass(
+                              row.pinnedTitleTier
+                            )}`}
+                          >
+                            <Trophy className="w-2.5 h-2.5 opacity-80 shrink-0" />
+                            <span className="truncate">{row.pinnedTitleLabel}</span>
+                          </span>
+                        )}
+                        {row.pinnedCertBadgeLabel && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-extrabold max-w-full truncate ${getTierPillClass(
+                              row.pinnedCertBadgeTier
+                            )}`}
+                          >
+                            <span className="shrink-0">{row.pinnedCertBadgeEmoji || '🏅'}</span>
+                            <span className="truncate">{row.pinnedCertBadgeLabel}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="relative z-10 w-full space-y-0.5 pt-2 border-t border-black/8">
+                    {renderPodiumMetricLine(row)}
+                    <div className="inline-flex items-center gap-1 text-xs font-extrabold text-[#C2410C] tabular-nums">
+                      <Flame className="w-3.5 h-3.5 text-[#F97316] fill-[#FDBA74]" />
+                      <span>{row.streak} ngày</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
 
             return (
               <div
