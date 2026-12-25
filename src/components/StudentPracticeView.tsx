@@ -684,7 +684,7 @@ export function StudentPracticeView({
                   {pendingExamForMode.title}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Dùng chung {pendingExamForMode.questions.length || pendingExamForMode.questionCount} câu hỏi luyện tập · Tự lưu câu sai vào Sổ tay · Cộng XP &amp; giữ Streak thật.
+                  Mở đầy đủ {pendingExamForMode.questions.length || pendingExamForMode.questionCount} câu hỏi · Không tính điểm kiểm tra · Bật gợi ý/lời giải · Cộng XP luyện tập có giới hạn &amp; giữ Streak thật.
                 </p>
               </div>
               <button

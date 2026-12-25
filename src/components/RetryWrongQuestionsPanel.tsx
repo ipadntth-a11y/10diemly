@@ -8,7 +8,6 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { Exam, ExamQuestion, StudentAnswer } from '../types';
-import { markStreakActivityToday } from '../utils/dailyStreak';
 import {
   COGNITIVE_LEVEL_LABELS,
   diagnoseQuestionMistake,
@@ -108,7 +107,6 @@ export function RetryWrongQuestionsPanel({
 
   const handleCheck = () => {
     setChecked(true);
-    markStreakActivityToday();
 
     const newlyConquered = autoQuestions
       .filter(({ q }) => {

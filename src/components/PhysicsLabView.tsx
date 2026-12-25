@@ -65,6 +65,7 @@ import {
 } from '../utils/examAssignment';
 import {
   awardLabChallengeCompletion,
+  awardXP,
   type StudentRewardState,
 } from '../utils/mysteryRewards';
 import {
@@ -660,6 +661,14 @@ export function PhysicsLabView({
       setSolvedLabIds(nextSolved);
       saveSolvedLabIds(nextSolved);
       const xpGained = Math.max(15, nextProg.totalXp - prevProg.totalXp);
+      if (xpGained > 0) {
+        const awarded = awardXP({
+          studentKey,
+          amount: xpGained,
+          source: 'lab_bank',
+        });
+        onLabChallengeCompleted?.(awarded.state, q.id);
+      }
       setXpBanner({
         title: `${q.sourceOrder} (${q.topicTag})`,
         xpGained,

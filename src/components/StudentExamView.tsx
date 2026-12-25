@@ -209,8 +209,9 @@ import {
 import {
   computeDailyStreakSummary,
   DAILY_STREAK_UPDATED_EVENT,
+  getVietnamDateStr,
   loadActiveStreakDates,
-  markStreakActivityToday,
+  resolveActiveStreakDisplay,
 } from '../utils/dailyStreak';
 import {
   computeStudentWeeklyKpi,
@@ -224,6 +225,12 @@ import {
   prepareExamSessionForStudent,
   remapAnswersToCanonicalIndices,
 } from '../utils/examDelivery';
+import {
+  getExamAvailabilityStatus,
+  PRACTICE_MODE_BANNER_TEXT,
+  PRACTICE_XP_DAILY_CAP,
+  PRACTICE_XP_PER_ATTEMPT_CAP,
+} from '../utils/examMode';
 import { MysteryBoxModal } from './MysteryBoxModal';
 import {
   calculateEntryXp,
@@ -244,6 +251,8 @@ import {
 } from '../utils/studentGamification';
 import {
   applyTeacherXpRebaselineToClientState,
+  awardPracticeXP,
+  awardXP,
   consumeDoubleXpCardForSubmission,
   equipStudentNameFrame,
   evaluateRewardMilestones,
@@ -256,6 +265,7 @@ import {
   saveStudentAvatarPreference,
   saveStudentRewardState,
   toggleDoubleXpArmed,
+  type AwardPracticeXpResult,
   type PendingMysteryBox,
   type StudentRewardState,
 } from '../utils/mysteryRewards';
@@ -616,6 +626,8 @@ export function StudentExamView({
   const [hintLoadingId, setHintLoadingId] = useState<string | null>(null);
   const [hintErrors, setHintErrors] = useState<Record<string, string>>({});
   const [conqueredRetryIds, setConqueredRetryIds] = useState<string[]>([]);
+  const [practiceAwardOutcome, setPracticeAwardOutcome] =
+    useState<AwardPracticeXpResult | null>(null);
 
   // First-time 4-digit PIN setup for non-Google students
   const [showFirstTimePinModal, setShowFirstTimePinModal] = useState(false);
@@ -983,9 +995,34 @@ export function StudentExamView({
       };
       addMapTs(rewardState.theoryAwardedAtById);
       addMapTs(rewardState.labAwardedAtById);
-      return computeDailyStreakSummary(msList, { includeLocalStorage: false });
+      const extraIsoDates: string[] = [];
+      if (rewardState.lastActiveDate) {
+        extraIsoDates.push(rewardState.lastActiveDate);
+      }
+      const summary = computeDailyStreakSummary(msList, {
+        includeLocalStorage: false,
+        extraIsoDates,
+      });
+      const authoritativeStreak = resolveActiveStreakDisplay(
+        rewardState.streak,
+        rewardState.lastActiveDate
+      );
+      const todayVn = getVietnamDateStr();
+      return {
+        ...summary,
+        streakCount: Math.max(summary.streakCount, authoritativeStreak),
+        todayCompleted:
+          summary.todayCompleted || rewardState.lastActiveDate === todayVn,
+      };
     },
-    [journalEntries, streakRefreshTick, rewardState.theoryAwardedAtById, rewardState.labAwardedAtById]
+    [
+      journalEntries,
+      streakRefreshTick,
+      rewardState.theoryAwardedAtById,
+      rewardState.labAwardedAtById,
+      rewardState.streak,
+      rewardState.lastActiveDate,
+    ]
   );
 
   const doubleXpSubmissionIdSet = useMemo(
@@ -1193,11 +1230,16 @@ export function StudentExamView({
         rawStreakCount: canonicalMetrics.rawStreak,
         todayCompleted: dailyStreak.todayCompleted,
       });
+      const authoritativeStreak = resolveActiveStreakDisplay(
+        rewardState.streak,
+        rewardState.lastActiveDate
+      );
+      const mergedStreak = Math.max(canonicalMetrics.streak, authoritativeStreak);
       return {
         ...baseKpi,
         weeklyXp: canonicalMetrics.weeklyXp,
-        effectiveStreakCount: canonicalMetrics.streak,
-        rawStreakCount: canonicalMetrics.rawStreak,
+        effectiveStreakCount: mergedStreak,
+        rawStreakCount: Math.max(canonicalMetrics.rawStreak, authoritativeStreak),
         prevWeekXp: canonicalMetrics.prevWeekXp,
         needsMakeup: canonicalMetrics.needsMakeup,
         prevWeekMissed: canonicalMetrics.prevWeekMissed,
@@ -1210,18 +1252,22 @@ export function StudentExamView({
       activeAttendanceBonusScore,
       canonicalMetrics,
       dailyStreak.todayCompleted,
+      rewardState.streak,
+      rewardState.lastActiveDate,
     ]
   );
 
   const studentProgression = useMemo(
     () => ({
       ...baseStudentProgression,
-      totalXp: canonicalMetrics.totalXp,
+      totalXp:
+        canonicalMetrics.totalXp +
+        Math.max(0, Math.round(rewardState.practiceXpTotal || 0)),
       examXp: canonicalMetrics.xpLamBai,
       theoryXp: canonicalMetrics.xpLiThuyet,
       labXp: canonicalMetrics.xpThucHanh,
     }),
-    [baseStudentProgression, canonicalMetrics]
+    [baseStudentProgression, canonicalMetrics, rewardState.practiceXpTotal]
   );
 
   const refreshStudentJournal = useCallback(async () => {
@@ -1608,19 +1654,31 @@ export function StudentExamView({
         title: v.title,
       }));
 
+      const authoritativeStreak = resolveActiveStreakDisplay(
+        rewardState.streak,
+        rewardState.lastActiveDate
+      );
+      const mergedStreakSnapshot = Math.max(canonicalMetrics.streak, authoritativeStreak);
+      const mergedActiveDates = rewardState.lastActiveDate
+        ? Array.from(new Set([...canonicalMetrics.activeDates, rewardState.lastActiveDate]))
+            .sort()
+            .slice(-60)
+        : canonicalMetrics.activeDates;
+
       void syncStudentActivityToRoster({
         joinCode: loadedRoster.joinCode,
         entryId: matchedRosterEntry?.id,
         studentCode: resolvedStudentCode || matchedRosterEntry?.studentCode,
         studentName: matchedRosterEntry?.fullName || cleanName,
-        activeDates: canonicalMetrics.activeDates,
+        activeDates: mergedActiveDates,
         weeklyKey: bonusXpTracker.weekKey,
         weeklyBonusXp: canonicalMetrics.weeklyBonusXp,
         totalBonusXp: canonicalMetrics.totalBonusXp,
         totalXpSnapshot: canonicalMetrics.totalXp,
         weeklyXpSnapshot: canonicalMetrics.weeklyXp,
         levelSnapshot: canonicalMetrics.level,
-        streakSnapshot: canonicalMetrics.streak,
+        streakSnapshot: mergedStreakSnapshot,
+        lastActiveDate: rewardState.lastActiveDate || null,
         equippedFrameId: rewardState.equippedFrameId || null,
         avatarConfig: rewardState.avatarConfig || null,
         unlockedFrameIds: rewardState.unlockedFrameIds,
@@ -1659,6 +1717,8 @@ export function StudentExamView({
     rewardState.doubleXpCards,
     rewardState.vouchers,
     rewardState.xpResetEpoch,
+    rewardState.streak,
+    rewardState.lastActiveDate,
     pinnedShowcaseMeta,
   ]);
 
@@ -1726,7 +1786,11 @@ export function StudentExamView({
           totalXpSnapshot: canonicalMetrics.totalXp,
           weeklyXpSnapshot: canonicalMetrics.weeklyXp,
           levelSnapshot: canonicalMetrics.level,
-          streakSnapshot: canonicalMetrics.streak,
+          streakSnapshot: Math.max(
+            canonicalMetrics.streak,
+            resolveActiveStreakDisplay(next.streak, next.lastActiveDate)
+          ),
+          lastActiveDate: next.lastActiveDate || null,
           equippedFrameId: next.equippedFrameId || null,
           avatarConfig: cleanPayload,
           unlockedFrameIds: next.unlockedFrameIds,
@@ -2352,6 +2416,28 @@ export function StudentExamView({
           })))
   );
 
+  const officialAttemptsByExamId = useMemo(() => {
+    const map = new Map<string, number>();
+    journalEntries.forEach((entry) => {
+      if (!entry.examId) return;
+      if (entry.submissionId && entry.submissionId.startsWith('practice_')) return;
+      map.set(entry.examId, (map.get(entry.examId) || 0) + 1);
+    });
+    return map;
+  }, [journalEntries]);
+
+  const selectedExamAvailability = useMemo(() => {
+    if (!selectedExam) return null;
+    const sourceExam =
+      canonicalExamRef.current && canonicalExamRef.current.id === selectedExam.id
+        ? canonicalExamRef.current
+        : selectedExam;
+    return getExamAvailabilityStatus(sourceExam, {
+      officialAttemptsUsed: officialAttemptsByExamId.get(sourceExam.id) || 0,
+      isWrongClass: examRestrictedMismatch,
+    });
+  }, [selectedExam, officialAttemptsByExamId, examRestrictedMismatch]);
+
   useEffect(() => {
     if (phase !== 'setup') return;
     if (
@@ -2547,13 +2633,18 @@ export function StudentExamView({
         ? canonicalExamRef.current
         : targetExam;
     canonicalExamRef.current = sourceExam;
-    const prepared = prepareExamSessionForStudent(sourceExam);
+    const willPractice =
+      opts?.practiceMode !== undefined ? opts.practiceMode : isPracticeMode;
+    const prepared = prepareExamSessionForStudent(sourceExam, {
+      includeAllQuestions: willPractice,
+    });
     activeExamOptionMapsRef.current = prepared.optionMaps;
     setSelectedExam(prepared.deliveredExam);
     if (opts?.practiceMode !== undefined) {
       setIsPracticeMode(opts.practiceMode);
       setExamModeChoice(opts.practiceMode ? 'practice' : 'exam');
     }
+    setPracticeAwardOutcome(null);
     setRemainingSeconds(Math.max(1, prepared.deliveredExam.durationMinutes || 45) * 60);
     setElapsedSeconds(0);
     setViolationCount(0);
@@ -2762,10 +2853,12 @@ export function StudentExamView({
         }
       }
 
-      if (examRestrictedMismatch && !isTeacherPreview) {
-        setClassLookupError(
-          `Đề "${selectedExam.title}" không được giao cho Lớp ${activeStudentClass?.className || ''}. Vui lòng chọn đề khác trong danh sách đề của lớp.`
-        );
+      const availStatus = getExamAvailabilityStatus(selectedExam, {
+        officialAttemptsUsed: officialAttemptsByExamId.get(selectedExam.id) || 0,
+        isWrongClass: examRestrictedMismatch,
+      });
+      if (!availStatus.canTakeExam && !isTeacherPreview) {
+        setClassLookupError(availStatus.message);
         return;
       }
     } else if (!studentName.trim()) {
@@ -2774,10 +2867,14 @@ export function StudentExamView({
 
     if (chosenPractice && practiceGameMode !== 'classic') {
       setSetupGameError(null);
-      const essayQuestions = selectedExam.questions.filter((q) => q.type === 'essay');
+      const fullPracticeExam =
+        canonicalExamRef.current && canonicalExamRef.current.id === selectedExam.id
+          ? canonicalExamRef.current
+          : selectedExam;
+      const essayQuestions = fullPracticeExam.questions.filter((q) => q.type === 'essay');
       if (essayQuestions.length === 0) {
         setActiveSetupGame({
-          exam: selectedExam,
+          exam: fullPracticeExam,
           mode: practiceGameMode,
           essayVariants: {},
         });
@@ -2787,12 +2884,12 @@ export function StudentExamView({
       setPreparingSetupGame(true);
       try {
         const converted = await ensureEssayGameVariants({
-          examId: selectedExam.id,
-          subject: selectedExam.subject || 'Vật lí',
+          examId: fullPracticeExam.id,
+          subject: fullPracticeExam.subject || 'Vật lí',
           essayQuestions,
           isGuestMode,
         });
-        const autoCount = selectedExam.questions.length - essayQuestions.length;
+        const autoCount = fullPracticeExam.questions.length - essayQuestions.length;
         const convertedCount = Object.keys(converted.variantsByQuestionId).length;
         if (autoCount + convertedCount === 0) {
           setSetupGameError(
@@ -2802,7 +2899,7 @@ export function StudentExamView({
           return;
         }
         setActiveSetupGame({
-          exam: selectedExam,
+          exam: fullPracticeExam,
           mode: practiceGameMode,
           essayVariants: converted.variantsByQuestionId,
           convertWarning:
@@ -3155,7 +3252,14 @@ export function StudentExamView({
       };
       setSubmittedResult(latestResult);
 
-      if (user?.uid && user.uid === latestResult.teacherId && !latestResult.id.startsWith('local_')) {
+      const isPracticeResult =
+        isPracticeModeRef.current || latestResult.id.startsWith('practice_');
+      if (
+        !isPracticeResult &&
+        user?.uid &&
+        user.uid === latestResult.teacherId &&
+        !latestResult.id.startsWith('local_')
+      ) {
         const canonicalAnswersForCloud = remapAnswersToCanonicalIndices(
           latestAnswers,
           activeExamOptionMapsRef.current
@@ -3171,7 +3275,7 @@ export function StudentExamView({
         });
       }
 
-      if (!privacySettings.sharedDeviceMode) {
+      if (!privacySettings.sharedDeviceMode && !isPracticeResult) {
         upsertLocalJournalEntry(buildStudentJournalEntry(latestResult, exam));
         upsertLocalStudentSubmission(latestResult);
         void refreshStudentJournal();
@@ -3242,36 +3346,69 @@ export function StudentExamView({
     setShowSubmissionErrorModal(false);
     clearPendingSubmissionFromLocalStorage();
 
-    if (!privacySettings.sharedDeviceMode) {
+    const isPracticeRun =
+      isPracticeModeRef.current || finalResult.id.startsWith('practice_');
+    if (isPracticeRun) {
+      if (!privacySettings.sharedDeviceMode) {
+        const correctCount = displayAnswers.filter(
+          (a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001)
+        ).length;
+        const score10 =
+          finalResult.maxScore > 0
+            ? (finalResult.totalScore / finalResult.maxScore) * 10
+            : 0;
+        const practiceRes = awardPracticeXP({
+          studentKey: studentJournalKey,
+          correctCount,
+          totalQuestions: examSnapshot.questions.length,
+          score10,
+          durationSeconds: finalResult.durationSeconds,
+          source: 'practice_exam',
+          state: rewardState,
+        });
+        setPracticeAwardOutcome(practiceRes);
+        persistAndSyncRewards(practiceRes.state);
+        const conqueredKeys = displayAnswers
+          .filter((a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001))
+          .map((a) => `q_${examSnapshot.id}_${a.questionId}`);
+        if (conqueredKeys.length > 0) {
+          recordConqueredQuestions(conqueredKeys);
+        }
+      } else {
+        setPracticeAwardOutcome(null);
+      }
+    } else if (!privacySettings.sharedDeviceMode) {
+      setPracticeAwardOutcome(null);
       let appliedMultiplier: number | undefined;
       const baseEntry = buildStudentJournalEntry(finalResult, examSnapshot);
-      if (rewardState.doubleXpArmed && rewardState.doubleXpCards > 0) {
-        const priorBest = getPriorBestScoreForExam(
-          journalEntries,
-          examSnapshot.id,
+      const priorBest = getPriorBestScoreForExam(
+        journalEntries,
+        examSnapshot.id,
+        finalResult.id
+      );
+      const candidateXp = calculateEntryXp(baseEntry, {
+        submission: finalResult,
+        priorBestScore10: priorBest,
+      });
+      let latestRewardState = rewardState;
+      if (rewardState.doubleXpArmed && rewardState.doubleXpCards > 0 && candidateXp.xp > 0) {
+        appliedMultiplier = 2;
+        latestRewardState = consumeDoubleXpCardForSubmission(
+          studentJournalKey,
           finalResult.id
         );
-        const candidateXp = calculateEntryXp(baseEntry, {
-          submission: finalResult,
-          priorBestScore10: priorBest,
-        });
-        if (candidateXp.xp > 0) {
-          appliedMultiplier = 2;
-          const updatedRewards = consumeDoubleXpCardForSubmission(
-            studentJournalKey,
-            finalResult.id
-          );
-          persistAndSyncRewards(updatedRewards);
-        }
       }
-      upsertLocalJournalEntry(
-        buildStudentJournalEntry(
-          finalResult,
-          examSnapshot,
-          undefined,
-          appliedMultiplier
-        )
+      const finalEntry = buildStudentJournalEntry(
+        finalResult,
+        examSnapshot,
+        undefined,
+        appliedMultiplier
       );
+      const finalXpInfo = calculateEntryXp(finalEntry, {
+        submission: finalResult,
+        priorBestScore10: priorBest,
+      });
+      upsertLocalJournalEntry(finalEntry);
       upsertLocalStudentSubmission(finalResult);
       const conqueredKeys = displayAnswers
         .filter((a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001))
@@ -3279,7 +3416,17 @@ export function StudentExamView({
       if (conqueredKeys.length > 0) {
         recordConqueredQuestions(conqueredKeys);
       }
-      markStreakActivityToday();
+      if (finalXpInfo.xp > 0) {
+        const awarded = awardXP({
+          studentKey: studentJournalKey,
+          amount: finalXpInfo.xp,
+          source: 'exam_submit',
+          state: latestRewardState,
+        });
+        persistAndSyncRewards(awarded.state);
+      } else if (appliedMultiplier) {
+        persistAndSyncRewards(latestRewardState);
+      }
       void refreshStudentJournal();
     }
 
@@ -3591,7 +3738,9 @@ export function StudentExamView({
           examSnapshot.questions.reduce((sum, q) => sum + q.maxScore, 0).toFixed(2)
         );
         finalResult = {
-          id: `local_${Date.now().toString(36)}`,
+          id: isPracticeMode
+            ? `practice_${Date.now().toString(36)}`
+            : `local_${Date.now().toString(36)}`,
           examId: examSnapshot.id,
           examTitle: examSnapshot.title,
           teacherId: examSnapshot.teacherId,
@@ -3855,7 +4004,14 @@ export function StudentExamView({
       };
       setSubmittedResult(nextResult);
 
-      if (user?.uid && user.uid === nextResult.teacherId && !nextResult.id.startsWith('local_')) {
+      const isPracticeResult =
+        isPracticeModeRef.current || nextResult.id.startsWith('practice_');
+      if (
+        !isPracticeResult &&
+        user?.uid &&
+        user.uid === nextResult.teacherId &&
+        !nextResult.id.startsWith('local_')
+      ) {
         const canonicalAnswersForCloud = remapAnswersToCanonicalIndices(
           nextAnswers,
           activeExamOptionMapsRef.current
@@ -3871,7 +4027,7 @@ export function StudentExamView({
         });
       }
 
-      if (!privacySettings.sharedDeviceMode) {
+      if (!privacySettings.sharedDeviceMode && !isPracticeResult) {
         upsertLocalJournalEntry(buildStudentJournalEntry(nextResult, selectedExam));
         upsertLocalStudentSubmission(nextResult);
         void refreshStudentJournal();
@@ -4610,10 +4766,10 @@ export function StudentExamView({
               </div>
 
               {isPracticeMode ? (
-                <span className="inline-flex items-center gap-1 px-2 sm:px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-300/45 text-emerald-100 text-[11px] sm:text-xs font-bold whitespace-nowrap">
+                <span className="inline-flex items-center gap-1 px-2 sm:px-3 py-1 rounded-lg bg-emerald-500/25 border border-emerald-300/60 text-emerald-50 text-[10px] sm:text-[11px] font-extrabold tracking-wide whitespace-nowrap">
                   <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span className="sm:hidden">Luyện tập · &gt;80%</span>
-                  <span className="hidden sm:inline">Chế độ Luyện tập · Mục tiêu &gt; 80%</span>
+                  <span className="md:hidden">LUYỆN TẬP · KHÔNG TÍNH ĐIỂM</span>
+                  <span className="hidden md:inline">{PRACTICE_MODE_BANNER_TEXT}</span>
                 </span>
               ) : (
                 <>
@@ -5329,46 +5485,12 @@ export function StudentExamView({
                 answers,
               };
 
-              const baseEntry = buildStudentJournalEntry(finalResult, exam);
-              const priorBest = getPriorBestScoreForExam(
-                journalEntries,
-                exam.id,
-                finalResult.id
-              );
-              let appliedMultiplier: number | undefined;
-              const baseXpInfo = calculateEntryXp(baseEntry, {
-                submission: finalResult,
-                priorBestScore10: priorBest,
-              });
-
-              if (
-                !privacySettings.sharedDeviceMode &&
-                rewardState.doubleXpArmed &&
-                rewardState.doubleXpCards > 0 &&
-                baseXpInfo.xp > 0
-              ) {
-                appliedMultiplier = 2;
-                const updatedRewards = consumeDoubleXpCardForSubmission(
-                  studentJournalKey,
-                  finalResult.id
-                );
-                persistAndSyncRewards(updatedRewards);
-              }
-
-              const finalEntry = buildStudentJournalEntry(
-                finalResult,
-                exam,
-                undefined,
-                appliedMultiplier
-              );
-              const xpInfo = calculateEntryXp(finalEntry, {
-                submission: finalResult,
-                priorBestScore10: priorBest,
-              });
+              const correctCount = answers.filter(
+                (a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001)
+              ).length;
+              let awardedPracticeXp = 0;
 
               if (!privacySettings.sharedDeviceMode) {
-                upsertLocalJournalEntry(finalEntry);
-                upsertLocalStudentSubmission(finalResult);
                 const conqueredKeys = answers
                   .filter(
                     (a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001)
@@ -5377,14 +5499,23 @@ export function StudentExamView({
                 if (conqueredKeys.length > 0) {
                   recordConqueredQuestions(conqueredKeys);
                 }
-                markStreakActivityToday();
-                void refreshStudentJournal();
+                const practiceRes = awardPracticeXP({
+                  studentKey: studentJournalKey,
+                  correctCount,
+                  totalQuestions: exam.questions.length,
+                  score10,
+                  durationSeconds: finalResult.durationSeconds,
+                  source: 'practice_explore',
+                  state: rewardState,
+                });
+                awardedPracticeXp = practiceRes.xpAwarded;
+                persistAndSyncRewards(practiceRes.state);
               }
 
               return {
-                savedXp: xpInfo.xp,
-                isDoubleXp: xpInfo.isDoubleXp,
-                isRedoReduced: xpInfo.isRedoReduced,
+                savedXp: awardedPracticeXp,
+                isDoubleXp: false,
+                isRedoReduced: false,
                 score10,
                 totalScore,
                 maxScore,
@@ -5649,46 +5780,12 @@ export function StudentExamView({
                 answers,
               };
 
-              const baseEntry = buildStudentJournalEntry(finalResult, exam);
-              const priorBest = getPriorBestScoreForExam(
-                journalEntries,
-                exam.id,
-                finalResult.id
-              );
-              let appliedMultiplier: number | undefined;
-              const baseXpInfo = calculateEntryXp(baseEntry, {
-                submission: finalResult,
-                priorBestScore10: priorBest,
-              });
-
-              if (
-                !privacySettings.sharedDeviceMode &&
-                rewardState.doubleXpArmed &&
-                rewardState.doubleXpCards > 0 &&
-                baseXpInfo.xp > 0
-              ) {
-                appliedMultiplier = 2;
-                const updatedRewards = consumeDoubleXpCardForSubmission(
-                  studentJournalKey,
-                  finalResult.id
-                );
-                persistAndSyncRewards(updatedRewards);
-              }
-
-              const finalEntry = buildStudentJournalEntry(
-                finalResult,
-                exam,
-                undefined,
-                appliedMultiplier
-              );
-              const xpInfo = calculateEntryXp(finalEntry, {
-                submission: finalResult,
-                priorBestScore10: priorBest,
-              });
+              const correctCount = answers.filter(
+                (a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001)
+              ).length;
+              let awardedPracticeXp = 0;
 
               if (!privacySettings.sharedDeviceMode) {
-                upsertLocalJournalEntry(finalEntry);
-                upsertLocalStudentSubmission(finalResult);
                 const conqueredKeys = answers
                   .filter(
                     (a) => a.isCorrect || (a.maxScore > 0 && a.score >= a.maxScore - 0.001)
@@ -5697,14 +5794,23 @@ export function StudentExamView({
                 if (conqueredKeys.length > 0) {
                   recordConqueredQuestions(conqueredKeys);
                 }
-                markStreakActivityToday();
-                void refreshStudentJournal();
+                const practiceRes = awardPracticeXP({
+                  studentKey: studentJournalKey,
+                  correctCount,
+                  totalQuestions: exam.questions.length,
+                  score10,
+                  durationSeconds: finalResult.durationSeconds,
+                  source: 'practice_game',
+                  state: rewardState,
+                });
+                awardedPracticeXp = practiceRes.xpAwarded;
+                persistAndSyncRewards(practiceRes.state);
               }
 
               return {
-                savedXp: xpInfo.xp,
-                isDoubleXp: xpInfo.isDoubleXp,
-                isRedoReduced: xpInfo.isRedoReduced,
+                savedXp: awardedPracticeXp,
+                isDoubleXp: false,
+                isRedoReduced: false,
                 score10,
                 totalScore,
                 maxScore,
@@ -6528,7 +6634,14 @@ export function StudentExamView({
                     {displayedExams.map((ex) => {
                       const isSelected = selectedExam?.id === ex.id;
                       const exGrade = inferExamGrade(ex, teacherClasses);
-                      const doneCount = journalEntries.filter((j) => j.examId === ex.id).length;
+                      const doneCount = officialAttemptsByExamId.get(ex.id) || 0;
+                      const exAvail = getExamAvailabilityStatus(ex, {
+                        officialAttemptsUsed: doneCount,
+                      });
+                      const totalBankCount = Math.max(
+                        Array.isArray(ex.questions) ? ex.questions.length : 0,
+                        ex.questionCount || 0
+                      );
                       return (
                         <button
                           key={ex.id}
@@ -6536,6 +6649,9 @@ export function StudentExamView({
                           onClick={() => {
                             setSelectedExam(ex);
                             setExamCodeLookupError(null);
+                            if (!exAvail.canTakeExam && !isTeacherPreview) {
+                              setExamModeChoice('practice');
+                            }
                           }}
                           className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                             isSelected
@@ -6547,16 +6663,26 @@ export function StudentExamView({
                             <div className="text-sm font-extrabold text-[#1E1B4B] leading-snug">
                               {ex.title}
                             </div>
-                            {isSelected && (
-                              <CheckCircle2 className="w-4 h-4 text-[#4F46E5] shrink-0 mt-0.5" />
-                            )}
+                            <span
+                              className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
+                                exAvail.canTakeExam
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                  : 'bg-amber-50 border-amber-300 text-amber-800'
+                              }`}
+                            >
+                              {exAvail.badgeLabel}
+                            </span>
                           </div>
                           <div className="text-[11px] text-[#475569] font-semibold flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                             <span className="text-[#4338CA]">
                               {exGrade ? formatGradeLabel(exGrade) : formatGradeLabel(activeStudentGrade)}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span>{ex.questionCount} câu</span>
+                            <span>
+                              {totalBankCount > ex.questionCount
+                                ? `${ex.questionCount}/${totalBankCount} câu`
+                                : `${ex.questionCount} câu`}
+                            </span>
                             <span aria-hidden="true">·</span>
                             <span>{ex.durationMinutes} phút</span>
                             <span aria-hidden="true">·</span>
@@ -6564,7 +6690,11 @@ export function StudentExamView({
                             {doneCount > 0 && (
                               <>
                                 <span aria-hidden="true">·</span>
-                                <span className="text-[#047857]">Đã làm {doneCount} lần</span>
+                                <span className="text-[#047857]">
+                                  {exAvail.maxAttempts
+                                    ? `Đã thi ${doneCount}/${exAvail.maxAttempts} lượt`
+                                    : `Đã thi ${doneCount} lượt`}
+                                </span>
                               </>
                             )}
                           </div>
@@ -6758,25 +6888,36 @@ export function StudentExamView({
                       </>
                     )}
                   </div>
-                  {examRestrictedMismatch && examModeChoice === 'exam' && (
+                  {selectedExamAvailability && !selectedExamAvailability.canTakeExam && examModeChoice === 'exam' && (
                     <div
-                      className={`p-2.5 rounded-lg border text-xs ${
+                      className={`p-3 rounded-xl border text-xs space-y-2 ${
                         isTeacherPreview
                           ? 'bg-white border-amber-300 text-[#B45309]'
                           : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C] font-medium'
                       }`}
                     >
-                      {isTeacherPreview
-                        ? `Lưu ý (chế độ xem thử Giáo viên): Đề này đang chỉ giao cho ${
-                            resolveAssignedClassLabels(selectedExam, teacherClasses).length > 0
-                              ? `Lớp ${resolveAssignedClassLabels(selectedExam, teacherClasses).join(', ')}`
-                              : 'lớp khác'
-                          }, không nằm trong danh sách lớp ${activeStudentClass?.className || ''}.`
-                        : `Đề này chỉ được giao cho ${
-                            resolveAssignedClassLabels(selectedExam, teacherClasses).length > 0
-                              ? `Lớp ${resolveAssignedClassLabels(selectedExam, teacherClasses).join(', ')}`
-                              : 'lớp khác'
-                          }. Vui lòng chọn đề đúng lớp ${activeStudentClass?.className || 'của bạn'}.`}
+                      <div>
+                        {isTeacherPreview
+                          ? `Lưu ý (chế độ xem thử Giáo viên): ${selectedExamAvailability.message}`
+                          : selectedExamAvailability.message}
+                      </div>
+                      {selectedExamAvailability.canPractice && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExamModeChoice('practice');
+                            setSetupGameError(null);
+                            void resetAndStartExam(selectedExam, {
+                              practiceMode: true,
+                              enterFs: false,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer transition-colors"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+                          <span>Luyện tập đề này (đầy đủ câu hỏi)</span>
+                        </button>
+                      )}
                     </div>
                   )}
                   <div
@@ -6789,21 +6930,21 @@ export function StudentExamView({
                     {examModeChoice === 'practice' ? (
                       practiceGameMode === 'classic' ? (
                         <>
-                          <strong>Chế độ Luyện tập Cổ điển:</strong> Không khóa toàn màn hình, tự do dùng nút{' '}
-                          <strong>«Gợi ý hướng giải»</strong> để xem công thức và bước biến đổi đầu tiên (không lộ đáp án). Sau khi nộp sẽ hiện giải thích chi tiết và nút{' '}
-                          <strong>«Luyện lại các câu sai»</strong> cho tới khi đạt <strong>&gt; 80%</strong>.
+                          <strong>{PRACTICE_MODE_BANNER_TEXT}:</strong> Không ghi vào sổ điểm chính thức, mở{' '}
+                          <strong>toàn bộ câu hỏi của đề</strong>, cho phép bật{' '}
+                          <strong>«Gợi ý hướng giải»</strong> &amp; xem lời giải sau khi nộp. Chỉ cộng XP luyện tập có giới hạn (tối đa {PRACTICE_XP_PER_ATTEMPT_CAP} XP/lượt, {PRACTICE_XP_DAILY_CAP} XP/ngày) và vẫn giữ chuỗi Streak hằng ngày.
                         </>
                       ) : practiceGameMode === 'speed_combo' ? (
                         <>
-                          <strong>Combo Tốc độ:</strong> Có thanh năng lượng đếm ngược từng câu, trả lời đúng liên tiếp để nhân chuỗi Combo <strong>×2, ×3, ×5</strong> kèm hiệu ứng chúc mừng và vẫn lưu XP/Streak sau lượt chơi.
+                          <strong>Combo Tốc độ (Luyện tập không tính điểm KT):</strong> Có thanh năng lượng đếm ngược từng câu, nhân chuỗi Combo <strong>×2, ×3, ×5</strong> và cộng XP luyện tập có giới hạn (vẫn giữ Streak hằng ngày).
                         </>
                       ) : practiceGameMode === 'survival_3_hearts' ? (
                         <>
-                          <strong>Thử thách 3 Tim (Sinh tồn):</strong> Bắt đầu với <strong>3 trái tim</strong> và <strong>1 lượt trợ giúp 50/50</strong>. Sai 1 câu mất 1 tim; hết tim sẽ hiện bảng tổng kết và gợi ý ôn lại các câu sai.
+                          <strong>Thử thách 3 Tim (Luyện tập không tính điểm KT):</strong> Bắt đầu với <strong>3 trái tim</strong> và <strong>1 lượt 50/50</strong>. Cộng XP luyện tập có giới hạn và giữ Streak hằng ngày.
                         </>
                       ) : (
                         <>
-                          <strong>Đường đua Vật lí:</strong> Có đường đua mini ngay phía trên câu hỏi — mỗi lần trả lời đúng, Avatar/Robot phóng tiến 1 chặng và bắn pháo hoa khi về đích.
+                          <strong>Đường đua Vật lí (Luyện tập không tính điểm KT):</strong> Mỗi lần trả lời đúng, Avatar/Robot phóng tiến 1 chặng. Cộng XP luyện tập có giới hạn và giữ Streak hằng ngày.
                         </>
                       )
                     ) : (
@@ -6820,7 +6961,7 @@ export function StudentExamView({
                 </div>
               )}
 
-              {rewardState.doubleXpCards > 0 && (
+              {examModeChoice === 'exam' && rewardState.doubleXpCards > 0 && (
                 <div className="rounded-xl border border-amber-200 bg-[#FFFBEB] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2.5">
                     <Zap className="w-4 h-4 text-[#FF5500] fill-[#FF8A00] shrink-0" />
@@ -6829,7 +6970,7 @@ export function StudentExamView({
                         Thẻ nhân đôi XP bài kế tiếp (còn {rewardState.doubleXpCards} thẻ)
                       </div>
                       <div className="text-[11px] text-[#475569]">
-                        Tự động nhân đôi XP nếu bài nộp đạt từ 5,0 điểm trở lên (không trừ thẻ nếu dưới 5,0).
+                        Tự động nhân đôi XP nếu bài Kiểm tra chính thức đạt từ 5,0 điểm trở lên (không áp dụng cho chế độ Luyện tập).
                       </div>
                     </div>
                   </div>
@@ -6853,31 +6994,52 @@ export function StudentExamView({
                     ? PRACTICE_GAME_MODE_CARDS.find((c) => c.id === practiceGameMode) ||
                       PRACTICE_GAME_MODE_CARDS[0]
                     : null;
+                const examBlocked =
+                  examModeChoice === 'exam' &&
+                  Boolean(selectedExamAvailability && !selectedExamAvailability.canTakeExam) &&
+                  !isTeacherPreview;
                 return (
-                  <button
-                    type="submit"
-                    disabled={
-                      !selectedExam ||
-                      preparingSetupGame ||
-                      (examModeChoice === 'exam' && examRestrictedMismatch && !isTeacherPreview)
-                    }
-                    className={`w-full py-3.5 px-4 rounded-xl text-white text-sm font-extrabold transition-all disabled:opacity-60 cursor-pointer inline-flex items-center justify-center gap-2 ${
-                      activeGameCard
-                        ? `bg-gradient-to-r ${activeGameCard.btnClass} hover:brightness-105 shadow-[0_6px_18px_rgba(79,70,229,0.22)]`
-                        : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] shadow-[0_6px_18px_rgba(255,107,0,0.28)]'
-                    }`}
-                  >
-                    {preparingSetupGame && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>
-                      {preparingSetupGame
-                        ? 'Đang chuẩn bị chế độ chơi...'
-                        : activeGameCard
-                          ? activeGameCard.id === 'classic'
-                            ? 'Bắt đầu Luyện tập (Cổ điển)'
-                            : `${activeGameCard.emoji} ${activeGameCard.startButtonLabel}`
-                          : 'Bắt đầu làm bài (Bật toàn màn hình)'}
-                    </span>
-                  </button>
+                  <div className="space-y-2.5">
+                    <button
+                      type="submit"
+                      disabled={!selectedExam || preparingSetupGame || examBlocked}
+                      className={`w-full py-3.5 px-4 rounded-xl text-white text-sm font-extrabold transition-all disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-2 ${
+                        activeGameCard
+                          ? `bg-gradient-to-r ${activeGameCard.btnClass} hover:brightness-105 shadow-[0_6px_18px_rgba(79,70,229,0.22)]`
+                          : 'bg-gradient-to-r from-[#FF8A00] to-[#FF5500] hover:from-[#FF7A00] hover:to-[#EA4800] shadow-[0_6px_18px_rgba(255,107,0,0.28)]'
+                      }`}
+                    >
+                      {preparingSetupGame && <Loader2 className="w-4 h-4 animate-spin" />}
+                      <span>
+                        {preparingSetupGame
+                          ? 'Đang chuẩn bị chế độ chơi...'
+                          : activeGameCard
+                            ? activeGameCard.id === 'classic'
+                              ? 'Luyện tập đề này (Cổ điển · Toàn bộ câu hỏi)'
+                              : `${activeGameCard.emoji} ${activeGameCard.startButtonLabel}`
+                            : examBlocked
+                              ? `Không thể vào Kiểm tra (${selectedExamAvailability?.badgeLabel || 'Đã khóa'})`
+                              : 'Bắt đầu làm bài (Bật toàn màn hình)'}
+                      </span>
+                    </button>
+                    {examBlocked && selectedExam && selectedExamAvailability?.canPractice && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExamModeChoice('practice');
+                          setSetupGameError(null);
+                          void resetAndStartExam(selectedExam, {
+                            practiceMode: true,
+                            enterFs: false,
+                          });
+                        }}
+                        className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold transition-all cursor-pointer inline-flex items-center justify-center gap-2 shadow-sm"
+                      >
+                        <Sparkles className="w-4 h-4 text-amber-200" />
+                        <span>Luyện tập đề này</span>
+                      </button>
+                    )}
+                  </div>
                 );
               })()}
             </form>
@@ -6888,6 +7050,20 @@ export function StudentExamView({
         {/* PHASE 2: TAKING EXAM */}
         {phase === 'taking' && selectedExam && (
           <div className="space-y-4 sm:space-y-5 w-full max-w-full">
+            {isPracticeMode && (
+              <div
+                role="status"
+                className="p-3 sm:px-4 rounded-xl bg-emerald-50 border-2 border-emerald-400 flex flex-wrap items-center justify-between gap-2 text-emerald-950 shadow-2xs"
+              >
+                <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm tracking-wide">
+                  <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{PRACTICE_MODE_BANNER_TEXT}</span>
+                </div>
+                <span className="text-[11px] font-semibold text-emerald-800">
+                  Mở đầy đủ {selectedExam.questions.length} câu · Gợi ý &amp; lời giải sau khi nộp · Cộng XP luyện tập có giới hạn (giữ Streak)
+                </span>
+              </div>
+            )}
             {violationBanner && (
               <div className="p-3 sm:p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-[#92400E] max-w-full">
                 <div className="flex items-center gap-2 min-w-0">
@@ -8698,6 +8874,56 @@ export function StudentExamView({
                   </div>
                 )}
 
+                {isPracticeMode && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleRequestPracticeHint(q)}
+                      disabled={hintLoadingId === q.id}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[11px] font-bold text-[#0369A1] cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      {hintLoadingId === q.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Lightbulb className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+                      )}
+                      <span>
+                        {expandedHintIds.has(q.id) && practiceHints[q.id]
+                          ? 'Ẩn gợi ý hướng giải'
+                          : 'Xem gợi ý hướng giải'}
+                      </span>
+                    </button>
+                    {expandedHintIds.has(q.id) && (hintErrors[q.id] || practiceHints[q.id]) && (
+                      <div className="p-3 rounded-xl bg-sky-50/90 border border-sky-200 text-xs text-[#0F172A] space-y-1.5">
+                        {hintErrors[q.id] ? (
+                          <div className="text-[#B91C1C] font-semibold">{hintErrors[q.id]}</div>
+                        ) : (
+                          <>
+                            {practiceHints[q.id].keyFormula && (
+                              <div>
+                                <span className="font-bold text-[#1E1B4B]">Công thức / Định luật: </span>
+                                <MathText text={practiceHints[q.id].keyFormula} inline />
+                              </div>
+                            )}
+                            {practiceHints[q.id].firstStep && (
+                              <div>
+                                <span className="font-bold text-[#1E1B4B]">Bước biến đổi đầu tiên: </span>
+                                <MathText text={practiceHints[q.id].firstStep} inline />
+                              </div>
+                            )}
+                            {practiceHints[q.id].watchOut && (
+                              <div className="text-[#9A3412]">
+                                <span className="font-bold">Lưu ý: </span>
+                                <MathText text={practiceHints[q.id].watchOut} inline />
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Quick Ask AI & Message Teacher per Question */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
@@ -8931,10 +9157,17 @@ export function StudentExamView({
               {/* Result Score Hero Card — Sky / Lavender / Violet-Indigo Outer Cover Theme */}
               <div className="bg-gradient-to-br from-[#D8F3FF] via-[#E8EAFF] to-[#EAE0FF] border border-indigo-200/80 rounded-2xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6 shadow-[0_12px_32px_rgba(79,70,229,0.08)]">
                 <div className="space-y-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-[#5B21B6]">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Đã hoàn thành &amp; lưu kết quả trên thiết bị</span>
-                  </div>
+                  {isPracticeMode ? (
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-100 border border-emerald-400 text-xs font-extrabold uppercase text-emerald-950">
+                      <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>{PRACTICE_MODE_BANNER_TEXT}</span>
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-[#5B21B6]">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>Đã hoàn thành &amp; lưu kết quả trên thiết bị</span>
+                    </div>
+                  )}
                   {equippedNameFrame ? (
                     effectiveTheme === 'tet' ? (
                       <TetNameFrameBanner
@@ -8994,7 +9227,7 @@ export function StudentExamView({
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-xs font-extrabold hover:opacity-95 cursor-pointer shadow-xs"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Thi lại đề này</span>
+                      <span>{isPracticeMode ? 'Luyện tập lại đề này' : 'Thi lại đề này'}</span>
                     </button>
                     {wrongEntries.length > 0 && (
                       <button
@@ -9064,11 +9297,13 @@ export function StudentExamView({
 
                 <div className="text-left lg:text-right shrink-0 space-y-1">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#6D28D9]">
-                    {hasPendingEssays
-                      ? 'Điểm tạm tính'
-                      : hasEssaysInExam
-                        ? 'Điểm tổng hợp'
-                        : 'Điểm chính thức'}
+                    {isPracticeMode
+                      ? 'Điểm luyện tập (không lưu sổ điểm)'
+                      : hasPendingEssays
+                        ? 'Điểm tạm tính'
+                        : hasEssaysInExam
+                          ? 'Điểm tổng hợp'
+                          : 'Điểm chính thức'}
                   </div>
                   <div className="text-4xl font-extrabold text-[#4F46E5] tabular-nums">
                     {formatScore(resultStats.totalScore)}/
@@ -9079,24 +9314,47 @@ export function StudentExamView({
                     <strong className="text-[#1E1B4B]">{resultStats.score10.toFixed(2)}/10</strong>
                   </div>
                   <div className="flex flex-wrap lg:justify-end items-center gap-2 pt-1">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-bold tabular-nums ${
-                        submittedEntryXp.xp > 0
-                          ? 'bg-amber-50 border-amber-200 text-[#B45309]'
-                          : 'bg-white/85 border-indigo-200 text-[#4338CA]'
-                      }`}
-                    >
-                      <Award className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {submittedEntryXp.xp > 0
-                          ? `+${submittedEntryXp.xp} XP${
-                              submittedEntryXp.isDoubleXp ? ' (×2 XP)' : ''
-                            }${submittedEntryXp.isRedoReduced ? ' · Làm lại 20%' : ''}`
-                          : resultStats.score10 < 5.0
-                            ? 'Cần ≥ 5,0đ để nhận XP'
-                            : 'Đã lưu lượt làm thử'}
+                    {isPracticeMode ? (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-bold tabular-nums ${
+                          (practiceAwardOutcome?.xpAwarded || 0) > 0
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                            : 'bg-white/85 border-indigo-200 text-[#4338CA]'
+                        }`}
+                      >
+                        <Award className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {practiceAwardOutcome
+                            ? practiceAwardOutcome.xpAwarded > 0
+                              ? `+${practiceAwardOutcome.xpAwarded} XP luyện tập (${practiceAwardOutcome.practiceXpToday}/${practiceAwardOutcome.dailyCap} hôm nay · giữ Streak)`
+                              : practiceAwardOutcome.calc.blockedReason === 'daily_cap'
+                                ? `Đã đạt trần ${practiceAwardOutcome.dailyCap} XP luyện tập hôm nay`
+                                : practiceAwardOutcome.calc.blockedReason === 'too_fast'
+                                  ? 'Nộp quá nhanh — chưa cộng XP luyện tập'
+                                  : 'Cần ≥ 4,0đ & có câu đúng để nhận XP luyện tập'
+                            : 'Không ghi vào điểm kiểm tra chính thức'}
+                        </span>
                       </span>
-                    </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-bold tabular-nums ${
+                          submittedEntryXp.xp > 0
+                            ? 'bg-amber-50 border-amber-200 text-[#B45309]'
+                            : 'bg-white/85 border-indigo-200 text-[#4338CA]'
+                        }`}
+                      >
+                        <Award className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {submittedEntryXp.xp > 0
+                            ? `+${submittedEntryXp.xp} XP${
+                                submittedEntryXp.isDoubleXp ? ' (×2 XP)' : ''
+                              }${submittedEntryXp.isRedoReduced ? ' · Làm lại 20%' : ''}`
+                            : resultStats.score10 < 5.0
+                              ? 'Cần ≥ 5,0đ để nhận XP'
+                              : 'Đã lưu lượt làm thử'}
+                        </span>
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => setStudentPage('progress')}
@@ -9108,8 +9366,8 @@ export function StudentExamView({
                 </div>
               </div>
 
-              {/* Post-exam Feedback & Note to Teacher (hidden in Guest mode to prevent Firestore writes) */}
-              {!isGuestMode && (
+              {/* Post-exam Feedback & Note to Teacher (hidden in Guest & Practice modes to prevent fake submission refs) */}
+              {!isGuestMode && !isPracticeMode && (
                 <ExamFeedbackCard
                   teacherId={selectedExam.teacherId || activeChatTeacherId}
                   studentId={activeChatStudentId}

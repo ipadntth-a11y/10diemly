@@ -1876,6 +1876,29 @@ export function hydrateExam(raw: Exam): Exam {
       ? Math.round(rawLimit)
       : undefined;
 
+  const examLocked =
+    typeof raw.examLocked === 'boolean'
+      ? raw.examLocked
+      : Boolean(firstCfg?.examLocked);
+  const rawMaxAttempts =
+    typeof raw.maxAttempts === 'number'
+      ? raw.maxAttempts
+      : firstCfg?.maxAttempts;
+  const maxAttempts =
+    typeof rawMaxAttempts === 'number' &&
+    Number.isFinite(rawMaxAttempts) &&
+    rawMaxAttempts >= 1
+      ? Math.min(99, Math.floor(rawMaxAttempts))
+      : undefined;
+  const rawDeadline =
+    typeof raw.deadlineAt === 'string' && raw.deadlineAt.trim()
+      ? raw.deadlineAt.trim()
+      : typeof firstCfg?.deadlineAt === 'string' && firstCfg.deadlineAt.trim()
+        ? firstCfg.deadlineAt.trim()
+        : undefined;
+  const deadlineAt =
+    rawDeadline && Number.isFinite(Date.parse(rawDeadline)) ? rawDeadline : undefined;
+
   const cleanGrade = clampStr(raw.grade, 30);
   const cleanTopic = clampStr(raw.topic, 160);
   const cleanCategory = clampStr(raw.category, 160);
@@ -1888,6 +1911,9 @@ export function hydrateExam(raw: Exam): Exam {
     shuffleQuestions,
     shuffleOptions,
     ...(activeQuestionCount ? { activeQuestionCount } : {}),
+    ...(examLocked ? { examLocked: true } : {}),
+    ...(maxAttempts ? { maxAttempts } : {}),
+    ...(deadlineAt ? { deadlineAt } : {}),
   };
 }
 
@@ -1906,6 +1932,21 @@ function buildSanitizedDeliveryConfig(
     cfg.activeQuestionCount < questionCount
   ) {
     next.activeQuestionCount = Math.round(cfg.activeQuestionCount);
+  }
+  if (cfg.examLocked) next.examLocked = true;
+  if (
+    typeof cfg.maxAttempts === 'number' &&
+    Number.isFinite(cfg.maxAttempts) &&
+    cfg.maxAttempts >= 1
+  ) {
+    next.maxAttempts = Math.min(99, Math.floor(cfg.maxAttempts));
+  }
+  if (
+    typeof cfg.deadlineAt === 'string' &&
+    cfg.deadlineAt.trim() &&
+    Number.isFinite(Date.parse(cfg.deadlineAt.trim()))
+  ) {
+    next.deadlineAt = new Date(Date.parse(cfg.deadlineAt.trim())).toISOString();
   }
   return Object.keys(next).length > 0 ? next : undefined;
 }
@@ -2023,6 +2064,9 @@ export async function createExam(
     shuffleQuestions?: boolean;
     shuffleOptions?: boolean;
     activeQuestionCount?: number;
+    examLocked?: boolean;
+    maxAttempts?: number;
+    deadlineAt?: string;
   }
 ): Promise<string> {
   const id = makeSafeId('exam');
@@ -2054,6 +2098,9 @@ export async function createExam(
     shuffleQuestions: input.shuffleQuestions,
     shuffleOptions: input.shuffleOptions,
     activeQuestionCount: input.activeQuestionCount,
+    examLocked: input.examLocked,
+    maxAttempts: input.maxAttempts,
+    deadlineAt: input.deadlineAt,
   });
   const cleanClassIds = Array.from(
     new Set((input.assignedClassIds || []).map((v) => clampStr(v, 128)).filter(Boolean))
@@ -2106,6 +2153,9 @@ export async function updateExam(
     shuffleQuestions?: boolean;
     shuffleOptions?: boolean;
     activeQuestionCount?: number | null;
+    examLocked?: boolean;
+    maxAttempts?: number | null;
+    deadlineAt?: string | null;
   }
 ): Promise<void> {
   const updatePayload: Record<string, unknown> = {
@@ -2115,7 +2165,10 @@ export async function updateExam(
   const hasDeliveryPatch =
     patch.shuffleQuestions !== undefined ||
     patch.shuffleOptions !== undefined ||
-    patch.activeQuestionCount !== undefined;
+    patch.activeQuestionCount !== undefined ||
+    patch.examLocked !== undefined ||
+    patch.maxAttempts !== undefined ||
+    patch.deadlineAt !== undefined;
 
   if (patch.questions !== undefined) {
     const existingCfg = patch.questions[0]?.deliveryConfig || {};
@@ -2135,6 +2188,22 @@ export async function updateExam(
               : patch.activeQuestionCount !== undefined
                 ? patch.activeQuestionCount
                 : existingCfg.activeQuestionCount,
+          examLocked:
+            patch.examLocked !== undefined
+              ? patch.examLocked
+              : existingCfg.examLocked,
+          maxAttempts:
+            patch.maxAttempts === null
+              ? undefined
+              : patch.maxAttempts !== undefined
+                ? patch.maxAttempts
+                : existingCfg.maxAttempts,
+          deadlineAt:
+            patch.deadlineAt === null
+              ? undefined
+              : patch.deadlineAt !== undefined
+                ? patch.deadlineAt
+                : existingCfg.deadlineAt,
         }
       : existingCfg;
     const questions = sanitizeExamQuestions(patch.questions, nextCfg);
@@ -2162,6 +2231,22 @@ export async function updateExam(
             : patch.activeQuestionCount !== undefined
               ? patch.activeQuestionCount
               : existing.activeQuestionCount,
+        examLocked:
+          patch.examLocked !== undefined
+            ? patch.examLocked
+            : existing.examLocked,
+        maxAttempts:
+          patch.maxAttempts === null
+            ? undefined
+            : patch.maxAttempts !== undefined
+              ? patch.maxAttempts
+              : existing.maxAttempts,
+        deadlineAt:
+          patch.deadlineAt === null
+            ? undefined
+            : patch.deadlineAt !== undefined
+              ? patch.deadlineAt
+              : existing.deadlineAt,
       };
       updatePayload.questions = sanitizeExamQuestions(existing.questions, nextCfg);
     }
@@ -4199,6 +4284,7 @@ export async function syncStudentActivityToRoster(params: {
   weeklyXpSnapshot?: number;
   levelSnapshot?: number;
   streakSnapshot?: number;
+  lastActiveDate?: string | null;
   equippedFrameId?: string | null;
   avatarConfig?: {
     skin: string;
@@ -4285,6 +4371,17 @@ export async function syncStudentActivityToRoster(params: {
       typeof params.streakSnapshot === 'number'
         ? Math.max(0, Math.round(params.streakSnapshot))
         : target.streakSnapshot;
+    const rawLastActiveDate =
+      typeof params.lastActiveDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.lastActiveDate.trim())
+        ? params.lastActiveDate.trim()
+        : undefined;
+    const latestFromDates = mergedDates.length > 0 ? mergedDates[mergedDates.length - 1] : undefined;
+    const nextLastActiveDate =
+      rawLastActiveDate && target.lastActiveDate
+        ? rawLastActiveDate >= target.lastActiveDate
+          ? rawLastActiveDate
+          : target.lastActiveDate
+        : rawLastActiveDate || target.lastActiveDate || latestFromDates;
 
     const nextEquippedFrameId =
       params.equippedFrameId !== undefined
@@ -4373,6 +4470,7 @@ export async function syncStudentActivityToRoster(params: {
       wx: target.weeklyXpSnapshot ?? null,
       lv: target.levelSnapshot ?? null,
       st: target.streakSnapshot ?? null,
+      lad: target.lastActiveDate || '',
       ef: target.equippedFrameId || '',
       av: target.avatarConfig || null,
       uf: target.unlockedFrameIds || [],
@@ -4399,6 +4497,7 @@ export async function syncStudentActivityToRoster(params: {
       wx: nextWeeklyXpSnapshot ?? null,
       lv: nextLevelSnapshot ?? null,
       st: nextStreakSnapshot ?? null,
+      lad: nextLastActiveDate || '',
       ef: nextEquippedFrameId || '',
       av: nextAvatarConfig || null,
       uf: nextUnlockedFrameIds || [],
@@ -4438,6 +4537,7 @@ export async function syncStudentActivityToRoster(params: {
       ...(typeof nextStreakSnapshot === 'number' && nextStreakSnapshot > 0
         ? { streakSnapshot: nextStreakSnapshot }
         : {}),
+      ...(nextLastActiveDate ? { lastActiveDate: nextLastActiveDate } : {}),
       ...(nextEquippedFrameId ? { equippedFrameId: nextEquippedFrameId } : {}),
       ...(nextAvatarConfig ? { avatarConfig: nextAvatarConfig } : {}),
       ...(nextUnlockedFrameIds && nextUnlockedFrameIds.length > 0
@@ -4482,6 +4582,7 @@ export async function syncStudentActivityToRoster(params: {
     if (!nextTotalXpSnapshot) delete nextEntry.totalXpSnapshot;
     if (!nextWeeklyXpSnapshot) delete nextEntry.weeklyXpSnapshot;
     if (!nextStreakSnapshot) delete nextEntry.streakSnapshot;
+    if (!nextLastActiveDate) delete nextEntry.lastActiveDate;
     if (!nextEquippedFrameId) delete nextEntry.equippedFrameId;
     if (!nextUnlockedFrameIds || nextUnlockedFrameIds.length === 0) delete nextEntry.unlockedFrameIds;
     if (!nextUnlockedBadgeIds || nextUnlockedBadgeIds.length === 0) delete nextEntry.unlockedBadgeIds;
@@ -4525,6 +4626,7 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
     level: number;
     streak: number;
     activeDates?: string[];
+    lastActiveDate?: string;
   }>;
 }): Promise<void> {
   const joinCode = normalizeJoinCode(params.joinCode);
@@ -4568,6 +4670,13 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
             .slice(-60)
         : cur.activeDates || [];
 
+      const nextLastActiveDate =
+        typeof item.lastActiveDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.lastActiveDate.trim())
+          ? item.lastActiveDate.trim()
+          : nextActiveDates.length > 0
+            ? nextActiveDates[nextActiveDates.length - 1]
+            : cur.lastActiveDate;
+
       const sameWeek = cur.weeklyKey === params.weeklyKey;
       const prevDatesStr = (cur.activeDates || []).join(',');
       const nextDatesStr = nextActiveDates.join(',');
@@ -4580,6 +4689,7 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
         (cur.weeklyBonusXp ?? 0) !== nextWeeklyBonus ||
         (cur.levelSnapshot ?? 1) !== nextLevel ||
         (cur.streakSnapshot ?? 0) !== nextStreak ||
+        (cur.lastActiveDate || '') !== (nextLastActiveDate || '') ||
         prevDatesStr !== nextDatesStr
       ) {
         const nextEntry: ClassRosterEntry = {
@@ -4601,6 +4711,9 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
 
         if (nextStreak > 0) nextEntry.streakSnapshot = nextStreak;
         else delete nextEntry.streakSnapshot;
+
+        if (nextLastActiveDate) nextEntry.lastActiveDate = nextLastActiveDate;
+        else delete nextEntry.lastActiveDate;
 
         if (nextActiveDates.length > 0) nextEntry.activeDates = nextActiveDates;
         else delete nextEntry.activeDates;
@@ -4702,8 +4815,13 @@ export async function teacherRecalculateClassRosterXp(params: {
       if (nextStreak > 0) nextEntry.streakSnapshot = nextStreak;
       else delete nextEntry.streakSnapshot;
 
-      if (nextActiveDates.length > 0) nextEntry.activeDates = nextActiveDates;
-      else delete nextEntry.activeDates;
+      if (nextActiveDates.length > 0) {
+        nextEntry.activeDates = nextActiveDates;
+        nextEntry.lastActiveDate = nextActiveDates[nextActiveDates.length - 1];
+      } else {
+        delete nextEntry.activeDates;
+        delete nextEntry.lastActiveDate;
+      }
 
       if (item.cleanTheoryIds.length > 0) {
         nextEntry.awardedTheoryIds = item.cleanTheoryIds.slice(0, 150);

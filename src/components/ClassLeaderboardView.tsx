@@ -16,6 +16,7 @@ import type { ClassRoster, ClassRosterEntry } from '../types';
 import { findMatchingEntryInRoster, isStrictFullNameMatch } from '../utils/googleStudentMatch';
 import { getNameFrameMeta } from '../utils/mysteryRewards';
 import { normalizeGradeKey } from '../utils/examAssignment';
+import { resolveActiveStreakDisplay } from '../utils/dailyStreak';
 import { calculateRealStreak, getRankForXp, type RankTier } from '../utils/studentGamification';
 import { maskStudentDisplayName } from '../utils/studentPrivacy';
 import { getCurrentWeekWindow } from '../utils/weeklyKpi';
@@ -186,7 +187,12 @@ export function ClassLeaderboardView({
       const entryWeeklyXp = Math.min(Math.max(0, rawEntryWeeklyXp), entryTotalXp);
       const entryStreak = isSelf
         ? Math.max(0, Math.round(Number(currentStreak || 0)))
-        : calculateRealStreak(entry.activeDates || []);
+        : entry.lastActiveDate
+          ? Math.max(
+              resolveActiveStreakDisplay(entry.streakSnapshot, entry.lastActiveDate),
+              calculateRealStreak(entry.activeDates || [])
+            )
+          : calculateRealStreak(entry.activeDates || []);
 
       const rosterGrade = normalizeGradeKey(activeClassRoster.className);
       const rankInfo: RankTier = getRankForXp(entryTotalXp, rosterGrade).currentRank;

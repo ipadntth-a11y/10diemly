@@ -1,6 +1,6 @@
 import { ALL_THEORY_CHAPTERS } from '../data/physicsTheoryCurriculum';
 import type { StudentJournalEntry, Submission } from '../types';
-import { calculateRealStreak, markStreakActivityToday } from './dailyStreak';
+import { calculateRealStreak, getVietnamDateStr } from './dailyStreak';
 export { calculateRealStreak };
 
 export const MASTERED_THEORY_STORAGE_KEY = 'diem10_theory_mastered_forms_v1';
@@ -182,9 +182,6 @@ export function loadMasteredFormIds(): Set<string> {
 export function saveMasteredFormIds(ids: Set<string>): void {
   try {
     localStorage.setItem(MASTERED_THEORY_STORAGE_KEY, JSON.stringify(Array.from(ids)));
-    if (ids.size > 0) {
-      markStreakActivityToday();
-    }
     window.dispatchEvent(new CustomEvent(THEORY_UPDATED_EVENT));
   } catch {
     // Ignore storage error
@@ -208,9 +205,6 @@ export function loadSolvedLabIds(): Set<string> {
 export function saveSolvedLabIds(ids: Set<string>): void {
   try {
     localStorage.setItem(SOLVED_LAB_STORAGE_KEY, JSON.stringify(Array.from(ids)));
-    if (ids.size > 0) {
-      markStreakActivityToday();
-    }
     window.dispatchEvent(new CustomEvent(LAB_UPDATED_EVENT));
   } catch {
     // Ignore storage error
@@ -234,9 +228,6 @@ export function loadCompletedWorksheetIds(): Set<string> {
 export function saveCompletedWorksheetIds(ids: Set<string>): void {
   try {
     localStorage.setItem(COMPLETED_WORKSHEET_STORAGE_KEY, JSON.stringify(Array.from(ids)));
-    if (ids.size > 0) {
-      markStreakActivityToday();
-    }
     window.dispatchEvent(new CustomEvent(LAB_UPDATED_EVENT));
   } catch {
     // Ignore storage error
@@ -274,7 +265,6 @@ export function recordConqueredQuestions(keys: string[]): void {
         CONQUERED_QUESTIONS_STORAGE_KEY,
         JSON.stringify(Array.from(existing).slice(-800))
       );
-      markStreakActivityToday();
       window.dispatchEvent(new CustomEvent(CONQUERED_QUESTIONS_UPDATED_EVENT));
     }
   } catch {
@@ -1278,10 +1268,7 @@ export interface StudentTrueXpRecalculation {
 }
 
 function toIsoDateLocal(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return getVietnamDateStr(d);
 }
 
 export function recalculateStudentTrueXp(params: {

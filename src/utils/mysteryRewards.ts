@@ -4,6 +4,18 @@ import {
   type StudentAvatarConfig,
 } from './studentAvatar';
 import {
+  computeNextStreak,
+  getVietnamDateStr,
+  isValidIsoDateStr,
+  markStreakActivityToday,
+} from './dailyStreak';
+import {
+  computeCappedPracticeXp,
+  PRACTICE_XP_DAILY_CAP,
+  PRACTICE_XP_PER_ATTEMPT_CAP,
+  type PracticeXpCalcResult,
+} from './examMode';
+import {
   COMPLETED_WORKSHEET_STORAGE_KEY,
   loadCompletedWorksheetIds,
   loadMasteredFormIds,
@@ -158,6 +170,11 @@ export interface StudentRewardState {
   labAwardedAtById?: Record<string, number>;
   xpResetEpoch?: number;
   avatarConfig?: StudentAvatarConfig | null;
+  streak?: number;
+  lastActiveDate?: string | null;
+  practiceXpDate?: string | null;
+  practiceXpToday?: number;
+  practiceXpTotal?: number;
 }
 
 export function createEmptyRewardState(): StudentRewardState {
@@ -180,6 +197,11 @@ export function createEmptyRewardState(): StudentRewardState {
     awardedLabIds: [],
     xpResetEpoch: 0,
     avatarConfig: null,
+    streak: 0,
+    lastActiveDate: null,
+    practiceXpDate: null,
+    practiceXpToday: 0,
+    practiceXpTotal: 0,
   };
 }
 
@@ -317,6 +339,20 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
         ? Math.max(0, Math.floor(rec.xpResetEpoch))
         : 0,
     avatarConfig: sanitizeAvatarConfig(rec.avatarConfig),
+    streak:
+      typeof rec.streak === 'number' && Number.isFinite(rec.streak)
+        ? Math.max(0, Math.floor(rec.streak))
+        : 0,
+    lastActiveDate: isValidIsoDateStr(rec.lastActiveDate) ? rec.lastActiveDate.trim() : null,
+    practiceXpDate: isValidIsoDateStr(rec.practiceXpDate) ? rec.practiceXpDate.trim() : null,
+    practiceXpToday:
+      typeof rec.practiceXpToday === 'number' && Number.isFinite(rec.practiceXpToday)
+        ? Math.max(0, Math.min(PRACTICE_XP_DAILY_CAP, Math.round(rec.practiceXpToday)))
+        : 0,
+    practiceXpTotal:
+      typeof rec.practiceXpTotal === 'number' && Number.isFinite(rec.practiceXpTotal)
+        ? Math.max(0, Math.round(rec.practiceXpTotal))
+        : 0,
   };
 }
 
@@ -507,11 +543,204 @@ export function mergeCloudRewardState(
       labAwardedAtById: mergeTimestampMaps(local.labAwardedAtById, cloud.labAwardedAtById, 200),
       xpResetEpoch: effectiveEpoch,
       avatarConfig: local.avatarConfig || cloud.avatarConfig || null,
+      ...mergeStreakState(local, cloud),
+      ...mergePracticeXpState(local, cloud),
     };
     return saveStudentRewardState(studentKey, merged);
   } catch {
     return local;
   }
+}
+
+function mergeStreakState(
+  local: StudentRewardState,
+  cloud: StudentRewardState
+): { streak: number; lastActiveDate: string | null } {
+  const lDate = isValidIsoDateStr(local.lastActiveDate) ? local.lastActiveDate.trim() : '';
+  const cDate = isValidIsoDateStr(cloud.lastActiveDate) ? cloud.lastActiveDate.trim() : '';
+  const lStreak = Math.max(0, Math.floor(local.streak || 0));
+  const cStreak = Math.max(0, Math.floor(cloud.streak || 0));
+
+  if (lDate && cDate) {
+    if (lDate > cDate) return { streak: lStreak, lastActiveDate: lDate };
+    if (cDate > lDate) return { streak: cStreak, lastActiveDate: cDate };
+    return { streak: Math.max(lStreak, cStreak), lastActiveDate: lDate };
+  }
+  if (lDate) return { streak: lStreak, lastActiveDate: lDate };
+  if (cDate) return { streak: cStreak, lastActiveDate: cDate };
+  return { streak: Math.max(lStreak, cStreak), lastActiveDate: null };
+}
+
+export interface AwardXpParams {
+  studentKey: string;
+  amount: number;
+  source?: string;
+  now?: Date;
+  state?: StudentRewardState;
+}
+
+export interface AwardXpResult {
+  state: StudentRewardState;
+  xpAwarded: number;
+  streak: number;
+  lastActiveDate: string | null;
+  streakUpdated: boolean;
+}
+
+/**
+ * Unified XP award entry point. Whenever a student earns XP > 0 from any action
+ * (exam, practice, theory quiz, lab challenge, handwritten submission, daily reward, etc.),
+ * streak and lastActiveDate are updated atomically in Vietnam timezone (Asia/Ho_Chi_Minh).
+ */
+export function awardXP(params: AwardXpParams): AwardXpResult {
+  const base = params.state ? sanitizeRewardState(params.state) : loadStudentRewardState(params.studentKey);
+  const xpAwarded = Math.max(0, Math.round(Number(params.amount) || 0));
+  if (xpAwarded <= 0) {
+    return {
+      state: base,
+      xpAwarded: 0,
+      streak: Math.max(0, Math.floor(base.streak || 0)),
+      lastActiveDate: isValidIsoDateStr(base.lastActiveDate) ? base.lastActiveDate.trim() : null,
+      streakUpdated: false,
+    };
+  }
+
+  const now = params.now ?? new Date();
+  const nextStreakOutcome = computeNextStreak(base.streak, base.lastActiveDate, now);
+  const updated = saveStudentRewardState(params.studentKey, {
+    ...base,
+    streak: nextStreakOutcome.streak,
+    lastActiveDate: nextStreakOutcome.lastActiveDate,
+  });
+  markStreakActivityToday(now);
+
+  return {
+    state: updated,
+    xpAwarded,
+    streak: nextStreakOutcome.streak,
+    lastActiveDate: nextStreakOutcome.lastActiveDate,
+    streakUpdated: nextStreakOutcome.changed,
+  };
+}
+
+export const addXP = awardXP;
+
+function mergePracticeXpState(
+  local: StudentRewardState,
+  cloud: StudentRewardState
+): { practiceXpDate: string | null; practiceXpToday: number; practiceXpTotal: number } {
+  const lDate = isValidIsoDateStr(local.practiceXpDate) ? local.practiceXpDate.trim() : '';
+  const cDate = isValidIsoDateStr(cloud.practiceXpDate) ? cloud.practiceXpDate.trim() : '';
+  const lToday = Math.max(0, Math.round(local.practiceXpToday || 0));
+  const cToday = Math.max(0, Math.round(cloud.practiceXpToday || 0));
+  const practiceXpTotal = Math.max(
+    Math.max(0, Math.round(local.practiceXpTotal || 0)),
+    Math.max(0, Math.round(cloud.practiceXpTotal || 0))
+  );
+
+  if (lDate && cDate) {
+    if (lDate > cDate) return { practiceXpDate: lDate, practiceXpToday: lToday, practiceXpTotal };
+    if (cDate > lDate) return { practiceXpDate: cDate, practiceXpToday: cToday, practiceXpTotal };
+    return {
+      practiceXpDate: lDate,
+      practiceXpToday: Math.min(PRACTICE_XP_DAILY_CAP, Math.max(lToday, cToday)),
+      practiceXpTotal,
+    };
+  }
+  if (lDate) return { practiceXpDate: lDate, practiceXpToday: lToday, practiceXpTotal };
+  if (cDate) return { practiceXpDate: cDate, practiceXpToday: cToday, practiceXpTotal };
+  return { practiceXpDate: null, practiceXpToday: 0, practiceXpTotal };
+}
+
+export interface AwardPracticeXpParams {
+  studentKey: string;
+  correctCount: number;
+  totalQuestions: number;
+  score10: number;
+  durationSeconds?: number;
+  source?: string;
+  now?: Date;
+  state?: StudentRewardState;
+}
+
+export interface AwardPracticeXpResult {
+  state: StudentRewardState;
+  xpAwarded: number;
+  practiceXpToday: number;
+  practiceXpTotal: number;
+  dailyCap: number;
+  attemptCap: number;
+  calc: PracticeXpCalcResult;
+  streak: number;
+  lastActiveDate: string | null;
+  streakUpdated: boolean;
+}
+
+/**
+ * Awards capped practice XP (per-attempt and per Vietnam day) without touching
+ * official exam scores/reports. Still routes through unified awardXP so the
+ * student's daily streak in Asia/Ho_Chi_Minh is kept intact.
+ */
+export function awardPracticeXP(params: AwardPracticeXpParams): AwardPracticeXpResult {
+  const now = params.now ?? new Date();
+  const todayVn = getVietnamDateStr(now);
+  const base = params.state
+    ? sanitizeRewardState(params.state)
+    : loadStudentRewardState(params.studentKey);
+
+  const usedToday = base.practiceXpDate === todayVn ? Math.max(0, Math.round(base.practiceXpToday || 0)) : 0;
+  const calc = computeCappedPracticeXp({
+    correctCount: params.correctCount,
+    totalQuestions: params.totalQuestions,
+    score10: params.score10,
+    dailyPracticeXpUsed: usedToday,
+    durationSeconds: params.durationSeconds,
+  });
+
+  const nextToday = Math.min(PRACTICE_XP_DAILY_CAP, usedToday + calc.xpToAward);
+  const nextTotal = Math.max(0, Math.round(base.practiceXpTotal || 0)) + calc.xpToAward;
+
+  const draftState: StudentRewardState = {
+    ...base,
+    practiceXpDate: todayVn,
+    practiceXpToday: nextToday,
+    practiceXpTotal: nextTotal,
+  };
+
+  if (calc.xpToAward > 0) {
+    const xpRes = awardXP({
+      studentKey: params.studentKey,
+      amount: calc.xpToAward,
+      source: params.source || 'practice_exam',
+      now,
+      state: draftState,
+    });
+    return {
+      state: xpRes.state,
+      xpAwarded: xpRes.xpAwarded,
+      practiceXpToday: nextToday,
+      practiceXpTotal: nextTotal,
+      dailyCap: PRACTICE_XP_DAILY_CAP,
+      attemptCap: PRACTICE_XP_PER_ATTEMPT_CAP,
+      calc,
+      streak: xpRes.streak,
+      lastActiveDate: xpRes.lastActiveDate,
+      streakUpdated: xpRes.streakUpdated,
+    };
+  }
+
+  return {
+    state: draftState,
+    xpAwarded: 0,
+    practiceXpToday: usedToday,
+    practiceXpTotal: Math.max(0, Math.round(base.practiceXpTotal || 0)),
+    dailyCap: PRACTICE_XP_DAILY_CAP,
+    attemptCap: PRACTICE_XP_PER_ATTEMPT_CAP,
+    calc,
+    streak: Math.max(0, Math.floor(base.streak || 0)),
+    lastActiveDate: isValidIsoDateStr(base.lastActiveDate) ? base.lastActiveDate.trim() : null,
+    streakUpdated: false,
+  };
 }
 
 export function evaluateRewardMilestones(params: {
@@ -827,13 +1056,24 @@ export function awardTheoryQuizCompletion(params: {
     chapterAwardedNow = true;
   }
 
-  const nextState = saveStudentRewardState(studentKey, {
+  const draftState: StudentRewardState = {
     ...prev,
     awardedTheoryIds: Array.from(awardedTheorySet),
     awardedChapterIds: Array.from(awardedChapterSet),
     theoryAwardedAtById: nextTheoryTimes,
     chapterAwardedAtById: nextChapterTimes,
-  });
+  };
+
+  const nextState =
+    xpGained > 0
+      ? awardXP({
+          studentKey,
+          amount: xpGained,
+          source: 'theory_quiz',
+          now: new Date(nowMs),
+          state: draftState,
+        }).state
+      : saveStudentRewardState(studentKey, draftState);
 
   return {
     state: nextState,
@@ -864,20 +1104,32 @@ export function awardLabChallengeCompletion(params: {
 
   const awardedLabSet = new Set(prev.awardedLabIds || []);
   const nextLabTimes: Record<string, number> = { ...(prev.labAwardedAtById || {}) };
+  const nowMs = Date.now();
   let xpGained = 0;
   let awardedNow = false;
   if (!awardedLabSet.has(labId)) {
     awardedLabSet.add(labId);
-    nextLabTimes[labId] = Date.now();
+    nextLabTimes[labId] = nowMs;
     xpGained = Math.max(0, Math.round(xpReward || WORKSHEET_XP_REWARD));
     awardedNow = true;
   }
 
-  const nextState = saveStudentRewardState(studentKey, {
+  const draftState: StudentRewardState = {
     ...prev,
     awardedLabIds: Array.from(awardedLabSet),
     labAwardedAtById: nextLabTimes,
-  });
+  };
+
+  const nextState =
+    xpGained > 0
+      ? awardXP({
+          studentKey,
+          amount: xpGained,
+          source: 'lab_challenge',
+          now: new Date(nowMs),
+          state: draftState,
+        }).state
+      : saveStudentRewardState(studentKey, draftState);
 
   return {
     state: nextState,

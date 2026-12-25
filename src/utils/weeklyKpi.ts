@@ -21,6 +21,13 @@ import {
   recalculateStudentTrueXp,
   type StudentProgressionSummary,
 } from './studentGamification';
+import {
+  getVietnamDateStr,
+  getVietnamDayEndMs,
+  getVietnamDayOfWeek,
+  getVietnamDayStartMs,
+  shiftIsoDateStr,
+} from './dailyStreak';
 import { analyzeSubmissionEffort } from './effortAnalysis';
 import { summarizeExamResultStats } from './examScoring';
 
@@ -149,58 +156,45 @@ export function normalizeAttendanceBonusScore(raw?: number | null): number {
 }
 
 export function toLocalIsoDateStr(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return getVietnamDateStr(d);
+}
+
+function formatDayMonthFromIso(isoDate: string): string {
+  const [, m = '01', day = '01'] = isoDate.split('-');
+  return `${day}/${m}`;
 }
 
 export function getLocalMondayDate(refDate = new Date()): Date {
-  const d = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate());
-  const dow = d.getDay(); // 0=Sun, 1=Mon...6=Sat
+  const todayIso = getVietnamDateStr(refDate);
+  const dow = getVietnamDayOfWeek(todayIso); // 0=Sun, 1=Mon...6=Sat
   const diffToMonday = dow === 0 ? -6 : 1 - dow;
-  d.setDate(d.getDate() + diffToMonday);
-  d.setHours(0, 0, 0, 0);
-  return d;
+  const mondayIso = shiftIsoDateStr(todayIso, diffToMonday);
+  return new Date(getVietnamDayStartMs(mondayIso));
 }
 
 export function getCurrentWeekWindow(now = new Date()): WeekWindow {
-  const start = getLocalMondayDate(now);
-  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6, 23, 59, 59, 999);
-  const fmt = (dt: Date) =>
-    `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+  const todayIso = getVietnamDateStr(now);
+  const dow = getVietnamDayOfWeek(todayIso);
+  const diffToMonday = dow === 0 ? -6 : 1 - dow;
+  const mondayIso = shiftIsoDateStr(todayIso, diffToMonday);
+  const sundayIso = shiftIsoDateStr(mondayIso, 6);
   return {
-    weekKey: toLocalIsoDateStr(start),
-    startMs: start.getTime(),
-    endMs: end.getTime(),
-    label: `${fmt(start)} – ${fmt(end)}`,
+    weekKey: mondayIso,
+    startMs: getVietnamDayStartMs(mondayIso),
+    endMs: getVietnamDayEndMs(sundayIso),
+    label: `${formatDayMonthFromIso(mondayIso)} – ${formatDayMonthFromIso(sundayIso)}`,
   };
 }
 
 export function getPreviousWeekWindow(now = new Date()): WeekWindow {
-  const curMonday = getLocalMondayDate(now);
-  const prevStart = new Date(
-    curMonday.getFullYear(),
-    curMonday.getMonth(),
-    curMonday.getDate() - 7
-  );
-  prevStart.setHours(0, 0, 0, 0);
-  const prevEnd = new Date(
-    prevStart.getFullYear(),
-    prevStart.getMonth(),
-    prevStart.getDate() + 6,
-    23,
-    59,
-    59,
-    999
-  );
-  const fmt = (dt: Date) =>
-    `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+  const cur = getCurrentWeekWindow(now);
+  const prevMondayIso = shiftIsoDateStr(cur.weekKey, -7);
+  const prevSundayIso = shiftIsoDateStr(prevMondayIso, 6);
   return {
-    weekKey: toLocalIsoDateStr(prevStart),
-    startMs: prevStart.getTime(),
-    endMs: prevEnd.getTime(),
-    label: `${fmt(prevStart)} – ${fmt(prevEnd)}`,
+    weekKey: prevMondayIso,
+    startMs: getVietnamDayStartMs(prevMondayIso),
+    endMs: getVietnamDayEndMs(prevSundayIso),
+    label: `${formatDayMonthFromIso(prevMondayIso)} – ${formatDayMonthFromIso(prevSundayIso)}`,
   };
 }
 
@@ -237,14 +231,13 @@ export function computeConsecutiveStreakFromIsoDates(
       activeDates.add(d.trim());
     }
   }
-  const todayIso = toLocalIsoDateStr(now);
+  const todayIso = getVietnamDateStr(now);
   const todayCompleted = activeDates.has(todayIso);
 
   let streakCount = 0;
   let cursorOffset = todayCompleted ? 0 : 1;
   while (cursorOffset < 365) {
-    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - cursorOffset);
-    const iso = toLocalIsoDateStr(dt);
+    const iso = shiftIsoDateStr(todayIso, -cursorOffset);
     if (activeDates.has(iso)) {
       streakCount += 1;
       cursorOffset += 1;
@@ -329,7 +322,7 @@ export function computeStudentWeeklyKpi(params: {
   }
 
   for (const dStr of dateSet) {
-    const ms = Date.parse(`${dStr}T12:00:00`);
+    const ms = Date.parse(`${dStr}T12:00:00+07:00`);
     if (Number.isFinite(ms) && ms < curWeek.startMs) {
       hasPriorHistoryBeforeThisWeek = true;
     }

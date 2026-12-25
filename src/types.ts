@@ -23,6 +23,9 @@ export interface ExamDeliveryConfig {
   shuffleQuestions?: boolean;
   shuffleOptions?: boolean;
   activeQuestionCount?: number;
+  examLocked?: boolean;
+  maxAttempts?: number;
+  deadlineAt?: string;
 }
 
 export interface ExamQuestion {
@@ -111,6 +114,9 @@ export interface Exam {
   shuffleQuestions?: boolean;
   shuffleOptions?: boolean;
   activeQuestionCount?: number;
+  examLocked?: boolean;
+  maxAttempts?: number;
+  deadlineAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -235,6 +241,7 @@ export interface ClassRosterEntry {
   weeklyXpSnapshot?: number;
   levelSnapshot?: number;
   streakSnapshot?: number;
+  lastActiveDate?: string;
   equippedFrameId?: string;
   avatarConfig?: {
     skin: string;

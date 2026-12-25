@@ -17,7 +17,10 @@ function shuffleArray<T>(items: T[]): T[] {
  * - Slices to `activeQuestionCount` if configured smaller than total bank size
  * - Shuffles MCQ options and tracks `optionMaps` so answers map back to canonical teacher keys
  */
-export function prepareExamSessionForStudent(exam: Exam): {
+export function prepareExamSessionForStudent(
+  exam: Exam,
+  options?: { includeAllQuestions?: boolean }
+): {
   deliveredExam: Exam;
   optionMaps: Record<string, number[]>;
 } {
@@ -31,10 +34,11 @@ export function prepareExamSessionForStudent(exam: Exam): {
 
   let ordered: ExamQuestion[] = sourceQuestions;
 
-  const limit =
-    typeof exam.activeQuestionCount === 'number' &&
-    exam.activeQuestionCount >= 1 &&
-    exam.activeQuestionCount < sourceQuestions.length
+  const limit = options?.includeAllQuestions
+    ? sourceQuestions.length
+    : typeof exam.activeQuestionCount === 'number' &&
+        exam.activeQuestionCount >= 1 &&
+        exam.activeQuestionCount < sourceQuestions.length
       ? Math.floor(exam.activeQuestionCount)
       : sourceQuestions.length;
 
