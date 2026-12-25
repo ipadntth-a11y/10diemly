@@ -69,7 +69,9 @@ export function StudentAvatarBuilderModal({
   const isChristmas = effectiveTheme === 'christmas';
 
   const [activeTab, setActiveTab] = useState<AvatarTabId>('hair');
-  const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('all');
+  const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>(
+    isTet ? 'tet' : 'all'
+  );
   const [hairGenderFilter, setHairGenderFilter] = useState<HairGenderFilter>('all');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -86,9 +88,11 @@ export function StudentAvatarBuilderModal({
       ...base,
       frameId: base.frameId ?? equippedFrameId ?? null,
     });
+    setCollectionFilter(isTet ? 'tet' : 'all');
+    setHairGenderFilter('all');
     setSaveError(null);
     setSaving(false);
-  }, [isOpen, initialConfig, equippedFrameId]);
+  }, [isOpen, initialConfig, equippedFrameId, isTet]);
 
   if (!isOpen) return null;
 
