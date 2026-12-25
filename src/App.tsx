@@ -692,7 +692,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   // Re-evaluate key readiness whenever aiKeyVersion changes
   const aiDiagnostics = aiKeyVersion >= 0 ? getAiKeyDiagnostics() : getAiKeyDiagnostics();
 
-  const isOverviewClean = activeTab === 'overview';
+  const isOverviewClean = false;
   const unreadStudentFeedbackCount =
     examFeedbacks.filter((f) => !f.readByTeacher).length +
     studentChatMessages.filter((m) => m.senderRole === 'student' && !m.readByTeacher).length;
@@ -736,20 +736,12 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
         }`}
       >
         {isTet && !isOverviewClean && (
-          <>
-            <img
-              src="/assets/aistudio/tet/header_left_lantern.png"
-              alt=""
-              aria-hidden="true"
-              className="hidden md:block pointer-events-none select-none absolute top-0 left-0 w-36 lg:w-44 h-auto mix-blend-multiply opacity-95 z-0"
-            />
-            <img
-              src="/assets/aistudio/tet/header_right_lixi.png"
-              alt=""
-              aria-hidden="true"
-              className="hidden md:block pointer-events-none select-none absolute top-0 right-0 w-36 lg:w-48 h-auto mix-blend-multiply opacity-95 z-0"
-            />
-          </>
+          <img
+            src="/assets/aistudio/tet_student/top_right_blossom.png"
+            alt=""
+            aria-hidden="true"
+            className="hidden md:block pointer-events-none select-none absolute top-0 right-0 w-28 lg:w-32 h-auto opacity-95 z-0"
+          />
         )}
         <div className={`relative z-10 mx-auto ${isOverviewClean ? 'max-w-[1440px]' : 'max-w-6xl'}`}>
           {!isOverviewClean && (

@@ -26,6 +26,7 @@ import {
   ArrowRightLeft,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import {
   deleteSubmission,
   extractFriendlyFirestoreError,
@@ -219,6 +220,50 @@ export function OverviewView({
   unreadNotificationCount = 0,
   xpRecalcTrigger = 0,
 }: OverviewViewProps) {
+  const { effectiveTheme } = useAppTheme();
+  const isTet = effectiveTheme === 'tet';
+  const isChristmas = effectiveTheme === 'christmas';
+  const isExam = effectiveTheme === 'exam';
+  const isDefaultGold = effectiveTheme === 'default';
+
+  const cardSurfaceClass = isTet
+    ? 'tet-student-card rounded-2xl'
+    : isChristmas
+      ? 'bg-white border border-amber-300/80 christmas-card-frame rounded-2xl shadow-[0_10px_24px_-14px_rgba(180,83,9,0.2)]'
+      : isExam
+        ? 'bg-white border border-teal-200/90 rounded-2xl shadow-[0_8px_24px_-16px_rgba(13,148,136,0.18)]'
+        : 'bg-white border border-amber-200/90 rounded-2xl shadow-[0_8px_24px_-16px_rgba(180,83,9,0.16)]';
+
+  const primaryBtnClass = isTet
+    ? 'bg-gradient-to-r from-[#DC2F1F] to-[#A91610] border border-[#E8B84E] hover:brightness-105 text-[#FFFDF5]'
+    : isChristmas
+      ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] hover:brightness-105 text-white'
+      : isExam
+        ? 'bg-[#0D9488] hover:bg-[#0F766E] text-white'
+        : 'bg-gradient-to-r from-[#F59E0B] to-[#D97706] hover:brightness-105 text-white';
+
+  const accentTextClass = isTet
+    ? 'text-[#9A2118]'
+    : isChristmas
+      ? 'text-[#B91C1C]'
+      : isExam
+        ? 'text-[#0F766E]'
+        : 'text-[#B45309]';
+
+  const headingTextClass = isTet
+    ? 'text-[#5A120E]'
+    : isDefaultGold
+      ? 'text-[#4B2C0A]'
+      : 'text-slate-900';
+
+  const topXpCardClass = isTet
+    ? 'bg-gradient-to-b from-[#C8251C] via-[#A91610] to-[#7D0E10] border border-[#E8B84E]/75 text-white shadow-[0_12px_28px_-14px_rgba(120,18,12,0.55)]'
+    : isChristmas
+      ? 'bg-gradient-to-b from-[#DC2626] to-[#991B1B] border border-amber-300/70 text-white shadow-[0_12px_28px_-14px_rgba(153,27,27,0.5)]'
+      : isExam
+        ? 'bg-gradient-to-b from-[#0D9488] to-[#0F766E] text-white shadow-[0_12px_28px_-14px_rgba(13,148,136,0.5)]'
+        : 'bg-gradient-to-b from-[#F59E0B] to-[#D97706] text-white shadow-[0_12px_28px_-14px_rgba(180,83,9,0.45)]';
+
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -759,13 +804,13 @@ export function OverviewView({
 
   return (
     <div className="space-y-6">
-      {/* 1. Clean Single-Row Top Header */}
-      <header className="bg-white border border-slate-200/80 rounded-2xl px-5 py-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      {/* 1. Single-Row Top Header */}
+      <header className={`${cardSurfaceClass} px-5 py-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3`}>
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-tight">
-            Chào thầy cô 👋
+          <h1 className={`text-xl sm:text-2xl font-bold tracking-tight leading-tight ${headingTextClass}`}>
+            {isTet ? 'Chào thầy cô · Xuân Đinh Mùi 2027 🌸' : isChristmas ? 'Chào thầy cô · Giáng sinh an lành 🎄' : 'Chào thầy cô 👋'}
           </h1>
-          <p className="text-xs sm:text-[13px] text-slate-500 mt-0.5 truncate">
+          <p className={`text-xs sm:text-[13px] mt-0.5 truncate ${isTet ? 'text-[#7A5B3A]' : 'text-slate-500'}`}>
             Theo dõi lớp học, đề đang mở, bảng vinh danh và bài nộp mới nhất.
           </p>
         </div>
@@ -828,7 +873,15 @@ export function OverviewView({
             disabled={computingXpRecalc}
             onClick={handleOpenXpRecalc}
             title="Tính lại XP thật từ bài làm, lí thuyết và thực hành để loại bỏ XP ảo"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-[#2563EB] transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 ${
+              isTet
+                ? 'border-[#DFBE7B] bg-[#FFF3D1] hover:bg-[#FEE8B2] text-[#7A3F0A]'
+                : isChristmas
+                  ? 'border-red-200 bg-red-50 hover:bg-red-100 text-[#B91C1C]'
+                  : isExam
+                    ? 'border-teal-200 bg-teal-50 hover:bg-teal-100 text-[#0F766E]'
+                    : 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-[#B45309]'
+            }`}
           >
             {computingXpRecalc ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -843,7 +896,9 @@ export function OverviewView({
             onClick={onOpenFeedback}
             title="Phản hồi đề thi & tin nhắn học sinh"
             aria-label="Thông báo phản hồi học sinh"
-            className="relative w-9 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className={`relative w-9 h-9 rounded-xl border bg-white hover:bg-amber-50/50 text-slate-600 flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+              isTet ? 'border-[#E4C585]' : 'border-amber-200'
+            }`}
           >
             <Bell className="w-4 h-4" />
             {unreadNotificationCount > 0 && (
@@ -855,7 +910,15 @@ export function OverviewView({
 
           <div
             title={teacherEmail || 'Giáo viên'}
-            className="w-9 h-9 rounded-xl bg-[#1E2433] text-white text-xs font-bold flex items-center justify-center shrink-0 select-none"
+            className={`w-9 h-9 rounded-xl text-white text-xs font-bold flex items-center justify-center shrink-0 select-none ${
+              isTet
+                ? 'bg-gradient-to-br from-[#C8251C] to-[#8C120E] border border-[#E8B84E]'
+                : isChristmas
+                  ? 'bg-[#B91C1C]'
+                  : isExam
+                    ? 'bg-[#0F766E]'
+                    : 'bg-gradient-to-br from-[#F59E0B] to-[#D97706]'
+            }`}
           >
             {teacherInitials}
           </div>
@@ -879,58 +942,82 @@ export function OverviewView({
         </div>
       )}
 
-      {/* 2. Row of 4 Balanced White KPI Cards with Mini Sparklines */}
+      {/* 2. Row of 4 Balanced KPI Cards with Mini Sparklines */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Card 1: Lớp học */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-3`}>
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-90"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center shrink-0">
+              <span
+                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                  isTet
+                    ? 'bg-[#FFE7DC] text-[#A91610]'
+                    : isExam
+                      ? 'bg-teal-50 text-[#0F766E]'
+                      : 'bg-amber-50 text-[#D97706]'
+                }`}
+              >
                 <GraduationCap className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-slate-500">Lớp học</span>
+              <span className="text-xs font-semibold text-[#6B5439]">Lớp học</span>
             </div>
             <span className="text-[11px] font-medium text-slate-400 tabular-nums">
               Đang dạy
             </span>
           </div>
-          <div className="flex items-end justify-between gap-3">
+          <div className="relative z-10 flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
+              <div className={`text-2xl font-bold tabular-nums leading-tight ${headingTextClass}`}>
                 {classes.length} <span className="text-base font-semibold text-slate-500">Lớp</span>
               </div>
-              <div className="text-xs text-slate-500 mt-1 tabular-nums">
+              <div className="text-xs text-[#7A5B3A] mt-1 tabular-nums">
                 {totalStudents.toLocaleString('vi-VN')} học sinh
               </div>
             </div>
             <MiniSparkline
               values={sparklines.classSpark}
-              stroke="#2563EB"
+              stroke={isTet ? '#B91C1C' : isExam ? '#0D9488' : '#D97706'}
               fillId="spark-classes"
-              fillColor="#2563EB"
+              fillColor={isTet ? '#DC2626' : isExam ? '#0D9488' : '#F59E0B'}
             />
           </div>
         </div>
 
         {/* Card 2: Đề kiểm tra */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-3`}>
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-90"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
                 <BookOpen className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-slate-500">Đề kiểm tra</span>
+              <span className="text-xs font-semibold text-[#6B5439]">Đề kiểm tra</span>
             </div>
-            <span className="text-[11px] font-medium text-emerald-600 tabular-nums">
+            <span className="text-[11px] font-medium text-emerald-700 tabular-nums">
               {publishedExamsCount} đang mở
             </span>
           </div>
-          <div className="flex items-end justify-between gap-3">
+          <div className="relative z-10 flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
+              <div className={`text-2xl font-bold tabular-nums leading-tight ${headingTextClass}`}>
                 {exams.length} <span className="text-base font-semibold text-slate-500">Đề thi</span>
               </div>
-              <div className="text-xs text-slate-500 mt-1 tabular-nums">
+              <div className="text-xs text-[#7A5B3A] mt-1 tabular-nums">
                 {Math.max(0, exams.length - publishedExamsCount)} hẹn giờ / nháp
               </div>
             </div>
@@ -944,57 +1031,79 @@ export function OverviewView({
         </div>
 
         {/* Card 3: Bài đã nộp */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-3`}>
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-90"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <span
+                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                  isTet
+                    ? 'bg-[#FEF3C7] text-[#B45309]'
+                    : 'bg-orange-50 text-orange-600'
+                }`}
+              >
                 <ClipboardCheck className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-slate-500">Bài đã nộp</span>
+              <span className="text-xs font-semibold text-[#6B5439]">Bài đã nộp</span>
             </div>
-            <span className="text-[11px] font-medium text-indigo-600 tabular-nums">
+            <span className={`text-[11px] font-medium tabular-nums ${accentTextClass}`}>
               {sparklines.todaySubCount > 0 ? `+${sparklines.todaySubCount} hôm nay` : '7 ngày qua'}
             </span>
           </div>
-          <div className="flex items-end justify-between gap-3">
+          <div className="relative z-10 flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
+              <div className={`text-2xl font-bold tabular-nums leading-tight ${headingTextClass}`}>
                 {submissions.length.toLocaleString('vi-VN')}{' '}
                 <span className="text-base font-semibold text-slate-500">Bài</span>
               </div>
-              <div className="text-xs text-slate-500 mt-1 tabular-nums">
+              <div className="text-xs text-[#7A5B3A] mt-1 tabular-nums">
                 {submissions.filter((s) => s.status === 'pending_essay').length} chờ chấm tự luận
               </div>
             </div>
             <MiniSparkline
               values={sparklines.subSpark}
-              stroke="#6366F1"
+              stroke={isTet ? '#C88A18' : '#EA580C'}
               fillId="spark-submissions"
-              fillColor="#6366F1"
+              fillColor={isTet ? '#E8B84E' : '#F97316'}
             />
           </div>
         </div>
 
         {/* Card 4: Điểm trung bình */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className={`relative overflow-hidden ${cardSurfaceClass} p-5 flex flex-col justify-between gap-3`}>
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-90"
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="w-8 h-8 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center shrink-0">
                 <TrendingUp className="w-4 h-4" />
               </span>
-              <span className="text-xs font-semibold text-slate-500">Điểm trung bình</span>
+              <span className="text-xs font-semibold text-[#6B5439]">Điểm trung bình</span>
             </div>
             <span className="text-[11px] font-medium text-teal-700 tabular-nums">
               {avgScore10 >= 8 ? 'Tốt' : avgScore10 >= 6.5 ? 'Khá' : 'Đang theo dõi'}
             </span>
           </div>
-          <div className="flex items-end justify-between gap-3">
+          <div className="relative z-10 flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight">
+              <div className={`text-2xl font-bold tabular-nums leading-tight ${headingTextClass}`}>
                 {avgScore10.toFixed(2)}{' '}
                 <span className="text-base font-semibold text-slate-500">/ 10</span>
               </div>
-              <div className="text-xs text-slate-500 mt-1 tabular-nums">
+              <div className="text-xs text-[#7A5B3A] mt-1 tabular-nums">
                 Thang điểm toàn trường
               </div>
             </div>
@@ -1011,15 +1120,23 @@ export function OverviewView({
       {/* 3. Main Content Area — 7 / 3 Split on Large Screens */}
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,7fr)_minmax(310px,3fr)] gap-5 items-start">
         {/* LEFT COLUMN (70%): Bảng vinh danh & Ghi nhận thành tích tuần */}
-        <section className="bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] space-y-5">
+        <section className={`relative overflow-hidden ${cardSurfaceClass} p-5 sm:p-6 space-y-5`}>
+          {isTet && (
+            <img
+              src="/assets/aistudio/tet_student/leaderboard_corner_mai.png"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute -top-1 -right-1 w-28 sm:w-32 h-auto opacity-85"
+            />
+          )}
           {/* Toolbar */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className={`relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b ${isTet ? 'border-[#EED9A8] pr-16' : 'border-amber-100'}`}>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#2563EB]">
+              <div className={`flex items-center gap-2 text-xs font-bold ${accentTextClass}`}>
                 <Trophy className="w-4 h-4 shrink-0" />
                 <span>Tuần {recognitionSummary.weekLabel}</span>
               </div>
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-0.5 tracking-tight">
+              <h2 className={`text-lg sm:text-xl font-bold mt-0.5 tracking-tight ${headingTextClass}`}>
                 Bảng vinh danh &amp; Ghi nhận thành tích tuần
               </h2>
             </div>
@@ -1029,7 +1146,11 @@ export function OverviewView({
                 <select
                   value={recognitionClassId}
                   onChange={(e) => setRecognitionClassId(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#2563EB] cursor-pointer"
+                  className={`px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none cursor-pointer ${
+                    isTet
+                      ? 'border-[#DFBE7B] bg-[#FFF8E6] text-[#5A120E]'
+                      : 'border-amber-200 bg-amber-50/70 text-[#4B2C0A]'
+                  }`}
                 >
                   <option value="all">Tất cả các lớp</option>
                   {classes.map((cls) => (
@@ -1044,9 +1165,7 @@ export function OverviewView({
                 type="button"
                 onClick={handleCopyZaloPraise}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shadow-xs ${
-                  copiedPraise
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                  copiedPraise ? 'bg-emerald-600 text-white' : primaryBtnClass
                 }`}
               >
                 {copiedPraise ? (
@@ -1109,20 +1228,20 @@ export function OverviewView({
               )}
             </div>
 
-            {/* Sub-column 2: Top XP tuần cao nhất (Prominent #2563EB blue card, white student rows inside) */}
-            <div className="rounded-2xl bg-[#2563EB] text-white p-4 flex flex-col gap-3 shadow-[0_12px_28px_-14px_rgba(37,99,235,0.65)]">
+            {/* Sub-column 2: Top XP tuần cao nhất (Theme-matched highlight card) */}
+            <div className={`rounded-2xl p-4 flex flex-col gap-3 ${topXpCardClass}`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                  <Sparkles className="w-4 h-4 text-blue-100 shrink-0" />
+                  <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
                   <span>Top XP tuần cao nhất</span>
                 </div>
-                <span className="text-[11px] font-semibold text-blue-100 tabular-nums shrink-0">
+                <span className="text-[11px] font-semibold text-amber-100 tabular-nums shrink-0">
                   Top {Math.min(5, recognitionSummary.topWeeklyXp.length)}
                 </span>
               </div>
 
               {recognitionSummary.topWeeklyXp.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center py-8 text-center text-xs text-blue-100">
+                <div className="flex-1 flex items-center justify-center py-8 text-center text-xs text-amber-50">
                   Chưa có học sinh ghi nhận XP trong tuần {recognitionSummary.weekLabel}.
                 </div>
               ) : (
@@ -1141,7 +1260,7 @@ export function OverviewView({
                                 ? 'bg-slate-200 text-slate-800'
                                 : idx === 2
                                   ? 'bg-orange-100 text-orange-900'
-                                  : 'bg-blue-50 text-[#2563EB]'
+                                  : 'bg-amber-50 text-[#B45309]'
                           }`}
                         >
                           {idx + 1}
@@ -1155,7 +1274,7 @@ export function OverviewView({
                           </div>
                         </div>
                       </div>
-                      <span className="font-mono text-xs font-bold text-[#2563EB] shrink-0 tabular-nums">
+                      <span className={`font-mono text-xs font-bold shrink-0 tabular-nums ${accentTextClass}`}>
                         {item.weeklyXp.toLocaleString('vi-VN')} XP
                       </span>
                     </div>
@@ -1215,9 +1334,9 @@ export function OverviewView({
         {/* RIGHT COLUMN (30%): Hoạt động gần đây & Giám sát */}
         <aside className="space-y-5">
           {/* Block 1: Bài nộp mới nhất */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] space-y-3.5">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <h2 className="text-sm font-bold text-slate-900">Bài nộp mới nhất</h2>
+          <div className={`${cardSurfaceClass} p-5 space-y-3.5`}>
+            <div className={`flex items-center justify-between gap-2 pb-3 border-b ${isTet ? 'border-[#EED9A8]' : 'border-amber-100'}`}>
+              <h2 className={`text-sm font-bold ${headingTextClass}`}>Bài nộp mới nhất</h2>
               <span className="text-[11px] font-medium text-slate-400 tabular-nums">
                 {latestSidebarSubs.length} gần đây
               </span>
@@ -1275,11 +1394,11 @@ export function OverviewView({
           </div>
 
           {/* Block 2: Lịch trình & Đề đang mở */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] space-y-3.5">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className={`${cardSurfaceClass} p-5 space-y-3.5`}>
+            <div className={`flex items-center justify-between gap-2 pb-3 border-b ${isTet ? 'border-[#EED9A8]' : 'border-amber-100'}`}>
               <div className="flex items-center gap-1.5">
-                <CalendarClock className="w-4 h-4 text-[#2563EB] shrink-0" />
-                <h2 className="text-sm font-bold text-slate-900">Lịch trình &amp; Đề đang mở</h2>
+                <CalendarClock className={`w-4 h-4 shrink-0 ${accentTextClass}`} />
+                <h2 className={`text-sm font-bold ${headingTextClass}`}>Lịch trình &amp; Đề đang mở</h2>
               </div>
               <span className="text-[11px] font-medium text-slate-400 tabular-nums">
                 {publishedExamsCount} mở
@@ -1291,25 +1410,25 @@ export function OverviewView({
                 Chưa có đề kiểm tra nào trong hệ thống.
               </p>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className={`divide-y ${isTet ? 'divide-[#F0DFB7]' : 'divide-amber-50'}`}>
                 {scheduleExams.map((exam) => (
                   <button
                     key={exam.id}
                     type="button"
                     onClick={() => onOpenExam(exam.id)}
-                    className="w-full py-2.5 first:pt-0 last:pb-0 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50/80 -mx-2 px-2 rounded-xl transition-colors cursor-pointer"
+                    className="w-full py-2.5 first:pt-0 last:pb-0 text-left flex items-center justify-between gap-2.5 hover:bg-amber-50/50 -mx-2 px-2 rounded-xl transition-colors cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 truncate">
+                      <div className={`text-xs font-semibold truncate ${headingTextClass}`}>
                         {exam.title}
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                      <div className="text-[11px] text-[#7A5B3A] mt-0.5 tabular-nums">
                         {exam.examCode || 'Chưa đặt mã'} · {exam.durationMinutes} phút
                       </div>
                     </div>
                     <span
                       className={`text-[11px] font-semibold shrink-0 whitespace-nowrap ${
-                        exam.isPublished ? 'text-emerald-600' : 'text-amber-600'
+                        exam.isPublished ? 'text-emerald-600' : 'text-amber-700'
                       }`}
                     >
                       {exam.isPublished ? 'Đang mở' : 'Hẹn giờ'}
@@ -1321,13 +1440,13 @@ export function OverviewView({
           </div>
 
           {/* Block 3: Tiện ích nhanh (2 clean buttons) */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03),0_8px_24px_-18px_rgba(15,23,42,0.12)] space-y-3">
-            <h2 className="text-sm font-bold text-slate-900">Tiện ích nhanh</h2>
+          <div className={`${cardSurfaceClass} p-5 space-y-3`}>
+            <h2 className={`text-sm font-bold ${headingTextClass}`}>Tiện ích nhanh</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2.5">
               <button
                 type="button"
                 onClick={handleExportWeeklyReport}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors cursor-pointer shadow-xs"
+                className={`w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer shadow-xs ${primaryBtnClass}`}
               >
                 <FileSpreadsheet className="w-4 h-4 shrink-0" />
                 <span>Xuất báo cáo tuần</span>

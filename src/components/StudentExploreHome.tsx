@@ -530,12 +530,20 @@ export function StudentExploreHome({
           }`}
         >
           {isTet && (
-            <img
-              src="/assets/aistudio/tet/card_blossom_corner.png"
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute -bottom-1 -left-1 w-12 h-auto opacity-85 -scale-y-100"
-            />
+            <>
+              <img
+                src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute -bottom-0.5 -left-0.5 w-14 h-auto opacity-90 rotate-180"
+              />
+              <img
+                src="/assets/aistudio/tet_student/kpi_lantern_mini.png"
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute top-0 right-1.5 w-9 h-auto opacity-95"
+              />
+            </>
           )}
           <div
             className={`relative z-10 w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
@@ -578,10 +586,10 @@ export function StudentExploreHome({
         >
           {isTet && (
             <img
-              src="/assets/aistudio/tet/card_blossom_corner.png"
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
               alt=""
               aria-hidden="true"
-              className="pointer-events-none select-none absolute -top-1 -right-1 w-14 h-auto opacity-85"
+              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-95"
             />
           )}
           <svg viewBox="0 0 40 40" className="relative z-10 w-11 h-11 shrink-0" aria-hidden="true">
@@ -630,10 +638,10 @@ export function StudentExploreHome({
         >
           {isTet && (
             <img
-              src="/assets/aistudio/tet/card_blossom_corner.png"
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
               alt=""
               aria-hidden="true"
-              className="pointer-events-none select-none absolute -bottom-1 -left-1 w-11 h-auto opacity-80 -scale-y-100"
+              className="pointer-events-none select-none absolute -bottom-0.5 -left-0.5 w-14 h-auto opacity-90 rotate-180"
             />
           )}
           <div className="relative z-10 w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] border border-amber-200 flex items-center justify-center shrink-0">
@@ -673,10 +681,10 @@ export function StudentExploreHome({
         >
           {isTet && (
             <img
-              src="/assets/aistudio/tet/card_blossom_corner.png"
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
               alt=""
               aria-hidden="true"
-              className="pointer-events-none select-none absolute -top-1 -right-1 w-14 h-auto opacity-85"
+              className="pointer-events-none select-none absolute -top-0.5 -right-0.5 w-16 h-auto opacity-95"
             />
           )}
           <div className="relative z-10 w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] border border-amber-200 flex items-center justify-center shrink-0">
@@ -711,10 +719,10 @@ export function StudentExploreHome({
         >
           {isTet && (
             <img
-              src="/assets/aistudio/tet/card_blossom_corner.png"
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
               alt=""
               aria-hidden="true"
-              className="pointer-events-none select-none absolute -top-1 -left-1 w-16 h-auto opacity-80 -scale-x-100"
+              className="pointer-events-none select-none absolute -top-0.5 -left-0.5 w-20 h-auto opacity-90 -scale-x-100"
             />
           )}
           <div className="relative z-10 flex items-center justify-between gap-2">

@@ -273,7 +273,11 @@ export function LandingView({
             className="flex items-center whitespace-nowrap shrink-0 cursor-pointer"
           >
             <img
-              src="/assets/aistudio/image_fe8d2b1f.png"
+              src={
+                effectiveTheme === 'tet'
+                  ? '/assets/aistudio/tet_student/logo_tet_compact.png'
+                  : '/assets/aistudio/image_fe8d2b1f.png'
+              }
               alt="10diemly"
               className="h-10 sm:h-11 w-auto object-contain rounded-xl"
             />

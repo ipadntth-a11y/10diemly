@@ -3923,7 +3923,23 @@ export function StudentExamView({
               />
             </>
           )}
-          <div className={effectiveTheme === 'tet' ? 'space-y-3' : 'space-y-6'}>
+          {effectiveTheme === 'tet' && (
+            <>
+              <img
+                src="/assets/aistudio/tet_student/sidebar_cloud_right.png"
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute top-[21%] right-0 w-24 h-auto opacity-65 z-0"
+              />
+              <img
+                src="/assets/aistudio/tet_student/sidebar_waves_bottom.png"
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute bottom-[155px] right-0 w-24 h-auto opacity-60 z-0"
+              />
+            </>
+          )}
+          <div className={`relative z-10 ${effectiveTheme === 'tet' ? 'space-y-3' : 'space-y-6'}`}>
             {/* Brand Logo */}
             {effectiveTheme === 'tet' ? (
               <button

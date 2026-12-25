@@ -9,6 +9,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import { saveGuestProfile, type GuestProfile } from '../utils/guestMode';
 
 interface GuestPracticeEntryScreenProps {
@@ -22,6 +23,7 @@ export function GuestPracticeEntryScreen({
   onEnter,
   onBackToPortal,
 }: GuestPracticeEntryScreenProps) {
+  const { effectiveTheme } = useAppTheme();
   const [name, setName] = useState(
     initialProfile?.name &&
       initialProfile.name !== 'Học viên tự do' &&
@@ -73,7 +75,11 @@ export function GuestPracticeEntryScreen({
         <div className="bg-white border-2 border-indigo-100 rounded-3xl p-6 sm:p-8 shadow-[0_18px_40px_-18px_rgba(79,70,229,0.22)] space-y-6">
           <div className="text-center space-y-2.5">
             <img
-              src="/assets/aistudio/image_fe8d2b1f.png"
+              src={
+                effectiveTheme === 'tet'
+                  ? '/assets/aistudio/tet_student/logo_tet_compact.png'
+                  : '/assets/aistudio/image_fe8d2b1f.png'
+              }
               alt="10diemly"
               className="h-12 w-auto mx-auto object-contain rounded-xl"
             />

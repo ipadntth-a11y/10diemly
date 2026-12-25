@@ -289,7 +289,7 @@ export function TeacherThemeView({ teacherId }: TeacherThemeViewProps) {
                     style={
                       theme.id === 'tet'
                         ? {
-                            background: 'linear-gradient(125deg, #6E0C0C 0%, #8C1514 55%, #4A0507 100%)',
+                            background: 'linear-gradient(125deg, #BF211B 0%, #9E1612 52%, #730A0D 100%)',
                           }
                         : theme.id === 'christmas'
                           ? {
@@ -300,10 +300,10 @@ export function TeacherThemeView({ teacherId }: TeacherThemeViewProps) {
                   >
                     {theme.id === 'tet' && (
                       <img
-                        src="/assets/aistudio/tet/sidebar_bg.jpg"
+                        src="/assets/aistudio/tet_student/sidebar_waves_bottom.png"
                         alt=""
                         aria-hidden="true"
-                        className="absolute inset-0 w-full h-full object-cover object-top opacity-45 pointer-events-none select-none"
+                        className="absolute bottom-0 right-0 w-20 h-auto opacity-65 pointer-events-none select-none"
                       />
                     )}
                     {theme.id === 'christmas' && (
@@ -323,9 +323,9 @@ export function TeacherThemeView({ teacherId }: TeacherThemeViewProps) {
                     <div className="relative z-10 flex items-center gap-2.5 min-w-0">
                       {theme.id === 'tet' ? (
                         <img
-                          src="/assets/aistudio/tet/mascot_goat.png"
-                          alt="Linh vật Tết Đinh Mùi"
-                          className="w-11 h-11 rounded-full object-contain shrink-0 drop-shadow-md"
+                          src="/assets/aistudio/tet_student/logo_tet_compact.png"
+                          alt="10điểmly Xuân Đinh Mùi 2027"
+                          className="h-11 w-auto object-contain shrink-0 rounded-lg drop-shadow-md"
                         />
                       ) : theme.id === 'christmas' ? (
                         <div className="relative w-11 h-11 shrink-0 flex items-center justify-center">

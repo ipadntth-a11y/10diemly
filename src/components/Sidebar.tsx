@@ -266,17 +266,27 @@ export function Sidebar({
 
   const renderSeasonalContent = () => (
     <div
-      className={`relative overflow-x-clip flex flex-col justify-between h-full py-5 px-4 ${
-        isTet ? 'text-[#FFF4DA]' : 'text-[#1E1B4B]'
+      className={`relative overflow-x-clip flex flex-col justify-between h-full ${
+        isTet
+          ? 'tet-student-sidebar-surface text-[#FFF4DA] pt-0 pb-5 px-0'
+          : 'py-5 px-4 text-[#1E1B4B]'
       }`}
     >
       {isTet && (
-        <img
-          src="/assets/aistudio/tet/sidebar_bg.jpg"
-          alt=""
-          aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover object-top pointer-events-none select-none z-0"
-        />
+        <>
+          <img
+            src="/assets/aistudio/tet_student/sidebar_cloud_right.png"
+            alt=""
+            aria-hidden="true"
+            className="absolute top-[28%] right-0 w-24 h-auto opacity-65 pointer-events-none select-none z-0"
+          />
+          <img
+            src="/assets/aistudio/tet_student/sidebar_waves_bottom.png"
+            alt=""
+            aria-hidden="true"
+            className="absolute bottom-[148px] right-0 w-24 h-auto opacity-60 pointer-events-none select-none z-0"
+          />
+        </>
       )}
       {isChristmas && (
         <>
@@ -292,28 +302,29 @@ export function Sidebar({
       )}
       <div className="relative z-10 min-h-0 flex-1 flex flex-col">
         <div
-          className="flex flex-col gap-1.5 px-1 mb-4 pb-3.5 border-b shrink-0"
-          style={{
-            borderColor: isTet ? 'rgba(232, 184, 78, 0.35)' : 'var(--teacher-sidebar-border)',
-          }}
+          className={`flex flex-col shrink-0 ${
+            isTet
+              ? 'gap-0.5 px-0 mb-3 pb-2.5 border-b border-[#E8B84E]/35 items-center text-center'
+              : 'gap-1.5 px-1 mb-4 pb-3.5 border-b'
+          }`}
+          style={
+            isTet
+              ? undefined
+              : { borderColor: 'var(--teacher-sidebar-border)' }
+          }
         >
           {isTet ? (
-            <div className="flex items-center gap-2.5 pt-2">
+            <div className="w-full">
               <img
-                src="/assets/aistudio/tet/mascot_goat.png"
-                alt="Linh vật Đinh Mùi 2027"
-                className="w-12 h-12 rounded-full object-contain shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.4)]"
+                src="/assets/aistudio/tet_student/sidebar_top_tet.png"
+                alt="10điểmly Xuân Đinh Mùi 2027"
+                className="w-full h-auto object-cover block"
               />
-              <div className="min-w-0">
-                <div className="font-serif text-[21px] font-bold tracking-tight text-[#FFE396] leading-tight drop-shadow-[0_2px_4px_rgba(40,0,0,0.65)]">
-                  10điểmly
-                </div>
-                <div className="text-[10px] font-extrabold tracking-[0.1em] text-[#FFF1CC] uppercase mt-0.5 drop-shadow">
-                  Cổng Giáo viên
-                </div>
-                <div className="text-[9.5px] font-medium text-[#F7D9A1]/90 truncate">
-                  Mừng Xuân Đinh Mùi 2027
-                </div>
+              <div className="-mt-1 text-[11px] font-extrabold tracking-[0.09em] text-[#FFF1CC] uppercase drop-shadow-[0_1px_2px_rgba(50,0,0,0.45)]">
+                Cổng Giáo viên
+              </div>
+              <div className="text-[10px] font-medium text-[#F7D9A1]/90 truncate px-2">
+                Hệ thống Quản lý Vật lí
               </div>
             </div>
           ) : (
@@ -341,7 +352,7 @@ export function Sidebar({
           )}
         </div>
 
-        <nav className="space-y-1 overflow-y-auto pr-0.5 flex-1" aria-label="Điều hướng giáo viên">
+        <nav className={`space-y-1 overflow-y-auto flex-1 ${isTet ? 'px-3.5 pr-3' : 'pr-0.5'}`} aria-label="Điều hướng giáo viên">
           {SEASONAL_NAV_ITEMS.map((item, idx) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -423,8 +434,8 @@ export function Sidebar({
       </div>
 
       <div
-        className={`relative z-10 pt-3 mt-2 border-t space-y-2.5 px-1 shrink-0 ${
-          isTet ? 'border-[#E8B84E]/35' : 'border-[#FCD34D]/40'
+        className={`relative z-10 pt-3 mt-2 border-t space-y-2.5 shrink-0 ${
+          isTet ? 'border-[#E8B84E]/35 px-4' : 'border-[#FCD34D]/40 px-1'
         }`}
       >
         {(onExportBackup || onImportBackup) && (
@@ -484,10 +495,10 @@ export function Sidebar({
         >
           {isTet && (
             <img
-              src="/assets/aistudio/tet/card_blossom_corner.png"
+              src="/assets/aistudio/tet_student/kpi_blossom_tr.png"
               alt=""
               aria-hidden="true"
-              className="absolute -top-2 -right-2 w-14 h-12 object-contain opacity-65 mix-blend-multiply pointer-events-none select-none"
+              className="absolute -top-0.5 -right-0.5 w-14 h-auto opacity-85 pointer-events-none select-none"
             />
           )}
           {isChristmas && (
@@ -594,28 +605,17 @@ export function Sidebar({
           isCleanDark
             ? 'bg-[#1E2433] border-white/10 text-white'
             : isTet
-              ? 'theme-teacher-sidebar text-[#FFE6A3]'
+              ? 'tet-student-sidebar-surface text-[#FFE6A3]'
               : 'theme-teacher-sidebar text-[#1E1B4B]'
         }`}
       >
-        {isTet && (
-          <img
-            src="/assets/aistudio/tet/sidebar_bg.jpg"
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover object-top pointer-events-none select-none z-0"
-          />
-        )}
         <div className="relative z-10 flex items-center gap-2.5">
           {isTet ? (
-            <>
-              <img
-                src="/assets/aistudio/tet/mascot_goat.png"
-                alt="10diemly Tết"
-                className="w-8 h-8 rounded-full object-contain"
-              />
-              <span className="font-serif text-lg font-bold text-[#FFE396]">10điểmly</span>
-            </>
+            <img
+              src="/assets/aistudio/tet_student/logo_tet_compact.png"
+              alt="10điểmly Xuân Đinh Mùi 2027"
+              className="h-9 w-auto object-contain rounded-lg block"
+            />
           ) : (
             <div className="relative bg-white rounded-xl px-2 py-1 inline-flex items-center border border-slate-200/80">
               {isChristmas && (
