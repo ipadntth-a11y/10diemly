@@ -88,8 +88,22 @@ export function extractYouTubeVideoId(rawUrl: string): string | null {
   }
 }
 
-export function buildYouTubeEmbedUrl(videoId: string): string {
-  return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?enablejsapi=1&rel=0&modestbranding=1`;
+export function buildYouTubeEmbedUrl(
+  videoId: string,
+  opts?: { startSec?: number; autoplay?: boolean }
+): string {
+  const params = new URLSearchParams({
+    enablejsapi: '1',
+    rel: '0',
+    modestbranding: '1',
+  });
+  if (opts?.startSec && opts.startSec > 0) {
+    params.set('start', String(Math.floor(opts.startSec)));
+  }
+  if (opts?.autoplay) {
+    params.set('autoplay', '1');
+  }
+  return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
 }
 
 export function buildYouTubeThumbnailUrl(videoId: string): string {

@@ -522,12 +522,36 @@ export interface AppThemeSettings {
 
 export type PhysicsLifeVideoSourceKind = 'youtube' | 'direct_url' | 'uploaded_file';
 
+export type VideoQuizQuestionType = 'mcq' | 'true_false' | 'number_fill' | 'text_fill';
+
+export interface VideoQuizTrueFalseItem {
+  id: string;
+  text: string;
+  isTrue: boolean;
+}
+
+export interface VideoQuizStudentResponse {
+  selectedOption?: number;
+  boolAnswer?: boolean;
+  tfAnswers?: Record<string, boolean>;
+  textAnswer?: string;
+}
+
 export interface VideoQuizQuestion {
   id: string;
+  type: VideoQuizQuestionType;
   timestampSec: number;
+  evidenceQuote?: string;
   question: string;
   options: string[];
   answerIndex: number;
+  correctBool?: boolean;
+  tfItems?: VideoQuizTrueFalseItem[];
+  correctNumber?: number;
+  unit?: string;
+  tolerance?: number;
+  acceptedAnswers?: string[];
+  questionType?: string;
   explanation: string;
 }
 

@@ -23,7 +23,11 @@ import {
   togglePublishPhysicsLifeVideo,
 } from '../services/physicsLifeVideoService';
 import { awardLabIdToUserProfile, extractFriendlyFirestoreError } from '../services/firestoreService';
-import type { PhysicsLifeVideo, VideoQuizQuestion } from '../types';
+import type {
+  PhysicsLifeVideo,
+  VideoQuizQuestion,
+  VideoQuizStudentResponse,
+} from '../types';
 import {
   awardPhysicsVideoCompletion,
   type StudentRewardState,
@@ -37,6 +41,12 @@ import {
   loadLocalPhysicsVideoBlob,
   sanitizeVideoHttpUrl,
 } from '../utils/physicsLifeLocalVideos';
+import {
+  gradeVideoQuizResponse,
+  normalizeQuestion,
+  parseNumericStudentInput,
+  VIDEO_QUIZ_TYPE_META,
+} from '../utils/videoQuizQuestions';
 import { MathText } from './MathText';
 import { PhysicsLifeAutoQuizStudio } from './PhysicsLifeAutoQuizStudio';
 
@@ -83,9 +93,18 @@ export function PhysicsLifeView({
 
   // Interactive Quiz playback state for active video
   const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [ytJumpState, setYtJumpState] = useState<{ startSec: number; nonce: number }>({
+    startSec: 0,
+    nonce: 0,
+  });
   const triggeredIdsRef = useRef<Set<string>>(new Set());
   const [activePromptQuestion, setActivePromptQuestion] = useState<VideoQuizQuestion | null>(null);
-  const [answersByQuestionId, setAnswersByQuestionId] = useState<Record<string, number>>({});
+  const [responsesByQuestionId, setResponsesByQuestionId] = useState<
+    Record<string, VideoQuizStudentResponse>
+  >({});
+  const [draftTextByQId, setDraftTextByQId] = useState<Record<string, string>>({});
+  const [draftTfByQId, setDraftTfByQId] = useState<Record<string, Record<string, boolean>>>({});
   const [completionBanner, setCompletionBanner] = useState<{
     videoTitle: string;
     correctCount: number;
@@ -176,8 +195,11 @@ export function PhysicsLifeView({
   // Reset quiz progress when switching videos
   useEffect(() => {
     triggeredIdsRef.current = new Set();
+    setYtJumpState({ startSec: 0, nonce: 0 });
     setActivePromptQuestion(null);
-    setAnswersByQuestionId({});
+    setResponsesByQuestionId({});
+    setDraftTextByQId({});
+    setDraftTfByQId({});
     setCompletionBanner(null);
   }, [activeVideo?.id]);
 
@@ -185,13 +207,17 @@ export function PhysicsLifeView({
 
   const answeredCount = useMemo(() => {
     if (!activeVideo) return 0;
-    return activeVideo.questions.filter((q) => typeof answersByQuestionId[q.id] === 'number').length;
-  }, [activeVideo, answersByQuestionId]);
+    return activeVideo.questions.filter(
+      (q) => gradeVideoQuizResponse(q, responsesByQuestionId[q.id]).isAnswered
+    ).length;
+  }, [activeVideo, responsesByQuestionId]);
 
   const correctCount = useMemo(() => {
     if (!activeVideo) return 0;
-    return activeVideo.questions.filter((q) => answersByQuestionId[q.id] === q.answerIndex).length;
-  }, [activeVideo, answersByQuestionId]);
+    return activeVideo.questions.filter(
+      (q) => gradeVideoQuizResponse(q, responsesByQuestionId[q.id]).isCorrect
+    ).length;
+  }, [activeVideo, responsesByQuestionId]);
 
   const handleVideoTimeUpdate = () => {
     const el = videoElRef.current;
@@ -200,7 +226,7 @@ export function PhysicsLifeView({
     const nextDue = activeVideo.questions.find(
       (q) =>
         !triggeredIdsRef.current.has(q.id) &&
-        typeof answersByQuestionId[q.id] !== 'number' &&
+        !gradeVideoQuizResponse(q, responsesByQuestionId[q.id]).isAnswered &&
         t >= q.timestampSec &&
         t <= q.timestampSec + 2.5
     );
@@ -214,6 +240,17 @@ export function PhysicsLifeView({
   const handleJumpToTimestamp = (q: VideoQuizQuestion) => {
     setActivePromptQuestion(q);
     triggeredIdsRef.current.add(q.id);
+    if (activeYtId) {
+      try {
+        ytIframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func: 'seekTo', args: [q.timestampSec, true] }),
+          '*'
+        );
+      } catch {
+        // Fallback via embed URL state
+      }
+      setYtJumpState((prev) => ({ startSec: q.timestampSec, nonce: prev.nonce + 1 }));
+    }
     if (videoElRef.current) {
       try {
         videoElRef.current.currentTime = q.timestampSec;
@@ -226,13 +263,15 @@ export function PhysicsLifeView({
 
   const finalizeStudentVideoCompletion = async (
     video: PhysicsLifeVideo,
-    nextAnswers: Record<string, number>
+    nextResponses: Record<string, VideoQuizStudentResponse>
   ) => {
     if (roleLabel !== 'student' || savingXp) return;
     const total = video.questions.length;
     if (total === 0) return;
 
-    const right = video.questions.filter((q) => nextAnswers[q.id] === q.answerIndex).length;
+    const right = video.questions.filter(
+      (q) => gradeVideoQuizResponse(q, nextResponses[q.id]).isCorrect
+    ).length;
     setSavingXp(true);
     try {
       const outcome = awardPhysicsVideoCompletion({
@@ -272,19 +311,303 @@ export function PhysicsLifeView({
     }
   };
 
-  const handleSelectAnswer = (q: VideoQuizQuestion, optIdx: number) => {
+  const commitStudentResponse = (
+    rawQ: VideoQuizQuestion,
+    response: VideoQuizStudentResponse
+  ) => {
     if (!activeVideo) return;
-    if (typeof answersByQuestionId[q.id] === 'number') return; // Lock answered choice
+    const q = normalizeQuestion(rawQ, 0, activeVideo.durationSec || 36000);
+    if (gradeVideoQuizResponse(q, responsesByQuestionId[q.id]).isAnswered) return;
 
-    const nextAnswers = { ...answersByQuestionId, [q.id]: optIdx };
-    setAnswersByQuestionId(nextAnswers);
+    if (q.type === 'number_fill' && parseNumericStudentInput(response.textAnswer) === null) {
+      showToast('error', 'Vui lòng nhập một giá trị số hợp lệ trước khi kiểm tra.');
+      return;
+    }
+    if (!gradeVideoQuizResponse(q, response).isAnswered) {
+      showToast('error', 'Vui lòng hoàn thành đầy đủ đáp án trước khi kiểm tra.');
+      return;
+    }
+
+    const nextResponses: Record<string, VideoQuizStudentResponse> = {
+      ...responsesByQuestionId,
+      [q.id]: response,
+    };
+    setResponsesByQuestionId(nextResponses);
 
     const allDone = activeVideo.questions.every(
-      (item) => typeof nextAnswers[item.id] === 'number'
+      (item) => gradeVideoQuizResponse(item, nextResponses[item.id]).isAnswered
     );
     if (allDone && roleLabel === 'student') {
-      void finalizeStudentVideoCompletion(activeVideo, nextAnswers);
+      void finalizeStudentVideoCompletion(activeVideo, nextResponses);
     }
+  };
+
+  const renderInteractiveWidget = (rawQ: VideoQuizQuestion, inOverlay: boolean) => {
+    const q = normalizeQuestion(rawQ, 0, activeVideo?.durationSec || 36000);
+    const response = responsesByQuestionId[q.id];
+    const graded = gradeVideoQuizResponse(q, response);
+    const hasAnswered = graded.isAnswered;
+
+    if (q.type === 'mcq') {
+      const chosen = response?.selectedOption;
+      return (
+        <div className={inOverlay ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-1 sm:grid-cols-2 gap-2'}>
+          {q.options.map((opt, optIdx) => {
+            const isRightOpt = optIdx === q.answerIndex;
+            let cls = inOverlay
+              ? 'bg-slate-50 border-slate-200 text-slate-800 hover:border-amber-400'
+              : 'bg-white border-slate-200 text-slate-800 hover:border-teal-400';
+            if (hasAnswered) {
+              if (isRightOpt) {
+                cls = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-semibold';
+              } else if (chosen === optIdx) {
+                cls = 'bg-rose-50 border-rose-400 text-rose-900';
+              } else if (inOverlay) {
+                cls = 'bg-slate-50 border-slate-200 text-slate-400';
+              }
+            }
+            return (
+              <button
+                key={optIdx}
+                type="button"
+                disabled={hasAnswered}
+                onClick={() => commitStudentResponse(q, { selectedOption: optIdx })}
+                className={`text-left px-3 py-2.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2 cursor-pointer transition-colors disabled:cursor-default ${cls}`}
+              >
+                <span className="font-extrabold shrink-0">
+                  {String.fromCharCode(65 + optIdx)}.
+                </span>
+                <MathText text={opt} inline className="flex-1" />
+                {hasAnswered && isRightOpt && (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (q.type === 'true_false') {
+      const tfItems =
+        q.tfItems && q.tfItems.length > 0
+          ? q.tfItems
+          : [{ id: `${q.id}_tf_0`, text: q.question, isTrue: q.correctBool ?? true }];
+
+      if (tfItems.length <= 1) {
+        const expected = tfItems[0].isTrue;
+        const chosen = response?.boolAnswer;
+        const showSubStatement =
+          tfItems[0].text.trim() &&
+          tfItems[0].text.trim().toLowerCase() !== q.question.trim().toLowerCase();
+
+        return (
+          <div className="space-y-2.5">
+            {showSubStatement && (
+              <div className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-800">
+                <MathText text={tfItems[0].text} inline />
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2.5">
+              {([true, false] as const).map((val) => {
+                const isRightVal = val === expected;
+                let cls = 'bg-white border-slate-200 text-slate-800 hover:border-teal-400';
+                if (hasAnswered) {
+                  if (isRightVal) {
+                    cls = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-extrabold';
+                  } else if (chosen === val) {
+                    cls = 'bg-rose-50 border-rose-400 text-rose-900';
+                  } else {
+                    cls = 'bg-slate-50 border-slate-200 text-slate-400';
+                  }
+                }
+                return (
+                  <button
+                    key={String(val)}
+                    type="button"
+                    disabled={hasAnswered}
+                    onClick={() => commitStudentResponse(q, { boolAnswer: val })}
+                    className={`px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:cursor-default ${cls}`}
+                  >
+                    <span>{val ? 'Đúng' : 'Sai'}</span>
+                    {hasAnswered && isRightVal && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+
+      const currentDraft = draftTfByQId[q.id] || {};
+      const activeMap = hasAnswered ? response?.tfAnswers || {} : currentDraft;
+      const allPicked = tfItems.every((it) => typeof activeMap[it.id] === 'boolean');
+
+      return (
+        <div className="space-y-2">
+          {tfItems.map((item, tfIdx) => {
+            const pick = activeMap[item.id];
+            const itemCorrect = hasAnswered && pick === item.isTrue;
+            return (
+              <div
+                key={item.id}
+                className={`p-2.5 rounded-xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 ${
+                  hasAnswered
+                    ? itemCorrect
+                      ? 'bg-emerald-50/70 border-emerald-300'
+                      : 'bg-rose-50/70 border-rose-300'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
+                <div className="flex items-start gap-2 text-xs text-slate-800 flex-1 min-w-0">
+                  <span className="font-extrabold text-slate-500 shrink-0">
+                    {String.fromCharCode(97 + tfIdx)})
+                  </span>
+                  <MathText text={item.text} inline className="flex-1" />
+                </div>
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  {([true, false] as const).map((val) => {
+                    const selected = pick === val;
+                    let btnCls = selected
+                      ? 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100';
+                    if (hasAnswered) {
+                      if (val === item.isTrue) {
+                        btnCls = 'bg-emerald-600 border-emerald-600 text-white';
+                      } else if (selected && val !== item.isTrue) {
+                        btnCls = 'bg-rose-600 border-rose-600 text-white';
+                      } else {
+                        btnCls = 'bg-slate-100 border-slate-200 text-slate-400';
+                      }
+                    }
+                    return (
+                      <button
+                        key={String(val)}
+                        type="button"
+                        disabled={hasAnswered}
+                        onClick={() =>
+                          setDraftTfByQId((prev) => ({
+                            ...prev,
+                            [q.id]: {
+                              ...(prev[q.id] || {}),
+                              [item.id]: val,
+                            },
+                          }))
+                        }
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:cursor-default ${btnCls}`}
+                      >
+                        {val ? 'Đúng' : 'Sai'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+          {!hasAnswered && (
+            <button
+              type="button"
+              disabled={!allPicked}
+              onClick={() => commitStudentResponse(q, { tfAnswers: currentDraft })}
+              className="px-4 py-2 rounded-xl bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Kiểm tra đáp án ({tfItems.filter((it) => typeof currentDraft[it.id] === 'boolean').length}/{tfItems.length})
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    if (q.type === 'number_fill') {
+      const val = hasAnswered ? response?.textAnswer || '' : draftTextByQId[q.id] || '';
+      return (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              inputMode="decimal"
+              disabled={hasAnswered}
+              value={val}
+              onChange={(e) =>
+                setDraftTextByQId((prev) => ({ ...prev, [q.id]: e.target.value }))
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !hasAnswered) {
+                  e.preventDefault();
+                  commitStudentResponse(q, { textAnswer: val });
+                }
+              }}
+              placeholder="Nhập giá trị số (ví dụ: 9.8)..."
+              className="flex-1 min-w-[150px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-mono font-bold text-slate-900 disabled:bg-slate-100"
+            />
+            {q.unit && (
+              <span className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-900 shrink-0">
+                {q.unit}
+              </span>
+            )}
+            {!hasAnswered && (
+              <button
+                type="button"
+                disabled={!val.trim()}
+                onClick={() => commitStudentResponse(q, { textAnswer: val })}
+                className="px-4 py-2 rounded-xl bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+              >
+                Kiểm tra
+              </button>
+            )}
+          </div>
+          {hasAnswered && !graded.isCorrect && (
+            <div className="text-xs font-bold text-emerald-800">
+              Đáp án chuẩn: {q.correctNumber}
+              {q.unit ? ` ${q.unit}` : ''}
+              {typeof q.tolerance === 'number' && q.tolerance > 0 ? ` (±${q.tolerance})` : ''}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // text_fill
+    const val = hasAnswered ? response?.textAnswer || '' : draftTextByQId[q.id] || '';
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            disabled={hasAnswered}
+            value={val}
+            onChange={(e) =>
+              setDraftTextByQId((prev) => ({ ...prev, [q.id]: e.target.value }))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !hasAnswered) {
+                e.preventDefault();
+                commitStudentResponse(q, { textAnswer: val });
+              }
+            }}
+            placeholder="Nhập từ / cụm từ Vật lí ngắn..."
+            className="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 disabled:bg-slate-100"
+          />
+          {!hasAnswered && (
+            <button
+              type="button"
+              disabled={!val.trim()}
+              onClick={() => commitStudentResponse(q, { textAnswer: val })}
+              className="px-4 py-2 rounded-xl bg-[#0F4C3F] hover:bg-[#0A362C] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+            >
+              Kiểm tra
+            </button>
+          )}
+        </div>
+        {hasAnswered && !graded.isCorrect && q.acceptedAnswers && q.acceptedAnswers.length > 0 && (
+          <div className="text-xs font-bold text-emerald-800">
+            Đáp án chấp nhận: {q.acceptedAnswers.slice(0, 4).join(' / ')}
+          </div>
+        )}
+      </div>
+    );
   };
 
   const handleContinueVideo = () => {
@@ -640,8 +963,12 @@ export function PhysicsLifeView({
                 <div className="relative bg-slate-950 aspect-video w-full">
                   {activeYtId ? (
                     <iframe
-                      key={activeVideo.id}
-                      src={buildYouTubeEmbedUrl(activeYtId)}
+                      key={`${activeVideo.id}_${ytJumpState.nonce}`}
+                      ref={ytIframeRef}
+                      src={buildYouTubeEmbedUrl(activeYtId, {
+                        startSec: ytJumpState.startSec,
+                        autoplay: ytJumpState.nonce > 0,
+                      })}
                       title={activeVideo.title}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                       allowFullScreen
@@ -669,83 +996,75 @@ export function PhysicsLifeView({
                   )}
 
                   {/* Auto-paused Interactive Quiz Overlay (Direct Video) */}
-                  {activePromptQuestion && (
-                    <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto z-20">
-                      <div className="bg-white rounded-2xl border-2 border-amber-400 shadow-2xl w-full max-w-xl p-4 sm:p-5 space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-extrabold">
-                            <Clock className="w-3.5 h-3.5" />
-                            <span>Mốc {formatSecondsMmSs(activePromptQuestion.timestampSec)}</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleContinueVideo}
-                            className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
-                            aria-label="Đóng câu hỏi"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <div className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
-                          <MathText text={activePromptQuestion.question} inline />
-                        </div>
-
-                        <div className="grid grid-cols-1 gap-2">
-                          {activePromptQuestion.options.map((opt, optIdx) => {
-                            const chosen = answersByQuestionId[activePromptQuestion.id];
-                            const hasAnswered = typeof chosen === 'number';
-                            const isRightOpt = optIdx === activePromptQuestion.answerIndex;
-                            let cls =
-                              'bg-slate-50 border-slate-200 text-slate-800 hover:border-amber-400';
-                            if (hasAnswered) {
-                              if (isRightOpt) {
-                                cls = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-bold';
-                              } else if (chosen === optIdx) {
-                                cls = 'bg-rose-50 border-rose-400 text-rose-900';
-                              } else {
-                                cls = 'bg-slate-50 border-slate-200 text-slate-400';
-                              }
-                            }
-                            return (
-                              <button
-                                key={optIdx}
-                                type="button"
-                                disabled={hasAnswered}
-                                onClick={() => handleSelectAnswer(activePromptQuestion, optIdx)}
-                                className={`text-left px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm flex items-start gap-2 cursor-pointer transition-colors disabled:cursor-default ${cls}`}
+                  {activePromptQuestion && (() => {
+                    const normOverlayQ = normalizeQuestion(
+                      activePromptQuestion,
+                      0,
+                      activeVideo.durationSec || 36000
+                    );
+                    const overlayGraded = gradeVideoQuizResponse(
+                      normOverlayQ,
+                      responsesByQuestionId[normOverlayQ.id]
+                    );
+                    const typeMeta = VIDEO_QUIZ_TYPE_META[normOverlayQ.type];
+                    return (
+                      <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto z-20">
+                        <div className="bg-white rounded-2xl border-2 border-amber-400 shadow-2xl w-full max-w-xl p-4 sm:p-5 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-extrabold">
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>Mốc {formatSecondsMmSs(normOverlayQ.timestampSec)}</span>
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${typeMeta.badgeClass}`}
                               >
-                                <span className="font-extrabold shrink-0">
-                                  {String.fromCharCode(65 + optIdx)}.
-                                </span>
-                                <MathText text={opt} inline className="flex-1" />
-                                {hasAnswered && isRightOpt && (
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {typeof answersByQuestionId[activePromptQuestion.id] === 'number' && (
-                          <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-950 space-y-2">
-                            <div>
-                              <strong>Giải thích: </strong>
-                              <MathText text={activePromptQuestion.explanation} inline />
+                                {typeMeta.shortLabel}
+                              </span>
                             </div>
                             <button
                               type="button"
                               onClick={handleContinueVideo}
-                              className="px-4 py-1.5 rounded-lg bg-[#0F4C3F] text-white font-bold cursor-pointer hover:bg-[#0A362C] inline-flex items-center gap-1.5"
+                              className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                              aria-label="Đóng câu hỏi"
                             >
-                              <Play className="w-3.5 h-3.5" />
-                              <span>Tiếp tục xem video</span>
+                              <X className="w-4 h-4" />
                             </button>
                           </div>
-                        )}
+
+                          <div className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
+                            <MathText text={normOverlayQ.question} inline />
+                          </div>
+
+                          {renderInteractiveWidget(normOverlayQ, true)}
+
+                          {overlayGraded.isAnswered && (
+                            <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-950 space-y-2">
+                              <div>
+                                <strong className={overlayGraded.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
+                                  {overlayGraded.isCorrect ? 'Chính xác! ' : 'Chưa đúng. '}
+                                </strong>
+                                <MathText text={normOverlayQ.explanation} inline />
+                              </div>
+                              {normOverlayQ.evidenceQuote && (
+                                <div className="text-[11px] text-teal-800 italic">
+                                  Căn cứ tại {formatSecondsMmSs(normOverlayQ.timestampSec)}: &ldquo;{normOverlayQ.evidenceQuote}&rdquo;
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={handleContinueVideo}
+                                className="px-4 py-1.5 rounded-lg bg-[#0F4C3F] text-white font-bold cursor-pointer hover:bg-[#0A362C] inline-flex items-center gap-1.5"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                <span>Tiếp tục xem video</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
 
                 {/* Description + Progress Bar */}
@@ -784,10 +1103,11 @@ export function PhysicsLifeView({
 
                     {/* Checkpoint Pills */}
                     <div className="flex flex-wrap gap-2">
-                      {activeVideo.questions.map((q, idx) => {
-                        const ans = answersByQuestionId[q.id];
-                        const done = typeof ans === 'number';
-                        const right = done && ans === q.answerIndex;
+                      {activeVideo.questions.map((rawQ, idx) => {
+                        const q = normalizeQuestion(rawQ, idx, activeVideo.durationSec || 36000);
+                        const graded = gradeVideoQuizResponse(q, responsesByQuestionId[q.id]);
+                        const done = graded.isAnswered;
+                        const right = graded.isCorrect;
                         return (
                           <button
                             key={q.id}
@@ -814,10 +1134,12 @@ export function PhysicsLifeView({
                     {/* Full interactive question cards below player (easy for YouTube & mobile!) */}
                     {activeVideo.questions.length > 0 && (
                       <div className="space-y-3 pt-2">
-                        {activeVideo.questions.map((q, qIdx) => {
-                          const chosen = answersByQuestionId[q.id];
-                          const hasAnswered = typeof chosen === 'number';
-                          const isRight = hasAnswered && chosen === q.answerIndex;
+                        {activeVideo.questions.map((rawQ, qIdx) => {
+                          const q = normalizeQuestion(rawQ, qIdx, activeVideo.durationSec || 36000);
+                          const graded = gradeVideoQuizResponse(q, responsesByQuestionId[q.id]);
+                          const hasAnswered = graded.isAnswered;
+                          const isRight = graded.isCorrect;
+                          const typeMeta = VIDEO_QUIZ_TYPE_META[q.type];
                           return (
                             <div
                               key={q.id}
@@ -830,10 +1152,15 @@ export function PhysicsLifeView({
                               }`}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-extrabold text-[#0F4C3F] inline-flex items-center gap-1.5">
+                                <span className="text-xs font-extrabold text-[#0F4C3F] inline-flex items-center gap-1.5 flex-wrap">
                                   <span>Câu {qIdx + 1}</span>
                                   <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-mono text-[11px]">
                                     {formatSecondsMmSs(q.timestampSec)}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${typeMeta.badgeClass}`}
+                                  >
+                                    {typeMeta.shortLabel}
                                   </span>
                                 </span>
                                 <button
@@ -849,41 +1176,21 @@ export function PhysicsLifeView({
                                 <MathText text={q.question} inline />
                               </div>
 
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {q.options.map((opt, optIdx) => {
-                                  const isRightOpt = optIdx === q.answerIndex;
-                                  let cls =
-                                    'bg-white border-slate-200 text-slate-800 hover:border-teal-400';
-                                  if (hasAnswered) {
-                                    if (isRightOpt) {
-                                      cls = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-semibold';
-                                    } else if (chosen === optIdx) {
-                                      cls = 'bg-rose-50 border-rose-400 text-rose-900';
-                                    }
-                                  }
-                                  return (
-                                    <button
-                                      key={optIdx}
-                                      type="button"
-                                      disabled={hasAnswered}
-                                      onClick={() => handleSelectAnswer(q, optIdx)}
-                                      className={`text-left px-3 py-2 rounded-xl border text-xs flex items-start gap-2 cursor-pointer transition-colors disabled:cursor-default ${cls}`}
-                                    >
-                                      <span className="font-extrabold shrink-0">
-                                        {String.fromCharCode(65 + optIdx)}.
-                                      </span>
-                                      <MathText text={opt} inline className="flex-1" />
-                                    </button>
-                                  );
-                                })}
-                              </div>
+                              {renderInteractiveWidget(q, false)}
 
                               {hasAnswered && (
-                                <div className="p-2.5 rounded-xl bg-white/90 border border-slate-200 text-xs text-slate-700 leading-relaxed">
-                                  <strong className={isRight ? 'text-emerald-700' : 'text-rose-700'}>
-                                    {isRight ? 'Chính xác! ' : 'Chưa đúng. '}
-                                  </strong>
-                                  <MathText text={q.explanation} inline />
+                                <div className="p-2.5 rounded-xl bg-white/90 border border-slate-200 text-xs text-slate-700 leading-relaxed space-y-1">
+                                  <div>
+                                    <strong className={isRight ? 'text-emerald-700' : 'text-rose-700'}>
+                                      {isRight ? 'Chính xác! ' : 'Chưa đúng. '}
+                                    </strong>
+                                    <MathText text={q.explanation} inline />
+                                  </div>
+                                  {q.evidenceQuote && (
+                                    <div className="text-[11px] text-slate-500 italic">
+                                      Căn cứ video ({formatSecondsMmSs(q.timestampSec)}): &ldquo;{q.evidenceQuote}&rdquo;
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>

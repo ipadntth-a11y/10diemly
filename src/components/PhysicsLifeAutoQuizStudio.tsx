@@ -24,16 +24,24 @@ import type {
   PhysicsLifeVideo,
   PhysicsLifeVideoSourceKind,
   VideoQuizQuestion,
+  VideoQuizQuestionType,
+  VideoQuizTrueFalseItem,
 } from '../types';
 import {
   buildYouTubeEmbedUrl,
-  extractVideoKeyframesFromFile,
   extractYouTubeVideoId,
   fileToBase64,
   formatSecondsMmSs,
+  loadLocalPhysicsVideoBlob,
   sanitizeVideoHttpUrl,
   saveLocalPhysicsVideoBlob,
 } from '../utils/physicsLifeLocalVideos';
+import {
+  normalizeQuestion,
+  switchQuestionType,
+  VIDEO_QUIZ_TYPES,
+  VIDEO_QUIZ_TYPE_META,
+} from '../utils/videoQuizQuestions';
 
 const TOPICS = [
   'Đời sống hằng ngày',
@@ -44,10 +52,10 @@ const TOPICS = [
   'Vật lí Hạt nhân',
 ];
 
-const INLINE_VIDEO_MAX_BYTES = 10 * 1024 * 1024; // 10 MB raw (~13.3 MB base64)
-const LOCAL_FILE_MAX_BYTES = 80 * 1024 * 1024; // 80 MB local preview + keyframe extraction
+const INLINE_VIDEO_MAX_BYTES = 15 * 1024 * 1024; // 15 MB inlineData ceiling (~20 MB base64)
+const LOCAL_FILE_MAX_BYTES = 80 * 1024 * 1024; // 80 MB local playback limit
 const AUTO_QUIZ_ENDPOINT = '/api/ai/video-auto-quiz';
-const AUTO_QUIZ_TIMEOUT_MS = 75_000;
+const AUTO_QUIZ_TIMEOUT_MS = 90_000;
 
 const QUESTION_TYPE_META: Record<string, { label: string; className: string }> = {
   hien_tuong: {
@@ -111,12 +119,14 @@ export function PhysicsLifeAutoQuizStudio({
   const [description, setDescription] = useState(editingVideo?.description || '');
   const [durationSec, setDurationSec] = useState<number>(editingVideo?.durationSec || 60);
   const [xpReward, setXpReward] = useState<number>(editingVideo?.xpReward ?? 25);
-  const [questionCount, setQuestionCount] = useState<4 | 5>(5);
+  const [questionCount, setQuestionCount] = useState<3 | 4 | 5>(5);
 
-  const [questions, setQuestions] = useState<VideoQuizQuestion[]>(
-    editingVideo?.questions || []
+  const [questions, setQuestions] = useState<VideoQuizQuestion[]>(() =>
+    (editingVideo?.questions || []).map((q, idx) =>
+      normalizeQuestion(q, idx, editingVideo?.durationSec || 36000)
+    )
   );
-  const [questionTypesById, setQuestionTypesById] = useState<Record<string, string>>({});
+  const [newPhraseDraftByQId, setNewPhraseDraftByQId] = useState<Record<string, string>>({});
   const [videoSummary, setVideoSummary] = useState<string>('');
   const [analyzedMode, setAnalyzedMode] = useState<string>('');
   const [showJsonMode, setShowJsonMode] = useState(false);
@@ -127,7 +137,14 @@ export function PhysicsLifeAutoQuizStudio({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [ytSeekState, setYtSeekState] = useState<{ startSec: number; nonce: number }>({
+    startSec: 0,
+    nonce: 0,
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -135,10 +152,68 @@ export function PhysicsLifeAutoQuizStudio({
     };
   }, [localPreviewUrl]);
 
+  // Load existing local video preview when editing an uploaded video
+  useEffect(() => {
+    if (editingVideo?.sourceKind !== 'uploaded_file' || selectedFile || localPreviewUrl) return;
+    let active = true;
+    loadLocalPhysicsVideoBlob(editingVideo.id)
+      .then((blob) => {
+        if (!active || !blob) return;
+        const url = URL.createObjectURL(blob);
+        setLocalPreviewUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [editingVideo?.id, editingVideo?.sourceKind, selectedFile, localPreviewUrl]);
+
   const ytId = useMemo(
     () => (inputMode === 'link' ? extractYouTubeVideoId(videoUrl) : null),
     [inputMode, videoUrl]
   );
+
+  const directLinkUrl = useMemo(
+    () => (inputMode === 'link' && !ytId ? sanitizeVideoHttpUrl(videoUrl) : ''),
+    [inputMode, ytId, videoUrl]
+  );
+
+  const hasPreviewPlayer = Boolean(ytId || directLinkUrl || localPreviewUrl);
+
+  const seekPreviewToTimestamp = (sec: number) => {
+    const clampedSec = Math.max(0, Math.min(durationSec, Math.round(sec)));
+    if (previewContainerRef.current) {
+      previewContainerRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    if (ytId) {
+      try {
+        previewIframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func: 'seekTo', args: [clampedSec, true] }),
+          '*'
+        );
+        previewIframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+          '*'
+        );
+      } catch {
+        // Fallback to updating embed URL below
+      }
+      setYtSeekState((prev) => ({ startSec: clampedSec, nonce: prev.nonce + 1 }));
+      setStatusMsg(`Đang tua video preview tới mốc ${formatSecondsMmSs(clampedSec)}...`);
+      return;
+    }
+
+    const vid = previewVideoRef.current;
+    if (vid) {
+      try {
+        vid.currentTime = clampedSec;
+        void vid.play().catch(() => {});
+        setStatusMsg(`Đang phát video preview tại mốc ${formatSecondsMmSs(clampedSec)}.`);
+      } catch {
+        setErrorMsg(`Trình duyệt chưa sẵn sàng tua tới mốc ${formatSecondsMmSs(clampedSec)}.`);
+      }
+    }
+  };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -179,15 +254,41 @@ export function PhysicsLifeAutoQuizStudio({
     setStatusMsg(null);
     setJsonParseError(null);
 
+    const cleanUrl = inputMode === 'link' ? sanitizeVideoHttpUrl(videoUrl) : '';
+    let activeBlob: Blob | null = selectedFile;
+    let activeMime = selectedFile?.type || 'video/mp4';
+
+    // Strict input media guardrail: never allow metadata-only calls
     if (inputMode === 'link') {
-      const cleanUrl = sanitizeVideoHttpUrl(videoUrl);
-      if (!cleanUrl && !title.trim() && !description.trim()) {
-        setErrorMsg('Vui lòng dán link video (YouTube/MP4) hoặc nhập mô tả video trước khi gọi AI.');
+      if (!cleanUrl) {
+        setErrorMsg(
+          'Thiếu đường dẫn video hợp lệ (YouTube hoặc link tệp .mp4/.webm trực tiếp). Hệ thống dừng lại để tránh đoán câu hỏi từ tiêu đề/mô tả.'
+        );
         return;
       }
-    } else if (!selectedFile && !editingVideo && !title.trim() && !description.trim()) {
-      setErrorMsg('Vui lòng chọn tệp video ngắn hoặc nhập mô tả nội dung video.');
-      return;
+    } else {
+      if (!activeBlob && editingVideo?.sourceKind === 'uploaded_file') {
+        activeBlob = await loadLocalPhysicsVideoBlob(editingVideo.id);
+        if (activeBlob && activeBlob.type) {
+          activeMime = activeBlob.type;
+        }
+      }
+      if (!activeBlob) {
+        setErrorMsg(
+          'Chưa có tệp video media hợp lệ ở trạng thái sẵn sàng. Vui lòng chọn tệp video ngắn (.mp4 / .webm / .mov ≤ 15 MB) trước khi gọi AI.'
+        );
+        return;
+      }
+      if (!activeMime.startsWith('video/')) {
+        setErrorMsg('Định dạng tệp không phải video hợp lệ (.mp4, .webm hoặc .mov).');
+        return;
+      }
+      if (activeBlob.size > INLINE_VIDEO_MAX_BYTES) {
+        setErrorMsg(
+          `Tệp video có dung lượng ${(activeBlob.size / (1024 * 1024)).toFixed(1)} MB vượt quá giới hạn phân tích trực tiếp 15 MB. Thầy/cô vui lòng nén video ≤ 15 MB hoặc dán link video trực tiếp (hệ thống không đoán câu hỏi từ khung hình rời hay tiêu đề).`
+        );
+        return;
+      }
     }
 
     setIsGenerating(true);
@@ -198,23 +299,22 @@ export function PhysicsLifeAutoQuizStudio({
     try {
       let videoBase64 = '';
       let videoMimeType = '';
-      let frames: Array<{ timestampSec: number; base64: string; mimeType: 'image/jpeg' }> = [];
-      let detectedDuration = durationSec;
 
-      if (inputMode === 'file' && selectedFile) {
-        if (selectedFile.size <= INLINE_VIDEO_MAX_BYTES) {
-          setStatusMsg('Đang tải tệp video ngắn để Gemini phân tích trực tiếp hình ảnh & âm thanh...');
-          videoBase64 = await fileToBase64(selectedFile);
-          videoMimeType = selectedFile.type || 'video/mp4';
-        } else {
-          setStatusMsg('Video > 10 MB — đang trích xuất 6 khung hình theo mốc thời gian cho Gemini...');
-          const extracted = await extractVideoKeyframesFromFile(selectedFile, 6);
-          detectedDuration = extracted.durationSec;
-          frames = extracted.frames;
-          setDurationSec(extracted.durationSec);
+      if (inputMode === 'file' && activeBlob) {
+        setStatusMsg('Đang đọc toàn bộ dữ liệu video (inlineData) để Gemini xem hình & nghe tiếng...');
+        const fileForRead =
+          activeBlob instanceof File
+            ? activeBlob
+            : new File([activeBlob], 'video.mp4', { type: activeMime });
+        videoBase64 = await fileToBase64(fileForRead);
+        videoMimeType = activeMime;
+        if (!videoBase64 || videoBase64.length < 128) {
+          throw new Error(
+            'Không đọc được dữ liệu video inlineData từ tệp đã chọn. Hệ thống dừng lại để không đoán câu hỏi.'
+          );
         }
       } else {
-        setStatusMsg('Gemini đang phân tích video và soạn đa dạng câu hỏi Vật lí đời sống...');
+        setStatusMsg('Đang nạp video media (fileData) cho Gemini xem hình ảnh & lời nói...');
       }
 
       const resp = await fetch(AUTO_QUIZ_ENDPOINT, {
@@ -225,15 +325,14 @@ export function PhysicsLifeAutoQuizStudio({
         },
         signal: controller.signal,
         body: JSON.stringify({
-          videoUrl: inputMode === 'link' ? sanitizeVideoHttpUrl(videoUrl) : '',
+          videoUrl: cleanUrl,
           title: title.trim(),
           description: description.trim(),
           grade,
           topic,
-          durationSec: detectedDuration,
+          durationSec,
           questionCount,
           ...(videoBase64 ? { videoBase64, videoMimeType } : {}),
-          ...(frames.length > 0 ? { frames } : {}),
         }),
       });
 
@@ -248,17 +347,11 @@ export function PhysicsLifeAutoQuizStudio({
         questions?: Array<VideoQuizQuestion & { questionType?: string }>;
       } = {};
 
-      if (rawText && contentType.includes('application/json')) {
+      if (rawText && (contentType.includes('application/json') || rawText.trim().startsWith('{'))) {
         try {
           data = JSON.parse(rawText) as typeof data;
         } catch {
           data = {};
-        }
-      } else if (rawText) {
-        try {
-          data = JSON.parse(rawText) as typeof data;
-        } catch {
-          // Non-JSON response (often HTML error page or SPA rewrite)
         }
       }
 
@@ -269,11 +362,13 @@ export function PhysicsLifeAutoQuizStudio({
           resp.statusText ||
           'Không rõ nguyên nhân';
         const hint =
-          resp.status === 405
-            ? ' Nguyên nhân thường gặp: trên Vercel, rewrite tĩnh đã chặn POST hoặc chưa deploy serverless function tại api/ai/video-auto-quiz.ts.'
-            : resp.status === 404
-              ? ' Không tìm thấy route API trên máy chủ.'
-              : '';
+          resp.status === 413
+            ? ' Tệp video vượt giới hạn kích thước request máy chủ (~4.5 MB trên Vercel). Hãy dùng video ≤ 3 MB hoặc dán link tệp MP4/YouTube.'
+            : resp.status === 405
+              ? ' Nguyên nhân thường gặp: trên Vercel, rewrite tĩnh đã chặn POST hoặc chưa deploy serverless function tại api/ai/video-auto-quiz.ts.'
+              : resp.status === 404
+                ? ' Không tìm thấy route API trên máy chủ.'
+                : '';
         throw new Error(
           `[${method} ${AUTO_QUIZ_ENDPOINT} → HTTP ${resp.status}] ${serverDetail}${hint}`
         );
@@ -286,30 +381,19 @@ export function PhysicsLifeAutoQuizStudio({
         );
       }
 
-      const rawTypeMap: Record<string, string> = {};
-      data.questions.forEach((item) => {
-        if (item && typeof item.id === 'string' && typeof item.questionType === 'string') {
-          rawTypeMap[item.id] = item.questionType;
-        }
-      });
-
-      const generated = sanitizeVideoQuizQuestions(data.questions, 10);
+      const generated = sanitizeVideoQuizQuestions(
+        data.questions,
+        10,
+        durationSec > 0 ? durationSec : 36000
+      );
       if (generated.length === 0) {
-        throw new Error('AI chưa sinh được câu hỏi hợp lệ. Thầy/cô bổ sung mô tả video rồi thử lại nhé.');
+        throw new Error(
+          'AI không tìm thấy đủ căn cứ hình ảnh/lời nói hợp lệ trong video để đặt câu hỏi. Thầy/cô vui lòng kiểm tra lại video.'
+        );
       }
 
       setQuestions(generated);
-      setQuestionTypesById(rawTypeMap);
-      setJsonDraftText(
-        JSON.stringify(
-          generated.map((q) => ({
-            ...q,
-            ...(rawTypeMap[q.id] ? { questionType: rawTypeMap[q.id] } : {}),
-          })),
-          null,
-          2
-        )
-      );
+      setJsonDraftText(JSON.stringify(generated, null, 2));
       setShowJsonMode(false);
       if (!title.trim() && data.videoTitle) {
         setTitle(data.videoTitle);
@@ -320,9 +404,9 @@ export function PhysicsLifeAutoQuizStudio({
           setDescription(data.videoSummary);
         }
       }
-      setAnalyzedMode(data.analyzedMode || 'metadata');
+      setAnalyzedMode(data.analyzedMode || 'inlineData');
       setStatusMsg(
-        `Đã tự soạn ${generated.length} câu hỏi đa dạng (Khối ${grade}) và đổ thẳng vào Bước 2! Thầy/cô kiểm tra bản nháp rồi bấm «Duyệt đăng».`
+        `Đã xem video thật và tự soạn ${generated.length} câu hỏi có trích dẫn căn cứ + mốc giây (Khối ${grade}). Bấm vào mốc giây (vd 00:12) trên từng thẻ để tua video kiểm tra nhanh!`
       );
     } catch (err) {
       let msg = '';
@@ -362,9 +446,13 @@ export function PhysicsLifeAutoQuizStudio({
         setJsonParseError('JSON phải là mảng câu hỏi [...] hoặc object có thuộc tính "questions".');
         return;
       }
-      const cleaned = sanitizeVideoQuizQuestions(list, 10);
+      const cleaned = sanitizeVideoQuizQuestions(
+        list,
+        10,
+        durationSec > 0 ? durationSec : 36000
+      );
       if (cleaned.length === 0) {
-        setJsonParseError('Không tìm thấy câu hỏi hợp lệ nào trong JSON.');
+        setJsonParseError('Không tìm thấy câu hỏi hợp lệ nào trong JSON (mỗi câu cần có nội dung "question").');
         return;
       }
       setQuestions(cleaned);
@@ -384,6 +472,12 @@ export function PhysicsLifeAutoQuizStudio({
     );
   };
 
+  const handleChangeQuestionType = (idx: number, nextType: VideoQuizQuestionType) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => (i === idx ? switchQuestionType(q, nextType, durationSec) : q))
+    );
+  };
+
   const updateOption = (qIdx: number, optIdx: number, val: string) => {
     setQuestions((prev) =>
       prev.map((q, i) => {
@@ -395,21 +489,126 @@ export function PhysicsLifeAutoQuizStudio({
     );
   };
 
+  const updateTfItem = (
+    qIdx: number,
+    tfIdx: number,
+    patch: Partial<VideoQuizTrueFalseItem>
+  ) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== qIdx) return q;
+        const current =
+          q.tfItems && q.tfItems.length > 0
+            ? q.tfItems
+            : [{ id: `${q.id}_tf_0`, text: q.question || '', isTrue: q.correctBool ?? true }];
+        const nextItems = current.map((item, j) => (j === tfIdx ? { ...item, ...patch } : item));
+        return {
+          ...q,
+          tfItems: nextItems,
+          correctBool: nextItems[0]?.isTrue ?? true,
+        };
+      })
+    );
+  };
+
+  const addTfItem = (qIdx: number) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== qIdx) return q;
+        const current = q.tfItems || [];
+        if (current.length >= 4) return q;
+        const nextItems: VideoQuizTrueFalseItem[] = [
+          ...current,
+          {
+            id: `${q.id}_tf_${Date.now().toString(36)}_${current.length}`,
+            text: '',
+            isTrue: true,
+          },
+        ];
+        return { ...q, tfItems: nextItems, correctBool: nextItems[0]?.isTrue ?? true };
+      })
+    );
+  };
+
+  const removeTfItem = (qIdx: number, tfIdx: number) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== qIdx) return q;
+        const current = q.tfItems || [];
+        if (current.length <= 1) return q;
+        const nextItems = current.filter((_, j) => j !== tfIdx);
+        return { ...q, tfItems: nextItems, correctBool: nextItems[0]?.isTrue ?? true };
+      })
+    );
+  };
+
+  const addAcceptedPhrase = (qIdx: number, qId: string) => {
+    const raw = (newPhraseDraftByQId[qId] || '').trim();
+    if (!raw) return;
+    const parts = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== qIdx) return q;
+        const existing = q.acceptedAnswers || [];
+        const seen = new Set(existing.map((x) => x.toLowerCase()));
+        const next = [...existing];
+        for (const p of parts) {
+          if (!seen.has(p.toLowerCase()) && next.length < 12) {
+            seen.add(p.toLowerCase());
+            next.push(p.slice(0, 140));
+          }
+        }
+        return { ...q, acceptedAnswers: next };
+      })
+    );
+    setNewPhraseDraftByQId((prev) => ({ ...prev, [qId]: '' }));
+  };
+
+  const removeAcceptedPhrase = (qIdx: number, phraseIdx: number) => {
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== qIdx) return q;
+        const existing = q.acceptedAnswers || [];
+        if (existing.length <= 1) return q;
+        return {
+          ...q,
+          acceptedAnswers: existing.filter((_, j) => j !== phraseIdx),
+        };
+      })
+    );
+  };
+
   const addBlankQuestion = () => {
     if (questions.length >= 10) return;
     const lastTs = questions[questions.length - 1]?.timestampSec ?? 0;
-    const nextTs = Math.min(durationSec, lastTs + 15);
-    setQuestions((prev) => [
-      ...prev,
+    const nextTs = Math.max(0, Math.min(durationSec, lastTs + 15));
+    const nextType = VIDEO_QUIZ_TYPES[questions.length % VIDEO_QUIZ_TYPES.length];
+    const blank = normalizeQuestion(
       {
-        id: `vq_${Date.now().toString(36)}_${prev.length}`,
+        id: `vq_${Date.now().toString(36)}_${questions.length}`,
+        type: nextType,
         timestampSec: nextTs,
+        evidenceQuote: '',
         question: '',
         options: ['', '', '', ''],
         answerIndex: 0,
+        correctBool: true,
+        tfItems: [{ id: `tf_${Date.now().toString(36)}`, text: '', isTrue: true }],
+        correctNumber: 0,
+        unit: '',
+        tolerance: 0.05,
+        acceptedAnswers: ['đáp án mẫu'],
         explanation: '',
       },
-    ]);
+      questions.length,
+      durationSec
+    );
+    setQuestions((prev) => [...prev, blank]);
   };
 
   const removeQuestion = (idx: number) => {
@@ -446,7 +645,11 @@ export function PhysicsLifeAutoQuizStudio({
       finalVideoUrl = editingVideo?.videoUrl || '';
     }
 
-    const cleanedQuestions = sanitizeVideoQuizQuestions(questions, 10);
+    const cleanedQuestions = sanitizeVideoQuizQuestions(
+      questions,
+      10,
+      durationSec > 0 ? durationSec : 36000
+    );
     if (isPublished && cleanedQuestions.length === 0) {
       setErrorMsg('Cần có ít nhất 1 câu hỏi hợp lệ trước khi duyệt đăng. Hãy bấm «Tự soạn câu hỏi từ video» hoặc thêm câu hỏi thủ công.');
       return;
@@ -583,18 +786,26 @@ export function PhysicsLifeAutoQuizStudio({
                     </span>
                   </button>
                   <span className="text-[11px] text-slate-500 leading-snug max-w-md">
-                    Video ≤ 10 MB được gửi trực tiếp cho Gemini phân tích hình ảnh &amp; âm thanh; video lớn hơn sẽ tự trích khung hình. Lưu ý: tệp tải lên lưu cục bộ trên máy này — nên dùng link YouTube/MP4 để mọi học sinh xem online.
+                    Bắt buộc dùng video media thật ≤ 15 MB để gửi trực tiếp (`inlineData`) cho Gemini xem hình &amp; nghe lời nói (tuyệt đối không đoán từ tiêu đề/mô tả). Nên dùng link YouTube hoặc MP4 trực tiếp để mọi học sinh xem online.
                   </span>
                 </div>
               </div>
             )}
 
-            {/* Quick Live Preview */}
-            {(ytId || (inputMode === 'link' && sanitizeVideoHttpUrl(videoUrl) && /\.(mp4|webm|mov)(\?|$)/i.test(videoUrl)) || localPreviewUrl) && (
-              <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 max-w-md aspect-video">
+            {/* Quick Live Preview (with click-to-seek support from Step 2 cards) */}
+            {hasPreviewPlayer && (
+              <div
+                ref={previewContainerRef}
+                className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 max-w-md aspect-video"
+              >
                 {ytId ? (
                   <iframe
-                    src={buildYouTubeEmbedUrl(ytId)}
+                    key={`${ytId}_${ytSeekState.nonce}`}
+                    ref={previewIframeRef}
+                    src={buildYouTubeEmbedUrl(ytId, {
+                      startSec: ytSeekState.startSec,
+                      autoplay: ytSeekState.nonce > 0,
+                    })}
                     title="Xem trước video"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
@@ -602,8 +813,16 @@ export function PhysicsLifeAutoQuizStudio({
                   />
                 ) : (
                   <video
-                    src={inputMode === 'file' ? localPreviewUrl : sanitizeVideoHttpUrl(videoUrl)}
+                    ref={previewVideoRef}
+                    src={inputMode === 'file' ? localPreviewUrl : directLinkUrl}
                     controls
+                    playsInline
+                    onLoadedMetadata={(e) => {
+                      const d = e.currentTarget.duration;
+                      if (Number.isFinite(d) && d > 1) {
+                        setDurationSec(Math.round(d));
+                      }
+                    }}
                     className="w-full h-full object-contain"
                   />
                 )}
@@ -698,7 +917,7 @@ export function PhysicsLifeAutoQuizStudio({
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex items-center gap-2 text-xs text-slate-700 font-semibold">
                 <span>Số câu AI tự soạn:</span>
-                {([4, 5] as const).map((cnt) => (
+                {([3, 4, 5] as const).map((cnt) => (
                   <button
                     key={cnt}
                     type="button"
@@ -753,13 +972,7 @@ export function PhysicsLifeAutoQuizStudio({
                 {statusMsg}
                 {analyzedMode && (
                   <span className="ml-2 text-[11px] font-bold text-emerald-800">
-                    (Chế độ:{' '}
-                    {analyzedMode === 'inline_video'
-                      ? 'Phân tích video trực tiếp'
-                      : analyzedMode === 'keyframes'
-                        ? 'Phân tích khung hình trích xuất'
-                        : 'Phân tích metadata & ngữ cảnh'}
-                    )
+                    (Media: {analyzedMode === 'fileData' ? 'fileData trực tuyến' : 'inlineData tệp video'})
                   </span>
                 )}
               </div>
@@ -774,7 +987,7 @@ export function PhysicsLifeAutoQuizStudio({
                   Bước 2 · Bản nháp câu hỏi tương tác ({questions.length} câu)
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Chỉnh nhanh mốc thời gian (giây), nội dung, đáp án đúng (0–3) hoặc giải thích rồi bấm «Duyệt đăng».
+                  Chọn định dạng trả lời trên từng thẻ (MCQ / Đúng-Sai / Điền số / Điền từ), chỉnh mốc giây (0–{durationSec}s) hoặc giải thích rồi bấm «Duyệt đăng».
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -824,121 +1037,385 @@ export function PhysicsLifeAutoQuizStudio({
                   Chưa có câu hỏi bản nháp nào
                 </div>
                 <div className="text-xs">
-                  Bấm <strong>«Tự soạn câu hỏi từ video (AI Auto-Quiz)»</strong> phía trên để Gemini tạo ngay 4–5 câu hỏi Vật lí đời sống kèm timestampSec!
+                  Bấm <strong>«Tự soạn câu hỏi từ video (AI Auto-Quiz)»</strong> phía trên để Gemini tạo ngay câu hỏi Vật lí đời sống đa định dạng kèm timestampSec!
                 </div>
               </div>
             ) : (
               <div className="space-y-3">
-                {questions.map((q, qIdx) => (
-                  <div
-                    key={q.id}
-                    className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-2xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2.5 py-1 rounded-lg bg-[#0F4C3F] text-white text-xs font-extrabold">
-                          Câu {qIdx + 1}
-                        </span>
-                        {questionTypesById[q.id] && QUESTION_TYPE_META[questionTypesById[q.id]] && (
+                {questions.map((rawQ, qIdx) => {
+                  const q = normalizeQuestion(rawQ, qIdx, durationSec);
+                  const formatMeta = VIDEO_QUIZ_TYPE_META[q.type];
+                  const pedMeta = q.questionType ? QUESTION_TYPE_META[q.questionType] : null;
+                  const tfList =
+                    q.tfItems && q.tfItems.length > 0
+                      ? q.tfItems
+                      : [{ id: `${q.id}_tf_0`, text: q.question || '', isTrue: q.correctBool ?? true }];
+                  const acceptedList = q.acceptedAnswers || ['đáp án mẫu'];
+
+                  return (
+                    <div
+                      key={q.id}
+                      className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-2xs"
+                    >
+                      {/* Card Header */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-lg bg-[#0F4C3F] text-white text-xs font-extrabold">
+                            Câu {qIdx + 1}
+                          </span>
                           <span
-                            className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${
-                              QUESTION_TYPE_META[questionTypesById[q.id]].className
-                            }`}
+                            className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${formatMeta.badgeClass}`}
                           >
-                            {QUESTION_TYPE_META[questionTypesById[q.id]].label}
+                            {formatMeta.shortLabel}
                           </span>
-                        )}
-                        <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
-                          <Clock className="w-3.5 h-3.5 text-amber-600" />
-                          <span>Mốc giây:</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={36000}
-                            value={q.timestampSec}
-                            onChange={(e) =>
-                              updateQuestionField(qIdx, {
-                                timestampSec: Math.max(0, Math.round(Number(e.target.value) || 0)),
-                              })
-                            }
-                            className="w-14 bg-white border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono text-center"
-                          />
-                          <span className="text-[11px] text-amber-800 font-mono">
-                            ({formatSecondsMmSs(q.timestampSec)})
-                          </span>
-                        </label>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeQuestion(qIdx)}
-                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                        title="Xoá câu này"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-slate-600">Nội dung câu hỏi</label>
-                      <input
-                        type="text"
-                        value={q.question}
-                        onChange={(e) => updateQuestionField(qIdx, { question: e.target.value })}
-                        placeholder="Nhập câu hỏi Vật lí đời sống..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium text-slate-900"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {q.options.map((opt, optIdx) => {
-                        const isRight = q.answerIndex === optIdx;
-                        return (
-                          <div
-                            key={optIdx}
-                            className={`flex items-center gap-2 p-2 rounded-xl border ${
-                              isRight
-                                ? 'bg-emerald-50 border-emerald-400'
-                                : 'bg-slate-50 border-slate-200'
-                            }`}
-                          >
+                          {pedMeta && (
+                            <span
+                              className={`px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${pedMeta.className}`}
+                            >
+                              {pedMeta.label}
+                            </span>
+                          )}
+                          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                            <Clock className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Mốc giây:</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={durationSec}
+                              value={q.timestampSec}
+                              onChange={(e) =>
+                                updateQuestionField(qIdx, {
+                                  timestampSec: Math.max(
+                                    0,
+                                    Math.min(durationSec, Math.round(Number(e.target.value) || 0))
+                                  ),
+                                })
+                              }
+                              aria-label={`Mốc giây câu ${qIdx + 1}`}
+                              className="w-14 bg-white border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono text-center"
+                            />
                             <button
                               type="button"
-                              onClick={() => updateQuestionField(qIdx, { answerIndex: optIdx })}
-                              className={`w-7 h-7 rounded-lg text-xs font-extrabold shrink-0 cursor-pointer ${
-                                isRight
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-white border border-slate-300 text-slate-600 hover:border-emerald-400'
-                              }`}
-                              title="Chọn làm đáp án đúng"
+                              disabled={!hasPreviewPlayer}
+                              onClick={() => seekPreviewToTimestamp(q.timestampSec)}
+                              title={
+                                hasPreviewPlayer
+                                  ? `Tua video preview tới mốc ${formatSecondsMmSs(q.timestampSec)}`
+                                  : 'Chưa có trình phát video preview'
+                              }
+                              className="px-2 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-mono font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                             >
-                              {String.fromCharCode(65 + optIdx)}
+                              {formatSecondsMmSs(q.timestampSec)}
                             </button>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeQuestion(qIdx)}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          title="Xoá câu này"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* Per-card 4-Type Selector */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-600 mr-1">
+                          Loại câu hỏi:
+                        </span>
+                        {VIDEO_QUIZ_TYPES.map((t) => {
+                          const active = q.type === t;
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() => handleChangeQuestionType(qIdx, t)}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                                active
+                                  ? 'bg-slate-900 border-slate-900 text-white'
+                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {VIDEO_QUIZ_TYPE_META[t].shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Question Prompt */}
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600">
+                          Nội dung câu hỏi
+                        </label>
+                        <input
+                          type="text"
+                          value={q.question}
+                          onChange={(e) => updateQuestionField(qIdx, { question: e.target.value })}
+                          placeholder="Nhập câu hỏi Vật lí đời sống..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium text-slate-900"
+                        />
+                      </div>
+
+                      {/* Grounded Evidence Quote */}
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-sky-900">
+                          Căn cứ trong video (lời thoại / chi tiết hình ảnh tại {formatSecondsMmSs(q.timestampSec)})
+                        </label>
+                        <input
+                          type="text"
+                          value={q.evidenceQuote || ''}
+                          onChange={(e) =>
+                            updateQuestionField(qIdx, { evidenceQuote: e.target.value })
+                          }
+                          placeholder="Ví dụ: Người nói nhắc tới hiện tượng dòng điện xoáy làm nóng đáy nồi..."
+                          className="w-full px-3 py-1.5 rounded-xl border border-sky-200 bg-sky-50/50 text-xs text-sky-950"
+                        />
+                      </div>
+
+                      {/* Type-specific Answer Area */}
+                      {q.type === 'mcq' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {q.options.map((opt, optIdx) => {
+                            const isRight = q.answerIndex === optIdx;
+                            return (
+                              <div
+                                key={optIdx}
+                                className={`flex items-center gap-2 p-2 rounded-xl border ${
+                                  isRight
+                                    ? 'bg-emerald-50 border-emerald-400'
+                                    : 'bg-slate-50 border-slate-200'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => updateQuestionField(qIdx, { answerIndex: optIdx })}
+                                  className={`w-7 h-7 rounded-lg text-xs font-extrabold shrink-0 cursor-pointer ${
+                                    isRight
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-white border border-slate-300 text-slate-600 hover:border-emerald-400'
+                                  }`}
+                                  title="Chọn làm đáp án đúng"
+                                >
+                                  {String.fromCharCode(65 + optIdx)}
+                                </button>
+                                <input
+                                  type="text"
+                                  value={opt}
+                                  onChange={(e) => updateOption(qIdx, optIdx, e.target.value)}
+                                  placeholder={`Lựa chọn ${String.fromCharCode(65 + optIdx)}...`}
+                                  className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 focus:outline-none"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {q.type === 'true_false' && (
+                        <div className="space-y-2 rounded-xl border border-teal-200 bg-teal-50/40 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-teal-900">
+                              {tfList.length > 1
+                                ? `Chùm ${tfList.length} nhận định Đúng / Sai`
+                                : 'Nhận định Đúng / Sai'}
+                            </span>
+                            {tfList.length < 4 && (
+                              <button
+                                type="button"
+                                onClick={() => addTfItem(qIdx)}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-teal-300 text-[11px] font-bold text-teal-800 hover:bg-teal-50 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Thêm nhận định</span>
+                              </button>
+                            )}
+                          </div>
+                          <div className="space-y-2">
+                            {tfList.map((item, tfIdx) => (
+                              <div
+                                key={item.id}
+                                className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-white p-2 rounded-xl border border-slate-200"
+                              >
+                                <span className="text-[11px] font-extrabold text-slate-500 w-5 text-center shrink-0">
+                                  {String.fromCharCode(97 + tfIdx)})
+                                </span>
+                                <input
+                                  type="text"
+                                  value={item.text}
+                                  onChange={(e) =>
+                                    updateTfItem(qIdx, tfIdx, { text: e.target.value })
+                                  }
+                                  placeholder="Nhập phát biểu Đúng/Sai để học sinh đánh giá..."
+                                  className="flex-1 min-w-0 text-xs text-slate-900 focus:outline-none"
+                                />
+                                <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateTfItem(qIdx, tfIdx, { isTrue: true })}
+                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                                      item.isTrue
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'text-slate-600 hover:bg-white'
+                                    }`}
+                                  >
+                                    Đúng
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateTfItem(qIdx, tfIdx, { isTrue: false })}
+                                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                                      !item.isTrue
+                                        ? 'bg-rose-600 text-white'
+                                        : 'text-slate-600 hover:bg-white'
+                                    }`}
+                                  >
+                                    Sai
+                                  </button>
+                                </div>
+                                {tfList.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeTfItem(qIdx, tfIdx)}
+                                    className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                    title="Xoá nhận định này"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {q.type === 'number_fill' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-amber-200 bg-amber-50/40 p-3">
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-amber-900 block">
+                              Đáp án số chuẩn
+                            </label>
                             <input
-                              type="text"
-                              value={opt}
-                              onChange={(e) => updateOption(qIdx, optIdx, e.target.value)}
-                              placeholder={`Lựa chọn ${String.fromCharCode(65 + optIdx)}...`}
-                              className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 focus:outline-none"
+                              type="number"
+                              step="any"
+                              value={q.correctNumber ?? 0}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                updateQuestionField(qIdx, {
+                                  correctNumber: Number.isFinite(v) ? v : 0,
+                                });
+                              }}
+                              className="w-full px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-mono font-bold text-slate-900"
                             />
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-amber-900 block">
+                              Đơn vị chuẩn SI (tuỳ chọn)
+                            </label>
+                            <input
+                              type="text"
+                              value={q.unit ?? ''}
+                              onChange={(e) =>
+                                updateQuestionField(qIdx, { unit: e.target.value.slice(0, 32) })
+                              }
+                              placeholder="Ví dụ: m/s, N, J, kg..."
+                              className="w-full px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-slate-900"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-amber-900 block">
+                              Sai số chấp nhận (±)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={q.tolerance ?? 0.05}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                updateQuestionField(qIdx, {
+                                  tolerance: Number.isFinite(v) ? Math.max(0, v) : 0.05,
+                                });
+                              }}
+                              className="w-full px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-mono text-slate-900"
+                            />
+                          </div>
+                        </div>
+                      )}
 
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-bold text-slate-600">
-                        Giải thích ngắn (hiện sau khi học sinh trả lời)
-                      </label>
-                      <input
-                        type="text"
-                        value={q.explanation}
-                        onChange={(e) => updateQuestionField(qIdx, { explanation: e.target.value })}
-                        placeholder="Giải thích ngắn gọn nguyên lí Vật lí..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-800 bg-slate-50/70"
-                      />
+                      {q.type === 'text_fill' && (
+                        <div className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-violet-900">
+                              Các từ / cụm từ đáp án được chấp nhận (không phân biệt hoa/thường)
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {acceptedList.map((phrase, pIdx) => (
+                              <span
+                                key={`${q.id}_phrase_${pIdx}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-violet-300 text-xs font-bold text-violet-900"
+                              >
+                                <span>{phrase}</span>
+                                {acceptedList.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeAcceptedPhrase(qIdx, pIdx)}
+                                    className="text-violet-400 hover:text-rose-600 cursor-pointer"
+                                    title="Xoá đáp án này"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={newPhraseDraftByQId[q.id] || ''}
+                              onChange={(e) =>
+                                setNewPhraseDraftByQId((prev) => ({
+                                  ...prev,
+                                  [q.id]: e.target.value,
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  addAcceptedPhrase(qIdx, q.id);
+                                }
+                              }}
+                              placeholder="Thêm biến thể đáp án (hoặc nhập cách nhau bằng dấu phẩy)..."
+                              className="flex-1 px-3 py-1.5 rounded-lg border border-violet-300 bg-white text-xs text-slate-900"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => addAcceptedPhrase(qIdx, q.id)}
+                              className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer shrink-0"
+                            >
+                              + Thêm
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Explanation */}
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-600">
+                          Giải thích ngắn (hiện sau khi học sinh trả lời)
+                        </label>
+                        <input
+                          type="text"
+                          value={q.explanation}
+                          onChange={(e) => updateQuestionField(qIdx, { explanation: e.target.value })}
+                          placeholder="Giải thích ngắn gọn nguyên lí Vật lí..."
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-800 bg-slate-50/70"
+                        />
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

@@ -16,6 +16,7 @@ import type {
   VideoQuizQuestion,
 } from '../types';
 import { sanitizeVideoHttpUrl } from '../utils/physicsLifeLocalVideos';
+import { sanitizeVideoQuizList } from '../utils/videoQuizQuestions';
 
 function clampStr(val: string | undefined | null, max: number): string {
   return (val ?? '').trim().slice(0, max);
@@ -29,46 +30,10 @@ export function makePhysicsLifeVideoId(): string {
 
 export function sanitizeVideoQuizQuestions(
   raw: unknown,
-  maxCount = 10
+  maxCount = 10,
+  maxDurationSec = 36000
 ): VideoQuizQuestion[] {
-  if (!Array.isArray(raw)) return [];
-  const out: VideoQuizQuestion[] = [];
-  for (let i = 0; i < raw.length && out.length < maxCount; i += 1) {
-    const item = raw[i] as Partial<VideoQuizQuestion> | null;
-    if (!item || typeof item !== 'object') continue;
-    const question = clampStr(String(item.question || ''), 600);
-    if (!question) continue;
-    const rawOptions = Array.isArray(item.options) ? item.options : [];
-    const options = rawOptions
-      .map((o) => clampStr(String(o || ''), 260))
-      .slice(0, 4);
-    while (options.length < 4) {
-      options.push(`Lựa chọn ${String.fromCharCode(65 + options.length)}`);
-    }
-    const ansRaw = Number(item.answerIndex);
-    const answerIndex = Number.isFinite(ansRaw)
-      ? Math.max(0, Math.min(3, Math.round(ansRaw)))
-      : 0;
-    const tsRaw = Number(item.timestampSec);
-    const timestampSec = Number.isFinite(tsRaw)
-      ? Math.max(0, Math.min(36000, Math.round(tsRaw)))
-      : 0;
-    const id = clampStr(
-      String(item.id || `vq_${Date.now().toString(36)}_${i}`),
-      80
-    ).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const explanation = clampStr(String(item.explanation || ''), 800);
-
-    out.push({
-      id: id || `vq_${i}`,
-      timestampSec,
-      question,
-      options,
-      answerIndex,
-      explanation,
-    });
-  }
-  return out.sort((a, b) => a.timestampSec - b.timestampSec);
+  return sanitizeVideoQuizList(raw, maxCount, maxDurationSec);
 }
 
 function normalizeVideoDoc(
@@ -107,7 +72,13 @@ function normalizeVideoDoc(
         ? Math.max(0, Math.min(200, Math.round(raw.xpReward)))
         : 25,
     isPublished: raw.isPublished === true,
-    questions: sanitizeVideoQuizQuestions(raw.questions, 10),
+    questions: sanitizeVideoQuizQuestions(
+      raw.questions,
+      10,
+      typeof raw.durationSec === 'number' && Number.isFinite(raw.durationSec) && raw.durationSec > 0
+        ? raw.durationSec
+        : 36000
+    ),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -206,6 +177,11 @@ export async function savePhysicsLifeVideo(
       ? clampStr(input.videoUrl || `local://${id}`, 1000)
       : sanitizeVideoHttpUrl(input.videoUrl).slice(0, 1000);
 
+  const safeDuration =
+    typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)
+      ? Math.max(0, Math.min(36000, Math.round(input.durationSec)))
+      : 0;
+
   const payload: PhysicsLifeVideo = {
     id,
     teacherId: clampStr(input.teacherId, 128),
@@ -215,16 +191,17 @@ export async function savePhysicsLifeVideo(
     description: clampStr(input.description || '', 1200),
     sourceKind: input.sourceKind,
     videoUrl: safeUrl,
-    durationSec:
-      typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)
-        ? Math.max(0, Math.min(36000, Math.round(input.durationSec)))
-        : 0,
+    durationSec: safeDuration,
     xpReward:
       typeof input.xpReward === 'number' && Number.isFinite(input.xpReward)
         ? Math.max(0, Math.min(200, Math.round(input.xpReward)))
         : 25,
     isPublished: Boolean(input.isPublished),
-    questions: sanitizeVideoQuizQuestions(input.questions, 10),
+    questions: sanitizeVideoQuizQuestions(
+      input.questions,
+      10,
+      safeDuration > 0 ? safeDuration : 36000
+    ),
   };
 
   try {

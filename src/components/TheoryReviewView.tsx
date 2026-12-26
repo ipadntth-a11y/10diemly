@@ -951,6 +951,7 @@ export function TheoryReviewView({
               <TheoryInteractiveLabPanel
                 chapterId={activeEntry.chapter.id}
                 topicId={activeEntry.topic.id}
+                variantId={activeForm.id}
                 topicTitle={activeEntry.topic.title}
                 topicSummary={activeEntry.topic.summary}
                 diagramKind={activeForm.diagram}
@@ -962,6 +963,7 @@ export function TheoryReviewView({
                   setFailedImages((prev) => ({ ...prev, [src]: true }))
                 }
                 onZoomIllustration={setZoomedIllustration}
+                onOpenPractice={() => openMiniQuiz(activeForm, activeEntry.chapter)}
               />
 
               {/* Reference Data Tables */}

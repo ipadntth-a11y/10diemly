@@ -2,12 +2,13 @@ import {
   Activity,
   ArrowLeftRight,
   Atom,
+  BookOpen,
+  ClipboardCheck,
   Compass,
-  Eye,
   Flame,
   Gauge,
+  Image as ImageIcon,
   Magnet,
-  Maximize2,
   Radio,
   RotateCcw,
   Ruler,
@@ -17,30 +18,30 @@ import {
   Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import {
+  resolveTheoryInteractiveConfig,
+  type InteractiveLabKind,
+} from '../data/theoryInteractiveRegistry';
 import type { TheoryDiagramKind } from '../data/vatLi12TheoryData';
 import type { TopicIllustrationInfo } from '../data/theoryVisualThemes';
+import {
+  CurrentBalancePaper3D,
+  type ForceTargetView,
+} from './labs3d/CurrentBalancePaper3D';
+import { GasPistonPaper3D } from './labs3d/GasPistonPaper3D';
+import { MolecularBoxPaper3D, type MolecularPhase } from './labs3d/MolecularBoxPaper3D';
+import { ProjectilePaper3D } from './labs3d/ProjectilePaper3D';
+import {
+  TorqueEquilibriumPaper3D,
+  type TorqueSubMode,
+} from './labs3d/TorqueEquilibriumPaper3D';
 import { TheoryDiagram } from './TheoryDiagramSvg';
 import { TheoryTopicSchematic } from './TheoryTopicSchematic';
-
-type LabKind =
-  | 'si_units'
-  | 'error_bell'
-  | 'projectile'
-  | 'torque_suite'
-  | 'energy_ramp'
-  | 'hooke_spring'
-  | 'harmonic_osc'
-  | 'standing_wave'
-  | 'ohm_circuit'
-  | 'molecular_fr'
-  | 'gas_pvnrt'
-  | 'magnetic_balance'
-  | 'nuclear_decay'
-  | 'schematic';
 
 interface TheoryInteractiveLabPanelProps {
   chapterId: string;
   topicId: string;
+  variantId?: string;
   topicTitle: string;
   topicSummary: string;
   diagramKind?: TheoryDiagramKind;
@@ -53,52 +54,23 @@ interface TheoryInteractiveLabPanelProps {
     title: string;
     subtitle: string;
   }) => void;
+  onOpenPractice?: () => void;
 }
 
-function resolveLabKind(topicId: string, chapterId: string): LabKind {
-  // Grade 10
-  if (topicId === 'vl10_ch1_t1_phuongphap') return 'si_units';
-  if (topicId === 'vl10_ch1_t2_saiso' || chapterId === 'vl10_ch1_modau') return 'error_bell';
-  if (chapterId === 'vl10_ch2_donghoc') return 'projectile';
-  if (topicId === 'vl10_ch3_t3_moment' || chapterId === 'vl10_ch3_dongluchoc') {
-    return 'torque_suite';
-  }
-  if (chapterId === 'vl10_ch4_nangluong' || chapterId === 'vl10_ch5_dongluong') {
-    return 'energy_ramp';
-  }
-  if (chapterId === 'vl10_ch6_trondeu_chatluu') return 'hooke_spring';
-
-  // Grade 11
-  if (chapterId === 'vl11_ch1_daodong') return 'harmonic_osc';
-  if (chapterId === 'vl11_ch2_song') return 'standing_wave';
-  if (chapterId === 'vl11_ch3_dientruong' || chapterId === 'vl11_ch4_dongdien') {
-    return 'ohm_circuit';
-  }
-
-  // Grade 12
-  if (topicId === 'ch1_t1_cautruc' || chapterId === 'ch1_nhiet') return 'molecular_fr';
-  if (chapterId === 'ch2_khi') return 'gas_pvnrt';
-  if (chapterId === 'ch3_tutruong') return 'magnetic_balance';
-  if (chapterId === 'ch4_hatnhan') return 'nuclear_decay';
-
-  return 'schematic';
-}
-
-const LAB_META: Record<LabKind, { label: string; badge: string; icon: typeof Ruler }> = {
-  si_units: { label: 'Mô phỏng đổi đơn vị SI & An toàn', badge: 'Tương tác', icon: Ruler },
-  error_bell: { label: 'Phân bố sai số ngẫu nhiên', badge: 'Đồ thị động', icon: Activity },
-  projectile: { label: 'Mô phỏng quỹ đạo ném xiên', badge: 'Động học', icon: Compass },
-  torque_suite: { label: 'Moment lực · Ngẫu lực · Thanh tựa tường', badge: 'Cân bằng', icon: RotateCcw },
-  energy_ramp: { label: 'Chuyển hóa Động năng – Thế năng', badge: 'Bảo toàn', icon: Gauge },
-  hooke_spring: { label: 'Định luật Hooke & Lực đàn hồi', badge: 'Lò xo', icon: SlidersHorizontal },
-  harmonic_osc: { label: 'Dao động điều hòa & Đường tròn pha', badge: 'Pha quay', icon: Waves },
-  standing_wave: { label: 'Sóng dừng trên dây', badge: 'Bụng & Nút', icon: Radio },
-  ohm_circuit: { label: 'Mạch điện toàn phần (E, r, R)', badge: 'Đo dòng', icon: Zap },
-  molecular_fr: { label: 'Hộp phân tử & Đồ thị F(r)', badge: 'Nhiệt học', icon: Atom },
-  gas_pvnrt: { label: 'Bình pít-tông & Đường đẳng nhiệt', badge: 'Khí lí tưởng', icon: Flame },
-  magnetic_balance: { label: 'Cân dòng điện & Lực từ', badge: 'Từ trường', icon: Magnet },
-  nuclear_decay: { label: 'Phóng xạ & Chu kì bán rã', badge: 'Hạt nhân', icon: Sparkles },
-  schematic: { label: 'Minh họa trực quan chủ đề', badge: 'Sơ đồ', icon: Eye },
+const LAB_ICONS: Record<InteractiveLabKind, typeof Ruler> = {
+  si_units: Ruler,
+  error_bell: Activity,
+  projectile: Compass,
+  torque_suite: RotateCcw,
+  energy_ramp: Gauge,
+  hooke_spring: SlidersHorizontal,
+  harmonic_osc: Waves,
+  standing_wave: Radio,
+  ohm_circuit: Zap,
+  molecular_fr: Atom,
+  gas_pvnrt: Flame,
+  magnetic_balance: Magnet,
+  nuclear_decay: Sparkles,
 };
 
 function ToggleChip({
@@ -181,7 +153,7 @@ function SiUnitAndSafetyLab() {
           <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#8B5A2B]">
             Mô phỏng đổi đơn vị SI
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <ToggleChip active={unitGroup === 'length'} onClick={() => handleGroupChange('length')} label="Chiều dài" />
             <ToggleChip active={unitGroup === 'mass'} onClick={() => handleGroupChange('mass')} label="Khối lượng" />
             <ToggleChip active={unitGroup === 'time'} onClick={() => handleGroupChange('time')} label="Thời gian" />
@@ -362,80 +334,27 @@ function ErrorBellLab() {
   );
 }
 
-/* ---------------- 3. Projectile Trajectory Lab ---------------- */
+/* ---------------- 3. 3D Projectile Trajectory Lab ---------------- */
 function ProjectileLab() {
   const [v0, setV0] = useState(20);
   const [angleDeg, setAngleDeg] = useState(45);
-  const [showVectors, setShowVectors] = useState(true);
-  const g = 10;
-  const rad = (angleDeg * Math.PI) / 180;
-  const vx = v0 * Math.cos(rad);
-  const vy = v0 * Math.sin(rad);
-  const maxH = (vy * vy) / (2 * g);
-  const rangeL = (v0 * v0 * Math.sin(2 * rad)) / g;
-  const tFlight = (2 * vy) / g;
-
-  const scale = 3.2;
-  const ox = 34;
-  const oy = 148;
-  const pathPoints = useMemo(() => {
-    const pts: string[] = [];
-    for (let i = 0; i <= 40; i++) {
-      const t = (tFlight * i) / 40;
-      const x = vx * t;
-      const y = vy * t - 0.5 * g * t * t;
-      const sx = ox + x * scale;
-      const sy = oy - y * scale;
-      pts.push(`${i === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy.toFixed(1)}`);
-    }
-    return pts.join(' ');
-  }, [vx, vy, tFlight]);
-
-  const apexX = ox + (rangeL / 2) * scale;
-  const apexY = oy - maxH * scale;
+  const [showVectors, setShowVectors] = useState(false);
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-xl border border-[#E6D7BC] bg-[#FFFDF9] p-3 space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] font-bold text-[#6B4E2E]">Quỹ đạo ném xiên (g = 10 m/s²)</span>
-          <ToggleChip active={showVectors} onClick={() => setShowVectors((v) => !v)} label="Vectơ v₀, vₓ" />
-        </div>
-        <svg viewBox="0 0 380 175" className="w-full h-auto block rounded-lg bg-[#FAF5EB] border border-[#ECE1CB]">
-          <line x1={ox} y1={oy} x2="360" y2={oy} stroke="#9C7A54" strokeWidth="1.5" />
-          <line x1={ox} y1={oy} x2={ox} y2="18" stroke="#9C7A54" strokeWidth="1.5" />
-          <path d={pathPoints} fill="none" stroke="#C2410C" strokeWidth="2.8" strokeLinecap="round" />
-          <circle cx={Math.min(350, apexX)} cy={Math.max(20, apexY)} r="4" fill="#0F766E" />
-          {showVectors && (
-            <>
-              <line
-                x1={ox}
-                y1={oy}
-                x2={ox + Math.cos(rad) * 44}
-                y2={oy - Math.sin(rad) * 44}
-                stroke="#2563EB"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-              <line
-                x1={Math.min(340, apexX)}
-                y1={Math.max(20, apexY)}
-                x2={Math.min(365, apexX + 26)}
-                y2={Math.max(20, apexY)}
-                stroke="#0F766E"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-              <text x={Math.min(330, apexX)} y={Math.max(14, apexY - 8)} textAnchor="middle" fill="#0F766E" fontSize="9.5" fontWeight="700">
-                vₓ = {vx.toFixed(1)} m/s
-              </text>
-            </>
-          )}
-          <text x="190" y="166" textAnchor="middle" fill="#5B3A1B" fontSize="10" fontWeight="700">
-            H_max = {maxH.toFixed(1)} m · Tầm xa L = {rangeL.toFixed(1)} m · t = {tFlight.toFixed(2)} s
-          </text>
-        </svg>
+    <div className="space-y-3 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-bold text-[#6B4E2E]">
+          Quỹ đạo ném xiên 3D (g = 10 m/s²)
+        </span>
+        <ToggleChip
+          active={showVectors}
+          onClick={() => setShowVectors((v) => !v)}
+          label={showVectors ? 'Ẩn vectơ v₀, vₓ' : 'Bảng vectơ'}
+        />
       </div>
+
+      <ProjectilePaper3D v0={v0} angleDeg={angleDeg} showVectors={showVectors} />
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-[#E6D7BC] bg-[#FBF6EB] p-3">
         <label className="space-y-1 text-xs font-semibold text-[#5B3A1B]">
           <div className="flex justify-between">
@@ -456,137 +375,42 @@ function ProjectileLab() {
   );
 }
 
-/* ---------------- 4. Torque Disc / Ngẫu lực / Thanh tựa tường ---------------- */
+/* ---------------- 4. 3D Torque Disc / Ngẫu lực / Thanh tựa tường ---------------- */
 function TorqueEquilibriumSuite() {
-  const [mode, setMode] = useState<'disc' | 'couple' | 'rod'>('disc');
+  const [mode, setMode] = useState<TorqueSubMode>('disc');
   const [fLeft, setFLeft] = useState(12);
   const [fRight, setFRight] = useState(12);
   const [dLeft, setDLeft] = useState(0.4);
   const [dRight, setDRight] = useState(0.4);
   const [rodAngle, setRodAngle] = useState(55);
   const [mu, setMu] = useState(0.45);
-  const [showVectors, setShowVectors] = useState(true);
-
-  const mLeft = fLeft * dLeft;
-  const mRight = fRight * dRight;
-  const netM = mRight - mLeft; // + clockwise
-  const discTilt = Math.max(-22, Math.min(22, netM * 3.5));
-
-  const rodRad = (rodAngle * Math.PI) / 180;
-  const minMuNeeded = 1 / (2 * Math.tan(rodRad));
-  const rodSlips = mu < minMuNeeded;
+  const [showVectors, setShowVectors] = useState(false);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
           <ToggleChip active={mode === 'disc'} onClick={() => setMode('disc')} label="Đĩa Moment" />
           <ToggleChip active={mode === 'couple'} onClick={() => setMode('couple')} label="Ngẫu lực" />
           <ToggleChip active={mode === 'rod'} onClick={() => setMode('rod')} label="Thanh tựa tường" />
         </div>
-        <ToggleChip active={showVectors} onClick={() => setShowVectors((v) => !v)} label="Vectơ lực" />
+        <ToggleChip
+          active={showVectors}
+          onClick={() => setShowVectors((v) => !v)}
+          label={showVectors ? 'Ẩn vectơ' : 'Bảng vectơ'}
+        />
       </div>
 
-      <div className="rounded-xl border border-[#E6D7BC] bg-[#FFFDF9] p-3">
-        {mode === 'disc' && (
-          <svg viewBox="0 0 380 185" className="w-full h-auto block rounded-lg bg-[#FAF5EB] border border-[#ECE1CB]">
-            <g transform={`translate(190, 92) rotate(${discTilt})`}>
-              <circle cx="0" cy="0" r="64" fill="#FDE68A" fillOpacity="0.45" stroke="#B45309" strokeWidth="2.5" />
-              <line x1="-60" y1="0" x2="60" y2="0" stroke="#92400E" strokeWidth="2" strokeDasharray="3 3" />
-              {/* Left force */}
-              {showVectors && (
-                <>
-                  <line x1={-dLeft * 110} y1="0" x2={-dLeft * 110} y2={20 + fLeft * 1.4} stroke="#2563EB" strokeWidth="3" strokeLinecap="round" />
-                  <polygon points={`${-dLeft * 110},${24 + fLeft * 1.4} ${-dLeft * 110 - 5},${15 + fLeft * 1.4} ${-dLeft * 110 + 5},${15 + fLeft * 1.4}`} fill="#2563EB" />
-                  <text x={-dLeft * 110 - 8} y="30" textAnchor="end" fill="#1D4ED8" fontSize="9.5" fontWeight="700">F₁={fLeft}N</text>
-                  {/* Right force */}
-                  <line x1={dRight * 110} y1="0" x2={dRight * 110} y2={20 + fRight * 1.4} stroke="#DC2626" strokeWidth="3" strokeLinecap="round" />
-                  <polygon points={`${dRight * 110},${24 + fRight * 1.4} ${dRight * 110 - 5},${15 + fRight * 1.4} ${dRight * 110 + 5},${15 + fRight * 1.4}`} fill="#DC2626" />
-                  <text x={dRight * 110 + 8} y="30" fill="#B91C1C" fontSize="9.5" fontWeight="700">F₂={fRight}N</text>
-                </>
-              )}
-              <circle cx="0" cy="0" r="6" fill="#4A2E14" />
-            </g>
-            <text x="190" y="20" textAnchor="middle" fill={Math.abs(netM) < 0.05 ? '#047857' : '#B45309'} fontSize="11" fontWeight="800">
-              {Math.abs(netM) < 0.05
-                ? 'CÂN BẰNG QUAY (M₁ = M₂)'
-                : netM > 0
-                  ? `Quay thuận chiều kim · ΔM = +${netM.toFixed(1)} N·m`
-                  : `Quay ngược chiều kim · ΔM = ${netM.toFixed(1)} N·m`}
-            </text>
-            <text x="190" y="176" textAnchor="middle" fill="#6B4E2E" fontSize="10" fontWeight="600">
-              M₁ = {mLeft.toFixed(1)} N·m · M₂ = {mRight.toFixed(1)} N·m
-            </text>
-          </svg>
-        )}
-
-        {mode === 'couple' && (
-          <svg viewBox="0 0 380 185" className="w-full h-auto block rounded-lg bg-[#FAF5EB] border border-[#ECE1CB]">
-            <g transform="translate(190, 92) rotate(12)">
-              <rect x="-86" y="-8" width="172" height="16" rx="8" fill="#E6C99E" stroke="#92400E" strokeWidth="2" />
-              <circle cx="0" cy="0" r="5" fill="#4A2E14" />
-              {showVectors && (
-                <>
-                  <line x1={-dLeft * 150} y1="0" x2={-dLeft * 150} y2={-48} stroke="#DC2626" strokeWidth="3.2" strokeLinecap="round" />
-                  <polygon points={`${-dLeft * 150},-54 ${-dLeft * 150 - 5},-44 ${-dLeft * 150 + 5},-44`} fill="#DC2626" />
-                  <text x={-dLeft * 150} y="-60" textAnchor="middle" fill="#B91C1C" fontSize="10" fontWeight="700">F = {fLeft} N</text>
-
-                  <line x1={dLeft * 150} y1="0" x2={dLeft * 150} y2="48" stroke="#2563EB" strokeWidth="3.2" strokeLinecap="round" />
-                  <polygon points={`${dLeft * 150},54 ${dLeft * 150 - 5},44 ${dLeft * 150 + 5},44`} fill="#2563EB" />
-                  <text x={dLeft * 150} y="68" textAnchor="middle" fill="#1D4ED8" fontSize="10" fontWeight="700">−F = {fLeft} N</text>
-                </>
-              )}
-            </g>
-            <text x="190" y="20" textAnchor="middle" fill="#7C2D12" fontSize="11" fontWeight="800">
-              Moment ngẫu lực: M = F · d = {(fLeft * dLeft * 2).toFixed(1)} N·m
-            </text>
-            <text x="190" y="176" textAnchor="middle" fill="#6B4E2E" fontSize="10" fontWeight="600">
-              Hợp lực = 0 nhưng vẫn tạo chuyển động quay thuần túy (d = {(dLeft * 2).toFixed(2)} m)
-            </text>
-          </svg>
-        )}
-
-        {mode === 'rod' && (
-          <svg viewBox="0 0 380 185" className="w-full h-auto block rounded-lg bg-[#FAF5EB] border border-[#ECE1CB]">
-            {/* Wall & floor */}
-            <rect x="78" y="20" width="14" height="132" fill="#D4C2A6" stroke="#8C6D46" strokeWidth="1.5" />
-            <rect x="78" y="150" width="245" height="12" fill="#C9B28F" stroke="#8C6D46" strokeWidth="1.5" />
-            {(() => {
-              const len = 112;
-              const bx = 92 + len * Math.cos(rodRad);
-              const by = 150;
-              const tx = 92;
-              const ty = 150 - len * Math.sin(rodRad);
-              const mx = (tx + bx) / 2;
-              const my = (ty + by) / 2;
-              return (
-                <>
-                  <line x1={tx} y1={ty} x2={bx} y2={by} stroke={rodSlips ? '#DC2626' : '#0F766E'} strokeWidth="8" strokeLinecap="round" />
-                  {showVectors && (
-                    <>
-                      {/* Weight P */}
-                      <line x1={mx} y1={my} x2={mx} y2={Math.min(148, my + 38)} stroke="#B45309" strokeWidth="2.5" strokeLinecap="round" />
-                      <text x={mx + 6} y={my + 26} fill="#92400E" fontSize="9.5" fontWeight="700">P</text>
-                      {/* Friction */}
-                      <line x1={bx} y1={by} x2={bx - 36} y2={by} stroke="#2563EB" strokeWidth="2.8" strokeLinecap="round" />
-                      <text x={bx - 38} y={by - 7} textAnchor="end" fill="#1D4ED8" fontSize="9.5" fontWeight="700">F_ms</text>
-                      {/* Wall normal */}
-                      <line x1={tx} y1={ty} x2={tx + 34} y2={ty} stroke="#7C3AED" strokeWidth="2.5" strokeLinecap="round" />
-                      <text x={tx + 38} y={ty + 4} fill="#6D28D9" fontSize="9.5" fontWeight="700">N₁</text>
-                    </>
-                  )}
-                  <text x="230" y="34" textAnchor="middle" fill={rodSlips ? '#B91C1C' : '#047857'} fontSize="11" fontWeight="800">
-                    {rodSlips ? 'CẢNH BÁO: THANH BỊ TRƯỢT NGÃ!' : 'THANH ĐỨNG CÂN BẰNG AN TOÀN'}
-                  </text>
-                  <text x="230" y="50" textAnchor="middle" fill="#6B4E2E" fontSize="10" fontWeight="600">
-                    Cần μ ≥ cot({rodAngle}°)/2 ≈ {minMuNeeded.toFixed(2)} (đang có μ = {mu.toFixed(2)})
-                  </text>
-                </>
-              );
-            })()}
-          </svg>
-        )}
-      </div>
+      <TorqueEquilibriumPaper3D
+        mode={mode}
+        fLeft={fLeft}
+        fRight={fRight}
+        dLeft={dLeft}
+        dRight={dRight}
+        rodAngle={rodAngle}
+        mu={mu}
+        showVectors={showVectors}
+      />
 
       {mode === 'rod' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-[#E6D7BC] bg-[#FBF6EB] p-3">
@@ -856,125 +680,193 @@ function OhmCircuitLab() {
   );
 }
 
-/* ---------------- 10. Molecular Box + F(r) Graph ---------------- */
+/* ---------------- 10. 3D Molecular Box (Three.js) + Crisp Floating F(r) Graph ---------------- */
 function MolecularFrLab() {
-  const [phase, setPhase] = useState<'solid' | 'liquid' | 'gas'>('solid');
-  const [rRatio, setRRatio] = useState(1.2); // r / r0
+  const [phase, setPhase] = useState<MolecularPhase>('solid');
+  const [rRatio, setRRatio] = useState(1.06); // r / r0
   const [showForces, setShowForces] = useState(true);
 
-  const particles = useMemo(() => {
-    if (phase === 'solid') {
-      return [
-        [34, 40], [66, 40], [98, 40],
-        [34, 72], [66, 72], [98, 72],
-        [34, 104], [66, 104], [98, 104],
-      ];
-    }
-    if (phase === 'liquid') {
-      return [
-        [28, 86], [56, 74], [84, 88], [108, 72],
-        [40, 108], [68, 102], [96, 110],
-        [52, 54], [90, 52],
-      ];
-    }
-    return [
-      [28, 30], [104, 34], [68, 60], [26, 98], [108, 106], [66, 118],
-    ];
-  }, [phase]);
+  const handleSelectPhase = (nextPhase: MolecularPhase) => {
+    setPhase(nextPhase);
+    if (nextPhase === 'solid') setRRatio(1.04);
+    else if (nextPhase === 'liquid') setRRatio(1.38);
+    else setRRatio(2.2);
+  };
 
-  // Lennard-Jones inspired force curve for display
+  const handleSliderChange = (nextR: number) => {
+    setRRatio(nextR);
+    if (nextR < 1.2) {
+      if (phase !== 'solid') setPhase('solid');
+    } else if (nextR < 1.85) {
+      if (phase !== 'liquid') setPhase('liquid');
+    } else {
+      if (phase !== 'gas') setPhase('gas');
+    }
+  };
+
+  // Lennard-Jones inspired force curve for crisp UI overlay SVG
   const forceCurve = useMemo(() => {
     const pts: string[] = [];
-    for (let i = 0; i <= 50; i++) {
-      const r = 0.85 + (i / 50) * 1.95; // 0.85 -> 2.8
+    for (let i = 0; i <= 60; i++) {
+      const r = 0.85 + (i / 60) * 1.95; // 0.85 -> 2.8
       const rawF = Math.min(2.2, Math.max(-1.4, (1 / Math.pow(r, 7) - 1 / Math.pow(r, 4)) * 6));
-      const x = 158 + (i / 50) * 204;
+      const x = 36 + (i / 60) * 204;
       const y = 78 - rawF * 28;
       pts.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`);
     }
     return pts.join(' ');
   }, []);
 
-  const currentForce = Math.min(2.2, Math.max(-1.4, (1 / Math.pow(rRatio, 7) - 1 / Math.pow(rRatio, 4)) * 6));
-  const dotX = 158 + ((rRatio - 0.85) / 1.95) * 204;
+  const currentForce = Math.min(
+    2.2,
+    Math.max(-1.4, (1 / Math.pow(rRatio, 7) - 1 / Math.pow(rRatio, 4)) * 6)
+  );
+  const dotX = 36 + ((rRatio - 0.85) / 1.95) * 204;
   const dotY = 78 - currentForce * 28;
-  const forceStateLabel =
-    Math.abs(rRatio - 1.12) < 0.08
-      ? 'Cân bằng (F_hút = F_đẩy)'
-      : currentForce > 0
-        ? 'Lực ĐẨY chiếm ưu thế'
-        : 'Lực HÚT chiếm ưu thế';
+  const eqX = 36 + ((1.12 - 0.85) / 1.95) * 204;
+
+  const isBalanced = Math.abs(rRatio - 1.12) < 0.08;
+  const forceStateLabel = isBalanced
+    ? 'Cân bằng (F_hút = F_đẩy)'
+    : currentForce > 0
+      ? 'Lực ĐẨY chiếm ưu thế'
+      : 'Lực HÚT chiếm ưu thế';
+  const forceBadgeCls = isBalanced
+    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+    : currentForce > 0
+      ? 'bg-rose-50 border-rose-300 text-rose-800'
+      : 'bg-sky-50 border-sky-300 text-sky-800';
+
+  const sliderPct = ((rRatio - 0.9) / (2.6 - 0.9)) * 100;
 
   return (
     <div className="space-y-3">
+      {/* Phase toggles + force vector switch */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-1.5">
-          <ToggleChip active={phase === 'solid'} onClick={() => setPhase('solid')} label="Rắn" />
-          <ToggleChip active={phase === 'liquid'} onClick={() => setPhase('liquid')} label="Lỏng" />
-          <ToggleChip active={phase === 'gas'} onClick={() => setPhase('gas')} label="Khí" />
+        <div className="inline-flex items-center gap-1 rounded-full bg-[#F3E6CF] p-0.5 border border-[#DFCCA8]">
+          <ToggleChip active={phase === 'solid'} onClick={() => handleSelectPhase('solid')} label="Rắn" />
+          <ToggleChip active={phase === 'liquid'} onClick={() => handleSelectPhase('liquid')} label="Lỏng" />
+          <ToggleChip active={phase === 'gas'} onClick={() => handleSelectPhase('gas')} label="Khí" />
         </div>
-        <ToggleChip active={showForces} onClick={() => setShowForces((v) => !v)} label="Lực hút/đẩy" />
-      </div>
-
-      <div className="rounded-xl border border-[#E6D7BC] bg-[#FFFDF9] p-3">
-        <svg viewBox="0 0 380 155" className="w-full h-auto block rounded-lg bg-[#FAF5EB] border border-[#ECE1CB]">
-          {/* Molecular box */}
-          <rect x="14" y="20" width="120" height="114" rx="10" fill="#EFF6FF" stroke="#64748B" strokeWidth="2" />
-          {particles.map(([cx, cy], idx) => (
-            <circle
-              key={idx}
-              cx={cx}
-              cy={cy}
-              r={phase === 'gas' ? 7 : 9}
-              fill={phase === 'solid' ? '#0284C7' : phase === 'liquid' ? '#0D9488' : '#EA580C'}
-              stroke="#FFFFFF"
-              strokeWidth="1.5"
-            />
-          ))}
-          <text x="74" y="147" textAnchor="middle" fill="#475569" fontSize="9.5" fontWeight="700">
-            Hộp phân tử ({phase === 'solid' ? 'Rắn' : phase === 'liquid' ? 'Lỏng' : 'Khí'})
-          </text>
-
-          {/* F(r) graph */}
-          <line x1="158" y1="78" x2="365" y2="78" stroke="#9C7A54" strokeWidth="1.3" />
-          <line x1="158" y1="20" x2="158" y2="132" stroke="#9C7A54" strokeWidth="1.3" />
-          <path d={forceCurve} fill="none" stroke="#0F766E" strokeWidth="2.6" />
-          {showForces && (
-            <>
-              <text x="166" y="30" fill="#B91C1C" fontSize="9" fontWeight="700">F &gt; 0 (Đẩy)</text>
-              <text x="166" y="126" fill="#1D4ED8" fontSize="9" fontWeight="700">F &lt; 0 (Hút)</text>
-            </>
-          )}
-          <circle cx={dotX} cy={dotY} r="5" fill="#B45309" stroke="#FFFFFF" strokeWidth="1.5" />
-          <text x="262" y="147" textAnchor="middle" fill="#78350F" fontSize="9.5" fontWeight="700">
-            r / r₀ = {rRatio.toFixed(2)} · {forceStateLabel}
-          </text>
-        </svg>
-      </div>
-
-      <div className="rounded-xl border border-[#E6D7BC] bg-[#FBF6EB] p-3 space-y-1">
-        <div className="flex justify-between text-xs font-semibold text-[#5B3A1B]">
-          <span>Khoảng cách giữa hai phân tử (r / r₀)</span>
-          <span className="tabular-nums font-bold text-[#B45309]">{rRatio.toFixed(2)}</span>
-        </div>
-        <input
-          type="range"
-          min={0.9}
-          max={2.6}
-          step={0.05}
-          value={rRatio}
-          onChange={(e) => setRRatio(Number(e.target.value))}
-          className="w-full accent-[#0F766E] cursor-pointer"
+        <ToggleChip
+          active={showForces}
+          onClick={() => setShowForces((v) => !v)}
+          label={showForces ? 'Ẩn vectơ F' : 'Hiện vectơ F'}
         />
+      </div>
+
+      {/* Elevated 3D Chamber (Three.js) + Razor-Sharp Separate F(r) Graph UI */}
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">
+        <div className="sm:col-span-7 min-w-0">
+          <MolecularBoxPaper3D phase={phase} rRatio={rRatio} showForces={showForces} />
+        </div>
+
+        {/* Crisp Floating F(r) Graph Card */}
+        <div className="sm:col-span-5 min-w-0 rounded-2xl border border-[#E2D0B1] bg-[#FFFDF9] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_10px_24px_-14px_rgba(92,59,23,0.28)] flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-extrabold text-[#5B3A1B]">
+              Đồ thị lực F(r)
+            </span>
+            <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${forceBadgeCls}`}>
+              {isBalanced ? 'Cân bằng' : currentForce > 0 ? 'Đẩy' : 'Hút'}
+            </span>
+          </div>
+
+          <svg
+            viewBox="0 0 256 150"
+            className="w-full h-auto block rounded-xl bg-[#FCF7EC] border border-[#ECE0C9]"
+            aria-label="Đồ thị lực tương tác phân tử theo khoảng cách F(r)"
+          >
+            {/* Shaded repulsion & attraction regions */}
+            <rect x="36" y="18" width="204" height="60" fill="#FEE2E2" fillOpacity="0.32" />
+            <rect x="36" y="78" width="204" height="54" fill="#DBEAFE" fillOpacity="0.32" />
+
+            {/* Axes */}
+            <line x1="36" y1="78" x2="244" y2="78" stroke="#8C6D46" strokeWidth="1.4" />
+            <line x1="36" y1="16" x2="36" y2="132" stroke="#8C6D46" strokeWidth="1.4" />
+
+            {/* Equilibrium vertical marker r0 */}
+            <line x1={eqX} y1="22" x2={eqX} y2="128" stroke="#059669" strokeWidth="1.2" strokeDasharray="3 3" />
+            <text x={eqX} y="138" textAnchor="middle" fill="#047857" fontSize="9.5" fontWeight="800">r₀</text>
+
+            {/* Force curve */}
+            <path d={forceCurve} fill="none" stroke="#0F766E" strokeWidth="2.6" strokeLinecap="round" />
+
+            {/* Axis & Region annotations */}
+            <text x="20" y="24" textAnchor="middle" fill="#5B3A1B" fontSize="9.5" fontWeight="800">F</text>
+            <text x="242" y="92" textAnchor="end" fill="#5B3A1B" fontSize="9.5" fontWeight="800">r</text>
+            <text x="44" y="30" fill="#B91C1C" fontSize="9" fontWeight="700">F &gt; 0 (Đẩy)</text>
+            <text x="44" y="124" fill="#1D4ED8" fontSize="9" fontWeight="700">F &lt; 0 (Hút)</text>
+
+            {/* Live operating point */}
+            <line x1={dotX} y1="78" x2={dotX} y2={dotY} stroke="#B45309" strokeWidth="1.2" strokeDasharray="2 2" />
+            <circle cx={dotX} cy={dotY} r="5.5" fill={isBalanced ? '#10B981' : currentForce > 0 ? '#DC2626' : '#2563EB'} stroke="#FFFFFF" strokeWidth="2" />
+          </svg>
+
+          <div className="text-[10.5px] font-bold text-[#6B4E2E] leading-snug text-center tabular-nums">
+            r / r₀ = <span className="text-[#B45309]">{rRatio.toFixed(2)}</span> · {forceStateLabel}
+          </div>
+        </div>
+      </div>
+
+      {/* Gradient Transition Slider Track */}
+      <div className="rounded-xl border border-[#E2D0B1] bg-[#FBF6EB] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#5B3A1B]">
+          <span>Khoảng cách giữa hai phân tử (r / r₀)</span>
+          <span className="px-2 py-0.5 rounded-full bg-white border border-[#E2D0B1] tabular-nums text-[#B45309]">
+            {rRatio.toFixed(2)} · {phase === 'solid' ? 'Rắn' : phase === 'liquid' ? 'Lỏng' : 'Khí'}
+          </span>
+        </div>
+
+        <div className="relative h-7 flex items-center">
+          {/* Colorful gradient transition track */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 h-2.5 rounded-full border border-[#D8C3A0]/70 shadow-inner"
+            style={{
+              background:
+                'linear-gradient(90deg, #DC2626 0%, #F59E0B 14%, #10B981 24%, #0D9488 52%, #2563EB 84%, #EA580C 100%)',
+            }}
+          />
+          <input
+            type="range"
+            min={0.9}
+            max={2.6}
+            step={0.02}
+            value={rRatio}
+            onChange={(e) => handleSliderChange(Number(e.target.value))}
+            aria-label="Thanh trượt khoảng cách giữa hai phân tử"
+            className="relative z-10 w-full appearance-none bg-transparent cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:border-[3px] [&::-webkit-slider-thumb]:border-[#78350F] [&::-webkit-slider-thumb]:shadow-md [&::-moz-range-thumb]:w-5 [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:border-[3px] [&::-moz-range-thumb]:border-[#78350F] [&::-moz-range-thumb]:shadow-md"
+          />
+          {/* Subtle equilibrium pip indicator */}
+          <div
+            aria-hidden="true"
+            style={{ left: `${((1.12 - 0.9) / (2.6 - 0.9)) * 100}%` }}
+            className="pointer-events-none absolute top-0 w-0.5 h-2 rounded-full bg-emerald-700 -translate-x-1/2"
+          />
+          <span
+            aria-hidden="true"
+            style={{ left: `${sliderPct}%` }}
+            className="sr-only"
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-[10px] font-bold">
+          <span className="text-rose-700">Đẩy mạnh (Rắn)</span>
+          <span className="text-emerald-700">r₀ cân bằng</span>
+          <span className="text-sky-700">Hút (Lỏng)</span>
+          <span className="text-orange-700">Tách xa (Khí)</span>
+        </div>
       </div>
     </div>
   );
 }
 
-/* ---------------- 11. Gas Laws pV = nRT Lab ---------------- */
+/* ---------------- 11. 3D Gas Laws pV = nRT Lab + Crisp 2D p-V Curve ---------------- */
 function GasLawsMiniLab() {
   const [tempK, setTempK] = useState(300);
   const [volL, setVolL] = useState(4);
+  const [showVectorLegend, setShowVectorLegend] = useState(false);
   const pressure = (1 * 0.082 * tempK) / volL; // atm
 
   const curvePath = useMemo(() => {
@@ -982,35 +874,61 @@ function GasLawsMiniLab() {
     for (let i = 0; i <= 40; i++) {
       const v = 1.5 + (i / 40) * 6.5;
       const p = Math.min(20, (1 * 0.082 * tempK) / v);
-      const x = 148 + ((v - 1.5) / 6.5) * 208;
-      const y = 132 - (p / 20) * 102;
+      const x = 34 + ((v - 1.5) / 6.5) * 204;
+      const y = 130 - (p / 20) * 102;
       pts.push(`${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`);
     }
     return pts.join(' ');
   }, [tempK]);
 
-  const dotX = 148 + ((volL - 1.5) / 6.5) * 208;
-  const dotY = 132 - (Math.min(20, pressure) / 20) * 102;
+  const dotX = 34 + ((volL - 1.5) / 6.5) * 204;
+  const dotY = 130 - (Math.min(20, pressure) / 20) * 102;
 
   return (
-    <div className="space-y-3">
-      <div className="rounded-xl border border-[#E6D7BC] bg-[#FFFDF9] p-3">
-        <svg viewBox="0 0 380 155" className="w-full h-auto block rounded-lg bg-[#FAF5EB] border border-[#ECE1CB]">
-          {/* Cylinder */}
-          <rect x="24" y="28" width="84" height="106" rx="6" fill="#E0F2FE" stroke="#475569" strokeWidth="2" />
-          <rect x="26" y={134 - volL * 11} width="80" height="8" fill="#64748B" />
-          <line x1="66" y1="16" x2="66" y2={134 - volL * 11} stroke="#475569" strokeWidth="4" />
-          <text x="66" y="147" textAnchor="middle" fill="#475569" fontSize="9.5" fontWeight="700">V = {volL.toFixed(1)} L</text>
-          {/* p-V curve */}
-          <line x1="148" y1="132" x2="360" y2="132" stroke="#9C7A54" strokeWidth="1.3" />
-          <line x1="148" y1="24" x2="148" y2="132" stroke="#9C7A54" strokeWidth="1.3" />
-          <path d={curvePath} fill="none" stroke="#C2410C" strokeWidth="2.6" />
-          <circle cx={dotX} cy={dotY} r="5" fill="#0F766E" stroke="#FFFFFF" strokeWidth="1.5" />
-          <text x="255" y="18" textAnchor="middle" fill="#78350F" fontSize="10.5" fontWeight="800">
-            p = nRT/V ≈ {pressure.toFixed(2)} atm
-          </text>
-        </svg>
+    <div className="space-y-3 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-bold text-[#6B4E2E]">
+          Bình pít-tông 3D &amp; Đường đẳng nhiệt p–V
+        </span>
+        <ToggleChip
+          active={showVectorLegend}
+          onClick={() => setShowVectorLegend((v) => !v)}
+          label={showVectorLegend ? 'Ẩn chú thích' : 'Bảng vectơ'}
+        />
       </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">
+        <div className="sm:col-span-7 min-w-0">
+          <GasPistonPaper3D
+            tempK={tempK}
+            volL={volL}
+            pressureAtm={pressure}
+            showVectorLegend={showVectorLegend}
+          />
+        </div>
+        <div className="sm:col-span-5 min-w-0 rounded-2xl border border-[#E2D0B1] bg-[#FFFDF9] p-3 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-extrabold text-[#5B3A1B]">
+              Đồ thị p–V (T = {tempK} K)
+            </span>
+            <span className="px-2 py-0.5 rounded-full border border-amber-200 bg-amber-50 text-[10px] font-bold text-amber-800 tabular-nums">
+              {pressure.toFixed(2)} atm
+            </span>
+          </div>
+          <svg viewBox="0 0 256 150" className="w-full h-auto block rounded-xl bg-[#FCF7EC] border border-[#ECE0C9]">
+            <line x1="34" y1="130" x2="242" y2="130" stroke="#8C6D46" strokeWidth="1.4" />
+            <line x1="34" y1="20" x2="34" y2="130" stroke="#8C6D46" strokeWidth="1.4" />
+            <path d={curvePath} fill="none" stroke="#C2410C" strokeWidth="2.6" strokeLinecap="round" />
+            <circle cx={dotX} cy={dotY} r="5.5" fill="#0F766E" stroke="#FFFFFF" strokeWidth="2" />
+            <text x="18" y="24" textAnchor="middle" fill="#5B3A1B" fontSize="9.5" fontWeight="800">p</text>
+            <text x="240" y="143" textAnchor="end" fill="#5B3A1B" fontSize="9.5" fontWeight="800">V (L)</text>
+          </svg>
+          <div className="text-[10.5px] font-bold text-[#6B4E2E] text-center tabular-nums">
+            p·V = nRT ≈ {(pressure * volL).toFixed(1)} atm·L
+          </div>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-[#E6D7BC] bg-[#FBF6EB] p-3">
         <label className="space-y-1 text-xs font-semibold text-[#5B3A1B]">
           <div className="flex justify-between"><span>Nhiệt độ T</span><span className="tabular-nums font-bold text-[#C2410C]">{tempK} K</span></div>
@@ -1025,73 +943,119 @@ function GasLawsMiniLab() {
   );
 }
 
-/* ---------------- 12. Current Balance (Cân dòng điện) ---------------- */
-function MagneticBalanceLab() {
-  const [currentA, setCurrentA] = useState(2.0);
-  const [fieldT, setFieldT] = useState(0.5);
+/* ---------------- 12. 3D Current Balance (Cân dòng điện) ---------------- */
+function MagneticBalanceLab({ initialFocus }: { initialFocus?: string }) {
+  const [magnetOn, setMagnetOn] = useState(true);
+  const [currentOn, setCurrentOn] = useState(true);
   const [reversedI, setReversedI] = useState(false);
-  const [swappedPoles, setSwappedPoles] = useState(false);
-  const [showVectors, setShowVectors] = useState(true);
+  const [forceTarget, setForceTarget] = useState<ForceTargetView>('wire');
+  const [showVectorLegend, setShowVectorLegend] = useState(() => initialFocus === 'field');
+  const [currentA, setCurrentA] = useState(2.5);
+  const [fieldT, setFieldT] = useState(0.5);
 
   const lengthM = 0.1;
-  const forceN = currentA * fieldT * lengthM;
-  const sign = (reversedI ? -1 : 1) * (swappedPoles ? -1 : 1);
-  const deltaMassG = (forceN / 9.8) * 1000 * sign;
-  const scaleReading = 120 + deltaMassG;
+  const forceN = magnetOn && currentOn ? currentA * fieldT * lengthM : 0;
+  const magnetReactionSign = reversedI ? 1 : -1;
+  const deltaMassG = magnetOn && currentOn ? ((forceN / 9.8) * 1000) * (-magnetReactionSign) : 0;
+  const scaleReading = Math.max(0, (magnetOn ? 120 : 0) + deltaMassG);
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <ToggleChip active={reversedI} onClick={() => setReversedI((v) => !v)} label="Đảo chiều I" />
-        <ToggleChip active={swappedPoles} onClick={() => setSwappedPoles((v) => !v)} label="Đổi cực N/S" />
-        <ToggleChip active={showVectors} onClick={() => setShowVectors((v) => !v)} label="Vectơ F, B" />
+    <div className="space-y-3 min-w-0">
+      {/* Independent apparatus switches + Force target view mode */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ToggleChip
+            active={magnetOn}
+            onClick={() => setMagnetOn((v) => !v)}
+            label={magnetOn ? 'Nam châm: BẬT' : 'Nam châm: TẮT'}
+          />
+          <ToggleChip
+            active={currentOn}
+            onClick={() => setCurrentOn((v) => !v)}
+            label={currentOn ? 'Dòng điện: BẬT' : 'Dòng điện: TẮT'}
+          />
+          <ToggleChip
+            active={reversedI}
+            onClick={() => setReversedI((v) => !v)}
+            label={reversedI ? 'Chiều I: Đảo (−)' : 'Chiều I: Thuận (+)'}
+          />
+        </div>
+        <ToggleChip
+          active={showVectorLegend}
+          onClick={() => setShowVectorLegend((v) => !v)}
+          label={showVectorLegend ? 'Ẩn bảng vectơ' : 'Bảng vectơ'}
+        />
       </div>
-      <div className="rounded-xl border border-[#E6D7BC] bg-[#FFFDF9] p-3">
-        <svg viewBox="0 0 380 165" className="w-full h-auto block rounded-lg bg-[#FAF5EB] border border-[#ECE1CB]">
-          {/* Digital scale */}
-          <rect x="88" y="114" width="204" height="36" rx="8" fill="#475569" stroke="#1E293B" strokeWidth="2" />
-          <rect x="130" y="122" width="120" height="20" rx="4" fill="#0F172A" />
-          <text x="190" y="136" textAnchor="middle" fill="#4ADE80" fontSize="12" fontWeight="800" fontFamily="monospace">
-            {scaleReading.toFixed(2)} g
-          </text>
-          {/* U-Magnet poles */}
-          <rect x="118" y="54" width="38" height="60" rx="4" fill={swappedPoles ? '#2563EB' : '#DC2626'} />
-          <text x="137" y="88" textAnchor="middle" fill="#FFFFFF" fontSize="15" fontWeight="800">{swappedPoles ? 'S' : 'N'}</text>
-          <rect x="224" y="54" width="38" height="60" rx="4" fill={swappedPoles ? '#DC2626' : '#2563EB'} />
-          <text x="243" y="88" textAnchor="middle" fill="#FFFFFF" fontSize="15" fontWeight="800">{swappedPoles ? 'N' : 'S'}</text>
-          {/* Wire */}
-          <line x1="156" y1="84" x2="224" y2="84" stroke="#B45309" strokeWidth="5" />
-          <circle cx="190" cy="84" r="6" fill="#FDE68A" stroke="#78350F" strokeWidth="2" />
-          {showVectors && (
-            <>
-              <line
-                x1="190"
-                y1="84"
-                x2="190"
-                y2={sign > 0 ? 112 : 42}
-                stroke="#0F766E"
-                strokeWidth="3"
-                strokeLinecap="round"
-              />
-              <text x="200" y={sign > 0 ? 105 : 48} fill="#0F766E" fontSize="10.5" fontWeight="800">
-                F = {forceN.toFixed(2)} N
-              </text>
-              <line x1="162" y1="68" x2="218" y2="68" stroke="#7C3AED" strokeWidth="2" strokeDasharray="3 3" />
-              <text x="190" y="62" textAnchor="middle" fill="#6D28D9" fontSize="9.5" fontWeight="700">B = {fieldT.toFixed(2)} T</text>
-            </>
-          )}
-          <text x="190" y="22" textAnchor="middle" fill="#5B3A1B" fontSize="10.5" fontWeight="800">
-            Cân dòng điện · F = B·I·l = {forceN.toFixed(3)} N ({sign > 0 ? 'hướng xuống' : 'hướng lên'})
-          </text>
-        </svg>
+
+      {/* View Mode Selector: Lực lên dòng điện vs Lực lên nam châm */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6D7BC] bg-[#FBF6EB] px-3 py-2">
+        <span className="text-[11px] font-bold text-[#5B3A1B]">
+          Chế độ xem lực:
+        </span>
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-full bg-[#F2E6D0] p-0.5 border border-[#DFCCA8]">
+          <button
+            type="button"
+            onClick={() => setForceTarget('wire')}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+              forceTarget === 'wire'
+                ? 'bg-[#0F766E] text-white shadow-2xs'
+                : 'text-[#6B4E2E] hover:text-[#3E240D]'
+            }`}
+          >
+            Lực từ lên dòng điện
+          </button>
+          <button
+            type="button"
+            onClick={() => setForceTarget('magnet')}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+              forceTarget === 'magnet'
+                ? 'bg-[#E11D48] text-white shadow-2xs'
+                : 'text-[#6B4E2E] hover:text-[#3E240D]'
+            }`}
+          >
+            Phản lực từ lên nam châm
+          </button>
+        </div>
       </div>
+
+      {/* Separate 3D WebGL Canvas */}
+      <CurrentBalancePaper3D
+        magnetOn={magnetOn}
+        currentOn={currentOn}
+        reversedI={reversedI}
+        currentA={currentA}
+        fieldT={fieldT}
+        forceTarget={forceTarget}
+        showVectorLegend={showVectorLegend}
+      />
+
+      {/* Crisp 2D Summary Strip + Sliders */}
+      <div className="rounded-xl border border-[#E6D7BC] bg-[#FFFDF9] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-bold text-[#4A2611] tabular-nums">
+          Cân điện tử: <span className="text-emerald-700 font-extrabold font-mono">{scaleReading.toFixed(2)} g</span>
+        </span>
+        <span className="font-semibold text-[#6B4E2E] tabular-nums">
+          F = B·I·l = {(forceN * 1000).toFixed(1)} mN (l = 0,10 m)
+        </span>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-[#E6D7BC] bg-[#FBF6EB] p-3">
         <label className="space-y-1 text-xs font-semibold text-[#5B3A1B]">
-          <div className="flex justify-between"><span>Cường độ I</span><span className="tabular-nums font-bold text-[#B45309]">{currentA.toFixed(1)} A</span></div>
+          <div className="flex justify-between">
+            <span>Cường độ I</span>
+            <span className="tabular-nums font-bold text-[#B45309]">
+              {currentOn ? `${currentA.toFixed(1)} A` : '0.0 A (Ngắt)'}
+            </span>
+          </div>
           <input type="range" min={0.5} max={5} step={0.5} value={currentA} onChange={(e) => setCurrentA(Number(e.target.value))} className="w-full accent-[#B45309] cursor-pointer" />
         </label>
         <label className="space-y-1 text-xs font-semibold text-[#5B3A1B]">
-          <div className="flex justify-between"><span>Cảm ứng từ B</span><span className="tabular-nums font-bold text-[#6D28D9]">{fieldT.toFixed(2)} T</span></div>
+          <div className="flex justify-between">
+            <span>Cảm ứng từ B</span>
+            <span className="tabular-nums font-bold text-[#6D28D9]">
+              {magnetOn ? `${fieldT.toFixed(2)} T` : '0.00 T (Tắt)'}
+            </span>
+          </div>
           <input type="range" min={0.1} max={1.2} step={0.05} value={fieldT} onChange={(e) => setFieldT(Number(e.target.value))} className="w-full accent-[#6D28D9] cursor-pointer" />
         </label>
       </div>
@@ -1117,7 +1081,7 @@ function NuclearDecayLab() {
   const dotY = 132 - Math.pow(0.5, halfLives) * 98;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 min-w-0">
       <div className="rounded-xl border border-[#E6D7BC] bg-[#FFFDF9] p-3">
         <svg viewBox="0 0 380 155" className="w-full h-auto block rounded-lg bg-[#FAF5EB] border border-[#ECE1CB]">
           <line x1="36" y1="132" x2="355" y2="132" stroke="#9C7A54" strokeWidth="1.3" />
@@ -1146,34 +1110,139 @@ function NuclearDecayLab() {
 export function TheoryInteractiveLabPanel({
   chapterId,
   topicId,
+  variantId,
   topicTitle,
   topicSummary,
   diagramKind,
   illustration,
   failedImage = false,
-  onImageError,
   onZoomIllustration,
+  onOpenPractice,
 }: TheoryInteractiveLabPanelProps) {
-  const labKind = useMemo(() => resolveLabKind(topicId, chapterId), [topicId, chapterId]);
+  const config = useMemo(
+    () => resolveTheoryInteractiveConfig(topicId, variantId),
+    [topicId, variantId]
+  );
   const [viewMode, setViewMode] = useState<'sim' | 'diagram'>('sim');
+  const [showInlinePreview, setShowInlinePreview] = useState(false);
 
   useEffect(() => {
     setViewMode('sim');
-  }, [topicId, diagramKind]);
+    setShowInlinePreview(false);
+  }, [topicId, variantId, diagramKind]);
 
-  const meta = LAB_META[labKind];
-  const LabIcon = meta.icon;
+  const handleViewArticleImage = () => {
+    if (illustration && !failedImage && onZoomIllustration) {
+      onZoomIllustration({
+        src: illustration.imageSrc,
+        alt: illustration.alt,
+        title: illustration.captionTitle,
+        subtitle: illustration.captionSubtitle,
+      });
+      return;
+    }
+    if (diagramKind) {
+      setViewMode('diagram');
+      return;
+    }
+    setShowInlinePreview((v) => !v);
+  };
+
+  // Explicit unmapped state: strictly NO silent fallback to another lesson's simulation
+  if (!config) {
+    return (
+      <div className="space-y-3 min-w-0">
+        {viewMode === 'diagram' && diagramKind ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#5B3A1B]">
+                Sơ đồ minh họa kiến thức
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewMode('sim')}
+                className="px-2.5 py-1 rounded-full bg-[#F5E7CE] border border-[#DEC9A5] text-[11px] font-bold text-[#5B3A1B] cursor-pointer"
+              >
+                Quay lại
+              </button>
+            </div>
+            <div className="rounded-xl border border-[#E6D7BC] bg-white p-2 overflow-x-hidden">
+              <TheoryDiagram kind={diagramKind} />
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-dashed border-[#D9C39D] bg-[#FAF4E8] p-5 text-center space-y-3">
+            <div className="w-10 h-10 rounded-full bg-[#FEF3C7] border border-[#F5D08A] text-[#B45309] flex items-center justify-center mx-auto">
+              <BookOpen className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm font-extrabold text-[#4A2611]">
+                Đang cập nhật mô phỏng tương tác cho mục này
+              </div>
+              <p className="text-xs text-[#6B4E2E] max-w-md mx-auto leading-relaxed">
+                Nội dung <strong>&ldquo;{topicTitle}&rdquo;</strong> không dùng chéo mô phỏng của bài khác để đảm bảo chính xác kiến thức. Bạn có thể xem minh họa bài hoặc luyện tập ngay bên dưới.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleViewArticleImage}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-[#DFCFAF] hover:bg-[#FFFDF8] text-xs font-bold text-[#5B3A1B] shadow-2xs cursor-pointer transition-colors"
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-[#B45309]" />
+                <span>Xem ảnh bài</span>
+              </button>
+              {onOpenPractice && (
+                <button
+                  type="button"
+                  onClick={onOpenPractice}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#B45309] hover:bg-[#92400E] text-white text-xs font-extrabold shadow-2xs cursor-pointer transition-colors"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                  <span>Luyện tập ngay</span>
+                </button>
+              )}
+            </div>
+
+            {showInlinePreview && (
+              <div className="pt-2 text-left">
+                <TheoryTopicSchematic
+                  chapterId={chapterId}
+                  captionTitle={topicTitle}
+                  captionSubtitle={topicSummary}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const LabIcon = LAB_ICONS[config.kind];
 
   return (
-    <div className="space-y-3 min-w-0">
+    <div className="space-y-3 min-w-0 overflow-x-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-7 h-7 rounded-lg bg-[#FEF3C7] border border-[#F5D08A] text-[#B45309] flex items-center justify-center shrink-0">
             <LabIcon className="w-4 h-4" />
           </span>
           <div className="min-w-0">
-            <div className="text-xs font-extrabold text-[#5B3A1B] truncate">{meta.label}</div>
-            <div className="text-[10px] font-semibold text-[#8C6D46]">{meta.badge} · Tách riêng lớp đồ họa &amp; chữ sắc nét</div>
+            <div className="text-xs font-extrabold text-[#5B3A1B] truncate">{config.title}</div>
+            <div className="text-[10px] font-semibold text-[#8C6D46] flex flex-wrap items-center gap-1.5">
+              <span
+                className={`px-1.5 py-0.2 rounded border text-[9.5px] font-bold ${
+                  config.mode === '3d'
+                    ? 'bg-amber-50 border-amber-300 text-amber-800'
+                    : 'bg-sky-50 border-sky-200 text-sky-800'
+                }`}
+              >
+                {config.mode === '3d' ? 'Chế độ 3D' : 'Chế độ 2D'}
+              </span>
+              <span>{config.badge}</span>
+            </div>
           </div>
         </div>
 
@@ -1203,61 +1272,27 @@ export function TheoryInteractiveLabPanel({
       </div>
 
       {viewMode === 'diagram' && diagramKind ? (
-        <div className="rounded-xl border border-[#E6D7BC] bg-white p-2 overflow-x-auto">
+        <div className="rounded-xl border border-[#E6D7BC] bg-white p-2 overflow-x-hidden">
           <TheoryDiagram kind={diagramKind} />
         </div>
       ) : (
-        <>
-          {labKind === 'si_units' && <SiUnitAndSafetyLab />}
-          {labKind === 'error_bell' && <ErrorBellLab />}
-          {labKind === 'projectile' && <ProjectileLab />}
-          {labKind === 'torque_suite' && <TorqueEquilibriumSuite />}
-          {labKind === 'energy_ramp' && <EnergyRampLab />}
-          {labKind === 'hooke_spring' && <HookeSpringLab />}
-          {labKind === 'harmonic_osc' && <HarmonicOscLab />}
-          {labKind === 'standing_wave' && <StandingWaveLab />}
-          {labKind === 'ohm_circuit' && <OhmCircuitLab />}
-          {labKind === 'molecular_fr' && <MolecularFrLab />}
-          {labKind === 'gas_pvnrt' && <GasLawsMiniLab />}
-          {labKind === 'magnetic_balance' && <MagneticBalanceLab />}
-          {labKind === 'nuclear_decay' && <NuclearDecayLab />}
-          {labKind === 'schematic' && (
-            illustration && !failedImage ? (
-              <div className="relative rounded-xl overflow-hidden border border-[#E6D7BC] group">
-                <img
-                  src={illustration.imageSrc}
-                  alt={illustration.alt}
-                  referrerPolicy="no-referrer"
-                  onError={() => onImageError?.(illustration.imageSrc)}
-                  className="w-full h-52 object-cover"
-                />
-                {onZoomIllustration && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onZoomIllustration({
-                        src: illustration.imageSrc,
-                        alt: illustration.alt,
-                        title: illustration.captionTitle,
-                        subtitle: illustration.captionSubtitle,
-                      })
-                    }
-                    className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950/70 text-white text-[11px] font-semibold cursor-pointer"
-                  >
-                    <Maximize2 className="w-3 h-3" />
-                    <span>Phóng to</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <TheoryTopicSchematic
-                chapterId={chapterId}
-                captionTitle={topicTitle}
-                captionSubtitle={topicSummary}
-              />
-            )
+        <div key={`${config.lessonId}_${config.variantId}`} className="min-w-0">
+          {config.kind === 'si_units' && <SiUnitAndSafetyLab />}
+          {config.kind === 'error_bell' && <ErrorBellLab />}
+          {config.kind === 'projectile' && <ProjectileLab />}
+          {config.kind === 'torque_suite' && <TorqueEquilibriumSuite />}
+          {config.kind === 'energy_ramp' && <EnergyRampLab />}
+          {config.kind === 'hooke_spring' && <HookeSpringLab />}
+          {config.kind === 'harmonic_osc' && <HarmonicOscLab />}
+          {config.kind === 'standing_wave' && <StandingWaveLab />}
+          {config.kind === 'ohm_circuit' && <OhmCircuitLab />}
+          {config.kind === 'molecular_fr' && <MolecularFrLab />}
+          {config.kind === 'gas_pvnrt' && <GasLawsMiniLab />}
+          {config.kind === 'magnetic_balance' && (
+            <MagneticBalanceLab initialFocus={config.initialFocus} />
           )}
-        </>
+          {config.kind === 'nuclear_decay' && <NuclearDecayLab />}
+        </div>
       )}
     </div>
   );
