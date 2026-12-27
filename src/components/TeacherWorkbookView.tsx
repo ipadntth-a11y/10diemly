@@ -873,55 +873,60 @@ export function TeacherWorkbookView({
   return (
     <div className="space-y-6">
       {/* Header & Sub-tabs */}
-      <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.18)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1">
+      <div className="rounded-2xl bg-white border border-slate-200/90 p-4 sm:p-5 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.18)] flex flex-col gap-4">
+        <div className="min-w-0 space-y-1">
           <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.08em] text-[#2563EB]">
-            <BookOpen className="w-4 h-4" />
+            <BookOpen className="w-4 h-4 shrink-0" />
             <span>Vở bài tập điện tử &amp; Giao bài theo Link</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B] leading-snug">
             Quản lý Vở bài tập, Tạo Link Giao bài &amp; Theo dõi Kết quả
           </h1>
           <p className="text-sm text-slate-600">
-            Chọn nhanh phạm vi trang/bài, phát link 1 chạm <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">/vo-bai-tap</code> và theo dõi từng học sinh.
+            Chọn nhanh phạm vi trang/bài, phát link 1 chạm{' '}
+            <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">/vo-bai-tap</code> và theo dõi từng học sinh.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <a
-            href={TEACHER_ANSWER_KEY_PDF_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-bold transition-colors"
-          >
-            <ExternalLink className="w-4 h-4 text-amber-700" />
-            <span>Bảng đáp án GV (PDF)</span>
-          </a>
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 pt-3 border-t border-slate-100 min-w-0">
+          {/* Action buttons */}
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <a
+              href={TEACHER_ANSWER_KEY_PDF_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-bold whitespace-nowrap transition-colors"
+            >
+              <ExternalLink className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>Bảng đáp án GV (PDF)</span>
+            </a>
 
-          <button
-            type="button"
-            disabled={syncingDefaultBank}
-            onClick={() => void handleSyncOfficialChapter3Bank()}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-900 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
-          >
-            <RefreshCw className={`w-4 h-4 text-emerald-700 ${syncingDefaultBank ? 'animate-spin' : ''}`} />
-            <span>Đồng bộ {VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS.length} câu &amp; Đáp án</span>
-          </button>
+            <button
+              type="button"
+              disabled={syncingDefaultBank}
+              onClick={() => void handleSyncOfficialChapter3Bank()}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-900 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 text-emerald-700 shrink-0 ${syncingDefaultBank ? 'animate-spin' : ''}`} />
+              <span>Đồng bộ {VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS.length} câu &amp; Đáp án</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setShowImportModal(true)}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
-          >
-            <Upload className="w-4 h-4 text-[#2563EB]" />
-            <span>Import JSON / CSV</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <Upload className="w-4 h-4 text-[#2563EB] shrink-0" />
+              <span>Import JSON / CSV</span>
+            </button>
+          </div>
 
-          <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+          {/* Sub-tab switcher */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 border border-slate-200 max-w-full w-fit">
             <button
               type="button"
               onClick={() => setSubTab('assign')}
-              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
                 subTab === 'assign'
                   ? 'bg-[#2563EB] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -932,7 +937,7 @@ export function TeacherWorkbookView({
             <button
               type="button"
               onClick={() => setSubTab('tracking')}
-              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
                 subTab === 'tracking'
                   ? 'bg-[#2563EB] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -943,7 +948,7 @@ export function TeacherWorkbookView({
             <button
               type="button"
               onClick={() => setSubTab('competency')}
-              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
                 subTab === 'competency'
                   ? 'bg-[#9333EA] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
