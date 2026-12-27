@@ -165,6 +165,26 @@ export function normalizeWorkbookQuestion(
   const options = type === 'TN' ? normalizeOptions(raw.options) : undefined;
   const subQuestions = type === 'DS' ? normalizeSubQuestions(raw.subQuestions) : undefined;
 
+  const imageUrlRaw =
+    typeof raw.imageUrl === 'string' && raw.imageUrl.trim()
+      ? raw.imageUrl.trim()
+      : typeof raw.image === 'string' && raw.image.trim()
+        ? raw.image.trim()
+        : '';
+  const imagesArr: string[] = [];
+  if (Array.isArray(raw.images)) {
+    raw.images.forEach((item) => {
+      if (typeof item === 'string' && item.trim()) imagesArr.push(item.trim());
+    });
+  } else if (typeof raw.images === 'string' && raw.images.trim()) {
+    raw.images
+      .split(/\s*\|\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((s) => imagesArr.push(s));
+  }
+  const primaryImage = imageUrlRaw || imagesArr[0] || '';
+
   return {
     id,
     grade: String(raw.grade || '12').trim(),
@@ -175,7 +195,9 @@ export function normalizeWorkbookQuestion(
     page: pageNum,
     topic: String(raw.topic || 'Bài tập Vật lí').trim(),
     prompt,
-    ...(raw.imageUrl ? { imageUrl: String(raw.imageUrl).trim() } : {}),
+    ...(primaryImage ? { imageUrl: primaryImage } : {}),
+    ...(typeof raw.image === 'string' && raw.image.trim() ? { image: raw.image.trim() } : {}),
+    ...(imagesArr.length > 0 ? { images: imagesArr } : {}),
     ...(options ? { options } : {}),
     ...(subQuestions ? { subQuestions } : {}),
     answerKey: normalizeAnswerKey(type, raw.answerKey),

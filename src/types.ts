@@ -599,6 +599,8 @@ export interface WorkbookQuestion {
   topic: string;
   prompt: string;
   imageUrl?: string;
+  image?: string;
+  images?: string[];
   options?: string[];
   subQuestions?: { id: 'a' | 'b' | 'c' | 'd'; text: string }[];
   answerKey: string | boolean[];

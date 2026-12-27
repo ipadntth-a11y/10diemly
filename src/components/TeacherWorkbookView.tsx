@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileJson,
   FileSpreadsheet,
   Filter,
   Image as ImageIcon,
@@ -74,8 +75,17 @@ import {
   parseWorkbookQuestionsFromJson,
   SAMPLE_WORKBOOK_CSV_TEMPLATE,
 } from '../utils/workbookParser';
+import {
+  buildCanonicalWorkbookBookJson,
+  buildMissingImagesCsv,
+  downloadTextFile,
+  isQuestionSuspectedMissingImage,
+  resolveWorkbookQuestionImages,
+  slugifyBookFileName,
+} from '../utils/workbookImages';
 import { MathText } from './MathText';
 import { TeacherCompetencyPanel } from './TeacherCompetencyPanel';
+import { TeacherWorkbookBookJsonTab } from './TeacherWorkbookBookJsonTab';
 
 interface TeacherWorkbookViewProps {
   teacherId: string;
@@ -83,7 +93,7 @@ interface TeacherWorkbookViewProps {
   rosters: ClassRoster[];
 }
 
-type TeacherWorkbookSubTab = 'assign' | 'tracking' | 'competency';
+type TeacherWorkbookSubTab = 'assign' | 'book_json' | 'tracking' | 'competency';
 type StudentTrackingStatus = 'submitted' | 'in_progress' | 'not_started';
 
 interface TrackingRow {
@@ -114,6 +124,7 @@ export function TeacherWorkbookView({
   rosters,
 }: TeacherWorkbookViewProps) {
   const [subTab, setSubTab] = useState<TeacherWorkbookSubTab>('assign');
+  const [onlyMissingImagePreview, setOnlyMissingImagePreview] = useState(false);
   const [books, setBooks] = useState<WorkbookBook[]>([]);
   const [assignments, setAssignments] = useState<WorkbookAssignment[]>([]);
   const [progressRows, setProgressRows] = useState<WorkbookProgressSummary[]>([]);
@@ -244,6 +255,16 @@ export function TeacherWorkbookView({
     fromCodeInput,
     toCodeInput,
   ]);
+
+  const previewMissingImageQuestions = useMemo(
+    () => matchedPreviewQuestions.filter(isQuestionSuspectedMissingImage),
+    [matchedPreviewQuestions]
+  );
+
+  const displayedPreviewQuestions = useMemo(
+    () => (onlyMissingImagePreview ? previewMissingImageQuestions : matchedPreviewQuestions),
+    [onlyMissingImagePreview, previewMissingImageQuestions, matchedPreviewQuestions]
+  );
 
   const toggleLesson = (lesson: string) => {
     setSelectedLessons((prev) =>
@@ -870,6 +891,31 @@ export function TeacherWorkbookView({
     }
   };
 
+  const handleQuickExportActiveBookJson = () => {
+    if (!activeBook) {
+      setNotice({ type: 'error', text: 'Chưa chọn quyển Vở bài tập để xuất JSON.' });
+      return;
+    }
+    const payload = buildCanonicalWorkbookBookJson(activeBook);
+    const filename = `${slugifyBookFileName(activeBook.title, activeBook.id)}.json`;
+    downloadTextFile(filename, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+    setNotice({
+      type: 'success',
+      text: `Đã xuất 1 file JSON chuẩn (${payload.questionCount} câu): ${filename}`,
+    });
+  };
+
+  const handleExportPreviewMissingImages = () => {
+    if (previewMissingImageQuestions.length === 0) return;
+    const csv = buildMissingImagesCsv(previewMissingImageQuestions);
+    const filename = `cau-nghi-thieu-hinh-${slugifyBookFileName(activeBook?.title || 'vo-bai-tap', activeBook?.id || 'book')}.csv`;
+    downloadTextFile(filename, csv, 'text/csv;charset=utf-8');
+    setNotice({
+      type: 'success',
+      text: `Đã xuất danh sách ${previewMissingImageQuestions.length} câu nghi thiếu hình kèm số trang (${filename}).`,
+    });
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Sub-tabs */}
@@ -913,6 +959,16 @@ export function TeacherWorkbookView({
 
             <button
               type="button"
+              onClick={handleQuickExportActiveBookJson}
+              disabled={!activeBook}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-900 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <FileJson className="w-4 h-4 text-indigo-700 shrink-0" />
+              <span>Xuất 1 file JSON chuẩn</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowImportModal(true)}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors"
             >
@@ -933,6 +989,17 @@ export function TeacherWorkbookView({
               }`}
             >
               Giao bài &amp; Tạo Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('book_json')}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                subTab === 'book_json'
+                  ? 'bg-[#1E1B4B] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Kho câu hỏi &amp; 1 file JSON ({activeBook?.questionCount || 0})
             </button>
             <button
               type="button"
@@ -1325,30 +1392,61 @@ export function TeacherWorkbookView({
           {/* Right: Live Matched Question Preview & Existing Links */}
           <div className="space-y-5">
             <div className="rounded-2xl bg-white border border-slate-200/90 p-5 space-y-3 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <h3 className="text-sm font-extrabold text-[#1E1B4B]">
-                  Xem trước câu hỏi khớp bộ lọc ({matchedPreviewQuestions.length})
+                  Xem trước câu hỏi khớp bộ lọc ({displayedPreviewQuestions.length}/{matchedPreviewQuestions.length})
                 </h3>
-                <span className="text-xs text-slate-500 font-semibold">
-                  {activeBook?.sourceFileName || DEFAULT_WORKBOOK_BOOK_ID}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setOnlyMissingImagePreview((prev) => !prev)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                      onlyMissingImagePreview
+                        ? 'bg-amber-500 border-amber-500 text-white'
+                        : previewMissingImageQuestions.length > 0
+                          ? 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>Câu nghi thiếu hình ({previewMissingImageQuestions.length})</span>
+                  </button>
+                  {previewMissingImageQuestions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleExportPreviewMissingImages}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-bold cursor-pointer transition-colors"
+                    >
+                      <Download className="w-3 h-3 shrink-0" />
+                      <span>Xuất DS</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-                {matchedPreviewQuestions.length === 0 ? (
+                {displayedPreviewQuestions.length === 0 ? (
                   <div className="py-8 text-center text-xs font-semibold text-slate-500">
-                    Không có câu hỏi nào nằm trong bộ lọc này.
+                    {onlyMissingImagePreview
+                      ? 'Không phát hiện câu nào nghi thiếu hình trong phạm vi lọc này.'
+                      : 'Không có câu hỏi nào nằm trong bộ lọc này.'}
                   </div>
                 ) : (
-                  matchedPreviewQuestions.map((q) => {
+                  displayedPreviewQuestions.map((q) => {
                     const keyLabel = Array.isArray(q.answerKey)
                       ? q.answerKey.map((b) => (b ? 'Đ' : 'S')).join('-')
                       : String(q.answerKey || '').trim() || 'PENDING';
                     const isPendingKey = keyLabel.toUpperCase() === 'PENDING';
+                    const missingImage = isQuestionSuspectedMissingImage(q);
+                    const hasImage = resolveWorkbookQuestionImages(q).length > 0;
                     return (
                       <div
                         key={q.id}
-                        className="rounded-xl border border-slate-200 bg-[#FFFDF9] p-3 space-y-1.5"
+                        className={`rounded-xl border p-3 space-y-1.5 ${
+                          missingImage
+                            ? 'border-amber-200 bg-amber-50/40'
+                            : 'border-slate-200 bg-[#FFFDF9]'
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2 text-xs font-bold">
                           <span className="text-[#2563EB] tabular-nums">{q.id}</span>
@@ -1359,7 +1457,7 @@ export function TeacherWorkbookView({
                         <div className="text-xs text-slate-800 line-clamp-2">
                           <MathText text={q.prompt} />
                         </div>
-                        <div className="flex items-center gap-1.5 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                           <span
                             className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold max-w-full truncate ${
                               isPendingKey
@@ -1369,6 +1467,17 @@ export function TeacherWorkbookView({
                           >
                             ĐA: {keyLabel}
                           </span>
+                          {missingImage ? (
+                            <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              Thiếu hình · Tr.{q.page}
+                            </span>
+                          ) : hasImage ? (
+                            <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
+                              <ImageIcon className="w-3 h-3 shrink-0" />
+                              Có ảnh
+                            </span>
+                          ) : null}
                         </div>
                       </div>
                     );
@@ -1463,6 +1572,12 @@ export function TeacherWorkbookView({
             </div>
           </div>
         </div>
+      ) : subTab === 'book_json' ? (
+        <TeacherWorkbookBookJsonTab
+          teacherId={teacherId}
+          activeBook={activeBook}
+          onNotice={setNotice}
+        />
       ) : subTab === 'competency' ? (
         <TeacherCompetencyPanel teacherId={teacherId} onNotice={setNotice} />
       ) : (

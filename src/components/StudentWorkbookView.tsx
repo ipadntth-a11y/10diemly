@@ -12,6 +12,7 @@ import {
   Clock,
   ExternalLink,
   FileText,
+  Filter,
   Image as ImageIcon,
   Layers,
   List,
@@ -74,7 +75,6 @@ import {
   computeModeScoresSummary,
   computeWorkbookSummary,
   gradeWorkbookQuestion,
-  parseOptionLetterSet,
   resolveAssignmentModeAndPolicy,
   type WorkbookResponseInput,
 } from '../utils/workbookGrading';
@@ -108,6 +108,7 @@ import { CompetencyDualBadges } from './CompetencyDualBadges';
 import { CompetencyTrackPanel } from './CompetencyTrackPanel';
 import { DiagnosticGatePanel } from './DiagnosticGatePanel';
 import { MathText } from './MathText';
+import { WorkbookQuestionCard } from './WorkbookQuestionCard';
 
 interface StudentWorkbookViewProps {
   studentUid?: string | null;
@@ -147,6 +148,53 @@ function saveLocalWorkbookFallback(
     localStorage.setItem(
       `${LOCAL_WORKBOOK_STORAGE_PREFIX}${studentKey}_${bookId}`,
       JSON.stringify(docData)
+    );
+  } catch {
+    // ignore storage quota issues
+  }
+}
+
+type WorkbookAttemptMode = 'unlimited' | 'once';
+
+interface OnceSubmittedEntry {
+  submitted: true;
+  submittedAtIso: string;
+  questionIds: string[];
+}
+
+interface LocalWorkbookMeta {
+  attemptMode: WorkbookAttemptMode;
+  onceSubmittedMap: Record<string, OnceSubmittedEntry>;
+}
+
+const QUESTIONS_PER_CLUSTER = 5;
+
+function loadLocalWorkbookMeta(studentKey: string, bookId: string): LocalWorkbookMeta {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_WORKBOOK_STORAGE_PREFIX}meta_${studentKey}_${bookId}`);
+    if (!raw) return { attemptMode: 'unlimited', onceSubmittedMap: {} };
+    const parsed = JSON.parse(raw) as Partial<LocalWorkbookMeta>;
+    return {
+      attemptMode: parsed.attemptMode === 'once' ? 'once' : 'unlimited',
+      onceSubmittedMap:
+        parsed.onceSubmittedMap && typeof parsed.onceSubmittedMap === 'object'
+          ? parsed.onceSubmittedMap
+          : {},
+    };
+  } catch {
+    return { attemptMode: 'unlimited', onceSubmittedMap: {} };
+  }
+}
+
+function saveLocalWorkbookMeta(
+  studentKey: string,
+  bookId: string,
+  meta: LocalWorkbookMeta
+): void {
+  try {
+    localStorage.setItem(
+      `${LOCAL_WORKBOOK_STORAGE_PREFIX}meta_${studentKey}_${bookId}`,
+      JSON.stringify(meta)
     );
   } catch {
     // ignore storage quota issues
@@ -208,6 +256,13 @@ export function StudentWorkbookView({
     String(deepLinkParams?.fromPage || 4)
   );
   const [showSolutionDetail, setShowSolutionDetail] = useState(false);
+
+  // Multi-question pagination & single-attempt lock controls
+  const [pageGroupingMode, setPageGroupingMode] = useState<'cluster5' | 'pdfPage'>('cluster5');
+  const [clusterPageIndex, setClusterPageIndex] = useState<number>(0);
+  const [attemptMode, setAttemptMode] = useState<WorkbookAttemptMode>('unlimited');
+  const [onceSubmittedMap, setOnceSubmittedMap] = useState<Record<string, OnceSubmittedEntry>>({});
+  const [onlyWrongFilter, setOnlyWrongFilter] = useState<boolean>(false);
 
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [savingQuestionId, setSavingQuestionId] = useState<string | null>(null);
@@ -402,6 +457,14 @@ export function StudentWorkbookView({
     };
   }, [activeBook?.id, studentUid, studentKey, isGuestMode]);
 
+  // Load persisted attemptMode & single-attempt submitted locks per student + workbook
+  useEffect(() => {
+    if (!activeBook?.id) return;
+    const meta = loadLocalWorkbookMeta(studentKey, activeBook.id);
+    setAttemptMode(meta.attemptMode);
+    setOnceSubmittedMap(meta.onceSubmittedMap);
+  }, [activeBook?.id, studentKey]);
+
   const lessonsInBook = useMemo(() => {
     if (!activeBook) return [];
     return Array.from(new Set(activeBook.questions.map((q) => q.lesson)));
@@ -423,6 +486,12 @@ export function StudentWorkbookView({
     }
     return list;
   }, [activeBook, scopeMode, activeAssignment, deepLinkParams, lessonFilter, typeFilter]);
+
+  // Reset cluster page & wrong-only filter whenever primary filter changes
+  useEffect(() => {
+    setClusterPageIndex(0);
+    setOnlyWrongFilter(false);
+  }, [activeBookId, scopeMode, activeAssignment?.id, lessonFilter, typeFilter]);
 
   // Keep selected question valid & sync PDF page when selectedQuestionId changes
   useEffect(() => {
@@ -450,11 +519,6 @@ export function StudentWorkbookView({
   const currentQuestion =
     activeQuestionIndex >= 0 ? scopedQuestions[activeQuestionIndex] : scopedQuestions[0] || null;
 
-  const nextQuestionPreview =
-    activeQuestionIndex >= 0 && activeQuestionIndex + 1 < scopedQuestions.length
-      ? scopedQuestions[activeQuestionIndex + 1]
-      : null;
-
   const selectQuestionAndSyncPage = (q: WorkbookQuestion) => {
     setSelectedQuestionId(q.id);
     if (q.page > 0) {
@@ -473,6 +537,9 @@ export function StudentWorkbookView({
     };
   }, [scopeMode, activeAssignment]);
 
+  const effectiveAttemptMode: WorkbookAttemptMode =
+    effectiveMode === 'assessment' ? 'once' : attemptMode;
+
   const answersMap = answersByMode[effectiveMode];
   const draftInputs = draftInputsByMode[effectiveMode];
 
@@ -484,7 +551,115 @@ export function StudentWorkbookView({
     !effectivePolicy.allowRetry &&
     isCurrentAssignmentSubmitted &&
     scopeMode === 'assigned';
-  const canRevealCorrectness = effectiveMode === 'practice' || isCurrentAssignmentSubmitted;
+
+  // Build available clusters (5 questions per page) & PDF page index for scopedQuestions
+  const totalClusters = useMemo(
+    () => Math.max(1, Math.ceil(scopedQuestions.length / QUESTIONS_PER_CLUSTER)),
+    [scopedQuestions.length]
+  );
+
+  const safeClusterIndex = Math.min(clusterPageIndex, Math.max(0, totalClusters - 1));
+
+  const availablePdfPages = useMemo(() => {
+    const counts = new Map<number, number>();
+    scopedQuestions.forEach((q) => {
+      const p = q.page || 1;
+      counts.set(p, (counts.get(p) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([page, count]) => ({ page, count }));
+  }, [scopedQuestions]);
+
+  const activePageQuestions = useMemo(() => {
+    if (scopedQuestions.length === 0) return [];
+    if (pageGroupingMode === 'cluster5') {
+      const start = safeClusterIndex * QUESTIONS_PER_CLUSTER;
+      return scopedQuestions.slice(start, start + QUESTIONS_PER_CLUSTER);
+    }
+    return scopedQuestions.filter((q) => q.page === currentPdfPage);
+  }, [scopedQuestions, pageGroupingMode, safeClusterIndex, currentPdfPage]);
+
+  // Union of all question IDs locked via single-attempt submission
+  const onceSubmittedQuestionIds = useMemo(() => {
+    const set = new Set<string>();
+    Object.values(onceSubmittedMap).forEach((entry) => {
+      if (entry?.submitted && Array.isArray(entry.questionIds)) {
+        entry.questionIds.forEach((id) => set.add(id));
+      }
+    });
+    return set;
+  }, [onceSubmittedMap]);
+
+  const currentScopeKey = useMemo(
+    () =>
+      `scope:${scopeMode}:${activeAssignment?.id || 'all'}:${lessonFilter}:${typeFilter}`,
+    [scopeMode, activeAssignment?.id, lessonFilter, typeFilter]
+  );
+
+  const currentPageScopeKey = useMemo(
+    () =>
+      `page:${currentScopeKey}:${pageGroupingMode === 'cluster5' ? `c${safeClusterIndex}` : `p${currentPdfPage}`}`,
+    [currentScopeKey, pageGroupingMode, safeClusterIndex, currentPdfPage]
+  );
+
+  const isCurrentPageOnceSubmitted = useMemo(() => {
+    if (isAssessmentLocked) return true;
+    if (onceSubmittedMap[currentPageScopeKey]?.submitted) return true;
+    if (onceSubmittedMap[currentScopeKey]?.submitted) return true;
+    if (
+      effectiveAttemptMode === 'once' &&
+      activePageQuestions.length > 0 &&
+      activePageQuestions.every((q) => onceSubmittedQuestionIds.has(q.id))
+    ) {
+      return true;
+    }
+    return false;
+  }, [
+    isAssessmentLocked,
+    onceSubmittedMap,
+    currentPageScopeKey,
+    currentScopeKey,
+    effectiveAttemptMode,
+    activePageQuestions,
+    onceSubmittedQuestionIds,
+  ]);
+
+  const isCurrentScopeOnceSubmitted = useMemo(() => {
+    if (isAssessmentLocked) return true;
+    if (effectiveAttemptMode === 'once' && onceSubmittedMap[currentScopeKey]?.submitted) {
+      return true;
+    }
+    if (
+      effectiveAttemptMode === 'once' &&
+      scopedQuestions.length > 0 &&
+      scopedQuestions.every((q) => onceSubmittedQuestionIds.has(q.id))
+    ) {
+      return true;
+    }
+    return false;
+  }, [
+    isAssessmentLocked,
+    effectiveAttemptMode,
+    onceSubmittedMap,
+    currentScopeKey,
+    scopedQuestions,
+    onceSubmittedQuestionIds,
+  ]);
+
+  const isQuestionLocked = useCallback(
+    (questionId: string) => {
+      if (isAssessmentLocked) return true;
+      if (effectiveAttemptMode === 'once' && onceSubmittedQuestionIds.has(questionId)) {
+        return true;
+      }
+      return false;
+    },
+    [isAssessmentLocked, effectiveAttemptMode, onceSubmittedQuestionIds]
+  );
+
+  const canRevealCorrectness =
+    effectiveMode === 'practice' || isCurrentAssignmentSubmitted || isCurrentPageOnceSubmitted;
 
   const overallSummary = useMemo(
     () => computeWorkbookSummary(activeBook?.questions || [], answersMap),
@@ -493,6 +668,64 @@ export function StudentWorkbookView({
   const scopedSummary = useMemo(
     () => computeWorkbookSummary(scopedQuestions, answersMap),
     [scopedQuestions, answersMap]
+  );
+  const activePageSummary = useMemo(
+    () => computeWorkbookSummary(activePageQuestions, answersMap),
+    [activePageQuestions, answersMap]
+  );
+
+  const activePageWrongCount = useMemo(() => {
+    return activePageQuestions.filter((q) => !answersMap[q.id]?.isCorrect).length;
+  }, [activePageQuestions, answersMap]);
+
+  const displayedPageQuestions = useMemo(() => {
+    if (onlyWrongFilter && canRevealCorrectness && (isCurrentPageOnceSubmitted || activePageSummary.totalAnswered > 0)) {
+      return activePageQuestions.filter((q) => !answersMap[q.id]?.isCorrect);
+    }
+    return activePageQuestions;
+  }, [
+    onlyWrongFilter,
+    canRevealCorrectness,
+    isCurrentPageOnceSubmitted,
+    activePageSummary.totalAnswered,
+    activePageQuestions,
+    answersMap,
+  ]);
+
+  const leftPageQuestions = useMemo(() => {
+    if (rightPaneMode === 'spread' && displayedPageQuestions.length > 1) {
+      return displayedPageQuestions.slice(0, Math.ceil(displayedPageQuestions.length / 2));
+    }
+    return displayedPageQuestions;
+  }, [rightPaneMode, displayedPageQuestions]);
+
+  const rightPageQuestions = useMemo(() => {
+    if (rightPaneMode === 'spread' && displayedPageQuestions.length > 1) {
+      return displayedPageQuestions.slice(Math.ceil(displayedPageQuestions.length / 2));
+    }
+    return [];
+  }, [rightPaneMode, displayedPageQuestions]);
+
+  const handleChangeAttemptMode = useCallback(
+    (nextMode: WorkbookAttemptMode) => {
+      if (effectiveMode === 'assessment' || !activeBook?.id) return;
+      setAttemptMode(nextMode);
+      saveLocalWorkbookMeta(studentKey, activeBook.id, {
+        attemptMode: nextMode,
+        onceSubmittedMap,
+      });
+      if (nextMode === 'unlimited') {
+        setOnlyWrongFilter(false);
+      }
+      setNotice({
+        type: 'success',
+        text:
+          nextMode === 'once'
+            ? 'Đã bật chế độ 1 lần nộp (khóa sau khi nộp): sau khi nộp sẽ khóa đáp án, tự động chấm và hiện đáp án + lý do ngắn trên từng câu.'
+            : 'Đã chuyển sang chế độ luyện tập tự do (làm lại nhiều lần).',
+      });
+    },
+    [effectiveMode, activeBook?.id, studentKey, onceSubmittedMap]
   );
 
   const completionPct = useMemo(() => {
@@ -768,7 +1001,7 @@ export function StudentWorkbookView({
   );
 
   const updateDraft = (questionId: string, patch: Partial<WorkbookResponseInput>) => {
-    if (isAssessmentLocked) return;
+    if (isQuestionLocked(questionId)) return;
     setDraftInputsByMode((prev) => ({
       ...prev,
       [effectiveMode]: {
@@ -782,10 +1015,10 @@ export function StudentWorkbookView({
   };
 
   const handleSaveSingleQuestion = async (question: WorkbookQuestion) => {
-    if (isAssessmentLocked) {
+    if (isQuestionLocked(question.id)) {
       setNotice({
         type: 'error',
-        text: 'Bài kiểm tra chốt đã nộp (1 lượt). Em không thể chỉnh sửa sau khi nộp.',
+        text: 'Câu hỏi này đã được nộp ở chế độ 1 lượt nên đã khóa chỉnh sửa.',
       });
       return;
     }
@@ -896,13 +1129,21 @@ export function StudentWorkbookView({
     }
   };
 
-  const handleSubmitCurrentScope = useCallback(
-    async (autoSubmittedFromTimer: boolean = false) => {
-      if (!activeBook || scopedQuestions.length === 0) return;
-      if (isAssessmentLocked) {
+  const handleSubmitQuestions = useCallback(
+    async (
+      targetQuestions: WorkbookQuestion[],
+      scopeKeyForOnce: string,
+      options: { isFullScope: boolean; autoSubmittedFromTimer?: boolean }
+    ) => {
+      if (!activeBook || targetQuestions.length === 0) return;
+      const autoSubmittedFromTimer = Boolean(options.autoSubmittedFromTimer);
+      const isAlreadyLocked = options.isFullScope
+        ? isCurrentScopeOnceSubmitted
+        : isCurrentPageOnceSubmitted;
+      if (isAssessmentLocked || (effectiveAttemptMode === 'once' && isAlreadyLocked)) {
         setNotice({
           type: 'error',
-          text: 'Bài kiểm tra này đã được nộp trước đó và chỉ cho phép làm 1 lượt.',
+          text: 'Phần bài này đã được nộp trước đó và đang ở chế độ khóa 1 lượt nộp.',
         });
         return;
       }
@@ -912,7 +1153,7 @@ export function StudentWorkbookView({
         effectiveMode === 'assessment' &&
         effectivePolicy.requireWorkImageForTLN
       ) {
-        const missingTlnPhoto = scopedQuestions.find((q) => {
+        const missingTlnPhoto = targetQuestions.find((q) => {
           if (q.type !== 'TLN') return false;
           const draft = draftInputs[q.id];
           const answeredText = Boolean(draft?.textAnswer?.trim() || draft?.scratchpad?.trim());
@@ -935,7 +1176,7 @@ export function StudentWorkbookView({
         const historyEvents: WorkbookModeHistoryEntry[] = [];
         let newlyGraded = 0;
 
-        for (const q of scopedQuestions) {
+        for (const q of targetQuestions) {
           const draft = draftInputs[q.id];
           if (!draft) continue;
           const check = gradeWorkbookQuestion(q, draft);
@@ -961,13 +1202,30 @@ export function StudentWorkbookView({
           }
         }
 
-        const assignId = activeAssignment?.id;
+        const assignId = options.isFullScope ? activeAssignment?.id : undefined;
         const nextSubmitted = assignId
           ? Array.from(new Set([...submittedAssignIds, assignId]))
           : submittedAssignIds;
         const nextInProgress = assignId
           ? inProgressAssignIds.filter((id) => id !== assignId)
           : inProgressAssignIds;
+
+        // Lock controls persistently when in single-attempt mode (attemptMode === 'once')
+        if (effectiveAttemptMode === 'once') {
+          const nextOnceMap: Record<string, OnceSubmittedEntry> = {
+            ...onceSubmittedMap,
+            [scopeKeyForOnce]: {
+              submitted: true,
+              submittedAtIso: new Date().toISOString(),
+              questionIds: targetQuestions.map((q) => q.id),
+            },
+          };
+          setOnceSubmittedMap(nextOnceMap);
+          saveLocalWorkbookMeta(studentKey, activeBook.id, {
+            attemptMode: effectiveMode === 'assessment' ? 'once' : attemptMode,
+            onceSubmittedMap: nextOnceMap,
+          });
+        }
 
         setAnswersByMode((prev) => ({ ...prev, [effectiveMode]: nextModeAnswers }));
         setSubmittedAssignIds(nextSubmitted);
@@ -978,18 +1236,18 @@ export function StudentWorkbookView({
           nextSubmitted,
           nextInProgress,
           historyEvents.slice(-40),
-          effectiveMode === 'assessment' && activeAssignment
+          effectiveMode === 'assessment' && activeAssignment && options.isFullScope
             ? activeAssignment.questionIds
             : undefined
         );
 
-        const scopeStats = computeWorkbookSummary(scopedQuestions, nextModeAnswers);
+        const stats = computeWorkbookSummary(targetQuestions, nextModeAnswers);
         if (newlyGraded > 0 && onWorkbookXpAwarded && !isTeacherPreview) {
           try {
             const xpAmount =
               effectiveMode === 'assessment'
-                ? Math.max(20, Math.min(80, scopeStats.totalCorrect * 10))
-                : Math.max(15, Math.min(60, scopeStats.totalCorrect * 8));
+                ? Math.max(20, Math.min(80, stats.totalCorrect * 10))
+                : Math.max(10, Math.min(60, stats.totalCorrect * 8));
             const outcome = awardXPAndUpdateStreak({
               studentKey,
               amount: xpAmount,
@@ -1002,13 +1260,14 @@ export function StudentWorkbookView({
           }
         }
 
+        const labelScope = options.isFullScope ? 'bài' : 'trang này';
         setNotice({
           type: 'success',
           text: autoSubmittedFromTimer
-            ? `Hết thời gian làm bài! Hệ thống đã tự động nộp bài kiểm tra (${scopeStats.totalAnswered}/${scopeStats.totalQuestions} câu · ${scopeStats.totalEarnedPoints}/${scopeStats.totalPossiblePoints} điểm).`
-            : effectiveMode === 'assessment'
-              ? `Đã nộp bài kiểm tra chốt (${scopeStats.totalAnswered}/${scopeStats.totalQuestions} câu · ${scopeStats.totalEarnedPoints}/${scopeStats.totalPossiblePoints} điểm).`
-              : `Đã lưu kết quả luyện tập (${scopeStats.totalAnswered}/${scopeStats.totalQuestions} câu · ${scopeStats.totalEarnedPoints}/${scopeStats.totalPossiblePoints} điểm).`,
+            ? `Hết thời gian! Đã tự động nộp bài (${stats.totalCorrect}/${stats.totalQuestions} câu đúng · ${stats.totalEarnedPoints}/${stats.totalPossiblePoints} điểm).`
+            : effectiveAttemptMode === 'once'
+              ? `Đã nộp ${labelScope} & khóa chỉnh sửa (${stats.totalCorrect}/${stats.totalQuestions} câu đúng · ${stats.totalEarnedPoints}/${stats.totalPossiblePoints} điểm).`
+              : `Đã chấm ${labelScope} (${stats.totalCorrect}/${stats.totalQuestions} câu đúng · ${stats.totalEarnedPoints}/${stats.totalPossiblePoints} điểm).`,
         });
       } catch (err) {
         setNotice({
@@ -1021,8 +1280,10 @@ export function StudentWorkbookView({
     },
     [
       activeBook,
-      scopedQuestions,
+      isCurrentScopeOnceSubmitted,
+      isCurrentPageOnceSubmitted,
       isAssessmentLocked,
+      effectiveAttemptMode,
       effectiveMode,
       effectivePolicy.requireWorkImageForTLN,
       draftInputs,
@@ -1030,13 +1291,31 @@ export function StudentWorkbookView({
       activeAssignment,
       submittedAssignIds,
       inProgressAssignIds,
+      onceSubmittedMap,
+      attemptMode,
+      studentKey,
       persistProgress,
       onWorkbookXpAwarded,
       isTeacherPreview,
-      studentKey,
       rewardState,
     ]
   );
+
+  const handleSubmitCurrentScope = useCallback(
+    async (autoSubmittedFromTimer: boolean = false) => {
+      await handleSubmitQuestions(scopedQuestions, currentScopeKey, {
+        isFullScope: true,
+        autoSubmittedFromTimer,
+      });
+    },
+    [handleSubmitQuestions, scopedQuestions, currentScopeKey]
+  );
+
+  const handleSubmitCurrentPage = useCallback(async () => {
+    await handleSubmitQuestions(activePageQuestions, currentPageScopeKey, {
+      isFullScope: false,
+    });
+  }, [handleSubmitQuestions, activePageQuestions, currentPageScopeKey]);
 
   // Countdown timer for timed assessment assignments
   useEffect(() => {
@@ -1091,7 +1370,7 @@ export function StudentWorkbookView({
   ]);
 
   const triggerPhotoUpload = (question: WorkbookQuestion) => {
-    if (isAssessmentLocked) return;
+    if (isQuestionLocked(question.id)) return;
     photoTargetQuestionRef.current = question;
     photoInputRef.current?.click();
   };
@@ -1100,7 +1379,7 @@ export function StudentWorkbookView({
     const file = e.target.files?.[0];
     e.target.value = '';
     const question = photoTargetQuestionRef.current;
-    if (!file || !question || isAssessmentLocked) return;
+    if (!file || !question || isQuestionLocked(question.id)) return;
 
     setUploadingPhotoId(question.id);
     setNotice(null);
@@ -1524,547 +1803,384 @@ export function StudentWorkbookView({
                     'repeating-linear-gradient(180deg, transparent 0px, transparent 31px, rgba(168,142,102,0.14) 31px, rgba(168,142,102,0.14) 32px)',
                 }}
               >
-                <div className="space-y-4">
-                  {/* Top Running Header + Compact Lesson/Type Filter */}
+                <div className="space-y-3">
+                  {/* Top Running Header + Compact Type Filter & Attempt Mode Switch */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
                     <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.07em] text-[#6B5439]">
-                      VỞ BÀI TẬP VẬT LÍ 12 · BÀI TẬP THỰC HÀNH
+                      VỞ BÀI TẬP VẬT LÍ 12 · {rightPaneMode === 'spread' ? 'TRANG TRÁI' : '5 CÂU / TRANG'}
                     </span>
 
-                    <div className="flex items-center gap-1">
-                      {(['all', 'TN', 'DS', 'TLN'] as const).map((t) => (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {/* Attempt Mode Toggle: unlimited vs once (locked) */}
+                      <div className="inline-flex items-center rounded-md border border-[#D4C4A6] bg-[#FAF3E4] p-0.5 text-[10px] font-extrabold">
                         <button
-                          key={t}
                           type="button"
-                          onClick={() => setTypeFilter(t)}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold cursor-pointer transition-colors ${
-                            typeFilter === t
+                          disabled={effectiveMode === 'assessment'}
+                          onClick={() => handleChangeAttemptMode('unlimited')}
+                          className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+                            effectiveAttemptMode === 'unlimited'
                               ? 'bg-[#19325A] text-white'
-                              : 'bg-[#F3E9D6] text-[#4A2611] hover:bg-[#E7D8BC]'
+                              : 'text-[#5B4B3A] hover:text-[#162B4D]'
                           }`}
                         >
-                          {t === 'all' ? 'Tất cả' : t}
+                          Nhiều lần
                         </button>
-                      ))}
+                        <button
+                          type="button"
+                          disabled={effectiveMode === 'assessment'}
+                          onClick={() => handleChangeAttemptMode('once')}
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                            effectiveAttemptMode === 'once'
+                              ? 'bg-rose-700 text-white'
+                              : 'text-[#5B4B3A] hover:text-[#162B4D]'
+                          }`}
+                          title="Chế độ 1 lượt nộp: sau khi nộp sẽ khóa đáp án và hiện badge ĐÚNG/SAI + đáp án + lý do ngắn"
+                        >
+                          <Lock className="w-2.5 h-2.5" />
+                          <span>1 lượt</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        {(['all', 'TN', 'DS', 'TLN'] as const).map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setTypeFilter(t)}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold cursor-pointer transition-colors ${
+                              typeFilter === t
+                                ? 'bg-[#19325A] text-white'
+                                : 'bg-[#F3E9D6] text-[#4A2611] hover:bg-[#E7D8BC]'
+                            }`}
+                          >
+                            {t === 'all' ? 'Tất cả' : t}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Lesson Selector + Question Quick Chips */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#FAF3E4]/85 border border-[#E2D3B7] rounded-xl px-3 py-2">
-                    <select
-                      aria-label="Chọn bài học Chương 3"
-                      value={lessonFilter}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setLessonFilter(val);
-                        const matchToc = CHAPTER3_TOC_LESSONS.find((t) => t.lessonKey === val);
-                        if (matchToc) jumpToPdfPage(matchToc.fromPage);
-                      }}
-                      className="flex-1 min-w-0 bg-transparent text-xs font-extrabold text-[#162B4D] focus:outline-none cursor-pointer"
-                    >
-                      <option value="all">
-                        Tất cả các bài (Bài 14 – Bài 19 · {activeBook?.questions.length || 0} câu tương tác)
-                      </option>
-                      {lessonsInBook.map((lesson) => {
-                        const lockInfo = getLockStateForLessonKey(lesson);
-                        const isLocked = Boolean(lockInfo && !lockInfo.isAccessible);
-                        return (
-                          <option key={lesson} value={lesson} disabled={isLocked}>
-                            {isLocked ? `🔒 ${lesson} (${lockInfo?.lockReason || 'Đang khóa'})` : lesson}
-                          </option>
-                        );
-                      })}
-                    </select>
-
-                    {/* Quick numbered question dots for current filter */}
-                    <div className="flex items-center gap-1 overflow-x-auto max-w-full py-0.5">
-                      {scopedQuestions.slice(0, 14).map((q, idx) => {
-                        const rec = answersMap[q.id];
-                        const isCur = currentQuestion?.id === q.id;
-                        let chipCls = 'bg-white border-[#D6C7AC] text-[#4A2611]';
-                        if (rec) {
-                          if (!canRevealCorrectness) {
-                            chipCls = 'bg-[#1D4ED8] border-[#1D4ED8] text-white';
-                          } else if (rec.isCorrect) {
-                            chipCls = 'bg-emerald-600 border-emerald-600 text-white';
-                          } else if (rec.isPartial) {
-                            chipCls = 'bg-amber-500 border-amber-500 text-white';
-                          } else if (rec.needsTeacherReview) {
-                            chipCls = 'bg-amber-100 border-amber-400 text-amber-900';
-                          } else {
-                            chipCls = 'bg-rose-600 border-rose-600 text-white';
+                  {/* Lesson Selector + Grouping Mode (5 câu / cụm vs theo trang PDF) */}
+                  <div className="space-y-2 bg-[#FAF3E4]/85 border border-[#E2D3B7] rounded-xl px-3 py-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <select
+                        aria-label="Chọn bài học Chương 3"
+                        value={lessonFilter}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setLessonFilter(val);
+                          const matchToc = CHAPTER3_TOC_LESSONS.find((t) => t.lessonKey === val);
+                          if (matchToc) {
+                            setCurrentPdfPage(matchToc.fromPage);
+                            setPageInputDraft(String(matchToc.fromPage));
                           }
-                        }
-                        const qLock = getLockStateForLessonKey(q.lesson);
-                        const isQLocked = Boolean(qLock && !qLock.isAccessible);
-                        return (
-                          <button
-                            key={q.id}
-                            type="button"
-                            disabled={isQLocked}
-                            onClick={() => selectQuestionAndSyncPage(q)}
-                            title={
-                              isQLocked
-                                ? `${q.id} — Đang khóa: ${qLock?.lockReason || ''}`
-                                : `${q.id} (Trang ${q.page})`
-                            }
-                            className={`w-6 h-6 rounded-md border text-[11px] font-extrabold tabular-nums shrink-0 transition-all ${
-                              isQLocked
-                                ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-not-allowed'
-                                : `cursor-pointer ${chipCls}`
-                            } ${isCur ? 'ring-2 ring-[#2563EB] ring-offset-1 scale-105' : ''}`}
-                          >
-                            {isQLocked ? '🔒' : idx + 1}
-                          </button>
-                        );
-                      })}
-                      {scopedQuestions.length > 14 && (
+                        }}
+                        className="flex-1 min-w-0 bg-transparent text-xs font-extrabold text-[#162B4D] focus:outline-none cursor-pointer"
+                      >
+                        <option value="all">
+                          Tất cả các bài (Bài 14 – Bài 19 · {activeBook?.questions.length || 0} câu)
+                        </option>
+                        {lessonsInBook.map((lesson) => {
+                          const lockInfo = getLockStateForLessonKey(lesson);
+                          const isLocked = Boolean(lockInfo && !lockInfo.isAccessible);
+                          return (
+                            <option key={lesson} value={lesson} disabled={isLocked}>
+                              {isLocked ? `🔒 ${lesson} (${lockInfo?.lockReason || 'Đang khóa'})` : lesson}
+                            </option>
+                          );
+                        })}
+                      </select>
+
+                      <div className="inline-flex items-center rounded-lg border border-[#D4C4A6] bg-white p-0.5 text-[10px] font-extrabold shrink-0 w-fit">
                         <button
                           type="button"
-                          onClick={() => setIsTocDrawerOpen(true)}
-                          className="px-2 h-6 rounded-md bg-[#F3E9D6] border border-[#D6C7AC] text-[10px] font-extrabold text-[#4A2611] shrink-0 cursor-pointer"
+                          onClick={() => setPageGroupingMode('cluster5')}
+                          className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                            pageGroupingMode === 'cluster5'
+                              ? 'bg-[#19325A] text-white'
+                              : 'text-[#5B4B3A] hover:text-[#162B4D]'
+                          }`}
                         >
-                          +{scopedQuestions.length - 14}
+                          Cụm 5 câu
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setPageGroupingMode('pdfPage')}
+                          className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                            pageGroupingMode === 'pdfPage'
+                              ? 'bg-[#19325A] text-white'
+                              : 'text-[#5B4B3A] hover:text-[#162B4D]'
+                          }`}
+                        >
+                          Theo trang PDF
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Quick Jump Bar by Cluster (5 câu) OR by PDF Page */}
+                    <div className="flex items-center gap-1 overflow-x-auto max-w-full pb-0.5">
+                      {pageGroupingMode === 'cluster5' ? (
+                        Array.from({ length: totalClusters }).map((_, cIdx) => {
+                          const start = cIdx * QUESTIONS_PER_CLUSTER + 1;
+                          const end = Math.min(
+                            scopedQuestions.length,
+                            (cIdx + 1) * QUESTIONS_PER_CLUSTER
+                          );
+                          const clusterQs = scopedQuestions.slice(start - 1, end);
+                          const answeredCount = clusterQs.filter((q) => Boolean(answersMap[q.id])).length;
+                          const clusterKey = `page:${currentScopeKey}:c${cIdx}`;
+                          const isClusterLocked = Boolean(onceSubmittedMap[clusterKey]?.submitted);
+                          const isCur = cIdx === safeClusterIndex;
+                          return (
+                            <button
+                              key={cIdx}
+                              type="button"
+                              onClick={() => {
+                                setClusterPageIndex(cIdx);
+                                const firstQ = clusterQs[0];
+                                if (firstQ) {
+                                  setSelectedQuestionId(firstQ.id);
+                                  if (firstQ.page) {
+                                    setCurrentPdfPage(firstQ.page);
+                                    setPageInputDraft(String(firstQ.page));
+                                  }
+                                }
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-extrabold tabular-nums shrink-0 cursor-pointer transition-all ${
+                                isCur
+                                  ? 'bg-[#19325A] border-[#19325A] text-white shadow-2xs'
+                                  : isClusterLocked
+                                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                                    : answeredCount === clusterQs.length && clusterQs.length > 0
+                                      ? 'bg-blue-50 border-blue-300 text-blue-900'
+                                      : 'bg-white border-[#D6C7AC] text-[#4A2611] hover:bg-[#FFFBF2]'
+                              }`}
+                            >
+                              {isClusterLocked && <Lock className="w-2.5 h-2.5" />}
+                              <span>
+                                C{start}–{end}
+                              </span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        availablePdfPages.slice(0, 40).map(({ page, count }) => {
+                          const isCur = currentPdfPage === page;
+                          const pKey = `page:${currentScopeKey}:p${page}`;
+                          const isPageLocked = Boolean(onceSubmittedMap[pKey]?.submitted);
+                          return (
+                            <button
+                              key={page}
+                              type="button"
+                              onClick={() => {
+                                setCurrentPdfPage(page);
+                                setPageInputDraft(String(page));
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-extrabold tabular-nums shrink-0 cursor-pointer transition-all ${
+                                isCur
+                                  ? 'bg-[#19325A] border-[#19325A] text-white shadow-2xs'
+                                  : isPageLocked
+                                    ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                                    : 'bg-white border-[#D6C7AC] text-[#4A2611] hover:bg-[#FFFBF2]'
+                              }`}
+                            >
+                              {isPageLocked && <Lock className="w-2.5 h-2.5" />}
+                              <span>
+                                Tr.{page} ({count})
+                              </span>
+                            </button>
+                          );
+                        })
                       )}
                     </div>
                   </div>
 
-                  {/* PDF-Authentic Section Banner */}
-                  <div className="text-center py-1.5 border-b-2 border-[#19325A]/20">
-                    <div className="text-base sm:text-lg font-black tracking-tight text-[#19325A]">
-                      PHẦN LÀM BÀI TẬP
-                    </div>
-                    <div className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#8B5A2B]">
-                      {currentQuestion
-                        ? `${currentQuestion.type === 'TN' ? 'PHẦN I · TRẮC NGHIỆM' : currentQuestion.type === 'DS' ? 'PHẦN II · ĐÚNG / SAI' : 'PHẦN III · TRẢ LỜI NGẮN'} · ${currentQuestion.topic}`
-                        : 'CHỌN BÀI TẬP TỪ MỤC LỤC'}
-                    </div>
-                  </div>
+                  {/* Submission Summary Bar + "Chỉ xem câu sai" Filter */}
+                  {activePageQuestions.length > 0 &&
+                    (isCurrentPageOnceSubmitted ||
+                      (canRevealCorrectness && activePageSummary.totalAnswered > 0)) && (
+                      <div className="rounded-xl border border-[#C7B89E] bg-gradient-to-r from-[#FAF4E5] to-[#FFFDF7] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-extrabold text-[#162B4D] tabular-nums">
+                          {isCurrentPageOnceSubmitted && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-900 text-[10px] font-black uppercase">
+                              <Lock className="w-2.5 h-2.5" />
+                              Đã nộp · 1 lượt
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-1 text-emerald-800">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Đúng {activePageSummary.totalCorrect}/{activePageSummary.totalQuestions} câu
+                          </span>
+                          <span className="text-[#19325A]">
+                            Điểm: {activePageSummary.totalEarnedPoints}/
+                            {activePageSummary.totalPossiblePoints} đ
+                          </span>
+                        </div>
 
-                  {!currentQuestion ? (
+                        <button
+                          type="button"
+                          onClick={() => setOnlyWrongFilter((prev) => !prev)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer transition-colors ${
+                            onlyWrongFilter
+                              ? 'bg-rose-600 border-rose-700 text-white'
+                              : 'bg-white border-rose-300 text-rose-800 hover:bg-rose-50'
+                          }`}
+                        >
+                          <Filter className="w-3 h-3" />
+                          <span>
+                            {onlyWrongFilter
+                              ? `Đang lọc câu sai (${activePageWrongCount})`
+                              : `Chỉ xem câu sai (${activePageWrongCount})`}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                  {/* Question Cards List on Left Notebook Page */}
+                  {activePageQuestions.length === 0 ? (
                     <div className="py-10 text-center space-y-2.5">
                       <FileText className="w-8 h-8 text-[#9A5B13]/60 mx-auto" />
                       <div className="text-sm font-bold text-[#162B4D]">
-                        Không có câu hỏi tương tác khớp bộ lọc
+                        {pageGroupingMode === 'pdfPage'
+                          ? `Trang PDF ${currentPdfPage} chưa có câu hỏi tương tác`
+                          : 'Không có câu hỏi tương tác khớp bộ lọc'}
                       </div>
                       <button
                         type="button"
                         onClick={() => {
-                          setLessonFilter('all');
-                          setTypeFilter('all');
-                          setScopeMode('all');
+                          if (pageGroupingMode === 'pdfPage' && availablePdfPages.length > 0) {
+                            const nearest = availablePdfPages[0].page;
+                            setCurrentPdfPage(nearest);
+                            setPageInputDraft(String(nearest));
+                          } else {
+                            setLessonFilter('all');
+                            setTypeFilter('all');
+                            setScopeMode('all');
+                          }
                         }}
                         className="px-3.5 py-1.5 rounded-lg bg-[#19325A] text-white text-xs font-bold cursor-pointer"
                       >
-                        Xem toàn bộ vở bài tập
+                        {pageGroupingMode === 'pdfPage' && availablePdfPages.length > 0
+                          ? `Nhảy tới trang PDF ${availablePdfPages[0].page}`
+                          : 'Xem toàn bộ vở bài tập'}
                       </button>
                     </div>
-                  ) : currentQuestionLock && !currentQuestionLock.isAccessible ? (
-                    <div className="py-10 px-4 text-center rounded-2xl bg-[#F3EFE6]/90 border-2 border-dashed border-[#D8CCB8] space-y-3">
-                      <div className="w-12 h-12 rounded-2xl bg-white border border-[#D8CCB8] flex items-center justify-center mx-auto text-slate-600 shadow-2xs">
-                        <Lock className="w-6 h-6" />
+                  ) : displayedPageQuestions.length === 0 ? (
+                    <div className="py-8 text-center rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                      <CheckCircle2 className="w-7 h-7 text-emerald-600 mx-auto" />
+                      <div className="text-sm font-extrabold text-emerald-950">
+                        Tuyệt vời! Không có câu sai nào trên trang này.
                       </div>
-                      <div className="text-sm font-black text-[#162B4D]">
-                        Nội dung đang khóa tuần tự ({currentQuestion.lesson})
-                      </div>
-                      <p className="text-xs font-semibold text-[#5B4B3A] max-w-md mx-auto">
-                        {currentQuestionLock.lockReason}
-                      </p>
                       <button
                         type="button"
-                        onClick={() => setShowRoadmapPanel(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#7E22CE] to-[#DB2777] text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                        onClick={() => setOnlyWrongFilter(false)}
+                        className="px-3 py-1 rounded-lg bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                       >
-                        <span>Mở lộ trình để vá lỗ hổng / chốt nấc</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        Hiển thị lại tất cả câu
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-4">
-                      {/* PDF-Faithful Yellow Question Code Tag & Points Row */}
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="inline-flex items-center gap-2">
-                          <span className="px-2.5 py-1 rounded-md bg-[#FEF08A] border border-[#CA8A04] text-[#422006] text-xs font-black tracking-wide tabular-nums shadow-2xs">
-                            {currentQuestion.id}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => jumpToPdfPage(currentQuestion.page)}
-                            className="text-xs font-bold text-[#1D4ED8] hover:underline tabular-nums cursor-pointer"
-                            title="Đồng bộ tới đúng trang PDF gốc"
-                          >
-                            Trang {currentQuestion.page} PDF →
-                          </button>
-                        </div>
-
-                        <span className="text-xs font-extrabold text-[#5B4B3A] tabular-nums">
-                          Câu {activeQuestionIndex + 1}/{scopedQuestions.length} ·{' '}
-                          {currentQuestion.points} điểm
-                        </span>
-                      </div>
-
-                      {/* Question Prompt */}
-                      <div className="text-[15px] sm:text-base font-semibold text-[#162B4D] leading-relaxed bg-white/75 rounded-xl px-3.5 py-3 border border-[#E6DAC2]">
-                        <MathText text={currentQuestion.prompt} />
-                      </div>
-
-                      {currentQuestion.imageUrl && (
-                        <div className="rounded-xl border border-[#DFD2BA] bg-white p-2.5 w-fit">
-                          <img
-                            src={currentQuestion.imageUrl}
-                            alt={`Hình minh họa ${currentQuestion.id}`}
-                            className="max-h-56 rounded-lg object-contain cursor-zoom-in"
-                            onClick={() => setZoomImageUrl(currentQuestion.imageUrl || null)}
+                    <div className="space-y-3">
+                      {leftPageQuestions.map((q) => {
+                        const globalIdx = scopedQuestions.findIndex((item) => item.id === q.id);
+                        const lockInfo = getLockStateForLessonKey(q.lesson);
+                        const isLessonLocked = Boolean(lockInfo && !lockInfo.isAccessible);
+                        const qLocked = isQuestionLocked(q.id);
+                        return (
+                          <WorkbookQuestionCard
+                            key={q.id}
+                            question={q}
+                            displayIndex={globalIdx >= 0 ? globalIdx + 1 : 1}
+                            totalScopedCount={scopedQuestions.length}
+                            draft={draftInputs[q.id]}
+                            savedRecord={answersMap[q.id]}
+                            isLocked={qLocked}
+                            isSubmittedLocked={qLocked && !isLessonLocked}
+                            canRevealCorrectness={canRevealCorrectness}
+                            showComparisonFeedback={isCurrentPageOnceSubmitted}
+                            effectiveMode={effectiveMode}
+                            requireWorkImageForTLN={effectivePolicy.requireWorkImageForTLN}
+                            isSaving={savingQuestionId === q.id}
+                            isUploadingPhoto={uploadingPhotoId === q.id}
+                            lessonLockReason={isLessonLocked ? lockInfo?.lockReason || 'Đang khóa' : null}
+                            onOpenRoadmap={() => setShowRoadmapPanel(true)}
+                            onJumpToPdfPage={jumpToPdfPage}
+                            onUpdateDraft={updateDraft}
+                            onSaveSingle={(item) => void handleSaveSingleQuestion(item)}
+                            onTriggerPhotoUpload={triggerPhotoUpload}
+                            onZoomImage={(url) => setZoomImageUrl(url)}
                           />
-                        </div>
-                      )}
-
-                      {/* ===== TYPE: TN (4 Choices + Authentic [ ] A B C D Strip) ===== */}
-                      {currentQuestion.type === 'TN' && (
-                        <div className="space-y-2.5">
-                          <div className="space-y-2">
-                            {(currentQuestion.options || []).map((opt, idx) => {
-                              const letter =
-                                ['A', 'B', 'C', 'D'][idx] ||
-                                opt.trim()[0]?.toUpperCase() ||
-                                'A';
-                              const draftOption =
-                                draftInputs[currentQuestion.id]?.selectedOption || '';
-                              const isSelected = draftOption === letter;
-                              const correctKeySet = parseOptionLetterSet(
-                                typeof currentQuestion.answerKey === 'string'
-                                  ? currentQuestion.answerKey
-                                  : ''
-                              );
-
-                              let optionCls =
-                                'border-[#D7C9AF] bg-white/90 hover:border-[#1D4ED8] text-[#162B4D]';
-                              if (canRevealCorrectness && currentSavedRecord && isSelected) {
-                                optionCls = currentSavedRecord.isCorrect
-                                  ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
-                                  : 'border-rose-500 bg-rose-50 text-rose-950';
-                              } else if (
-                                canRevealCorrectness &&
-                                currentSavedRecord &&
-                                correctKeySet !== 'PENDING' &&
-                                correctKeySet.includes(letter)
-                              ) {
-                                optionCls =
-                                  'border-emerald-500 bg-emerald-50/70 text-emerald-950';
-                              } else if (isSelected) {
-                                optionCls =
-                                  'border-[#1D4ED8] bg-blue-50/85 text-[#1E3A8A] ring-1 ring-[#1D4ED8]';
-                              }
-
-                              return (
-                                <button
-                                  key={letter}
-                                  type="button"
-                                  disabled={isAssessmentLocked}
-                                  onClick={() =>
-                                    updateDraft(currentQuestion.id, { selectedOption: letter })
-                                  }
-                                  className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-sm font-medium transition-all flex items-start gap-2.5 ${optionCls} ${
-                                    isAssessmentLocked ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'
-                                  }`}
-                                >
-                                  <span
-                                    className={`w-6 h-6 rounded-md text-xs font-black flex items-center justify-center shrink-0 mt-0.5 border ${
-                                      isSelected
-                                        ? 'bg-[#19325A] border-[#19325A] text-white'
-                                        : 'bg-[#FAF3E4] border-[#D6C7AC] text-[#4A2611]'
-                                    }`}
-                                  >
-                                    {letter}
-                                  </span>
-                                  <span className="flex-1 leading-relaxed">
-                                    <MathText text={opt.replace(/^[A-D]\.\s*/i, '')} />
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {/* Printed Worksheet Answer Box Strip: [ ] A  [ ] B  [ ] C  [ ] D */}
-                          <div className="rounded-lg bg-[#FAF3E4] border border-[#D9CAAE] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-[#19325A]">
-                            <span>Tô đáp án phiếu:</span>
-                            <div className="flex items-center gap-3">
-                              {['A', 'B', 'C', 'D'].map((letter) => {
-                                const isSelected =
-                                  (draftInputs[currentQuestion.id]?.selectedOption || '') ===
-                                  letter;
-                                return (
-                                  <button
-                                    key={letter}
-                                    type="button"
-                                    onClick={() =>
-                                      updateDraft(currentQuestion.id, { selectedOption: letter })
-                                    }
-                                    className="inline-flex items-center gap-1.5 cursor-pointer"
-                                  >
-                                    <span
-                                      className={`w-4 h-4 rounded-xs border flex items-center justify-center text-[10px] ${
-                                        isSelected
-                                          ? 'bg-[#19325A] border-[#19325A] text-white'
-                                          : 'bg-white border-[#8C7454]'
-                                      }`}
-                                    >
-                                      {isSelected ? '✓' : ''}
-                                    </span>
-                                    <span>{letter}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* ===== TYPE: DS (Printed 4-Column Interactive Table) ===== */}
-                      {currentQuestion.type === 'DS' && (
-                        <div className="space-y-2.5">
-                          <div className="text-[11px] font-bold text-[#6E563B]">
-                            Thang điểm GDPT 2018: 1 ý = 0.1 · 2 ý = 0.25 · 3 ý = 0.5 · 4 ý = 1.0 điểm
-                          </div>
-                          <div className="overflow-x-auto rounded-xl border border-[#C7B89E] bg-white">
-                            <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                              <thead>
-                                <tr className="bg-[#EFE3CC] text-[#19325A] border-b border-[#C7B89E]">
-                                  <th className="px-2.5 py-2 font-black text-center w-10">Ý</th>
-                                  <th className="px-3 py-2 font-black">Nội dung mệnh đề</th>
-                                  <th className="px-2.5 py-2 font-black text-center w-14">Đúng</th>
-                                  <th className="px-2.5 py-2 font-black text-center w-14">Sai</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-[#E7DCC7]">
-                                {(currentQuestion.subQuestions || []).map((sub, idx) => {
-                                  const tfArr = draftInputs[currentQuestion.id]?.tfAnswers || [
-                                    null,
-                                    null,
-                                    null,
-                                    null,
-                                  ];
-                                  const val = tfArr[idx];
-                                  const expectedArr = Array.isArray(currentQuestion.answerKey)
-                                    ? currentQuestion.answerKey
-                                    : [];
-                                  const expectedVal = expectedArr[idx];
-
-                                  const setSubChoice = (choice: boolean) => {
-                                    const next = [...tfArr];
-                                    while (next.length < 4) next.push(null);
-                                    next[idx] = choice;
-                                    updateDraft(currentQuestion.id, { tfAnswers: next });
-                                  };
-
-                                  return (
-                                    <tr key={sub.id} className="hover:bg-[#FFFBF2]">
-                                      <td className="px-2.5 py-2.5 text-center font-black text-[#19325A] align-top">
-                                        {sub.id})
-                                      </td>
-                                      <td className="px-3 py-2.5 text-[#162B4D] leading-relaxed align-top">
-                                        <MathText text={sub.text} />
-                                      </td>
-                                      <td className="px-2 py-2.5 text-center align-middle">
-                                        <button
-                                          type="button"
-                                          disabled={isAssessmentLocked}
-                                          aria-label={`Ý ${sub.id} Đúng`}
-                                          onClick={() => setSubChoice(true)}
-                                          className={`w-7 h-7 rounded-md border inline-flex items-center justify-center font-black text-xs transition-colors ${
-                                            isAssessmentLocked ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'
-                                          } ${
-                                            val === true
-                                              ? canRevealCorrectness && currentSavedRecord && expectedVal === false
-                                                ? 'bg-rose-100 border-rose-500 text-rose-800'
-                                                : 'bg-[#1D4ED8] border-[#1D4ED8] text-white'
-                                              : 'bg-[#FAF6EC] border-[#BFA988] text-transparent hover:border-[#1D4ED8]'
-                                          }`}
-                                        >
-                                          ✓
-                                        </button>
-                                      </td>
-                                      <td className="px-2 py-2.5 text-center align-middle">
-                                        <button
-                                          type="button"
-                                          disabled={isAssessmentLocked}
-                                          aria-label={`Ý ${sub.id} Sai`}
-                                          onClick={() => setSubChoice(false)}
-                                          className={`w-7 h-7 rounded-md border inline-flex items-center justify-center font-black text-xs transition-colors ${
-                                            isAssessmentLocked ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'
-                                          } ${
-                                            val === false
-                                              ? canRevealCorrectness && currentSavedRecord && expectedVal === true
-                                                ? 'bg-rose-100 border-rose-500 text-rose-800'
-                                                : 'bg-rose-600 border-rose-600 text-white'
-                                              : 'bg-[#FAF6EC] border-[#BFA988] text-transparent hover:border-rose-500'
-                                          }`}
-                                        >
-                                          ✕
-                                        </button>
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* ===== TYPE: TLN (Ruled Scratchpad + ĐÁP SỐ Box + Drive Upload) ===== */}
-                      {currentQuestion.type === 'TLN' && (
-                        <div className="space-y-3">
-                          <div className="rounded-xl border border-[#C7B89E] bg-[#FFFDF9] p-3.5 space-y-2">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[11px] font-black uppercase tracking-wider text-[#19325A]">
-                                ✎ BÀI LÀM (Tóm tắt công thức &amp; biến đổi)
-                              </span>
-                              <button
-                                type="button"
-                                disabled={isAssessmentLocked || uploadingPhotoId === currentQuestion.id}
-                                onClick={() => triggerPhotoUpload(currentQuestion)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#1D4ED8]/35 bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] text-[11px] font-bold cursor-pointer disabled:opacity-60"
-                              >
-                                {uploadingPhotoId === currentQuestion.id ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : (
-                                  <Camera className="w-3.5 h-3.5" />
-                                )}
-                                <span>
-                                  {uploadingPhotoId === currentQuestion.id
-                                    ? 'Đang tải...'
-                                    : effectiveMode === 'assessment' && effectivePolicy.requireWorkImageForTLN
-                                      ? 'Chụp / Tải ảnh (Bắt buộc)'
-                                      : 'Chụp / Tải ảnh'}
-                                </span>
-                              </button>
-                            </div>
-                            <textarea
-                              rows={3}
-                              disabled={isAssessmentLocked}
-                              value={draftInputs[currentQuestion.id]?.scratchpad || ''}
-                              onChange={(e) =>
-                                updateDraft(currentQuestion.id, { scratchpad: e.target.value })
-                              }
-                              placeholder="Viết tóm tắt công thức (vd: F = B·I·l·sin α)..."
-                              className="w-full px-3 py-2 rounded-lg border border-[#E2D6BE] bg-[#FFFDF6] disabled:bg-slate-100 text-xs sm:text-sm text-[#162B4D] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 leading-6"
-                            />
-
-                            {/* ĐÁP SỐ Box */}
-                            <div className="pt-1 flex flex-col sm:flex-row sm:items-center gap-2">
-                              <span className="text-xs font-black uppercase tracking-wide text-[#9A3412] shrink-0">
-                                ĐÁP SỐ:
-                              </span>
-                              <div className="flex items-center gap-2 flex-1">
-                                <input
-                                  type="text"
-                                  disabled={isAssessmentLocked}
-                                  value={draftInputs[currentQuestion.id]?.textAnswer || ''}
-                                  onChange={(e) =>
-                                    updateDraft(currentQuestion.id, { textAnswer: e.target.value })
-                                  }
-                                  placeholder="Nhập số (vd: 0,08 hoặc 8)"
-                                  className="flex-1 min-w-0 px-3 py-2 rounded-lg border-2 border-[#19325A]/45 bg-white disabled:bg-slate-100 text-sm sm:text-base font-extrabold text-[#162B4D] tabular-nums focus:outline-none focus:border-[#2563EB]"
-                                />
-                                {currentQuestion.unit && (
-                                  <span className="px-3 py-2 rounded-lg bg-[#F5E7CE] border border-[#D9BC8A] text-xs sm:text-sm font-black text-[#4A2611]">
-                                    {currentQuestion.unit}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            {typeof currentQuestion.answerKey === 'string' &&
-                              currentQuestion.answerKey.includes('|') && (
-                                <div className="text-[11px] font-semibold text-[#1E3A8A] bg-blue-50/70 border border-blue-200 rounded-lg px-2.5 py-1.5">
-                                  Câu nhiều ý: ngăn cách từng đáp số bằng dấu <code className="font-black">|</code> (ví dụ: <code className="font-bold">0,18 | 0 | 0,13</code>).
-                                </div>
-                              )}
-                            {currentQuestion.tolerance !== undefined && (
-                              <div className="text-[11px] font-semibold text-[#6E563B]">
-                                Hệ thống tự chấm với sai số cho phép ±{currentQuestion.tolerance}
-                              </div>
-                            )}
-
-                            {draftInputs[currentQuestion.id]?.imageUrl && (
-                              <div className="pt-1 flex items-center gap-2 text-xs font-bold text-emerald-800">
-                                <ImageIcon className="w-3.5 h-3.5 text-emerald-700" />
-                                <span>Đã lưu ảnh bài giải trên Drive</span>
-                                {isRemoteHttpUrl(draftInputs[currentQuestion.id]?.imageUrl) && (
-                                  <a
-                                    href={draftInputs[currentQuestion.id]?.imageUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1 underline text-[#2563EB]"
-                                  >
-                                    <span>Mở ảnh</span>
-                                    <ExternalLink className="w-3 h-3" />
-                                  </a>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
 
-                {/* Left Page Footer: Page Number + Question Prev/Next + Save CTA */}
-                {currentQuestion && (
-                  <div className="mt-5 pt-3 border-t border-[#D8CBB2] flex flex-wrap items-center justify-between gap-2.5">
+                {/* Left Page Footer: Cluster/Page Prev-Next + Submit Page CTA */}
+                {scopedQuestions.length > 0 && (
+                  <div className="mt-4 pt-3 border-t border-[#D8CBB2] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={activeQuestionIndex <= 0}
+                        disabled={
+                          pageGroupingMode === 'cluster5'
+                            ? safeClusterIndex <= 0
+                            : currentPdfPage <= 1
+                        }
                         onClick={() => {
-                          if (activeQuestionIndex > 0) {
-                            selectQuestionAndSyncPage(scopedQuestions[activeQuestionIndex - 1]);
+                          if (pageGroupingMode === 'cluster5') {
+                            setClusterPageIndex((prev) => Math.max(0, prev - 1));
+                          } else {
+                            jumpToPdfPage(currentPdfPage - 1);
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#D6C7AC] bg-white hover:bg-[#F7EFE0] disabled:opacity-45 text-xs font-bold text-[#162B4D] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#D6C7AC] bg-white hover:bg-[#F7EFE0] disabled:opacity-45 text-xs font-bold text-[#162B4D] cursor-pointer"
                       >
                         <ArrowLeft className="w-3.5 h-3.5" />
-                        <span>Câu trước</span>
+                        <span>{pageGroupingMode === 'cluster5' ? 'Cụm trước' : 'Trang trước'}</span>
                       </button>
                       <button
                         type="button"
                         disabled={
-                          activeQuestionIndex < 0 ||
-                          activeQuestionIndex >= scopedQuestions.length - 1
+                          pageGroupingMode === 'cluster5'
+                            ? safeClusterIndex >= totalClusters - 1
+                            : currentPdfPage >= totalBookPages
                         }
                         onClick={() => {
-                          if (activeQuestionIndex < scopedQuestions.length - 1) {
-                            selectQuestionAndSyncPage(scopedQuestions[activeQuestionIndex + 1]);
+                          if (pageGroupingMode === 'cluster5') {
+                            setClusterPageIndex((prev) => Math.min(totalClusters - 1, prev + 1));
+                          } else {
+                            jumpToPdfPage(currentPdfPage + 1);
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#D6C7AC] bg-white hover:bg-[#F7EFE0] disabled:opacity-45 text-xs font-bold text-[#162B4D] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#D6C7AC] bg-white hover:bg-[#F7EFE0] disabled:opacity-45 text-xs font-bold text-[#162B4D] cursor-pointer"
                       >
-                        <span>Câu tiếp</span>
+                        <span>{pageGroupingMode === 'cluster5' ? 'Cụm tiếp' : 'Trang sau'}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
 
                     <button
                       type="button"
-                      disabled={isAssessmentLocked || savingQuestionId === currentQuestion.id}
-                      onClick={() => void handleSaveSingleQuestion(currentQuestion)}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#19325A] hover:bg-[#1E40AF] disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold shadow-xs cursor-pointer transition-colors"
+                      disabled={
+                        isCurrentPageOnceSubmitted ||
+                        submittingAssignment ||
+                        activePageQuestions.length === 0
+                      }
+                      onClick={() => void handleSubmitCurrentPage()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#19325A] hover:bg-[#1E40AF] disabled:opacity-55 text-white text-xs font-extrabold shadow-xs cursor-pointer transition-colors"
                     >
-                      {savingQuestionId === currentQuestion.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : isAssessmentLocked ? (
-                        <Lock className="w-4 h-4" />
+                      {submittingAssignment ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : isCurrentPageOnceSubmitted ? (
+                        <Lock className="w-3.5 h-3.5" />
                       ) : (
-                        <Save className="w-4 h-4" />
+                        <Send className="w-3.5 h-3.5" />
                       )}
                       <span>
-                        {isAssessmentLocked
-                          ? 'Đã khóa sau nộp'
-                          : effectiveMode === 'assessment'
-                            ? 'Lưu câu này'
-                            : 'Chấm & Lưu câu này'}
+                        {isCurrentPageOnceSubmitted
+                          ? 'Đã nộp trang này'
+                          : `Nộp trang này (${activePageQuestions.length} câu)`}
                       </span>
                     </button>
                   </div>
@@ -2099,7 +2215,7 @@ export function StudentWorkbookView({
                     <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.07em] text-[#6B5439]">
                       {rightPaneMode === 'pdf'
                         ? `PHIẾU BÀI TẬP GỐC PDF · TRANG ${currentPdfPage}/${totalBookPages}`
-                        : 'XEM TRƯỚC CÂU KẾ TIẾP & MỤC LỤC BÀI'}
+                        : 'TRANG PHẢI · TIẾP TỤC BÀI TẬP'}
                     </span>
 
                     <div className="flex items-center gap-1.5">
@@ -2155,58 +2271,68 @@ export function StudentWorkbookView({
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {nextQuestionPreview ? (
-                        <div className="rounded-xl border border-[#D4C5AA] bg-white/90 p-4 space-y-2.5 shadow-2xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="px-2 py-0.5 rounded bg-[#FEF08A] border border-[#CA8A04] text-[#422006] text-[11px] font-black tabular-nums">
-                              CÂU KẾ TIẾP · {nextQuestionPreview.id}
-                            </span>
-                            <span className="text-[11px] font-bold text-[#6E563B] tabular-nums">
-                              Trang {nextQuestionPreview.page} · {nextQuestionPreview.points} đ
-                            </span>
-                          </div>
-                          <div className="text-xs sm:text-sm font-semibold text-[#162B4D] leading-relaxed line-clamp-4">
-                            <MathText text={nextQuestionPreview.prompt} />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => selectQuestionAndSyncPage(nextQuestionPreview)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#19325A] text-white text-xs font-bold cursor-pointer"
-                          >
-                            <span>Chuyển sang làm câu này</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : null}
+                      {rightPageQuestions.map((q) => {
+                        const globalIdx = scopedQuestions.findIndex((item) => item.id === q.id);
+                        const lockInfo = getLockStateForLessonKey(q.lesson);
+                        const isLessonLocked = Boolean(lockInfo && !lockInfo.isAccessible);
+                        const qLocked = isQuestionLocked(q.id);
+                        return (
+                          <WorkbookQuestionCard
+                            key={q.id}
+                            question={q}
+                            displayIndex={globalIdx >= 0 ? globalIdx + 1 : 1}
+                            totalScopedCount={scopedQuestions.length}
+                            draft={draftInputs[q.id]}
+                            savedRecord={answersMap[q.id]}
+                            isLocked={qLocked}
+                            isSubmittedLocked={qLocked && !isLessonLocked}
+                            canRevealCorrectness={canRevealCorrectness}
+                            showComparisonFeedback={isCurrentPageOnceSubmitted}
+                            effectiveMode={effectiveMode}
+                            requireWorkImageForTLN={effectivePolicy.requireWorkImageForTLN}
+                            isSaving={savingQuestionId === q.id}
+                            isUploadingPhoto={uploadingPhotoId === q.id}
+                            lessonLockReason={isLessonLocked ? lockInfo?.lockReason || 'Đang khóa' : null}
+                            onOpenRoadmap={() => setShowRoadmapPanel(true)}
+                            onJumpToPdfPage={jumpToPdfPage}
+                            onUpdateDraft={updateDraft}
+                            onSaveSingle={(item) => void handleSaveSingleQuestion(item)}
+                            onTriggerPhotoUpload={triggerPhotoUpload}
+                            onZoomImage={(url) => setZoomImageUrl(url)}
+                          />
+                        );
+                      })}
 
                       {/* Compact Chapter 3 Lesson Index inside Right Spread */}
-                      <div className="rounded-xl border border-[#D9CAAE] bg-white/85 p-3.5 space-y-2">
-                        <div className="text-xs font-black uppercase tracking-wide text-[#19325A]">
-                          Mục lục nhanh Chương 3 (145 trang PDF)
+                      {rightPageQuestions.length <= 2 && (
+                        <div className="rounded-xl border border-[#D9CAAE] bg-white/85 p-3 space-y-2">
+                          <div className="text-[11px] font-black uppercase tracking-wide text-[#19325A]">
+                            Mục lục nhanh Chương 3 (145 trang PDF)
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                            {CHAPTER3_TOC_LESSONS.map((toc) => (
+                              <button
+                                key={toc.shortCode}
+                                type="button"
+                                onClick={() => handleSelectTocLesson(toc.lessonKey, toc.fromPage)}
+                                className={`text-left px-2.5 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
+                                  lessonFilter === toc.lessonKey
+                                    ? 'bg-[#EEF2FF] border-[#2563EB] text-[#1E3A8A]'
+                                    : 'bg-[#FAF6EC] border-[#E3D6BF] text-[#4A2611] hover:bg-white'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between font-extrabold">
+                                  <span>{toc.shortCode}</span>
+                                  <span className="tabular-nums text-[10px] text-[#8B5A2B]">
+                                    Tr. {toc.fromPage}–{toc.toPage}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] opacity-85 truncate">{toc.title}</div>
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          {CHAPTER3_TOC_LESSONS.map((toc) => (
-                            <button
-                              key={toc.shortCode}
-                              type="button"
-                              onClick={() => handleSelectTocLesson(toc.lessonKey, toc.fromPage)}
-                              className={`text-left px-2.5 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
-                                lessonFilter === toc.lessonKey
-                                  ? 'bg-[#EEF2FF] border-[#2563EB] text-[#1E3A8A]'
-                                  : 'bg-[#FAF6EC] border-[#E3D6BF] text-[#4A2611] hover:bg-white'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between font-extrabold">
-                                <span>{toc.shortCode}</span>
-                                <span className="tabular-nums text-[11px] text-[#8B5A2B]">
-                                  Tr. {toc.fromPage}–{toc.toPage}
-                                </span>
-                              </div>
-                              <div className="text-[11px] opacity-85 truncate">{toc.title}</div>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2396,29 +2522,53 @@ export function StudentWorkbookView({
             </button>
           </div>
 
-          <button
-            type="button"
-            disabled={isAssessmentLocked || submittingAssignment || scopedQuestions.length === 0}
-            onClick={() => void handleSubmitCurrentScope(false)}
-            className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#E67E22] to-[#D97706] hover:brightness-105 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold shadow-sm cursor-pointer whitespace-nowrap transition-all"
-          >
-            {submittingAssignment ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : isAssessmentLocked ? (
-              <Lock className="w-4 h-4" />
-            ) : (
-              <Send className="w-4 h-4" />
-            )}
-            <span>
-              {isAssessmentLocked
-                ? 'Đã nộp bài kiểm tra (1/1 lượt)'
-                : activeAssignment
-                  ? effectiveMode === 'assessment'
-                    ? 'Nộp bài kiểm tra chốt'
-                    : 'Lưu & Chấm bài luyện tập'
-                  : 'Nộp vở bài tập & Chấm điểm ngay'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={
+                isCurrentPageOnceSubmitted ||
+                submittingAssignment ||
+                activePageQuestions.length === 0
+              }
+              onClick={() => void handleSubmitCurrentPage()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full border border-[#19325A]/30 bg-[#EEF2F9] hover:bg-[#DCE7F8] disabled:opacity-50 text-[#19325A] text-xs font-extrabold cursor-pointer whitespace-nowrap transition-colors"
+            >
+              {isCurrentPageOnceSubmitted ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              )}
+              <span>{isCurrentPageOnceSubmitted ? 'Đã nộp trang' : 'Nộp trang này'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={
+                isCurrentScopeOnceSubmitted ||
+                submittingAssignment ||
+                scopedQuestions.length === 0
+              }
+              onClick={() => void handleSubmitCurrentScope(false)}
+              className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2 rounded-full bg-gradient-to-r from-[#F59E0B] via-[#E67E22] to-[#D97706] hover:brightness-105 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold shadow-sm cursor-pointer whitespace-nowrap transition-all"
+            >
+              {submittingAssignment ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isCurrentScopeOnceSubmitted ? (
+                <Lock className="w-4 h-4" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              <span>
+                {isCurrentScopeOnceSubmitted
+                  ? 'Đã nộp bài (1/1 lượt)'
+                  : activeAssignment
+                    ? effectiveMode === 'assessment'
+                      ? 'Nộp bài kiểm tra chốt'
+                      : 'Nộp bài luyện tập'
+                    : 'Nộp bài & Chấm điểm'}
+              </span>
+            </button>
+          </div>
         </div>
       </footer>
       )}
