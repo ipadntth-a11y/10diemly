@@ -96,9 +96,47 @@ interface XpRecalcPreviewRow {
   cleanChapterIds: string[];
   cleanLabIds: string[];
   cleanSolvedLabIds: string[];
+  practiceXpTotal: number;
+  practiceXpWeekKey?: string;
+  practiceXpThisWeek: number;
+  claimedQuestXpTotal: number;
+  claimedQuestWeekKey?: string;
+  claimedQuestXpThisWeek: number;
+  videoXpTotal: number;
+  videoXpWeekKey?: string;
+  videoXpThisWeek: number;
+  awardedVideoIds: string[];
+  doubleXpSubmissionIds: string[];
   weeklyBonusXp: number;
   totalBonusXp: number;
   changed: boolean;
+}
+
+interface ParsedStudentGamificationJson {
+  awardedTheoryIds?: unknown;
+  awardedChapterIds?: unknown;
+  awardedLabIds?: unknown;
+  solvedLabIds?: unknown;
+  doubleXpSubmissionIds?: unknown;
+  awardedVideoIds?: unknown;
+  theoryAwardedAtById?: unknown;
+  chapterAwardedAtById?: unknown;
+  labAwardedAtById?: unknown;
+  solvedLabAwardedAtById?: unknown;
+  videoAwardedAtById?: unknown;
+  practiceXpTotal?: unknown;
+  practiceXpWeekKey?: unknown;
+  practiceXpThisWeek?: unknown;
+  practiceXpDate?: unknown;
+  practiceXpToday?: unknown;
+  videoXpTotal?: unknown;
+  videoXpWeekKey?: unknown;
+  videoXpThisWeek?: unknown;
+  quests?: {
+    claimedQuestXpTotal?: unknown;
+    claimedQuestXpWeekKey?: unknown;
+    claimedQuestXpThisWeek?: unknown;
+  } | null;
 }
 
 interface OverviewViewProps {
@@ -461,26 +499,12 @@ export function OverviewView({
         const linkedProfile = matchedEntry.linkedUid
           ? profileByUid.get(matchedEntry.linkedUid.trim())
           : undefined;
-        let parsedJson: {
-          awardedTheoryIds?: unknown;
-          awardedChapterIds?: unknown;
-          awardedLabIds?: unknown;
-          doubleXpSubmissionIds?: unknown;
-          theoryAwardedAtById?: unknown;
-          chapterAwardedAtById?: unknown;
-          labAwardedAtById?: unknown;
-        } | null = null;
+        let parsedJson: ParsedStudentGamificationJson | null = null;
         if (linkedProfile?.gamificationJson) {
           try {
-            parsedJson = JSON.parse(linkedProfile.gamificationJson) as {
-              awardedTheoryIds?: unknown;
-              awardedChapterIds?: unknown;
-              awardedLabIds?: unknown;
-              doubleXpSubmissionIds?: unknown;
-              theoryAwardedAtById?: unknown;
-              chapterAwardedAtById?: unknown;
-              labAwardedAtById?: unknown;
-            };
+            parsedJson = JSON.parse(
+              linkedProfile.gamificationJson
+            ) as ParsedStudentGamificationJson;
           } catch {
             parsedJson = null;
           }
@@ -496,6 +520,10 @@ export function OverviewView({
           }
           return out;
         };
+        const toNonNegInt = (val: unknown): number => {
+          const n = Number(val);
+          return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+        };
 
         const awardedTheoryIds = [
           ...(matchedEntry.awardedTheoryIds || []),
@@ -510,7 +538,58 @@ export function OverviewView({
           ...(linkedProfile?.awardedLabIds || []),
           ...toStringArr(parsedJson?.awardedLabIds),
         ];
-        const doubleXpSubmissionIds = toStringArr(parsedJson?.doubleXpSubmissionIds);
+        const solvedLabIds = [
+          ...(matchedEntry.solvedLabIds || []),
+          ...toStringArr(parsedJson?.solvedLabIds),
+        ];
+        const doubleXpSubmissionIds = Array.from(
+          new Set([
+            ...(matchedEntry.doubleXpSubmissionIds || []),
+            ...toStringArr(parsedJson?.doubleXpSubmissionIds),
+          ])
+        );
+        const awardedVideoIds = Array.from(
+          new Set([
+            ...(matchedEntry.awardedVideoIds || []),
+            ...toStringArr(parsedJson?.awardedVideoIds),
+          ])
+        );
+        const practiceXpTotal = Math.max(
+          toNonNegInt(matchedEntry.practiceXpTotal),
+          toNonNegInt(parsedJson?.practiceXpTotal)
+        );
+        const practiceXpThisWeek = Math.max(
+          matchedEntry.practiceXpWeekKey === curWeek.weekKey
+            ? toNonNegInt(matchedEntry.practiceXpThisWeek)
+            : 0,
+          parsedJson?.practiceXpWeekKey === curWeek.weekKey
+            ? toNonNegInt(parsedJson?.practiceXpThisWeek)
+            : 0
+        );
+        const claimedQuestXpTotal = Math.max(
+          toNonNegInt(matchedEntry.claimedQuestXpTotal),
+          toNonNegInt(parsedJson?.quests?.claimedQuestXpTotal)
+        );
+        const claimedQuestXpThisWeek = Math.max(
+          matchedEntry.claimedQuestWeekKey === curWeek.weekKey
+            ? toNonNegInt(matchedEntry.claimedQuestXpThisWeek)
+            : 0,
+          parsedJson?.quests?.claimedQuestXpWeekKey === curWeek.weekKey
+            ? toNonNegInt(parsedJson?.quests?.claimedQuestXpThisWeek)
+            : 0
+        );
+        const videoXpTotal = Math.max(
+          toNonNegInt(matchedEntry.videoXpTotal),
+          toNonNegInt(parsedJson?.videoXpTotal)
+        );
+        const videoXpThisWeek = Math.max(
+          matchedEntry.videoXpWeekKey === curWeek.weekKey
+            ? toNonNegInt(matchedEntry.videoXpThisWeek)
+            : 0,
+          parsedJson?.videoXpWeekKey === curWeek.weekKey
+            ? toNonNegInt(parsedJson?.videoXpThisWeek)
+            : 0
+        );
 
         const recalc = recalculateStudentTrueXp({
           entries,
@@ -518,11 +597,26 @@ export function OverviewView({
           awardedTheoryIds,
           awardedChapterIds,
           awardedLabIds,
-          solvedLabIds: matchedEntry.solvedLabIds || [],
+          solvedLabIds,
+          awardedVideoIds,
           doubleXpSubmissionIds,
           theoryAwardedAtById: toNumMap(parsedJson?.theoryAwardedAtById),
           chapterAwardedAtById: toNumMap(parsedJson?.chapterAwardedAtById),
           labAwardedAtById: toNumMap(parsedJson?.labAwardedAtById),
+          solvedLabAwardedAtById: toNumMap(parsedJson?.solvedLabAwardedAtById),
+          videoAwardedAtById: toNumMap(parsedJson?.videoAwardedAtById),
+          practiceXpTotal,
+          practiceXpWeekKey: practiceXpThisWeek > 0 ? curWeek.weekKey : null,
+          practiceXpThisWeek,
+          practiceXpDate:
+            typeof parsedJson?.practiceXpDate === 'string' ? parsedJson.practiceXpDate : null,
+          practiceXpToday: toNonNegInt(parsedJson?.practiceXpToday),
+          claimedQuestXpTotal,
+          claimedQuestWeekKey: claimedQuestXpThisWeek > 0 ? curWeek.weekKey : null,
+          claimedQuestXpThisWeek,
+          videoXpTotal,
+          videoXpWeekKey: videoXpThisWeek > 0 ? curWeek.weekKey : null,
+          videoXpThisWeek,
           grade: classGrade,
           weeklyTarget: targetClass.weeklyXpTarget ?? targetRoster.weeklyXpTarget,
           existingWeeklyKey: matchedEntry.weeklyKey,
@@ -566,7 +660,11 @@ export function OverviewView({
           oldLevel !== recalc.level ||
           (matchedEntry.awardedTheoryIds?.length || 0) !== recalc.cleanTheoryIds.length ||
           (matchedEntry.awardedChapterIds?.length || 0) !== recalc.cleanChapterIds.length ||
-          (matchedEntry.awardedLabIds?.length || 0) !== recalc.cleanLabIds.length;
+          (matchedEntry.awardedLabIds?.length || 0) !== recalc.cleanLabIds.length ||
+          (matchedEntry.solvedLabIds?.length || 0) !== recalc.cleanSolvedLabIds.length ||
+          (matchedEntry.practiceXpTotal ?? -1) !== recalc.xpLuyenTap ||
+          (matchedEntry.claimedQuestXpTotal ?? -1) !== recalc.xpNhiemVu ||
+          (matchedEntry.videoXpTotal ?? -1) !== recalc.xpVideo;
 
         previewRows.push({
           studentId: row.student.id,
@@ -592,6 +690,17 @@ export function OverviewView({
           cleanChapterIds: recalc.cleanChapterIds,
           cleanLabIds: recalc.cleanLabIds,
           cleanSolvedLabIds: recalc.cleanSolvedLabIds,
+          practiceXpTotal: recalc.xpLuyenTap,
+          practiceXpWeekKey: practiceXpThisWeek > 0 ? curWeek.weekKey : undefined,
+          practiceXpThisWeek,
+          claimedQuestXpTotal: recalc.xpNhiemVu,
+          claimedQuestWeekKey: claimedQuestXpThisWeek > 0 ? curWeek.weekKey : undefined,
+          claimedQuestXpThisWeek,
+          videoXpTotal: recalc.xpVideo,
+          videoXpWeekKey: videoXpThisWeek > 0 ? curWeek.weekKey : undefined,
+          videoXpThisWeek,
+          awardedVideoIds,
+          doubleXpSubmissionIds,
           weeklyBonusXp: recalc.weeklyBonusXp,
           totalBonusXp: recalc.totalBonusXp,
           changed,
@@ -670,6 +779,17 @@ export function OverviewView({
           cleanChapterIds: r.cleanChapterIds,
           cleanLabIds: r.cleanLabIds,
           cleanSolvedLabIds: r.cleanSolvedLabIds,
+          practiceXpTotal: r.practiceXpTotal,
+          practiceXpWeekKey: r.practiceXpWeekKey,
+          practiceXpThisWeek: r.practiceXpThisWeek,
+          claimedQuestXpTotal: r.claimedQuestXpTotal,
+          claimedQuestWeekKey: r.claimedQuestWeekKey,
+          claimedQuestXpThisWeek: r.claimedQuestXpThisWeek,
+          videoXpTotal: r.videoXpTotal,
+          videoXpWeekKey: r.videoXpWeekKey,
+          videoXpThisWeek: r.videoXpThisWeek,
+          awardedVideoIds: r.awardedVideoIds,
+          doubleXpSubmissionIds: r.doubleXpSubmissionIds,
         })),
       });
 

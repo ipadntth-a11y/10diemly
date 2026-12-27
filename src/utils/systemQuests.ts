@@ -37,6 +37,8 @@ export interface StudentQuestState {
   lifetimeCounts: Partial<Record<QuestActionKey, number>>;
   milestoneClaimedIds: string[];
   claimedQuestXpTotal: number;
+  claimedQuestXpWeekKey?: string;
+  claimedQuestXpThisWeek?: number;
 }
 
 export interface QuestProgressView {
@@ -234,6 +236,8 @@ export function createEmptyQuestState(now: Date = new Date()): StudentQuestState
     lifetimeCounts: {},
     milestoneClaimedIds: [],
     claimedQuestXpTotal: 0,
+    claimedQuestXpWeekKey: getVietnamWeekStartDateStr(now),
+    claimedQuestXpThisWeek: 0,
   };
 }
 
@@ -275,6 +279,22 @@ export function sanitizeQuestState(
   const dailyCurrent = rawDailyKey === todayKey;
   const weeklyCurrent = rawWeeklyKey === weekKey;
 
+  const claimedQuestXpTotal =
+    typeof rec.claimedQuestXpTotal === 'number' && Number.isFinite(rec.claimedQuestXpTotal)
+      ? Math.max(0, Math.round(rec.claimedQuestXpTotal))
+      : 0;
+  const rawQuestWeekKey =
+    typeof rec.claimedQuestXpWeekKey === 'string' ? rec.claimedQuestXpWeekKey.trim() : '';
+  const questWeekCurrent = rawQuestWeekKey === weekKey || (!rawQuestWeekKey && weeklyCurrent);
+  const claimedQuestXpThisWeek = questWeekCurrent
+    ? Math.min(
+        claimedQuestXpTotal,
+        typeof rec.claimedQuestXpThisWeek === 'number' && Number.isFinite(rec.claimedQuestXpThisWeek)
+          ? Math.max(0, Math.round(rec.claimedQuestXpThisWeek))
+          : 0
+      )
+    : 0;
+
   return {
     dailyKey: todayKey,
     dailyCounts: dailyCurrent ? sanitizeCountMap(rec.dailyCounts) : {},
@@ -284,10 +304,9 @@ export function sanitizeQuestState(
     weeklyClaimedIds: weeklyCurrent ? sanitizeIdList(rec.weeklyClaimedIds, 30) : [],
     lifetimeCounts: sanitizeCountMap(rec.lifetimeCounts),
     milestoneClaimedIds: sanitizeIdList(rec.milestoneClaimedIds, 60),
-    claimedQuestXpTotal:
-      typeof rec.claimedQuestXpTotal === 'number' && Number.isFinite(rec.claimedQuestXpTotal)
-        ? Math.max(0, Math.round(rec.claimedQuestXpTotal))
-        : 0,
+    claimedQuestXpTotal,
+    claimedQuestXpWeekKey: weekKey,
+    claimedQuestXpThisWeek,
   };
 }
 
@@ -331,6 +350,11 @@ export function mergeQuestStates(
     claimedQuestXpTotal: Math.max(
       local.claimedQuestXpTotal,
       cloud.claimedQuestXpTotal
+    ),
+    claimedQuestXpWeekKey: weekKey,
+    claimedQuestXpThisWeek: Math.max(
+      local.claimedQuestXpThisWeek || 0,
+      cloud.claimedQuestXpThisWeek || 0
     ),
   };
 }

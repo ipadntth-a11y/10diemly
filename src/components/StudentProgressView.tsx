@@ -64,6 +64,8 @@ import { computeTopicStatsFromSubmissions } from '../utils/physicsTopics';
 import {
   computeDailyStreakSummary,
   DAILY_STREAK_UPDATED_EVENT,
+  getVietnamDateStr,
+  resolveActiveStreakDisplay,
 } from '../utils/dailyStreak';
 import { findMatchingEntryInRoster } from '../utils/googleStudentMatch';
 import {
@@ -76,6 +78,7 @@ import {
   computeGradeKnowledgeProgress,
   computeStudentProgression,
   type EvolutionTier,
+  getRankForXp,
   LAB_UPDATED_EVENT,
   loadCompletedWorksheetIds,
   loadMasteredFormIds,
@@ -106,6 +109,9 @@ interface StudentProgressViewProps {
   className: string;
   gradeHint?: '10' | '11' | '12' | null;
   studentCode?: string;
+  rosterEntryId?: string;
+  rawStudentName?: string;
+  rawStudentCode?: string;
   studentKey?: string;
   entries: StudentJournalEntry[];
   submissions?: Submission[];
@@ -308,6 +314,9 @@ export function StudentProgressView({
   className,
   gradeHint = null,
   studentCode,
+  rosterEntryId,
+  rawStudentName,
+  rawStudentCode,
   studentKey = 'guest',
   entries,
   submissions = [],
@@ -376,10 +385,11 @@ export function StudentProgressView({
   const matchedRosterEntry = useMemo(() => {
     if (!activeClassRoster) return null;
     return findMatchingEntryInRoster(activeClassRoster, {
-      studentCode,
-      studentName,
+      rosterEntryId,
+      studentCode: rawStudentCode ?? studentCode,
+      studentName: rawStudentName ?? studentName,
     });
-  }, [activeClassRoster, studentCode, studentName]);
+  }, [activeClassRoster, rosterEntryId, rawStudentCode, studentCode, rawStudentName, studentName]);
 
   const streakSummary = useMemo(() => {
     void streakTick;
@@ -395,17 +405,64 @@ export function StudentProgressView({
       });
     };
     addMapTs(rewardState?.theoryAwardedAtById);
+    addMapTs(rewardState?.chapterAwardedAtById);
     addMapTs(rewardState?.labAwardedAtById);
-    return computeDailyStreakSummary(msList, { includeLocalStorage: false });
-  }, [entries, streakTick, rewardState?.theoryAwardedAtById, rewardState?.labAwardedAtById]);
-
-  const doubleXpSubSet = useMemo(
-    () => new Set(rewardState?.doubleXpSubmissionIds || []),
-    [rewardState?.doubleXpSubmissionIds]
-  );
+    addMapTs(rewardState?.solvedLabAwardedAtById);
+    addMapTs(rewardState?.videoAwardedAtById);
+    const extraIsoDates: string[] = [];
+    if (rewardState?.lastActiveDate) {
+      extraIsoDates.push(rewardState.lastActiveDate);
+    }
+    if (rewardState?.practiceXpDate) {
+      extraIsoDates.push(rewardState.practiceXpDate);
+    }
+    const summary = computeDailyStreakSummary(msList, {
+      includeLocalStorage: false,
+      extraIsoDates,
+    });
+    const authoritativeStreak = resolveActiveStreakDisplay(
+      rewardState?.streak,
+      rewardState?.lastActiveDate
+    );
+    const todayVn = getVietnamDateStr();
+    return {
+      ...summary,
+      streakCount: Math.max(summary.streakCount, authoritativeStreak),
+      todayCompleted: summary.todayCompleted || rewardState?.lastActiveDate === todayVn,
+    };
+  }, [
+    entries,
+    streakTick,
+    rewardState?.theoryAwardedAtById,
+    rewardState?.chapterAwardedAtById,
+    rewardState?.labAwardedAtById,
+    rewardState?.solvedLabAwardedAtById,
+    rewardState?.videoAwardedAtById,
+    rewardState?.practiceXpDate,
+    rewardState?.streak,
+    rewardState?.lastActiveDate,
+  ]);
 
   const rosterEpochIsNewer =
     Number(matchedRosterEntry?.xpResetEpoch || 0) > Number(rewardState?.xpResetEpoch || 0);
+
+  const canonicalDoubleXpIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.doubleXpSubmissionIds || []
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.doubleXpSubmissionIds || []),
+              ...(rewardState?.doubleXpSubmissionIds || []),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.doubleXpSubmissionIds, rewardState?.doubleXpSubmissionIds]
+  );
+
+  const doubleXpSubSet = useMemo(
+    () => new Set(canonicalDoubleXpIds),
+    [canonicalDoubleXpIds]
+  );
 
   const canonicalTheoryIds = useMemo(
     () =>
@@ -450,12 +507,87 @@ export function StudentProgressView({
     () =>
       rosterEpochIsNewer
         ? matchedRosterEntry?.solvedLabIds || []
-        : Array.from(new Set(matchedRosterEntry?.solvedLabIds || [])),
-    [rosterEpochIsNewer, matchedRosterEntry?.solvedLabIds]
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.solvedLabIds || []),
+              ...(rewardState?.solvedLabIds || []),
+              ...Array.from(solvedLabIds),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.solvedLabIds, rewardState?.solvedLabIds, solvedLabIds]
+  );
+
+  const canonicalVideoIds = useMemo(
+    () =>
+      rosterEpochIsNewer
+        ? matchedRosterEntry?.awardedVideoIds || []
+        : Array.from(
+            new Set([
+              ...(matchedRosterEntry?.awardedVideoIds || []),
+              ...(rewardState?.awardedVideoIds || []),
+            ])
+          ),
+    [rosterEpochIsNewer, matchedRosterEntry?.awardedVideoIds, rewardState?.awardedVideoIds]
   );
 
   const canonicalMetrics = useMemo(() => {
     const curWeek = getCurrentWeekWindow();
+    const weekKey = curWeek.weekKey;
+    const rosterPracticeTotal = Math.max(0, Math.round(Number(matchedRosterEntry?.practiceXpTotal || 0)));
+    const statePracticeTotal = Math.max(0, Math.round(Number(rewardState?.practiceXpTotal || 0)));
+    const rosterPracticeWeek =
+      matchedRosterEntry?.practiceXpWeekKey === weekKey
+        ? Math.max(0, Math.round(Number(matchedRosterEntry?.practiceXpThisWeek || 0)))
+        : 0;
+    const statePracticeWeek =
+      rewardState?.practiceXpWeekKey === weekKey
+        ? Math.max(0, Math.round(Number(rewardState?.practiceXpThisWeek || 0)))
+        : 0;
+
+    const rosterQuestTotal = Math.max(0, Math.round(Number(matchedRosterEntry?.claimedQuestXpTotal || 0)));
+    const stateQuestTotal = Math.max(
+      0,
+      Math.round(Number(rewardState?.quests?.claimedQuestXpTotal || 0))
+    );
+    const rosterQuestWeek =
+      matchedRosterEntry?.claimedQuestWeekKey === weekKey
+        ? Math.max(0, Math.round(Number(matchedRosterEntry?.claimedQuestXpThisWeek || 0)))
+        : 0;
+    const stateQuestWeek =
+      rewardState?.quests?.claimedQuestXpWeekKey === weekKey
+        ? Math.max(0, Math.round(Number(rewardState?.quests?.claimedQuestXpThisWeek || 0)))
+        : 0;
+
+    const rosterVideoTotal = Math.max(0, Math.round(Number(matchedRosterEntry?.videoXpTotal || 0)));
+    const stateVideoTotal = Math.max(0, Math.round(Number(rewardState?.videoXpTotal || 0)));
+    const rosterVideoWeek =
+      matchedRosterEntry?.videoXpWeekKey === weekKey
+        ? Math.max(0, Math.round(Number(matchedRosterEntry?.videoXpThisWeek || 0)))
+        : 0;
+    const stateVideoWeek =
+      rewardState?.videoXpWeekKey === weekKey
+        ? Math.max(0, Math.round(Number(rewardState?.videoXpThisWeek || 0)))
+        : 0;
+
+    const practiceXpTotal = rosterEpochIsNewer
+      ? rosterPracticeTotal
+      : Math.max(rosterPracticeTotal, statePracticeTotal);
+    const practiceXpThisWeek = rosterEpochIsNewer
+      ? rosterPracticeWeek
+      : Math.max(rosterPracticeWeek, statePracticeWeek);
+    const claimedQuestXpTotal = rosterEpochIsNewer
+      ? rosterQuestTotal
+      : Math.max(rosterQuestTotal, stateQuestTotal);
+    const claimedQuestXpThisWeek = rosterEpochIsNewer
+      ? rosterQuestWeek
+      : Math.max(rosterQuestWeek, stateQuestWeek);
+    const videoXpTotal = rosterEpochIsNewer
+      ? rosterVideoTotal
+      : Math.max(rosterVideoTotal, stateVideoTotal);
+    const videoXpThisWeek = rosterEpochIsNewer
+      ? rosterVideoWeek
+      : Math.max(rosterVideoWeek, stateVideoWeek);
+
     return recalculateStudentTrueXp({
       entries,
       submissions,
@@ -463,27 +595,57 @@ export function StudentProgressView({
       awardedChapterIds: canonicalChapterIds,
       awardedLabIds: canonicalLabIds,
       solvedLabIds: canonicalSolvedLabIds,
-      doubleXpSubmissionIds: rewardState?.doubleXpSubmissionIds || [],
+      awardedVideoIds: canonicalVideoIds,
+      doubleXpSubmissionIds: canonicalDoubleXpIds,
       theoryAwardedAtById: rewardState?.theoryAwardedAtById,
       chapterAwardedAtById: rewardState?.chapterAwardedAtById,
       labAwardedAtById: rewardState?.labAwardedAtById,
+      solvedLabAwardedAtById: rewardState?.solvedLabAwardedAtById,
+      videoAwardedAtById: rewardState?.videoAwardedAtById,
+      practiceXpTotal,
+      practiceXpWeekKey: practiceXpThisWeek > 0 ? weekKey : null,
+      practiceXpThisWeek,
+      practiceXpDate: rewardState?.practiceXpDate ?? null,
+      practiceXpToday: rewardState?.practiceXpToday ?? 0,
+      claimedQuestXpTotal,
+      claimedQuestWeekKey: claimedQuestXpThisWeek > 0 ? weekKey : null,
+      claimedQuestXpThisWeek,
+      videoXpTotal,
+      videoXpWeekKey: videoXpThisWeek > 0 ? weekKey : null,
+      videoXpThisWeek,
       grade: gradeHint,
       weeklyTarget,
-      currentWeekKey: curWeek.weekKey,
+      currentWeekKey: weekKey,
       currentWeekStartMs: curWeek.startMs,
       currentWeekEndMs: curWeek.endMs,
     });
   }, [
     entries,
     submissions,
+    rosterEpochIsNewer,
+    matchedRosterEntry,
     canonicalTheoryIds,
     canonicalChapterIds,
     canonicalLabIds,
     canonicalSolvedLabIds,
-    rewardState?.doubleXpSubmissionIds,
+    canonicalVideoIds,
+    canonicalDoubleXpIds,
     rewardState?.theoryAwardedAtById,
     rewardState?.chapterAwardedAtById,
     rewardState?.labAwardedAtById,
+    rewardState?.solvedLabAwardedAtById,
+    rewardState?.videoAwardedAtById,
+    rewardState?.practiceXpTotal,
+    rewardState?.practiceXpWeekKey,
+    rewardState?.practiceXpThisWeek,
+    rewardState?.practiceXpDate,
+    rewardState?.practiceXpToday,
+    rewardState?.quests?.claimedQuestXpTotal,
+    rewardState?.quests?.claimedQuestXpWeekKey,
+    rewardState?.quests?.claimedQuestXpThisWeek,
+    rewardState?.videoXpTotal,
+    rewardState?.videoXpWeekKey,
+    rewardState?.videoXpThisWeek,
     gradeHint,
     weeklyTarget,
   ]);
@@ -519,11 +681,16 @@ export function StudentProgressView({
       rawStreakCount: canonicalMetrics.rawStreak,
       todayCompleted: streakSummary.todayCompleted,
     });
+    const authoritativeStreak = resolveActiveStreakDisplay(
+      rewardState?.streak,
+      rewardState?.lastActiveDate
+    );
+    const mergedStreak = Math.max(canonicalMetrics.streak, authoritativeStreak);
     return {
       ...baseKpi,
       weeklyXp: canonicalMetrics.weeklyXp,
-      effectiveStreakCount: canonicalMetrics.streak,
-      rawStreakCount: canonicalMetrics.rawStreak,
+      effectiveStreakCount: mergedStreak,
+      rawStreakCount: Math.max(canonicalMetrics.rawStreak, authoritativeStreak),
       prevWeekXp: canonicalMetrics.prevWeekXp,
       needsMakeup: canonicalMetrics.needsMakeup,
       prevWeekMissed: canonicalMetrics.prevWeekMissed,
@@ -535,18 +702,21 @@ export function StudentProgressView({
     attendanceBonusScore,
     canonicalMetrics,
     streakSummary.todayCompleted,
+    rewardState?.streak,
+    rewardState?.lastActiveDate,
   ]);
 
-  const progression = useMemo(
-    () => ({
+  const progression = useMemo(() => {
+    const rankInfo = getRankForXp(canonicalMetrics.totalXp, gradeHint);
+    return {
       ...baseProgression,
+      ...rankInfo,
       totalXp: canonicalMetrics.totalXp,
       examXp: canonicalMetrics.xpLamBai,
       theoryXp: canonicalMetrics.xpLiThuyet,
       labXp: canonicalMetrics.xpThucHanh,
-    }),
-    [baseProgression, canonicalMetrics]
-  );
+    };
+  }, [baseProgression, canonicalMetrics, gradeHint]);
 
   const makeupTasks = useMemo(
     () =>

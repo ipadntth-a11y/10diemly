@@ -22,7 +22,10 @@ import {
   subscribeTeacherPhysicsLifeVideos,
   togglePublishPhysicsLifeVideo,
 } from '../services/physicsLifeVideoService';
-import { awardLabIdToUserProfile, extractFriendlyFirestoreError } from '../services/firestoreService';
+import {
+  extractFriendlyFirestoreError,
+  saveStudentGamificationToProfile,
+} from '../services/firestoreService';
 import type {
   PhysicsLifeVideo,
   VideoQuizQuestion,
@@ -281,12 +284,7 @@ export function PhysicsLifeView({
       });
 
       if (userId && outcome.awardedNow) {
-        await awardLabIdToUserProfile(
-          userId,
-          `video_${video.id}`,
-          JSON.stringify(outcome.state),
-          { throwOnError: false }
-        );
+        await saveStudentGamificationToProfile(userId, JSON.stringify(outcome.state));
       }
 
       onVideoCompleted?.(outcome.state, video.id);

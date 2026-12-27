@@ -1249,6 +1249,10 @@ export interface StudentTrueXpRecalculation {
   xpLamBai: number;
   xpLiThuyet: number;
   xpThucHanh: number;
+  xpLuyenTap: number;
+  xpNhiemVu: number;
+  xpVideo: number;
+  extraXpTotal: number;
   totalXp: number;
   weeklyXp: number;
   weeklyBonusXp: number;
@@ -1278,11 +1282,24 @@ export function recalculateStudentTrueXp(params: {
   awardedChapterIds?: string[];
   awardedLabIds?: string[];
   solvedLabIds?: string[];
+  awardedVideoIds?: string[];
   doubleXpSubmissionIds?: string[];
   theoryAwardedAtById?: Record<string, number>;
   chapterAwardedAtById?: Record<string, number>;
   labAwardedAtById?: Record<string, number>;
   solvedLabAwardedAtById?: Record<string, number>;
+  videoAwardedAtById?: Record<string, number>;
+  practiceXpTotal?: number;
+  practiceXpWeekKey?: string | null;
+  practiceXpThisWeek?: number;
+  practiceXpDate?: string | null;
+  practiceXpToday?: number;
+  claimedQuestXpTotal?: number;
+  claimedQuestWeekKey?: string | null;
+  claimedQuestXpThisWeek?: number;
+  videoXpTotal?: number;
+  videoXpWeekKey?: string | null;
+  videoXpThisWeek?: number;
   grade?: '10' | '11' | '12' | null;
   weeklyTarget?: number;
   existingWeeklyKey?: string;
@@ -1298,7 +1315,9 @@ export function recalculateStudentTrueXp(params: {
   const prevWeekEndMs = params.currentWeekStartMs - 1;
 
   const validFormIds = new Set<string>();
+  const validChapterIds = new Set<string>();
   ALL_THEORY_CHAPTERS.forEach((ch) => {
+    validChapterIds.add(ch.id);
     ch.topics.forEach((t) => {
       t.forms.forEach((f) => validFormIds.add(f.id));
     });
@@ -1319,11 +1338,26 @@ export function recalculateStudentTrueXp(params: {
       cleanChapterSet.add(ch.id);
     }
   });
+  (params.awardedChapterIds || []).forEach((rawId) => {
+    const clean = String(rawId || '').trim();
+    if (clean && validChapterIds.has(clean)) {
+      cleanChapterSet.add(clean);
+    }
+  });
+
+  const awardedVideoSet = new Set<string>(
+    (params.awardedVideoIds || []).map((x) => String(x || '').trim()).filter(Boolean)
+  );
 
   const cleanLabSet = new Set<string>();
   (params.awardedLabIds || []).forEach((rawId) => {
     const clean = String(rawId || '').trim();
-    if (clean) cleanLabSet.add(clean);
+    if (!clean) return;
+    // Prevent double-counting video completion when already recorded in awardedVideoIds/videoXpTotal
+    if (clean.startsWith('video_') && awardedVideoSet.has(clean.slice(6))) {
+      return;
+    }
+    cleanLabSet.add(clean);
   });
 
   const cleanSolvedLabSet = new Set<string>();
@@ -1351,15 +1385,22 @@ export function recalculateStudentTrueXp(params: {
     cleanLabSet
   );
 
-  // Strict 3-source XP formula:
-  // (a) Real submitted exams (xpLamBai)
-  // (b) Unique awardedTheoryIds × 25 XP
-  // (c) Unique awardedLabIds × 30 XP
   const xpLamBai = Math.max(0, Math.round(prog.examXp));
-  const xpLiThuyet = cleanTheorySet.size * 25;
-  const xpThucHanh = cleanLabSet.size * WORKSHEET_XP_REWARD;
-  const totalXp = Math.max(0, Math.round(xpLamBai + xpLiThuyet + xpThucHanh));
-  const totalBonusXp = Math.max(0, Math.round(xpLiThuyet + xpThucHanh));
+  const xpLiThuyet = cleanTheorySet.size * 25 + cleanChapterSet.size * 50;
+  const xpThucHanh = cleanLabSet.size * WORKSHEET_XP_REWARD + cleanSolvedLabSet.size * 15;
+  const xpLuyenTap = Math.max(0, Math.round(Number(params.practiceXpTotal || 0)));
+  const xpNhiemVu = Math.max(0, Math.round(Number(params.claimedQuestXpTotal || 0)));
+  const xpVideo = Math.max(0, Math.round(Number(params.videoXpTotal || 0)));
+  const extraXpTotal = xpLuyenTap + xpNhiemVu + xpVideo;
+
+  const totalXp = Math.max(
+    0,
+    Math.round(xpLamBai + xpLiThuyet + xpThucHanh + extraXpTotal)
+  );
+  const totalBonusXp = Math.max(
+    0,
+    Math.round(xpLiThuyet + xpThucHanh + extraXpTotal)
+  );
 
   const isInCurrentWeek = (ms: number | undefined): boolean =>
     typeof ms === 'number' &&
@@ -1373,6 +1414,12 @@ export function recalculateStudentTrueXp(params: {
       activeDateSet.add(toIsoDateLocal(new Date(ms)));
     }
   };
+  if (
+    typeof params.practiceXpDate === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(params.practiceXpDate.trim())
+  ) {
+    activeDateSet.add(params.practiceXpDate.trim());
+  }
 
   let weeklyExamXp = 0;
   let prevWeekXp = 0;
@@ -1394,8 +1441,6 @@ export function recalculateStudentTrueXp(params: {
   weeklyExamXp = Math.max(0, Math.round(weeklyExamXp));
   prevWeekXp = Math.max(0, Math.round(prevWeekXp));
 
-  // Recalculate weekly bonus XP strictly from unique items timestamped within the current week.
-  // Never carry over stale/inflated weeklyBonusXp from Firestore or localStorage.
   let weeklyTheoryCount = 0;
   cleanTheorySet.forEach((id) => {
     const ts = params.theoryAwardedAtById?.[id];
@@ -1407,6 +1452,20 @@ export function recalculateStudentTrueXp(params: {
       weeklyTheoryCount += 1;
     } else if (typeof ts === 'number' && ts >= prevWeekStartMs && ts <= prevWeekEndMs) {
       prevWeekXp += 25;
+    }
+  });
+
+  let weeklyChapterCount = 0;
+  cleanChapterSet.forEach((id) => {
+    const ts = params.chapterAwardedAtById?.[id];
+    addTimestamp(ts);
+    if (typeof ts === 'number' && Number.isFinite(ts) && ts < params.currentWeekStartMs) {
+      hasPriorHistoryBeforeThisWeek = true;
+    }
+    if (isInCurrentWeek(ts)) {
+      weeklyChapterCount += 1;
+    } else if (typeof ts === 'number' && ts >= prevWeekStartMs && ts <= prevWeekEndMs) {
+      prevWeekXp += 50;
     }
   });
 
@@ -1424,9 +1483,55 @@ export function recalculateStudentTrueXp(params: {
     }
   });
 
+  let weeklySolvedLabCount = 0;
+  cleanSolvedLabSet.forEach((id) => {
+    const ts = params.solvedLabAwardedAtById?.[id];
+    addTimestamp(ts);
+    if (typeof ts === 'number' && Number.isFinite(ts) && ts < params.currentWeekStartMs) {
+      hasPriorHistoryBeforeThisWeek = true;
+    }
+    if (isInCurrentWeek(ts)) {
+      weeklySolvedLabCount += 1;
+    } else if (typeof ts === 'number' && ts >= prevWeekStartMs && ts <= prevWeekEndMs) {
+      prevWeekXp += 15;
+    }
+  });
+
+  awardedVideoSet.forEach((id) => {
+    const ts = params.videoAwardedAtById?.[id];
+    addTimestamp(ts);
+    if (typeof ts === 'number' && Number.isFinite(ts) && ts < params.currentWeekStartMs) {
+      hasPriorHistoryBeforeThisWeek = true;
+    }
+  });
+
+  const weeklyPracticeXp =
+    params.practiceXpWeekKey === params.currentWeekKey
+      ? Math.min(xpLuyenTap, Math.max(0, Math.round(params.practiceXpThisWeek || 0)))
+      : !params.practiceXpWeekKey &&
+          typeof params.practiceXpDate === 'string' &&
+          params.practiceXpDate.trim() >= params.currentWeekKey
+        ? Math.min(xpLuyenTap, Math.max(0, Math.round(params.practiceXpToday || 0)))
+        : 0;
+
+  const weeklyQuestXp =
+    params.claimedQuestWeekKey === params.currentWeekKey
+      ? Math.min(xpNhiemVu, Math.max(0, Math.round(params.claimedQuestXpThisWeek || 0)))
+      : 0;
+
+  const weeklyVideoXp =
+    params.videoXpWeekKey === params.currentWeekKey
+      ? Math.min(xpVideo, Math.max(0, Math.round(params.videoXpThisWeek || 0)))
+      : 0;
+
   const rawWeeklyBonusXp =
     weeklyTheoryCount * 25 +
-    weeklyLabCount * WORKSHEET_XP_REWARD;
+    weeklyChapterCount * 50 +
+    weeklyLabCount * WORKSHEET_XP_REWARD +
+    weeklySolvedLabCount * 15 +
+    weeklyPracticeXp +
+    weeklyQuestXp +
+    weeklyVideoXp;
   const weeklyBonusXp = Math.min(totalBonusXp, Math.max(0, Math.round(rawWeeklyBonusXp)));
   const weeklyXp = Math.min(Math.max(0, Math.round(weeklyExamXp + weeklyBonusXp)), totalXp);
 
@@ -1442,6 +1547,10 @@ export function recalculateStudentTrueXp(params: {
     xpLamBai,
     xpLiThuyet,
     xpThucHanh,
+    xpLuyenTap,
+    xpNhiemVu,
+    xpVideo,
+    extraXpTotal,
     totalXp,
     weeklyXp,
     weeklyBonusXp,

@@ -581,7 +581,6 @@ export function computeClassStudentsKpiRows(params: {
     const entries = stuSubs.map((s) => submissionToLiteEntry(s, examsById.get(s.examId)));
     const rosterEntry = matchRosterEntryForCanonicalStudent(params.roster, row.student);
 
-    // Single canonical Firestore-only calculation (never Math.max with stale totalXpSnapshot/weeklyXpSnapshot)
     const recalc = recalculateStudentTrueXp({
       entries,
       submissions: stuSubs,
@@ -589,6 +588,17 @@ export function computeClassStudentsKpiRows(params: {
       awardedChapterIds: rosterEntry?.awardedChapterIds || [],
       awardedLabIds: rosterEntry?.awardedLabIds || [],
       solvedLabIds: rosterEntry?.solvedLabIds || [],
+      awardedVideoIds: rosterEntry?.awardedVideoIds || [],
+      doubleXpSubmissionIds: rosterEntry?.doubleXpSubmissionIds || [],
+      practiceXpTotal: rosterEntry?.practiceXpTotal || 0,
+      practiceXpWeekKey: rosterEntry?.practiceXpWeekKey,
+      practiceXpThisWeek: rosterEntry?.practiceXpThisWeek || 0,
+      claimedQuestXpTotal: rosterEntry?.claimedQuestXpTotal || 0,
+      claimedQuestWeekKey: rosterEntry?.claimedQuestWeekKey,
+      claimedQuestXpThisWeek: rosterEntry?.claimedQuestXpThisWeek || 0,
+      videoXpTotal: rosterEntry?.videoXpTotal || 0,
+      videoXpWeekKey: rosterEntry?.videoXpWeekKey,
+      videoXpThisWeek: rosterEntry?.videoXpThisWeek || 0,
       grade: classGrade,
       weeklyTarget,
       currentWeekKey: curWeek.weekKey,
@@ -596,6 +606,13 @@ export function computeClassStudentsKpiRows(params: {
       currentWeekEndMs: curWeek.endMs,
       now,
     });
+
+    const hasSyncedExtraXp =
+      Boolean(rosterEntry?.xpResetEpoch) ||
+      rosterEntry?.practiceXpTotal !== undefined ||
+      rosterEntry?.claimedQuestXpTotal !== undefined ||
+      rosterEntry?.videoXpTotal !== undefined ||
+      rosterEntry?.doubleXpSubmissionIds !== undefined;
 
     // Preserve verified current-week bonus XP computed from Firestore timestamps,
     // strictly bounded by the canonical totalBonusXp derived from unique IDs (0 if none).
@@ -605,9 +622,18 @@ export function computeClassStudentsKpiRows(params: {
         : 0;
     const resolvedWeeklyBonusXp = Math.max(recalc.weeklyBonusXp, verifiedRosterWeeklyBonus);
     const weeklyExamXp = Math.max(0, recalc.weeklyXp - recalc.weeklyBonusXp);
-    const totalXp = recalc.totalXp;
+    const totalXp =
+      !hasSyncedExtraXp && Number(rosterEntry?.totalXpSnapshot || 0) > recalc.totalXp
+        ? Math.round(Number(rosterEntry?.totalXpSnapshot || 0))
+        : recalc.totalXp;
     const resolvedWeeklyXp = Math.min(
-      Math.max(0, Math.round(weeklyExamXp + resolvedWeeklyBonusXp)),
+      Math.max(
+        0,
+        Math.round(weeklyExamXp + resolvedWeeklyBonusXp),
+        !hasSyncedExtraXp && rosterEntry?.weeklyKey === curWeek.weekKey
+          ? Math.round(Number(rosterEntry?.weeklyXpSnapshot || 0))
+          : 0
+      ),
       totalXp
     );
 

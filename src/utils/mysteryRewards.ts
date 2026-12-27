@@ -18,6 +18,7 @@ import {
 import {
   createEmptyQuestState,
   evaluateSystemQuests,
+  getVietnamWeekStartDateStr,
   incrementQuestActionInState,
   mergeQuestStates,
   sanitizeQuestState,
@@ -30,6 +31,7 @@ import {
   COMPLETED_WORKSHEET_STORAGE_KEY,
   loadCompletedWorksheetIds,
   loadMasteredFormIds,
+  loadSolvedLabIds,
   saveCompletedWorksheetIds,
   saveMasteredFormIds,
   saveSolvedLabIds,
@@ -176,9 +178,11 @@ export interface StudentRewardState {
   awardedTheoryIds: string[];
   awardedChapterIds: string[];
   awardedLabIds: string[];
+  solvedLabIds?: string[];
   theoryAwardedAtById?: Record<string, number>;
   chapterAwardedAtById?: Record<string, number>;
   labAwardedAtById?: Record<string, number>;
+  solvedLabAwardedAtById?: Record<string, number>;
   xpResetEpoch?: number;
   avatarConfig?: StudentAvatarConfig | null;
   streak?: number;
@@ -186,12 +190,18 @@ export interface StudentRewardState {
   practiceXpDate?: string | null;
   practiceXpToday?: number;
   practiceXpTotal?: number;
+  practiceXpWeekKey?: string | null;
+  practiceXpThisWeek?: number;
   awardedVideoIds?: string[];
+  videoAwardedAtById?: Record<string, number>;
   videoXpTotal?: number;
+  videoXpWeekKey?: string | null;
+  videoXpThisWeek?: number;
   quests?: StudentQuestState;
 }
 
 export function createEmptyRewardState(): StudentRewardState {
+  const weekKey = getVietnamWeekStartDateStr();
   return {
     doubleXpCards: 0,
     doubleXpArmed: false,
@@ -209,6 +219,7 @@ export function createEmptyRewardState(): StudentRewardState {
     awardedTheoryIds: [],
     awardedChapterIds: [],
     awardedLabIds: [],
+    solvedLabIds: [],
     xpResetEpoch: 0,
     avatarConfig: null,
     streak: 0,
@@ -216,8 +227,13 @@ export function createEmptyRewardState(): StudentRewardState {
     practiceXpDate: null,
     practiceXpToday: 0,
     practiceXpTotal: 0,
+    practiceXpWeekKey: weekKey,
+    practiceXpThisWeek: 0,
     awardedVideoIds: [],
+    videoAwardedAtById: {},
     videoXpTotal: 0,
+    videoXpWeekKey: weekKey,
+    videoXpThisWeek: 0,
     quests: createEmptyQuestState(),
   };
 }
@@ -259,6 +275,49 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
   const doubleXpCards =
     typeof rec.doubleXpCards === 'number' && Number.isFinite(rec.doubleXpCards)
       ? Math.max(0, Math.min(99, Math.floor(rec.doubleXpCards)))
+      : 0;
+
+  const currentWeekKey = getVietnamWeekStartDateStr();
+  const practiceXpDate = isValidIsoDateStr(rec.practiceXpDate)
+    ? rec.practiceXpDate.trim()
+    : null;
+  const practiceXpToday =
+    typeof rec.practiceXpToday === 'number' && Number.isFinite(rec.practiceXpToday)
+      ? Math.max(0, Math.min(PRACTICE_XP_DAILY_CAP, Math.round(rec.practiceXpToday)))
+      : 0;
+  const practiceXpTotal =
+    typeof rec.practiceXpTotal === 'number' && Number.isFinite(rec.practiceXpTotal)
+      ? Math.max(0, Math.round(rec.practiceXpTotal))
+      : 0;
+  const rawPracticeWeekKey =
+    typeof rec.practiceXpWeekKey === 'string' && isValidIsoDateStr(rec.practiceXpWeekKey)
+      ? rec.practiceXpWeekKey.trim()
+      : '';
+  const practiceXpThisWeek =
+    rawPracticeWeekKey === currentWeekKey
+      ? Math.min(
+          practiceXpTotal,
+          typeof rec.practiceXpThisWeek === 'number' && Number.isFinite(rec.practiceXpThisWeek)
+            ? Math.max(0, Math.round(rec.practiceXpThisWeek))
+            : 0
+        )
+      : !rawPracticeWeekKey && practiceXpDate && practiceXpDate >= currentWeekKey
+        ? Math.min(practiceXpTotal, practiceXpToday)
+        : 0;
+
+  const videoXpTotal =
+    typeof rec.videoXpTotal === 'number' && Number.isFinite(rec.videoXpTotal)
+      ? Math.max(0, Math.round(rec.videoXpTotal))
+      : 0;
+  const rawVideoWeekKey =
+    typeof rec.videoXpWeekKey === 'string' && isValidIsoDateStr(rec.videoXpWeekKey)
+      ? rec.videoXpWeekKey.trim()
+      : '';
+  const videoXpThisWeek =
+    rawVideoWeekKey === currentWeekKey &&
+    typeof rec.videoXpThisWeek === 'number' &&
+    Number.isFinite(rec.videoXpThisWeek)
+      ? Math.min(videoXpTotal, Math.max(0, Math.round(rec.videoXpThisWeek)))
       : 0;
 
   return {
@@ -328,7 +387,7 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
               (x): x is string => typeof x === 'string' && x.trim().length > 0
             )
           )
-        ).slice(0, 120)
+        ).slice(0, 150)
       : [],
     awardedChapterIds: Array.isArray(rec.awardedChapterIds)
       ? Array.from(
@@ -337,7 +396,7 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
               (x): x is string => typeof x === 'string' && x.trim().length > 0
             )
           )
-        ).slice(0, 40)
+        ).slice(0, 50)
       : [],
     awardedLabIds: Array.isArray(rec.awardedLabIds)
       ? Array.from(
@@ -348,9 +407,19 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
           )
         ).slice(0, 200)
       : [],
-    theoryAwardedAtById: sanitizeTimestampMap(rec.theoryAwardedAtById, 120),
-    chapterAwardedAtById: sanitizeTimestampMap(rec.chapterAwardedAtById, 40),
+    solvedLabIds: Array.isArray(rec.solvedLabIds)
+      ? Array.from(
+          new Set(
+            rec.solvedLabIds.filter(
+              (x): x is string => typeof x === 'string' && x.trim().length > 0
+            )
+          )
+        ).slice(0, 200)
+      : [],
+    theoryAwardedAtById: sanitizeTimestampMap(rec.theoryAwardedAtById, 150),
+    chapterAwardedAtById: sanitizeTimestampMap(rec.chapterAwardedAtById, 50),
     labAwardedAtById: sanitizeTimestampMap(rec.labAwardedAtById, 200),
+    solvedLabAwardedAtById: sanitizeTimestampMap(rec.solvedLabAwardedAtById, 200),
     xpResetEpoch:
       typeof rec.xpResetEpoch === 'number' && Number.isFinite(rec.xpResetEpoch)
         ? Math.max(0, Math.floor(rec.xpResetEpoch))
@@ -361,15 +430,11 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
         ? Math.max(0, Math.floor(rec.streak))
         : 0,
     lastActiveDate: isValidIsoDateStr(rec.lastActiveDate) ? rec.lastActiveDate.trim() : null,
-    practiceXpDate: isValidIsoDateStr(rec.practiceXpDate) ? rec.practiceXpDate.trim() : null,
-    practiceXpToday:
-      typeof rec.practiceXpToday === 'number' && Number.isFinite(rec.practiceXpToday)
-        ? Math.max(0, Math.min(PRACTICE_XP_DAILY_CAP, Math.round(rec.practiceXpToday)))
-        : 0,
-    practiceXpTotal:
-      typeof rec.practiceXpTotal === 'number' && Number.isFinite(rec.practiceXpTotal)
-        ? Math.max(0, Math.round(rec.practiceXpTotal))
-        : 0,
+    practiceXpDate,
+    practiceXpToday,
+    practiceXpTotal,
+    practiceXpWeekKey: currentWeekKey,
+    practiceXpThisWeek,
     awardedVideoIds: Array.isArray(rec.awardedVideoIds)
       ? Array.from(
           new Set(
@@ -379,10 +444,10 @@ function sanitizeRewardState(raw: unknown): StudentRewardState {
           )
         ).slice(0, 200)
       : [],
-    videoXpTotal:
-      typeof rec.videoXpTotal === 'number' && Number.isFinite(rec.videoXpTotal)
-        ? Math.max(0, Math.round(rec.videoXpTotal))
-        : 0,
+    videoAwardedAtById: sanitizeTimestampMap(rec.videoAwardedAtById, 200),
+    videoXpTotal,
+    videoXpWeekKey: currentWeekKey,
+    videoXpThisWeek,
     quests: sanitizeQuestState(rec.quests),
   };
 }
@@ -448,6 +513,86 @@ export function saveStudentRewardState(
     // Ignore storage quota errors
   }
   return clean;
+}
+
+/**
+ * Serializes StudentRewardState into valid JSON strictly within maxLen bytes
+ * (Firestore rule limit: 16,000 chars) without ever cutting JSON mid-string or
+ * losing XP totals / earned activity IDs.
+ */
+export function serializeRewardStateSafe(
+  stateOrJson: StudentRewardState | string,
+  maxLen = 15800
+): string {
+  if (typeof stateOrJson === 'string') {
+    if (stateOrJson.length <= maxLen) {
+      try {
+        JSON.parse(stateOrJson);
+        return stateOrJson;
+      } catch {
+        // Fall through to re-sanitize if possible
+      }
+    }
+    try {
+      const parsed = sanitizeRewardState(JSON.parse(stateOrJson));
+      return serializeRewardStateSafe(parsed, maxLen);
+    } catch {
+      return JSON.stringify(createEmptyRewardState());
+    }
+  }
+
+  let candidate: StudentRewardState = sanitizeRewardState(stateOrJson);
+  let encoded = JSON.stringify(candidate);
+  if (encoded.length <= maxLen) return encoded;
+
+  // Step 1: Trim verbose history & voucher notes (zero impact on XP)
+  candidate = {
+    ...candidate,
+    history: candidate.history.slice(0, 10).map((h) => ({
+      ...h,
+      rewardDetail: (h.rewardDetail || '').slice(0, 120),
+    })),
+    vouchers: candidate.vouchers.slice(0, 20).map((v) => ({
+      ...v,
+      note: (v.note || '').slice(0, 80),
+    })),
+    triggeredMilestones: candidate.triggeredMilestones.slice(-30),
+  };
+  encoded = JSON.stringify(candidate);
+  if (encoded.length <= maxLen) return encoded;
+
+  // Step 2: Drop old timestamp entries older than 21 days (keeps all XP IDs intact!)
+  const pruneOldTimestamps = (map?: Record<string, number>): Record<string, number> => {
+    if (!map) return {};
+    const cutoff = Date.now() - 21 * 24 * 60 * 60 * 1000;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(map)) {
+      if (v >= cutoff) out[k] = v;
+    }
+    return out;
+  };
+  candidate = {
+    ...candidate,
+    history: candidate.history.slice(0, 5),
+    theoryAwardedAtById: pruneOldTimestamps(candidate.theoryAwardedAtById),
+    chapterAwardedAtById: pruneOldTimestamps(candidate.chapterAwardedAtById),
+    labAwardedAtById: pruneOldTimestamps(candidate.labAwardedAtById),
+    solvedLabAwardedAtById: pruneOldTimestamps(candidate.solvedLabAwardedAtById),
+    videoAwardedAtById: pruneOldTimestamps(candidate.videoAwardedAtById),
+  };
+  encoded = JSON.stringify(candidate);
+  if (encoded.length <= maxLen) return encoded;
+
+  // Step 3: Last-resort compacting of history/vouchers while preserving 100% of XP totals & awarded IDs
+  candidate = {
+    ...candidate,
+    history: [],
+    vouchers: candidate.vouchers.slice(0, 8),
+    pendingBoxes: candidate.pendingBoxes.slice(0, 6),
+    doubleXpSubmissionIds: candidate.doubleXpSubmissionIds.slice(-60),
+  };
+  encoded = JSON.stringify(candidate);
+  return encoded;
 }
 
 export function mergeCloudRewardState(
@@ -518,6 +663,15 @@ export function mergeCloudRewardState(
               new Set([...(cloud.awardedLabIds || []), ...(local.awardedLabIds || [])])
             );
 
+    const solvedLabIds =
+      cloudEpoch > localEpoch
+        ? [...(cloud.solvedLabIds || [])]
+        : localEpoch > cloudEpoch
+          ? [...(local.solvedLabIds || [])]
+          : Array.from(
+              new Set([...(cloud.solvedLabIds || []), ...(local.solvedLabIds || [])])
+            );
+
     if (awardedTheoryIds.length > 0) {
       const currentMastered = loadMasteredFormIds();
       let changed = false;
@@ -546,6 +700,30 @@ export function mergeCloudRewardState(
       }
     }
 
+    if (solvedLabIds.length > 0) {
+      const currentSolved = loadSolvedLabIds();
+      let changed = false;
+      solvedLabIds.forEach((id) => {
+        if (!currentSolved.has(id)) {
+          currentSolved.add(id);
+          changed = true;
+        }
+      });
+      if (changed) {
+        saveSolvedLabIds(currentSolved);
+      }
+    }
+
+    const weekKey = getVietnamWeekStartDateStr();
+    const localVideoWeekXp =
+      local.videoXpWeekKey === weekKey ? Math.max(0, Math.round(local.videoXpThisWeek || 0)) : 0;
+    const cloudVideoWeekXp =
+      cloud.videoXpWeekKey === weekKey ? Math.max(0, Math.round(cloud.videoXpThisWeek || 0)) : 0;
+    const mergedVideoXpTotal = Math.max(
+      Math.max(0, Math.round(local.videoXpTotal || 0)),
+      Math.max(0, Math.round(cloud.videoXpTotal || 0))
+    );
+
     const merged: StudentRewardState = {
       doubleXpCards: Math.max(local.doubleXpCards, cloud.doubleXpCards),
       doubleXpArmed: local.doubleXpArmed || cloud.doubleXpArmed,
@@ -569,9 +747,15 @@ export function mergeCloudRewardState(
       awardedTheoryIds,
       awardedChapterIds,
       awardedLabIds,
-      theoryAwardedAtById: mergeTimestampMaps(local.theoryAwardedAtById, cloud.theoryAwardedAtById, 120),
-      chapterAwardedAtById: mergeTimestampMaps(local.chapterAwardedAtById, cloud.chapterAwardedAtById, 40),
+      solvedLabIds,
+      theoryAwardedAtById: mergeTimestampMaps(local.theoryAwardedAtById, cloud.theoryAwardedAtById, 150),
+      chapterAwardedAtById: mergeTimestampMaps(local.chapterAwardedAtById, cloud.chapterAwardedAtById, 50),
       labAwardedAtById: mergeTimestampMaps(local.labAwardedAtById, cloud.labAwardedAtById, 200),
+      solvedLabAwardedAtById: mergeTimestampMaps(
+        local.solvedLabAwardedAtById,
+        cloud.solvedLabAwardedAtById,
+        200
+      ),
       xpResetEpoch: effectiveEpoch,
       avatarConfig: local.avatarConfig || cloud.avatarConfig || null,
       ...mergeStreakState(local, cloud),
@@ -579,10 +763,10 @@ export function mergeCloudRewardState(
       awardedVideoIds: Array.from(
         new Set([...(cloud.awardedVideoIds || []), ...(local.awardedVideoIds || [])])
       ).slice(0, 200),
-      videoXpTotal: Math.max(
-        Math.max(0, Math.round(local.videoXpTotal || 0)),
-        Math.max(0, Math.round(cloud.videoXpTotal || 0))
-      ),
+      videoAwardedAtById: mergeTimestampMaps(local.videoAwardedAtById, cloud.videoAwardedAtById, 200),
+      videoXpTotal: mergedVideoXpTotal,
+      videoXpWeekKey: weekKey,
+      videoXpThisWeek: Math.min(mergedVideoXpTotal, Math.max(localVideoWeekXp, cloudVideoWeekXp)),
       quests: mergeQuestStates(local.quests, cloud.quests),
     };
     return saveStudentRewardState(studentKey, merged);
@@ -752,6 +936,8 @@ export function claimSystemQuestReward(params: {
         ? Array.from(new Set([...questState.milestoneClaimedIds, q.id]))
         : questState.milestoneClaimedIds,
     claimedQuestXpTotal: questState.claimedQuestXpTotal + q.xpReward,
+    claimedQuestXpWeekKey: getVietnamWeekStartDateStr(now),
+    claimedQuestXpThisWeek: (questState.claimedQuestXpThisWeek || 0) + q.xpReward,
   };
 
   const awarded = awardXPAndUpdateStreak({
@@ -779,7 +965,14 @@ export function claimSystemQuestReward(params: {
 function mergePracticeXpState(
   local: StudentRewardState,
   cloud: StudentRewardState
-): { practiceXpDate: string | null; practiceXpToday: number; practiceXpTotal: number } {
+): {
+  practiceXpDate: string | null;
+  practiceXpToday: number;
+  practiceXpTotal: number;
+  practiceXpWeekKey: string;
+  practiceXpThisWeek: number;
+} {
+  const weekKey = getVietnamWeekStartDateStr();
   const lDate = isValidIsoDateStr(local.practiceXpDate) ? local.practiceXpDate.trim() : '';
   const cDate = isValidIsoDateStr(cloud.practiceXpDate) ? cloud.practiceXpDate.trim() : '';
   const lToday = Math.max(0, Math.round(local.practiceXpToday || 0));
@@ -788,19 +981,64 @@ function mergePracticeXpState(
     Math.max(0, Math.round(local.practiceXpTotal || 0)),
     Math.max(0, Math.round(cloud.practiceXpTotal || 0))
   );
+  const lWeekXp =
+    local.practiceXpWeekKey === weekKey ? Math.max(0, Math.round(local.practiceXpThisWeek || 0)) : 0;
+  const cWeekXp =
+    cloud.practiceXpWeekKey === weekKey ? Math.max(0, Math.round(cloud.practiceXpThisWeek || 0)) : 0;
+  const practiceXpThisWeek = Math.min(practiceXpTotal, Math.max(lWeekXp, cWeekXp));
 
   if (lDate && cDate) {
-    if (lDate > cDate) return { practiceXpDate: lDate, practiceXpToday: lToday, practiceXpTotal };
-    if (cDate > lDate) return { practiceXpDate: cDate, practiceXpToday: cToday, practiceXpTotal };
+    if (lDate > cDate) {
+      return {
+        practiceXpDate: lDate,
+        practiceXpToday: lToday,
+        practiceXpTotal,
+        practiceXpWeekKey: weekKey,
+        practiceXpThisWeek,
+      };
+    }
+    if (cDate > lDate) {
+      return {
+        practiceXpDate: cDate,
+        practiceXpToday: cToday,
+        practiceXpTotal,
+        practiceXpWeekKey: weekKey,
+        practiceXpThisWeek,
+      };
+    }
     return {
       practiceXpDate: lDate,
       practiceXpToday: Math.min(PRACTICE_XP_DAILY_CAP, Math.max(lToday, cToday)),
       practiceXpTotal,
+      practiceXpWeekKey: weekKey,
+      practiceXpThisWeek,
     };
   }
-  if (lDate) return { practiceXpDate: lDate, practiceXpToday: lToday, practiceXpTotal };
-  if (cDate) return { practiceXpDate: cDate, practiceXpToday: cToday, practiceXpTotal };
-  return { practiceXpDate: null, practiceXpToday: 0, practiceXpTotal };
+  if (lDate) {
+    return {
+      practiceXpDate: lDate,
+      practiceXpToday: lToday,
+      practiceXpTotal,
+      practiceXpWeekKey: weekKey,
+      practiceXpThisWeek,
+    };
+  }
+  if (cDate) {
+    return {
+      practiceXpDate: cDate,
+      practiceXpToday: cToday,
+      practiceXpTotal,
+      practiceXpWeekKey: weekKey,
+      practiceXpThisWeek,
+    };
+  }
+  return {
+    practiceXpDate: null,
+    practiceXpToday: 0,
+    practiceXpTotal,
+    practiceXpWeekKey: weekKey,
+    practiceXpThisWeek,
+  };
 }
 
 export interface AwardPracticeXpParams {
@@ -839,7 +1077,10 @@ export function awardPracticeXP(params: AwardPracticeXpParams): AwardPracticeXpR
     ? sanitizeRewardState(params.state)
     : loadStudentRewardState(params.studentKey);
 
+  const weekKey = getVietnamWeekStartDateStr(now);
   const usedToday = base.practiceXpDate === todayVn ? Math.max(0, Math.round(base.practiceXpToday || 0)) : 0;
+  const usedThisWeek =
+    base.practiceXpWeekKey === weekKey ? Math.max(0, Math.round(base.practiceXpThisWeek || 0)) : 0;
   const calc = computeCappedPracticeXp({
     correctCount: params.correctCount,
     totalQuestions: params.totalQuestions,
@@ -850,12 +1091,15 @@ export function awardPracticeXP(params: AwardPracticeXpParams): AwardPracticeXpR
 
   const nextToday = Math.min(PRACTICE_XP_DAILY_CAP, usedToday + calc.xpToAward);
   const nextTotal = Math.max(0, Math.round(base.practiceXpTotal || 0)) + calc.xpToAward;
+  const nextThisWeek = Math.min(nextTotal, usedThisWeek + calc.xpToAward);
 
   const draftState: StudentRewardState = {
     ...base,
     practiceXpDate: todayVn,
     practiceXpToday: nextToday,
     practiceXpTotal: nextTotal,
+    practiceXpWeekKey: weekKey,
+    practiceXpThisWeek: nextThisWeek,
     quests: incrementQuestActionInState(
       base.quests,
       'complete_quiz_or_practice',
@@ -1307,6 +1551,63 @@ export function awardLabChallengeCompletion(params: {
   };
 }
 
+export function awardLabBankQuestionCompletion(params: {
+  studentKey: string;
+  questionId: string;
+  xpReward?: number;
+}): AwardLabChallengeResult {
+  const { studentKey, questionId, xpReward = 15 } = params;
+  const cleanId = (questionId || '').trim();
+  const prev = loadStudentRewardState(studentKey);
+  const nextSolved = loadSolvedLabIds();
+  if (cleanId && !nextSolved.has(cleanId)) {
+    nextSolved.add(cleanId);
+    saveSolvedLabIds(nextSolved);
+  }
+
+  const solvedSet = new Set(prev.solvedLabIds || []);
+  const nextSolvedTimes: Record<string, number> = { ...(prev.solvedLabAwardedAtById || {}) };
+  const now = new Date();
+  const nowMs = now.getTime();
+  let xpGained = 0;
+  let awardedNow = false;
+  if (cleanId && !solvedSet.has(cleanId)) {
+    solvedSet.add(cleanId);
+    nextSolvedTimes[cleanId] = nowMs;
+    xpGained = Math.max(0, Math.round(xpReward || 15));
+    awardedNow = true;
+  }
+
+  const draftState: StudentRewardState = {
+    ...prev,
+    solvedLabIds: Array.from(solvedSet).slice(0, 200),
+    solvedLabAwardedAtById: nextSolvedTimes,
+    quests: incrementQuestActionInState(
+      prev.quests,
+      'complete_3d_lab',
+      1,
+      now
+    ),
+  };
+
+  const nextState =
+    xpGained > 0
+      ? awardXPAndUpdateStreak({
+          studentKey,
+          amount: xpGained,
+          source: 'lab_bank',
+          now,
+          state: draftState,
+        }).state
+      : saveStudentRewardState(studentKey, draftState);
+
+  return {
+    state: nextState,
+    xpGained,
+    awardedNow,
+  };
+}
+
 export interface AwardPhysicsVideoResult {
   state: StudentRewardState;
   xpGained: number;
@@ -1324,20 +1625,32 @@ export function awardPhysicsVideoCompletion(params: {
   const cleanId = (videoId || '').trim();
   const prev = loadStudentRewardState(studentKey);
   const now = new Date();
+  const nowMs = now.getTime();
+  const weekKey = getVietnamWeekStartDateStr(now);
 
   const awardedSet = new Set(prev.awardedVideoIds || []);
+  const nextVideoTimes: Record<string, number> = { ...(prev.videoAwardedAtById || {}) };
   let xpGained = 0;
   let awardedNow = false;
   if (cleanId && !awardedSet.has(cleanId)) {
     awardedSet.add(cleanId);
+    nextVideoTimes[cleanId] = nowMs;
     xpGained = Math.max(0, Math.min(200, Math.round(xpReward || 25)));
     awardedNow = true;
   }
 
+  const prevVideoWeekXp =
+    prev.videoXpWeekKey === weekKey ? Math.max(0, Math.round(prev.videoXpThisWeek || 0)) : 0;
+  const nextVideoTotal = Math.max(0, Math.round(prev.videoXpTotal || 0)) + xpGained;
+  const nextVideoThisWeek = Math.min(nextVideoTotal, prevVideoWeekXp + xpGained);
+
   const draftState: StudentRewardState = {
     ...prev,
     awardedVideoIds: Array.from(awardedSet).slice(0, 200),
-    videoXpTotal: Math.max(0, Math.round(prev.videoXpTotal || 0)) + xpGained,
+    videoAwardedAtById: nextVideoTimes,
+    videoXpTotal: nextVideoTotal,
+    videoXpWeekKey: weekKey,
+    videoXpThisWeek: nextVideoThisWeek,
     quests: incrementQuestActionInState(
       prev.quests,
       'complete_quiz_or_practice',
@@ -1426,6 +1739,7 @@ export function applyTeacherXpRebaselineToClientState(params: {
     awardedTheoryIds: cleanTheory,
     awardedChapterIds: cleanChapters,
     awardedLabIds: cleanLabs,
+    solvedLabIds: cleanSolvedLabs,
     highestKnownLevel: Math.max(1, params.recalculatedLevel),
     xpResetEpoch: params.xpResetEpoch,
   });

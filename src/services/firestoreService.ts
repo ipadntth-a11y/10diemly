@@ -48,6 +48,7 @@ import {
   isShortOrFillBlankCorrect,
   normalizeNumericAnswer,
 } from '../utils/examScoring';
+import { serializeRewardStateSafe } from '../utils/mysteryRewards';
 import { recompressDataUrlToBudget } from '../utils/imageUtils';
 import { compareStudentsByCode } from '../utils/formatters';
 import {
@@ -271,7 +272,7 @@ export async function saveStudentGamificationToProfile(
   if (!uid) return;
   const userPath = `users/${uid}`;
   try {
-    const safeJson = gamificationJson.slice(0, 15800);
+    const safeJson = serializeRewardStateSafe(gamificationJson, 15800);
     await updateDoc(doc(db, 'users', uid), {
       gamificationJson: safeJson,
       updatedAt: serverTimestamp(),
@@ -306,7 +307,9 @@ export async function saveStudentAvatarConfigToProfile(
   try {
     await updateDoc(doc(db, 'users', uid), {
       avatarConfig: cleanPayload,
-      ...(gamificationJson ? { gamificationJson: gamificationJson.slice(0, 15800) } : {}),
+      ...(gamificationJson
+        ? { gamificationJson: serializeRewardStateSafe(gamificationJson, 15800) }
+        : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -326,7 +329,9 @@ export async function awardLabIdToUserProfile(
   try {
     await updateDoc(doc(db, 'users', uid), {
       awardedLabIds: arrayUnion(cleanLabId),
-      ...(gamificationJson ? { gamificationJson: gamificationJson.slice(0, 15800) } : {}),
+      ...(gamificationJson
+        ? { gamificationJson: serializeRewardStateSafe(gamificationJson, 15800) }
+        : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -4311,6 +4316,17 @@ export async function syncStudentActivityToRoster(params: {
   awardedChapterIds?: string[];
   awardedLabIds?: string[];
   solvedLabIds?: string[];
+  practiceXpTotal?: number;
+  practiceXpWeekKey?: string | null;
+  practiceXpThisWeek?: number;
+  claimedQuestXpTotal?: number;
+  claimedQuestWeekKey?: string | null;
+  claimedQuestXpThisWeek?: number;
+  videoXpTotal?: number;
+  videoXpWeekKey?: string | null;
+  videoXpThisWeek?: number;
+  awardedVideoIds?: string[];
+  doubleXpSubmissionIds?: string[];
   clientXpResetEpoch?: number;
 }): Promise<void> {
   const joinCode = normalizeJoinCode(params.joinCode);
@@ -4464,6 +4480,48 @@ export async function syncStudentActivityToRoster(params: {
     const nextSolvedLabIds = Array.isArray(params.solvedLabIds)
       ? Array.from(new Set(params.solvedLabIds.filter(Boolean))).slice(0, 100)
       : target.solvedLabIds;
+    const nextPracticeXpTotal =
+      typeof params.practiceXpTotal === 'number'
+        ? Math.max(0, Math.round(params.practiceXpTotal))
+        : target.practiceXpTotal;
+    const nextPracticeXpWeekKey =
+      params.practiceXpWeekKey !== undefined
+        ? (params.practiceXpWeekKey || '').trim() || undefined
+        : target.practiceXpWeekKey;
+    const nextPracticeXpThisWeek =
+      typeof params.practiceXpThisWeek === 'number'
+        ? Math.max(0, Math.round(params.practiceXpThisWeek))
+        : target.practiceXpThisWeek;
+    const nextClaimedQuestXpTotal =
+      typeof params.claimedQuestXpTotal === 'number'
+        ? Math.max(0, Math.round(params.claimedQuestXpTotal))
+        : target.claimedQuestXpTotal;
+    const nextClaimedQuestWeekKey =
+      params.claimedQuestWeekKey !== undefined
+        ? (params.claimedQuestWeekKey || '').trim() || undefined
+        : target.claimedQuestWeekKey;
+    const nextClaimedQuestXpThisWeek =
+      typeof params.claimedQuestXpThisWeek === 'number'
+        ? Math.max(0, Math.round(params.claimedQuestXpThisWeek))
+        : target.claimedQuestXpThisWeek;
+    const nextVideoXpTotal =
+      typeof params.videoXpTotal === 'number'
+        ? Math.max(0, Math.round(params.videoXpTotal))
+        : target.videoXpTotal;
+    const nextVideoXpWeekKey =
+      params.videoXpWeekKey !== undefined
+        ? (params.videoXpWeekKey || '').trim() || undefined
+        : target.videoXpWeekKey;
+    const nextVideoXpThisWeek =
+      typeof params.videoXpThisWeek === 'number'
+        ? Math.max(0, Math.round(params.videoXpThisWeek))
+        : target.videoXpThisWeek;
+    const nextAwardedVideoIds = Array.isArray(params.awardedVideoIds)
+      ? Array.from(new Set(params.awardedVideoIds.filter(Boolean))).slice(0, 100)
+      : target.awardedVideoIds;
+    const nextDoubleXpSubmissionIds = Array.isArray(params.doubleXpSubmissionIds)
+      ? Array.from(new Set(params.doubleXpSubmissionIds.filter(Boolean))).slice(-100)
+      : target.doubleXpSubmissionIds;
 
     const prevDigest = JSON.stringify({
       d: target.activeDates || [],
@@ -4490,6 +4548,17 @@ export async function syncStudentActivityToRoster(params: {
       ac: target.awardedChapterIds || [],
       al: target.awardedLabIds || [],
       sl: target.solvedLabIds || [],
+      pxt: target.practiceXpTotal ?? null,
+      pxw: target.practiceXpWeekKey || '',
+      pxtw: target.practiceXpThisWeek ?? null,
+      qxt: target.claimedQuestXpTotal ?? null,
+      qxw: target.claimedQuestWeekKey || '',
+      qxtw: target.claimedQuestXpThisWeek ?? null,
+      vxt: target.videoXpTotal ?? null,
+      vxw: target.videoXpWeekKey || '',
+      vxtw: target.videoXpThisWeek ?? null,
+      avi: target.awardedVideoIds || [],
+      dxs: target.doubleXpSubmissionIds || [],
     });
 
     const nextDigest = JSON.stringify({
@@ -4517,6 +4586,17 @@ export async function syncStudentActivityToRoster(params: {
       ac: nextAwardedChapterIds || [],
       al: nextAwardedLabIds || [],
       sl: nextSolvedLabIds || [],
+      pxt: nextPracticeXpTotal ?? null,
+      pxw: nextPracticeXpWeekKey || '',
+      pxtw: nextPracticeXpThisWeek ?? null,
+      qxt: nextClaimedQuestXpTotal ?? null,
+      qxw: nextClaimedQuestWeekKey || '',
+      qxtw: nextClaimedQuestXpThisWeek ?? null,
+      vxt: nextVideoXpTotal ?? null,
+      vxw: nextVideoXpWeekKey || '',
+      vxtw: nextVideoXpThisWeek ?? null,
+      avi: nextAwardedVideoIds || [],
+      dxs: nextDoubleXpSubmissionIds || [],
     });
 
     if (prevDigest === nextDigest) {
@@ -4579,6 +4659,33 @@ export async function syncStudentActivityToRoster(params: {
       ...(nextSolvedLabIds && nextSolvedLabIds.length > 0
         ? { solvedLabIds: nextSolvedLabIds }
         : {}),
+      ...(typeof nextPracticeXpTotal === 'number'
+        ? { practiceXpTotal: nextPracticeXpTotal }
+        : {}),
+      ...(nextPracticeXpWeekKey ? { practiceXpWeekKey: nextPracticeXpWeekKey } : {}),
+      ...(typeof nextPracticeXpThisWeek === 'number'
+        ? { practiceXpThisWeek: nextPracticeXpThisWeek }
+        : {}),
+      ...(typeof nextClaimedQuestXpTotal === 'number'
+        ? { claimedQuestXpTotal: nextClaimedQuestXpTotal }
+        : {}),
+      ...(nextClaimedQuestWeekKey ? { claimedQuestWeekKey: nextClaimedQuestWeekKey } : {}),
+      ...(typeof nextClaimedQuestXpThisWeek === 'number'
+        ? { claimedQuestXpThisWeek: nextClaimedQuestXpThisWeek }
+        : {}),
+      ...(typeof nextVideoXpTotal === 'number'
+        ? { videoXpTotal: nextVideoXpTotal }
+        : {}),
+      ...(nextVideoXpWeekKey ? { videoXpWeekKey: nextVideoXpWeekKey } : {}),
+      ...(typeof nextVideoXpThisWeek === 'number'
+        ? { videoXpThisWeek: nextVideoXpThisWeek }
+        : {}),
+      ...(nextAwardedVideoIds && nextAwardedVideoIds.length > 0
+        ? { awardedVideoIds: nextAwardedVideoIds }
+        : {}),
+      ...(nextDoubleXpSubmissionIds && nextDoubleXpSubmissionIds.length > 0
+        ? { doubleXpSubmissionIds: nextDoubleXpSubmissionIds }
+        : {}),
     };
     if (mergedDates.length === 0) delete nextEntry.activeDates;
     if (nextWeeklyBonus === 0) delete nextEntry.weeklyBonusXp;
@@ -4596,6 +4703,10 @@ export async function syncStudentActivityToRoster(params: {
     if (!nextAwardedChapterIds || nextAwardedChapterIds.length === 0) delete nextEntry.awardedChapterIds;
     if (!nextAwardedLabIds || nextAwardedLabIds.length === 0) delete nextEntry.awardedLabIds;
     if (!nextSolvedLabIds || nextSolvedLabIds.length === 0) delete nextEntry.solvedLabIds;
+    if (!nextAwardedVideoIds || nextAwardedVideoIds.length === 0) delete nextEntry.awardedVideoIds;
+    if (!nextDoubleXpSubmissionIds || nextDoubleXpSubmissionIds.length === 0) {
+      delete nextEntry.doubleXpSubmissionIds;
+    }
     if (!nextPinnedTitleLabel) {
       delete nextEntry.pinnedTitleLabel;
       delete nextEntry.pinnedTitleTier;
@@ -4653,11 +4764,23 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
       });
       if (idx < 0) continue;
       const cur = entries[idx];
-      // Authoritative overwrite from Teacher canonical calculation (no Math.max against stale values)
-      const nextTotal = Math.max(0, Math.round(item.totalXp));
+      // Preserve existing student-synced XP snapshots if extra XP sources haven't been synced onto this roster entry yet
+      const hasSyncedExtraXp =
+        Boolean(cur.xpResetEpoch) ||
+        cur.practiceXpTotal !== undefined ||
+        cur.claimedQuestXpTotal !== undefined ||
+        cur.videoXpTotal !== undefined ||
+        cur.doubleXpSubmissionIds !== undefined;
+      const computedTotal = Math.max(0, Math.round(item.totalXp));
+      const existingTotal = Math.max(0, Math.round(Number(cur.totalXpSnapshot || 0)));
+      const nextTotal =
+        !hasSyncedExtraXp && existingTotal > computedTotal ? existingTotal : computedTotal;
       const nextTotalBonus =
         typeof item.totalBonusXp === 'number'
-          ? Math.min(Math.max(0, Math.round(item.totalBonusXp)), nextTotal)
+          ? Math.min(
+              Math.max(0, Math.round(item.totalBonusXp), !hasSyncedExtraXp ? Math.round(Number(cur.totalBonusXp || 0)) : 0),
+              nextTotal
+            )
           : Math.min(Math.max(0, Math.round(Number(cur.totalBonusXp || 0))), nextTotal);
       const nextWeeklyBonus =
         typeof item.weeklyBonusXp === 'number'
@@ -4665,8 +4788,17 @@ export async function syncTeacherClassSnapshotsToRoster(params: {
           : cur.weeklyKey === params.weeklyKey
             ? Math.min(Math.max(0, Math.round(Number(cur.weeklyBonusXp || 0))), nextTotalBonus)
             : 0;
-      const nextWeekly = Math.min(Math.max(0, Math.round(item.weeklyXp)), nextTotal);
-      const nextLevel = Math.max(1, Math.round(item.level));
+      const computedWeekly = Math.min(Math.max(0, Math.round(item.weeklyXp)), nextTotal);
+      const existingWeekly =
+        cur.weeklyKey === params.weeklyKey
+          ? Math.min(Math.max(0, Math.round(Number(cur.weeklyXpSnapshot || 0))), nextTotal)
+          : 0;
+      const nextWeekly =
+        !hasSyncedExtraXp && existingWeekly > computedWeekly ? existingWeekly : computedWeekly;
+      const nextLevel =
+        nextTotal > computedTotal
+          ? Math.max(1, Math.round(Number(cur.levelSnapshot || item.level)), Math.round(item.level))
+          : Math.max(1, Math.round(item.level));
       const nextStreak = Math.max(0, Math.round(item.streak));
       const nextActiveDates = Array.isArray(item.activeDates)
         ? Array.from(new Set(item.activeDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))))
@@ -4756,6 +4888,17 @@ export async function teacherRecalculateClassRosterXp(params: {
     cleanChapterIds: string[];
     cleanLabIds: string[];
     cleanSolvedLabIds: string[];
+    practiceXpTotal?: number;
+    practiceXpWeekKey?: string;
+    practiceXpThisWeek?: number;
+    claimedQuestXpTotal?: number;
+    claimedQuestWeekKey?: string;
+    claimedQuestXpThisWeek?: number;
+    videoXpTotal?: number;
+    videoXpWeekKey?: string;
+    videoXpThisWeek?: number;
+    awardedVideoIds?: string[];
+    doubleXpSubmissionIds?: string[];
   }>;
 }): Promise<{ updatedCount: number; resetEpoch: number }> {
   const joinCode = normalizeJoinCode(params.joinCode);
@@ -4849,6 +4992,40 @@ export async function teacherRecalculateClassRosterXp(params: {
         nextEntry.solvedLabIds = item.cleanSolvedLabIds.slice(0, 100);
       } else {
         delete nextEntry.solvedLabIds;
+      }
+
+      if (typeof item.practiceXpTotal === 'number') {
+        nextEntry.practiceXpTotal = Math.max(0, Math.round(item.practiceXpTotal));
+      }
+      if (item.practiceXpWeekKey) {
+        nextEntry.practiceXpWeekKey = item.practiceXpWeekKey;
+      }
+      if (typeof item.practiceXpThisWeek === 'number') {
+        nextEntry.practiceXpThisWeek = Math.max(0, Math.round(item.practiceXpThisWeek));
+      }
+      if (typeof item.claimedQuestXpTotal === 'number') {
+        nextEntry.claimedQuestXpTotal = Math.max(0, Math.round(item.claimedQuestXpTotal));
+      }
+      if (item.claimedQuestWeekKey) {
+        nextEntry.claimedQuestWeekKey = item.claimedQuestWeekKey;
+      }
+      if (typeof item.claimedQuestXpThisWeek === 'number') {
+        nextEntry.claimedQuestXpThisWeek = Math.max(0, Math.round(item.claimedQuestXpThisWeek));
+      }
+      if (typeof item.videoXpTotal === 'number') {
+        nextEntry.videoXpTotal = Math.max(0, Math.round(item.videoXpTotal));
+      }
+      if (item.videoXpWeekKey) {
+        nextEntry.videoXpWeekKey = item.videoXpWeekKey;
+      }
+      if (typeof item.videoXpThisWeek === 'number') {
+        nextEntry.videoXpThisWeek = Math.max(0, Math.round(item.videoXpThisWeek));
+      }
+      if (Array.isArray(item.awardedVideoIds) && item.awardedVideoIds.length > 0) {
+        nextEntry.awardedVideoIds = item.awardedVideoIds.slice(0, 100);
+      }
+      if (Array.isArray(item.doubleXpSubmissionIds) && item.doubleXpSubmissionIds.length > 0) {
+        nextEntry.doubleXpSubmissionIds = item.doubleXpSubmissionIds.slice(-100);
       }
 
       entries[idx] = nextEntry;

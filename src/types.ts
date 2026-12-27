@@ -264,6 +264,17 @@ export interface ClassRosterEntry {
   awardedChapterIds?: string[];
   awardedLabIds?: string[];
   solvedLabIds?: string[];
+  practiceXpTotal?: number;
+  practiceXpWeekKey?: string;
+  practiceXpThisWeek?: number;
+  claimedQuestXpTotal?: number;
+  claimedQuestWeekKey?: string;
+  claimedQuestXpThisWeek?: number;
+  videoXpTotal?: number;
+  videoXpWeekKey?: string;
+  videoXpThisWeek?: number;
+  awardedVideoIds?: string[];
+  doubleXpSubmissionIds?: string[];
   xpResetEpoch?: number;
 }
 

@@ -53,6 +53,7 @@ import {
   awardLabIdToUserProfile,
   extractFriendlyFirestoreError,
   normalizeShortNumeric,
+  saveStudentGamificationToProfile,
 } from '../services/firestoreService';
 import {
   deleteVirtualLabDoc,
@@ -78,6 +79,7 @@ import {
   type GradeKey,
 } from '../utils/examAssignment';
 import {
+  awardLabBankQuestionCompletion,
   awardXPAndUpdateStreak,
   loadStudentRewardState,
   recordQuestAction,
@@ -963,23 +965,18 @@ export function PhysicsLabView({
       setSolvedLabIds(nextSolved);
       saveSolvedLabIds(nextSolved);
       const xpGained = Math.max(15, nextProg.totalXp - prevProg.totalXp);
-      if (xpGained > 0) {
-        const withQuest = recordQuestAction({
-          studentKey,
-          actionKey: 'complete_3d_lab',
-          delta: 1,
-        });
-        const awarded = awardXPAndUpdateStreak({
-          studentKey,
-          amount: xpGained,
-          source: 'lab_bank',
-          state: withQuest,
-        });
-        onLabChallengeCompleted?.(awarded.state, q.id);
+      const awarded = awardLabBankQuestionCompletion({
+        studentKey,
+        questionId: q.id,
+        xpReward: xpGained,
+      });
+      if (userId && awarded.awardedNow) {
+        void saveStudentGamificationToProfile(userId, JSON.stringify(awarded.state));
       }
+      onLabChallengeCompleted?.(awarded.state, q.id);
       setXpBanner({
         title: `${q.sourceOrder} (${q.topicTag})`,
-        xpGained,
+        xpGained: awarded.xpGained > 0 ? awarded.xpGained : xpGained,
         newRankTitle:
           nextProg.currentRank.level > prevProg.currentRank.level
             ? nextProg.currentRank.title
