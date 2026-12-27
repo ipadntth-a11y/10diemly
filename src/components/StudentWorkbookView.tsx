@@ -50,6 +50,7 @@ import {
   listPublishedWorkbookBooks,
   loadStudentWorkbook,
   saveStudentWorkbookProgress,
+  upgradeCanonicalChapter3Book,
 } from '../services/workbookService';
 import type {
   ClassRoster,
@@ -73,6 +74,7 @@ import {
   computeModeScoresSummary,
   computeWorkbookSummary,
   gradeWorkbookQuestion,
+  parseOptionLetterSet,
   resolveAssignmentModeAndPolicy,
   type WorkbookResponseInput,
 } from '../utils/workbookGrading';
@@ -80,12 +82,38 @@ import {
   filterQuestionsForAssignment,
   getAssignmentScopedQuestions,
 } from '../utils/workbookParser';
+import {
+  CANONICAL_CURRICULUM_TRACKS,
+  findDiagnosticQuestionById,
+  getDiagnosticQuestionsForTrack,
+  getTrackIdForGrade,
+} from '../data/curriculumTracks';
+import {
+  loadCurriculumTrack,
+  loadStudentCompetencyState,
+  persistStudentCompetencyState,
+} from '../services/competencyService';
+import type {
+  CurriculumNode,
+  CurriculumTrack,
+  GradeKey,
+  StudentCompetencyTrack,
+} from '../types';
+import {
+  createInitialCompetencyTrack,
+  getNodeLockStates,
+  resolveXpProfile,
+} from '../utils/competencyTrack';
+import { CompetencyDualBadges } from './CompetencyDualBadges';
+import { CompetencyTrackPanel } from './CompetencyTrackPanel';
+import { DiagnosticGatePanel } from './DiagnosticGatePanel';
 import { MathText } from './MathText';
 
 interface StudentWorkbookViewProps {
   studentUid?: string | null;
   studentName: string;
   studentCode?: string;
+  studentGrade?: GradeKey | null;
   classJoinCode?: string;
   studentKey: string;
   activeClassRoster?: ClassRoster | null;
@@ -129,6 +157,7 @@ export function StudentWorkbookView({
   studentUid,
   studentName,
   studentCode,
+  studentGrade = null,
   classJoinCode,
   studentKey,
   activeClassRoster,
@@ -228,17 +257,20 @@ export function StudentWorkbookView({
           listPublishedWorkbookAssignments(classJoinCode || activeClassRoster?.joinCode),
         ]);
 
+        const isCanonicalCh3 = (id?: string) =>
+          Boolean(id && (id === DEFAULT_WORKBOOK_BOOK_ID || id.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)));
         const fallbackSample = buildDefaultVatLi12Chuong3WorkbookBook('system_sample');
-        const mergedBooks = publishedBooks.map((b) =>
-          b.id === DEFAULT_WORKBOOK_BOOK_ID
+        const mergedBooks = publishedBooks.map((rawBook) => {
+          const b = upgradeCanonicalChapter3Book(rawBook);
+          return isCanonicalCh3(b.id)
             ? {
                 ...b,
                 pdfUrl: b.pdfUrl || CHAPTER3_PDF_URL,
-                totalPages: b.totalPages || CHAPTER3_TOTAL_PAGES,
+                totalPages: Math.max(b.totalPages || 0, CHAPTER3_TOTAL_PAGES),
               }
-            : b
-        );
-        if (!mergedBooks.some((b) => b.id === DEFAULT_WORKBOOK_BOOK_ID)) {
+            : b;
+        });
+        if (!mergedBooks.some((b) => isCanonicalCh3(b.id))) {
           mergedBooks.unshift(fallbackSample);
         }
 
@@ -289,13 +321,23 @@ export function StudentWorkbookView({
 
   const activePdfUrl = useMemo(() => {
     if (activeBook?.pdfUrl) return activeBook.pdfUrl;
-    if (activeBook?.id === DEFAULT_WORKBOOK_BOOK_ID) return CHAPTER3_PDF_URL;
+    if (
+      activeBook?.id === DEFAULT_WORKBOOK_BOOK_ID ||
+      activeBook?.id?.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)
+    ) {
+      return CHAPTER3_PDF_URL;
+    }
     return null;
   }, [activeBook]);
 
   const totalBookPages = useMemo(() => {
     if (activeBook?.totalPages && activeBook.totalPages > 0) return activeBook.totalPages;
-    if (activeBook?.id === DEFAULT_WORKBOOK_BOOK_ID) return CHAPTER3_TOTAL_PAGES;
+    if (
+      activeBook?.id === DEFAULT_WORKBOOK_BOOK_ID ||
+      activeBook?.id?.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)
+    ) {
+      return CHAPTER3_TOTAL_PAGES;
+    }
     const maxQPage = Math.max(1, ...(activeBook?.questions.map((q) => q.page || 1) || [1]));
     return maxQPage;
   }, [activeBook]);
@@ -473,6 +515,154 @@ export function StudentWorkbookView({
   const activeTocLesson = useMemo(
     () => resolveChapter3LessonForPage(currentQuestion?.page || currentPdfPage),
     [currentQuestion?.page, currentPdfPage]
+  );
+
+  // Competency Track & Mandatory Diagnostic Gate (strictly separated from XP)
+  const effectiveTrackId = useMemo(
+    () => getTrackIdForGrade(activeBook?.grade || studentGrade || '12'),
+    [activeBook?.grade, studentGrade]
+  );
+  const [curriculumTrack, setCurriculumTrack] = useState<CurriculumTrack>(
+    () => CANONICAL_CURRICULUM_TRACKS[effectiveTrackId]
+  );
+  const [competencyState, setCompetencyState] = useState<StudentCompetencyTrack>(() =>
+    createInitialCompetencyTrack(CANONICAL_CURRICULUM_TRACKS[effectiveTrackId])
+  );
+  const [loadingCompetency, setLoadingCompetency] = useState(true);
+  const [showRoadmapPanel, setShowRoadmapPanel] = useState(false);
+
+  const effortXpProfile = useMemo(() => {
+    const combinedEffortXp = Math.max(
+      0,
+      Math.round(
+        Number(rewardState?.practiceXpTotal || 0) +
+          Number(rewardState?.videoXpTotal || 0) +
+          Number(rewardState?.quests?.claimedQuestXpTotal || 0)
+      )
+    );
+    return resolveXpProfile(combinedEffortXp, Number(rewardState?.streak || 0));
+  }, [
+    rewardState?.practiceXpTotal,
+    rewardState?.videoXpTotal,
+    rewardState?.quests?.claimedQuestXpTotal,
+    rewardState?.streak,
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadCompetency() {
+      setLoadingCompetency(true);
+      try {
+        const track = await loadCurriculumTrack(effectiveTrackId);
+        const state = await loadStudentCompetencyState({
+          studentUid: !isTeacherPreview && !isGuestMode ? studentUid : undefined,
+          studentKey,
+          track,
+          xpProfile: effortXpProfile,
+        });
+        if (!active) return;
+        setCurriculumTrack(track);
+        setCompetencyState(state);
+      } catch (err) {
+        console.warn('Competency load warning:', err);
+      } finally {
+        if (active) setLoadingCompetency(false);
+      }
+    }
+    void loadCompetency();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveTrackId, studentUid, studentKey, isGuestMode, isTeacherPreview]);
+
+  const diagnosticQuestions = useMemo(
+    () => getDiagnosticQuestionsForTrack(curriculumTrack.trackId),
+    [curriculumTrack.trackId]
+  );
+  const isDiagnosticCompleted =
+    isTeacherPreview || competencyState.diagnosticStatus === 'completed';
+
+  const nodeLockStates = useMemo(
+    () =>
+      getNodeLockStates(
+        curriculumTrack,
+        competencyState,
+        (qId) => findDiagnosticQuestionById(curriculumTrack.trackId, qId)?.nodeId || null
+      ),
+    [curriculumTrack, competencyState]
+  );
+
+  const getLockStateForLessonKey = useCallback(
+    (lessonKey: string) => {
+      if (isTeacherPreview) return null;
+      const m = lessonKey.match(/Bài\s+(\d+)/i);
+      if (!m) return null;
+      const num = m[1];
+      return (
+        nodeLockStates.find((st) =>
+          new RegExp(`\\bBài\\s+${num}\\b`, 'i').test(st.node.lessonRange)
+        ) || null
+      );
+    },
+    [isTeacherPreview, nodeLockStates]
+  );
+
+  const handlePersistCompetency = useCallback(
+    async (nextState: StudentCompetencyTrack, noticeText?: string) => {
+      setCompetencyState(nextState);
+      const saved = await persistStudentCompetencyState({
+        studentUid: !isTeacherPreview && !isGuestMode ? studentUid : undefined,
+        studentKey,
+        studentName,
+        studentCode,
+        classJoinCode: classJoinCode || activeClassRoster?.joinCode,
+        teacherId: resolvedTeacherId,
+        track: curriculumTrack,
+        competencyTrack: nextState,
+        xpProfile: effortXpProfile,
+      });
+      setCompetencyState(saved);
+      if (noticeText) {
+        setNotice({ type: 'success', text: noticeText });
+      }
+    },
+    [
+      isTeacherPreview,
+      isGuestMode,
+      studentUid,
+      studentKey,
+      studentName,
+      studentCode,
+      classJoinCode,
+      activeClassRoster?.joinCode,
+      resolvedTeacherId,
+      curriculumTrack,
+      effortXpProfile,
+    ]
+  );
+
+  const handleJumpToRoadmapNode = useCallback(
+    (node: CurriculumNode) => {
+      const m = node.lessonRange.match(/Bài\s+(\d+)/i);
+      if (m) {
+        const toc = CHAPTER3_TOC_LESSONS.find((t) =>
+          new RegExp(`\\bBài\\s+${m[1]}\\b`, 'i').test(t.lessonKey)
+        );
+        if (toc) {
+          setLessonFilter(toc.lessonKey);
+          setCurrentPdfPage(toc.fromPage);
+          setRightPaneMode('pdf');
+        }
+      }
+      setShowRoadmapPanel(false);
+    },
+    []
+  );
+
+  const currentQuestionLock = useMemo(
+    () => (currentQuestion ? getLockStateForLessonKey(currentQuestion.lesson) : null),
+    [currentQuestion, getLockStateForLessonKey]
   );
 
   const submittedAssessmentQuestionIds = useMemo(() => {
@@ -1237,6 +1427,42 @@ export function StudentWorkbookView({
         )}
       </header>
 
+      {/* Dual Axis Badges: XP (Effort) vs Competency Position (NEVER unlocks via XP) */}
+      <div className={`relative z-20 mx-auto ${isWideMode ? 'max-w-[1440px]' : 'max-w-7xl'} space-y-3`}>
+        <CompetencyDualBadges
+          track={curriculumTrack}
+          competency={competencyState}
+          xpProfile={effortXpProfile}
+          onOpenRoadmap={
+            isDiagnosticCompleted ? () => setShowRoadmapPanel((prev) => !prev) : undefined
+          }
+        />
+
+        {isDiagnosticCompleted && showRoadmapPanel && (
+          <div className="rounded-3xl bg-[#FFFDF7] border-2 border-[#E2CFAF] p-4 sm:p-5 shadow-md space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wide text-[#7E22CE]">
+                Lộ trình khóa/mở nấc theo năng lực
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRoadmapPanel(false)}
+                className="text-xs font-bold text-[#6E563B] hover:text-[#162B4D] underline cursor-pointer"
+              >
+                Thu gọn lộ trình
+              </button>
+            </div>
+            <CompetencyTrackPanel
+              track={curriculumTrack}
+              competency={competencyState}
+              xpProfile={effortXpProfile}
+              onUpdateCompetency={handlePersistCompetency}
+              onSelectNodeForWorkbook={handleJumpToRoadmapNode}
+            />
+          </div>
+        )}
+      </div>
+
       {/* Notice Feedback */}
       {notice && (
         <div
@@ -1262,11 +1488,23 @@ export function StudentWorkbookView({
         ref={questionCardRef}
         className={`relative z-10 mx-auto ${isWideMode ? 'max-w-[1440px]' : 'max-w-7xl'}`}
       >
-        {loadingInitial ? (
+        {loadingInitial || loadingCompetency ? (
           <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-12 flex items-center justify-center gap-3 text-sm font-bold text-[#5B4B3A] shadow-lg">
             <Loader2 className="w-5 h-5 animate-spin text-[#19325A]" />
             <span>Đang mở vở bài tập in số hóa...</span>
           </div>
+        ) : !isDiagnosticCompleted ? (
+          <DiagnosticGatePanel
+            track={curriculumTrack}
+            questions={diagnosticQuestions}
+            xpProfile={effortXpProfile}
+            onCompleteDiagnostic={async (nextCompetency, summary) => {
+              await handlePersistCompetency(
+                nextCompetency,
+                `Đã chấm xong bài chẩn đoán đầu vào (${summary.overallScorePct}%) và xếp vị trí học phù hợp!`
+              );
+            }}
+          />
         ) : (
           /* Deep Navy Hardcover Notebook Bezel */
           <div className="relative rounded-[22px] bg-[#19325A] p-2 sm:p-3 lg:p-3.5 shadow-[0_24px_56px_-18px_rgba(32,20,8,0.55)] border-2 border-[#C7A14A]/55">
@@ -1327,11 +1565,15 @@ export function StudentWorkbookView({
                       <option value="all">
                         Tất cả các bài (Bài 14 – Bài 19 · {activeBook?.questions.length || 0} câu tương tác)
                       </option>
-                      {lessonsInBook.map((lesson) => (
-                        <option key={lesson} value={lesson}>
-                          {lesson}
-                        </option>
-                      ))}
+                      {lessonsInBook.map((lesson) => {
+                        const lockInfo = getLockStateForLessonKey(lesson);
+                        const isLocked = Boolean(lockInfo && !lockInfo.isAccessible);
+                        return (
+                          <option key={lesson} value={lesson} disabled={isLocked}>
+                            {isLocked ? `🔒 ${lesson} (${lockInfo?.lockReason || 'Đang khóa'})` : lesson}
+                          </option>
+                        );
+                      })}
                     </select>
 
                     {/* Quick numbered question dots for current filter */}
@@ -1353,17 +1595,26 @@ export function StudentWorkbookView({
                             chipCls = 'bg-rose-600 border-rose-600 text-white';
                           }
                         }
+                        const qLock = getLockStateForLessonKey(q.lesson);
+                        const isQLocked = Boolean(qLock && !qLock.isAccessible);
                         return (
                           <button
                             key={q.id}
                             type="button"
+                            disabled={isQLocked}
                             onClick={() => selectQuestionAndSyncPage(q)}
-                            title={`${q.id} (Trang ${q.page})`}
-                            className={`w-6 h-6 rounded-md border text-[11px] font-extrabold tabular-nums shrink-0 cursor-pointer transition-all ${chipCls} ${
-                              isCur ? 'ring-2 ring-[#2563EB] ring-offset-1 scale-105' : ''
-                            }`}
+                            title={
+                              isQLocked
+                                ? `${q.id} — Đang khóa: ${qLock?.lockReason || ''}`
+                                : `${q.id} (Trang ${q.page})`
+                            }
+                            className={`w-6 h-6 rounded-md border text-[11px] font-extrabold tabular-nums shrink-0 transition-all ${
+                              isQLocked
+                                ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-not-allowed'
+                                : `cursor-pointer ${chipCls}`
+                            } ${isCur ? 'ring-2 ring-[#2563EB] ring-offset-1 scale-105' : ''}`}
                           >
-                            {idx + 1}
+                            {isQLocked ? '🔒' : idx + 1}
                           </button>
                         );
                       })}
@@ -1407,6 +1658,26 @@ export function StudentWorkbookView({
                         className="px-3.5 py-1.5 rounded-lg bg-[#19325A] text-white text-xs font-bold cursor-pointer"
                       >
                         Xem toàn bộ vở bài tập
+                      </button>
+                    </div>
+                  ) : currentQuestionLock && !currentQuestionLock.isAccessible ? (
+                    <div className="py-10 px-4 text-center rounded-2xl bg-[#F3EFE6]/90 border-2 border-dashed border-[#D8CCB8] space-y-3">
+                      <div className="w-12 h-12 rounded-2xl bg-white border border-[#D8CCB8] flex items-center justify-center mx-auto text-slate-600 shadow-2xs">
+                        <Lock className="w-6 h-6" />
+                      </div>
+                      <div className="text-sm font-black text-[#162B4D]">
+                        Nội dung đang khóa tuần tự ({currentQuestion.lesson})
+                      </div>
+                      <p className="text-xs font-semibold text-[#5B4B3A] max-w-md mx-auto">
+                        {currentQuestionLock.lockReason}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowRoadmapPanel(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#7E22CE] to-[#DB2777] text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                      >
+                        <span>Mở lộ trình để vá lỗ hổng / chốt nấc</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ) : (
@@ -1461,10 +1732,11 @@ export function StudentWorkbookView({
                               const draftOption =
                                 draftInputs[currentQuestion.id]?.selectedOption || '';
                               const isSelected = draftOption === letter;
-                              const correctKey =
+                              const correctKeySet = parseOptionLetterSet(
                                 typeof currentQuestion.answerKey === 'string'
-                                  ? currentQuestion.answerKey.trim().toUpperCase()
-                                  : '';
+                                  ? currentQuestion.answerKey
+                                  : ''
+                              );
 
                               let optionCls =
                                 'border-[#D7C9AF] bg-white/90 hover:border-[#1D4ED8] text-[#162B4D]';
@@ -1472,7 +1744,12 @@ export function StudentWorkbookView({
                                 optionCls = currentSavedRecord.isCorrect
                                   ? 'border-emerald-600 bg-emerald-50 text-emerald-950'
                                   : 'border-rose-500 bg-rose-50 text-rose-950';
-                              } else if (canRevealCorrectness && currentSavedRecord && letter === correctKey) {
+                              } else if (
+                                canRevealCorrectness &&
+                                currentSavedRecord &&
+                                correctKeySet !== 'PENDING' &&
+                                correctKeySet.includes(letter)
+                              ) {
                                 optionCls =
                                   'border-emerald-500 bg-emerald-50/70 text-emerald-950';
                               } else if (isSelected) {
@@ -1698,6 +1975,12 @@ export function StudentWorkbookView({
                                 )}
                               </div>
                             </div>
+                            {typeof currentQuestion.answerKey === 'string' &&
+                              currentQuestion.answerKey.includes('|') && (
+                                <div className="text-[11px] font-semibold text-[#1E3A8A] bg-blue-50/70 border border-blue-200 rounded-lg px-2.5 py-1.5">
+                                  Câu nhiều ý: ngăn cách từng đáp số bằng dấu <code className="font-black">|</code> (ví dụ: <code className="font-bold">0,18 | 0 | 0,13</code>).
+                                </div>
+                              )}
                             {currentQuestion.tolerance !== undefined && (
                               <div className="text-[11px] font-semibold text-[#6E563B]">
                                 Hệ thống tự chấm với sai số cho phép ±{currentQuestion.tolerance}
@@ -2065,6 +2348,7 @@ export function StudentWorkbookView({
       </main>
 
       {/* ============ BOTTOM FLOATING NAVIGATION BAR (MATCHING REFERENCE MOCKUP) ============ */}
+      {isDiagnosticCompleted && (
       <footer
         className={`relative z-20 mx-auto ${isWideMode ? 'max-w-[1440px]' : 'max-w-4xl'} pt-1`}
       >
@@ -2137,6 +2421,7 @@ export function StudentWorkbookView({
           </button>
         </div>
       </footer>
+      )}
 
       {/* ============ SLIDE-OVER MỤC LỤC BÀI TẬP & BẢN ĐỒ CÂU HỎI DRAWER ============ */}
       {isTocDrawerOpen && (
@@ -2252,42 +2537,54 @@ export function StudentWorkbookView({
                 <div className="space-y-2">
                   {CHAPTER3_TOC_LESSONS.map((toc) => {
                     const isSelected = lessonFilter === toc.lessonKey;
+                    const lockInfo = getLockStateForLessonKey(toc.lessonKey);
+                    const isLocked = Boolean(lockInfo && !lockInfo.isAccessible);
                     return (
                       <div
                         key={toc.shortCode}
                         className={`rounded-xl border p-3 space-y-2 transition-colors ${
-                          isSelected
-                            ? 'bg-[#EEF2FF] border-[#2563EB]'
-                            : 'bg-white border-[#E2D3B7]'
+                          isLocked
+                            ? 'bg-[#F3EFE6]/90 border-[#D8CCB8] opacity-80'
+                            : isSelected
+                              ? 'bg-[#EEF2FF] border-[#2563EB]'
+                              : 'bg-white border-[#E2D3B7]'
                         }`}
                       >
                         <button
                           type="button"
+                          disabled={isLocked}
                           onClick={() => handleSelectTocLesson(toc.lessonKey, toc.fromPage)}
-                          className="w-full text-left cursor-pointer"
+                          className={`w-full text-left ${isLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}
                         >
                           <div className="flex items-center justify-between text-xs font-black text-[#19325A]">
-                            <span>{toc.lessonKey}</span>
+                            <span className="inline-flex items-center gap-1.5">
+                              {isLocked && <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
+                              {toc.lessonKey}
+                            </span>
                             <span className="tabular-nums text-[#B45309] shrink-0 ml-2">
                               Tr. {toc.fromPage}–{toc.toPage}
                             </span>
                           </div>
-                          <div className="text-[11px] text-[#5B4B3A] mt-0.5">{toc.summary}</div>
+                          <div className="text-[11px] text-[#5B4B3A] mt-0.5">
+                            {isLocked ? lockInfo?.lockReason : toc.summary}
+                          </div>
                         </button>
 
-                        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[#EFE6D5]">
-                          {toc.sections.map((sec) => (
-                            <button
-                              key={sec.label}
-                              type="button"
-                              onClick={() => handleSelectTocLesson(toc.lessonKey, sec.fromPage)}
-                              className="px-2 py-1 rounded-md bg-[#FAF3E4] hover:bg-[#EFE1C6] text-[10px] font-bold text-[#4A2611] cursor-pointer"
-                              title={sec.codeRange}
-                            >
-                              {sec.label} ({sec.pageRange})
-                            </button>
-                          ))}
-                        </div>
+                        {!isLocked && (
+                          <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[#EFE6D5]">
+                            {toc.sections.map((sec) => (
+                              <button
+                                key={sec.label}
+                                type="button"
+                                onClick={() => handleSelectTocLesson(toc.lessonKey, sec.fromPage)}
+                                className="px-2 py-1 rounded-md bg-[#FAF3E4] hover:bg-[#EFE1C6] text-[10px] font-bold text-[#4A2611] cursor-pointer"
+                                title={sec.codeRange}
+                              >
+                                {sec.label} ({sec.pageRange})
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })}

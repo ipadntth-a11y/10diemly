@@ -46,61 +46,528 @@ function roundScore(val: number): number {
   return Math.round((Number.isFinite(val) ? val : 0) * 1000) / 1000;
 }
 
+const UNICODE_SUPERSCRIPTS: Record<string, string> = {
+  '⁰': '0',
+  '¹': '1',
+  '²': '2',
+  '³': '3',
+  '⁴': '4',
+  '⁵': '5',
+  '⁶': '6',
+  '⁷': '7',
+  '⁸': '8',
+  '⁹': '9',
+  '⁻': '-',
+  '⁺': '+',
+};
+
+const UNICODE_FRACTIONS: Record<string, string> = {
+  '½': '(1/2)',
+  '¼': '(1/4)',
+  '¾': '(3/4)',
+  '⅓': '(1/3)',
+  '⅔': '(2/3)',
+  '⅕': '(1/5)',
+  '⅖': '(2/5)',
+  '⅗': '(3/5)',
+  '⅘': '(4/5)',
+  '⅙': '(1/6)',
+  '⅚': '(5/6)',
+  '⅛': '(1/8)',
+  '⅜': '(3/8)',
+  '⅝': '(5/8)',
+  '⅞': '(7/8)',
+};
+
+const KNOWN_TRAILING_UNITS = [
+  'N.A-1.m-1',
+  'vòng/phút',
+  'vòng/giây',
+  'vòng/m',
+  'rad/s',
+  'km/h',
+  'm/s',
+  'N/m',
+  'T/s',
+  'kWh',
+  'mN.m',
+  'N.m',
+  'Nm',
+  'dm²',
+  'cm²',
+  'mm²',
+  'm²',
+  'dm2',
+  'cm2',
+  'mm2',
+  'm2',
+  'μWb',
+  'uWb',
+  'mWb',
+  'Wb',
+  'mT',
+  'μT',
+  'uT',
+  'T',
+  'MHz',
+  'kHz',
+  'Hz',
+  'kV',
+  'mV',
+  'V',
+  'mA',
+  'μA',
+  'uA',
+  'A',
+  'mN',
+  'μN',
+  'uN',
+  'N',
+  'MJ',
+  'kJ',
+  'μJ',
+  'uJ',
+  'J',
+  'kW',
+  'mW',
+  'W',
+  'μC',
+  'uC',
+  'C',
+  'pF',
+  'nF',
+  'μF',
+  'uF',
+  'F',
+  'mH',
+  'H',
+  'rad',
+  'km',
+  'dm',
+  'cm',
+  'mm',
+  'm',
+  'kg',
+  'g',
+  'ms',
+  's',
+  'Ω',
+  'ohm',
+  '°',
+  'độ',
+  'vòng',
+  'lần',
+].sort((a, b) => b.length - a.length);
+
+function convertSuperscriptRun(run: string): string {
+  return run
+    .split('')
+    .map((ch) => UNICODE_SUPERSCRIPTS[ch] ?? ch)
+    .join('');
+}
+
+function stripKnownTrailingUnit(input: string): string {
+  const trimmed = input.trim();
+  for (const unit of KNOWN_TRAILING_UNITS) {
+    if (trimmed.length <= unit.length) continue;
+    const tail = trimmed.slice(trimmed.length - unit.length);
+    if (tail.toLowerCase() !== unit.toLowerCase()) continue;
+    // Allow trailing unit when preceded by whitespace, digit, closing paren, π, or fraction char
+    const prev = trimmed[trimmed.length - unit.length - 1];
+    if (/[\s\d)π½¼¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/i.test(prev)) {
+      return trimmed.slice(0, trimmed.length - unit.length).trim();
+    }
+  }
+  return trimmed;
+}
+
+type ExprToken =
+  | { kind: 'num'; value: number }
+  | { kind: 'ident'; value: 'pi' | 'e' | 'sqrt' }
+  | { kind: 'op'; value: '+' | '-' | '*' | '/' | '^' }
+  | { kind: 'lparen' }
+  | { kind: 'rparen' };
+
+function tokenizeNumericExpression(expr: string): ExprToken[] | null {
+  const tokens: ExprToken[] = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      tokens.push({ kind: 'lparen' });
+      i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      tokens.push({ kind: 'rparen' });
+      i += 1;
+      continue;
+    }
+    if (ch === '+' || ch === '-' || ch === '*' || ch === '/' || ch === '^') {
+      tokens.push({ kind: 'op', value: ch });
+      i += 1;
+      continue;
+    }
+    if (/\d|\./.test(ch)) {
+      const slice = expr.slice(i);
+      const numMatch = slice.match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/);
+      if (!numMatch) return null;
+      const val = Number(numMatch[0]);
+      if (!Number.isFinite(val)) return null;
+      tokens.push({ kind: 'num', value: val });
+      i += numMatch[0].length;
+      continue;
+    }
+    if (/[a-zA-Z]/.test(ch)) {
+      const slice = expr.slice(i);
+      const idMatch = slice.match(/^[a-zA-Z]+/);
+      if (!idMatch) return null;
+      const word = idMatch[0].toLowerCase();
+      if (word === 'sqrt' || word === 'pi' || word === 'e') {
+        tokens.push({ kind: 'ident', value: word });
+        i += word.length;
+        continue;
+      }
+      // Support implicit concatenations like "pisqrt" or "ep"
+      if (word.startsWith('sqrt')) {
+        tokens.push({ kind: 'ident', value: 'sqrt' });
+        i += 4;
+        continue;
+      }
+      if (word.startsWith('pi')) {
+        tokens.push({ kind: 'ident', value: 'pi' });
+        i += 2;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+  return tokens;
+}
+
+function evaluateExpressionTokens(tokens: ExprToken[]): number | null {
+  if (tokens.length === 0) return null;
+  let pos = 0;
+
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const startsImplicitMul = (tok: ExprToken | undefined): boolean => {
+    if (!tok) return false;
+    return tok.kind === 'lparen' || tok.kind === 'ident' || tok.kind === 'num';
+  };
+
+  function parsePrimary(): number | null {
+    const tok = peek();
+    if (!tok) return null;
+    if (tok.kind === 'num') {
+      consume();
+      return tok.value;
+    }
+    if (tok.kind === 'ident') {
+      consume();
+      if (tok.value === 'pi') return Math.PI;
+      if (tok.value === 'e') return Math.E;
+      // sqrt
+      const next = peek();
+      if (!next) return null;
+      let arg: number | null;
+      if (next.kind === 'lparen') {
+        consume();
+        arg = parseExpr();
+        const close = consume();
+        if (!close || close.kind !== 'rparen') return null;
+      } else {
+        arg = parsePrimary();
+      }
+      if (arg === null || arg < 0) return null;
+      return Math.sqrt(arg);
+    }
+    if (tok.kind === 'lparen') {
+      consume();
+      const val = parseExpr();
+      const close = consume();
+      if (!close || close.kind !== 'rparen') return null;
+      return val;
+    }
+    return null;
+  }
+
+  function parsePower(): number | null {
+    const base = parsePrimary();
+    if (base === null) return null;
+    const tok = peek();
+    if (tok && tok.kind === 'op' && tok.value === '^') {
+      consume();
+      const exp = parseUnary();
+      if (exp === null) return null;
+      const result = Math.pow(base, exp);
+      return Number.isFinite(result) ? result : null;
+    }
+    return base;
+  }
+
+  function parseUnary(): number | null {
+    const tok = peek();
+    if (tok && tok.kind === 'op' && (tok.value === '+' || tok.value === '-')) {
+      consume();
+      const val = parseUnary();
+      if (val === null) return null;
+      return tok.value === '-' ? -val : val;
+    }
+    return parsePower();
+  }
+
+  function parseTerm(): number | null {
+    let left = parseUnary();
+    if (left === null) return null;
+    while (pos < tokens.length) {
+      const tok = peek();
+      if (tok && tok.kind === 'op' && (tok.value === '*' || tok.value === '/')) {
+        consume();
+        const right = parseUnary();
+        if (right === null) return null;
+        if (tok.value === '*') {
+          left *= right;
+        } else {
+          if (Math.abs(right) < 1e-15) return null;
+          left /= right;
+        }
+      } else if (startsImplicitMul(tok)) {
+        const right = parseUnary();
+        if (right === null) return null;
+        left *= right;
+      } else {
+        break;
+      }
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  }
+
+  function parseExpr(): number | null {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (pos < tokens.length) {
+      const tok = peek();
+      if (tok && tok.kind === 'op' && (tok.value === '+' || tok.value === '-')) {
+        consume();
+        const right = parseTerm();
+        if (right === null) return null;
+        left = tok.value === '+' ? left + right : left - right;
+        if (!Number.isFinite(left)) return null;
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  const value = parseExpr();
+  if (pos !== tokens.length || value === null || !Number.isFinite(value)) {
+    return null;
+  }
+  return value;
+}
+
 /**
  * Parses numeric student input supporting:
  * - Vietnamese commas ("0,08" -> 0.08)
- * - Spaces/units attached ("0,08 N" or "3.2 m/s" -> 0.08 / 3.2)
- * - Simple fractions ("1/4", "3/2")
- * - Scientific notation ("3e-4", "3,2x10^-4", "3,2*10^-4")
+ * - Known trailing physical units ("50 μT", "0,08 N", "30°", "1250 vòng/m")
+ * - Scientific notation ("3e-4", "2,5.10^-5", "2,5×10^-5", "10⁻⁵")
+ * - Safe arithmetic expressions with fractions, roots, and π ("20sqrt(6)", "√3/15", "5pi")
+ * Rejects symbolic/equation strings like "0,02cos(100πt)" or "I0=√2 A".
  */
 export function parseFlexibleNumericValue(raw?: string | null): number | null {
   if (!raw) return null;
-  let cleaned = String(raw)
-    .trim()
-    .replace(/\u2212/g, '-') // unicode minus
-    .replace(/,/g, '.');
+  const original = String(raw).trim();
+  if (!original) return null;
 
+  // Reject symbolic/trig/log expressions and equations so they never parse partially as a leading number
+  if (/(?:cos|sin|tan|cot|log|ln|=)/i.test(original)) {
+    return null;
+  }
+
+  let cleaned = original
+    .replace(/\u00a0/g, ' ')
+    .replace(/[−–—]/g, '-')
+    .replace(/[×·∙]/g, '*');
+
+  // Convert Unicode fractions before stripping units
+  cleaned = cleaned.replace(/[½¼¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, (ch) => UNICODE_FRACTIONS[ch] ?? ch);
+
+  // Strip known trailing SI/physics units (e.g. "m²", "μT", "vòng/m", "°")
+  cleaned = stripKnownTrailingUnit(cleaned);
   if (!cleaned) return null;
 
-  // Handle simple scientific notation like 3.2*10^-4 or 3.2x10^-4
-  const sciExpr = cleaned.match(
-    /^([+-]?\d+(?:\.\d+)?)\s*[x×*]\s*10\^?\(?\s*([+-]?\d+)\s*\)?/i
+  // Convert 10⁻⁵ -> 10^(-5) before converting remaining superscripts
+  cleaned = cleaned.replace(
+    /10([⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)/g,
+    (_, run: string) => `10^(${convertSuperscriptRun(run)})`
   );
-  if (sciExpr) {
-    const mantissa = Number(sciExpr[1]);
-    const exp = Number(sciExpr[2]);
-    if (Number.isFinite(mantissa) && Number.isFinite(exp)) {
-      return mantissa * Math.pow(10, exp);
-    }
+  // Convert decimal commas to dots
+  cleaned = cleaned
+    .replace(/,/g, '.')
+    .replace(/√/g, 'sqrt')
+    .replace(/π/g, 'pi');
+
+  // Normalize "2.5.10^-5" / "2.5 x 10^-5" to explicit multiplication
+  cleaned = cleaned
+    .replace(/(\d+(?:\.\d+)?)\s*\.\s*10\^/g, '$1*10^')
+    .replace(/(\d+(?:\.\d+)?)\s*[xX]\s*10\^/g, '$1*10^')
+    .replace(/(\d+(?:\.\d+)?)\s*[xX]\s*(10(?:[+-]?\d+)?)/g, '$1*$2');
+
+  // Reject strings that have neither digits nor π (prevents bare "e" matching Euler's constant)
+  if (!/\d|pi/i.test(cleaned)) {
+    return null;
   }
 
-  // Handle simple fractions like a/b
-  const fracMatch = cleaned.match(/^([+-]?\d+(?:\.\d+)?)\s*\/\s*([+-]?\d+(?:\.\d+)?)$/);
-  if (fracMatch) {
-    const num = Number(fracMatch[1]);
-    const den = Number(fracMatch[2]);
-    if (Number.isFinite(num) && Number.isFinite(den) && den !== 0) {
-      return num / den;
+  const tokens = tokenizeNumericExpression(cleaned);
+  if (!tokens) return null;
+
+  // Reject bare "e" token when no digits appear anywhere
+  const value = evaluateExpressionTokens(tokens);
+  return value !== null && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Extracts a canonical sorted set of unique MCQ option letters (e.g. "AB", "BD", "A"),
+ * or preserves "PENDING" when answer key has not been provided yet.
+ */
+export function parseOptionLetterSet(raw?: string | null): string {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return '';
+  if (s === 'PENDING') return 'PENDING';
+  const letters = new Set<string>();
+  for (const ch of s) {
+    if (ch === 'A' || ch === 'B' || ch === 'C' || ch === 'D') {
+      letters.add(ch);
     }
   }
-
-  // Strip trailing unit tokens if student typed "0.08 N"
-  const leadingNum = cleaned.match(/^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?/i);
-  if (leadingNum) {
-    const parsed = Number(leadingNum[0]);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-
-  return null;
+  if (letters.size === 0) return s;
+  return ['A', 'B', 'C', 'D'].filter((l) => letters.has(l)).join('');
 }
 
 export function normalizeOptionLetter(raw?: string | null): string {
-  const s = String(raw || '').trim().toUpperCase();
-  if (!s) return '';
-  const first = s[0];
-  return first === 'A' || first === 'B' || first === 'C' || first === 'D' ? first : s;
+  const set = parseOptionLetterSet(raw);
+  if (!set) return '';
+  if (set === 'PENDING') return 'PENDING';
+  return set[0];
+}
+
+function normalizePhysicsExpressionText(raw: string): string {
+  let s = raw
+    .trim()
+    .toLowerCase()
+    .replace(/\u00a0/g, ' ')
+    .replace(/[−–—]/g, '-')
+    .replace(/[×·∙]/g, '*')
+    .replace(/,/g, '.')
+    .replace(/√/g, 'sqrt')
+    .replace(/π/g, 'pi')
+    .replace(/\s+/g, ' ')
+    .replace(/[.;]+$/g, '')
+    .trim();
+
+  // Strip common leading single-quantity label like "i = ", "u = ", "e = ", "Φ = ", "φ = "
+  s = s.replace(/^(?:i|u|e|φ_u\s*-\s*φ_i|φ|ϕ|Φ)\s*=\s*/i, '');
+  // Remove spaces inside math expressions & trailing parenthesized unit like "(V)", "(Wb)"
+  s = s.replace(/\s*\((?:wb|mwb|μwb|v|mv|a|ma|rad|s|ms|hz|n|mn|t|mt|μt|w|mw|j|mj|c|μc|ω|ohm)\)\s*$/i, '');
+  // Strip known trailing unit if present
+  const withoutUnit = stripKnownTrailingUnit(s);
+  if (withoutUnit) s = withoutUnit;
+  // Normalize whitespace around operators & parens for expression equality
+  return s.replace(/\s*([=+\-*/^()])\s*/g, '$1').replace(/\s+/g, ' ').trim();
+}
+
+function splitSinglePipes(text: string): string[] {
+  return text
+    .split(/(?<!\|)\|(?!\|)/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Parses a TLN answerKey into candidate sequences of slots, where each slot lists acceptable alternatives.
+ * Handles both:
+ * - Outer `||` separating full sequences (e.g. "2 | 0.4 | 15 | 4e-3 || 0.4 | 15")
+ * - Per-slot `||` inside a single `|`-separated sequence (e.g. "50 || 5e-5 | 33.3 || 3.33e-5")
+ */
+function parseTlnCandidateSequences(expectedStr: string): string[][][] {
+  const outerParts = expectedStr
+    .split('||')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (outerParts.length <= 1) {
+    const slots = splitSinglePipes(expectedStr);
+    return slots.length > 0 ? [slots.map((s) => [s])] : [];
+  }
+
+  const hasSinglePipe = (str: string) => /(?<!\|)\|(?!\|)/.test(str);
+  const allOuterHaveSinglePipe = outerParts.every(hasSinglePipe);
+
+  if (allOuterHaveSinglePipe) {
+    return outerParts.map((seq) => splitSinglePipes(seq).map((slot) => [slot]));
+  }
+
+  // Per-slot alternatives separated by `||` inside a single `|` sequence
+  const slotStrings = splitSinglePipes(expectedStr);
+  const slots = slotStrings
+    .map((slot) =>
+      slot
+        .split('||')
+        .map((alt) => alt.trim())
+        .filter(Boolean)
+    )
+    .filter((alts) => alts.length > 0);
+  return slots.length > 0 ? [slots] : [];
+}
+
+function doesSingleTlnSlotMatch(
+  studentSlot: string,
+  expectedAlt: string,
+  explicitTolerance?: number
+): boolean {
+  const sTrim = studentSlot.trim();
+  const eTrim = expectedAlt.trim();
+  if (!sTrim || !eTrim) return false;
+
+  const studentNum = parseFlexibleNumericValue(sTrim);
+  const expectedNum = parseFlexibleNumericValue(eTrim);
+
+  if (studentNum !== null && expectedNum !== null) {
+    const sZero = Math.abs(studentNum) < 1e-12;
+    const eZero = Math.abs(expectedNum) < 1e-12;
+    // Zero-guard: prevent "0" from falsely matching tiny values like 5e-5 under a wide tolerance
+    if (sZero !== eZero && Math.abs(studentNum - expectedNum) >= 1e-9) {
+      return false;
+    }
+    const tol =
+      typeof explicitTolerance === 'number' &&
+      Number.isFinite(explicitTolerance) &&
+      explicitTolerance >= 0
+        ? explicitTolerance
+        : eZero
+          ? 1e-6
+          : Math.max(1e-9, Math.min(0.01, Math.abs(expectedNum) * 0.05));
+    return Math.abs(studentNum - expectedNum) <= tol + 1e-9;
+  }
+
+  const normStudent = normalizePhysicsExpressionText(sTrim);
+  const normExpected = normalizePhysicsExpressionText(eTrim);
+  return Boolean(normStudent && normExpected && normStudent === normExpected);
+}
+
+function isDescriptiveOpenEndedKey(expectedStr: string): boolean {
+  const spaces = (expectedStr.match(/\s+/g) || []).length;
+  const hasVietnameseText = /[ăâđêôơưàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/i.test(expectedStr);
+  return hasVietnameseText && spaces >= 4;
 }
 
 export function gradeWorkbookQuestion(
@@ -115,8 +582,8 @@ export function gradeWorkbookQuestion(
         : 0.25;
 
   if (question.type === 'TN') {
-    const chosen = normalizeOptionLetter(response.selectedOption);
-    const expected = normalizeOptionLetter(
+    const chosen = parseOptionLetterSet(response.selectedOption);
+    const expected = parseOptionLetterSet(
       typeof question.answerKey === 'string' ? question.answerKey : ''
     );
     if (!chosen) {
@@ -139,7 +606,7 @@ export function gradeWorkbookQuestion(
         needsTeacherReview: true,
       };
     }
-    const isCorrect = chosen === expected;
+    const isCorrect = chosen.length === 1 ? expected.includes(chosen) : chosen === expected;
     return {
       isAnswered: true,
       isCorrect,
@@ -198,7 +665,7 @@ export function gradeWorkbookQuestion(
     };
   }
 
-  // TLN (short numeric / calculation + optional handwritten Drive photo)
+  // TLN (short numeric / multi-part / symbolic expression + optional handwritten Drive photo)
   const rawInput = (response.textAnswer || '').trim();
   const hasPhoto = Boolean(response.imageUrl && response.imageUrl.trim());
   const hasScratch = Boolean(response.scratchpad && response.scratchpad.trim());
@@ -226,37 +693,64 @@ export function gradeWorkbookQuestion(
     };
   }
 
-  const studentNum = parseFlexibleNumericValue(rawInput);
-  const expectedNum = parseFlexibleNumericValue(expectedStr);
-  const tolerance =
-    typeof question.tolerance === 'number' && Number.isFinite(question.tolerance) && question.tolerance >= 0
+  const candidateSequences = parseTlnCandidateSequences(expectedStr);
+  const explicitTolerance =
+    typeof question.tolerance === 'number' &&
+    Number.isFinite(question.tolerance) &&
+    question.tolerance >= 0
       ? question.tolerance
-      : 0.01;
+      : undefined;
 
-  if (studentNum !== null && expectedNum !== null) {
-    const isCorrect = Math.abs(studentNum - expectedNum) <= tolerance + 1e-9;
-    return {
-      isAnswered: true,
-      isCorrect,
-      isPartial: false,
-      earnedPoints: isCorrect ? roundScore(maxPoints) : 0,
-      maxPoints,
-      needsTeacherReview: !isCorrect && hasPhoto,
-    };
+  const studentParts = rawInput.includes('|')
+    ? splitSinglePipes(rawInput)
+    : rawInput
+      ? [rawInput]
+      : [];
+
+  let bestMatched = 0;
+  let bestTotal = 1;
+  let bestRatio = -1;
+
+  for (const sequence of candidateSequences) {
+    const totalSlots = sequence.length;
+    if (totalSlots === 0) continue;
+    let matched = 0;
+    const compareLen = Math.min(studentParts.length, totalSlots);
+    for (let i = 0; i < compareLen; i++) {
+      const slotAlts = sequence[i];
+      if (slotAlts.some((alt) => doesSingleTlnSlotMatch(studentParts[i], alt, explicitTolerance))) {
+        matched += 1;
+      }
+    }
+    const ratio = matched / totalSlots;
+    if (ratio > bestRatio || (ratio === bestRatio && matched > bestMatched)) {
+      bestRatio = ratio;
+      bestMatched = matched;
+      bestTotal = totalSlots;
+    }
   }
 
-  // Fallback exact normalized string match when non-numeric short text
-  const normalizedStudent = rawInput.toLowerCase().replace(/\s+/g, ' ');
-  const normalizedExpected = expectedStr.toLowerCase().replace(/\s+/g, ' ');
-  const isTextMatch = Boolean(normalizedStudent && normalizedExpected && normalizedStudent === normalizedExpected);
+  const isFullMatch = bestTotal > 0 && bestMatched === bestTotal && studentParts.length > 0;
+  const isPartialMatch = !isFullMatch && bestMatched > 0 && bestTotal > 1;
+  const earnedPoints = isFullMatch
+    ? roundScore(maxPoints)
+    : isPartialMatch
+      ? roundScore((maxPoints * bestMatched) / bestTotal)
+      : 0;
+
+  const needsTeacherReview =
+    !isFullMatch &&
+    (hasPhoto ||
+      (!rawInput && hasScratch) ||
+      (Boolean(rawInput) && isDescriptiveOpenEndedKey(expectedStr)));
 
   return {
     isAnswered: true,
-    isCorrect: isTextMatch,
-    isPartial: false,
-    earnedPoints: isTextMatch ? roundScore(maxPoints) : 0,
+    isCorrect: isFullMatch,
+    isPartial: isPartialMatch,
+    earnedPoints,
     maxPoints,
-    needsTeacherReview: !isTextMatch && (hasPhoto || (!rawInput && hasScratch)),
+    needsTeacherReview,
   };
 }
 

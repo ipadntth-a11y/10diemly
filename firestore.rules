@@ -46,7 +46,8 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'role', 'seeded',
           'boundClassJoinCode', 'boundClassId', 'boundClassName', 'boundTeacherId',
           'boundStudentName', 'boundStudentCode', 'boundRosterEntryId',
-          'gamificationJson', 'awardedLabIds', 'avatarConfig', 'aiGeminiKey', 'aiGroqKey',
+          'gamificationJson', 'awardedLabIds', 'avatarConfig', 'xpProfile', 'competencyTrack',
+          'aiGeminiKey', 'aiGroqKey',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -65,6 +66,8 @@ service cloud.firestore {
         && (!('gamificationJson' in data) || (data.gamificationJson is string && data.gamificationJson.size() <= 16000))
         && (!('awardedLabIds' in data) || (data.awardedLabIds is list && data.awardedLabIds.size() <= 200 && (data.awardedLabIds.size() == 0 || data.awardedLabIds[0] is string)))
         && (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig))
+        && (!('xpProfile' in data) || isValidXpProfile(data.xpProfile))
+        && (!('competencyTrack' in data) || isValidCompetencyTrack(data.competencyTrack))
         && (!('aiGeminiKey' in data) || (data.aiGeminiKey is string && data.aiGeminiKey.size() <= 1500))
         && (!('aiGroqKey' in data) || (data.aiGroqKey is string && data.aiGroqKey.size() <= 1500))
         && data.createdAt is timestamp
@@ -435,6 +438,94 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidXpProfile(xp) {
+      return xp is map
+        && xp.keys().hasAll(['totalXp', 'xpTier', 'streakDays'])
+        && xp.keys().hasOnly(['totalXp', 'xpTier', 'xpTierTitle', 'streakDays'])
+        && xp.totalXp is int && xp.totalXp >= 0 && xp.totalXp <= 10000000
+        && xp.xpTier is int && xp.xpTier >= 1 && xp.xpTier <= 20
+        && (!('xpTierTitle' in xp) || (xp.xpTierTitle is string && xp.xpTierTitle.size() <= 80))
+        && xp.streakDays is int && xp.streakDays >= 0 && xp.streakDays <= 5000;
+    }
+
+    function isValidCompetencyTrack(ct) {
+      return ct is map
+        && ct.keys().hasAll([
+          'trackId', 'diagnosticStatus', 'diagnosticCompletedAt',
+          'diagnosticScoreByNode', 'currentNodeId', 'unlockedNodeIds',
+          'masteredNodeIds', 'provisionalNodeIds', 'remediationQueue', 'flags'
+        ])
+        && ct.keys().hasOnly([
+          'trackId', 'diagnosticStatus', 'diagnosticCompletedAt',
+          'diagnosticScoreByNode', 'currentNodeId', 'unlockedNodeIds',
+          'masteredNodeIds', 'provisionalNodeIds', 'remediationQueue', 'flags',
+          'checkpointScoresByNode', 'miniCheckScoresByNode'
+        ])
+        && ct.trackId in ['VL10_2026_2027', 'VL11_2026_2027', 'VL12_2026_2027']
+        && ct.diagnosticStatus in ['locked', 'in_progress', 'completed']
+        && (ct.diagnosticCompletedAt == null || (ct.diagnosticCompletedAt is string && ct.diagnosticCompletedAt.size() <= 40))
+        && ct.diagnosticScoreByNode is map
+        && ct.currentNodeId is string && ct.currentNodeId.size() <= 64
+        && ct.unlockedNodeIds is list && ct.unlockedNodeIds.size() <= 30 && (ct.unlockedNodeIds.size() == 0 || ct.unlockedNodeIds[0] is string)
+        && ct.masteredNodeIds is list && ct.masteredNodeIds.size() <= 30 && (ct.masteredNodeIds.size() == 0 || ct.masteredNodeIds[0] is string)
+        && ct.provisionalNodeIds is list && ct.provisionalNodeIds.size() <= 30 && (ct.provisionalNodeIds.size() == 0 || ct.provisionalNodeIds[0] is string)
+        && ct.remediationQueue is list && ct.remediationQueue.size() <= 80 && (ct.remediationQueue.size() == 0 || ct.remediationQueue[0] is string)
+        && ct.flags is list && ct.flags.size() <= 10 && ct.flags.hasOnly(['diagnostic_pending', 'xp_high_rank_low', 'behind_track'])
+        && (!('checkpointScoresByNode' in ct) || ct.checkpointScoresByNode is map)
+        && (!('miniCheckScoresByNode' in ct) || ct.miniCheckScoresByNode is map);
+    }
+
+    function isValidCurriculumTrack(data) {
+      return data.keys().hasAll([
+          'trackId', 'grade', 'academicYear', 'title', 'diagnosticExamId',
+          'diagnosticDurationMinutes', 'expectedNodeOrder', 'unlockThresholdPct',
+          'nodes', 'teacherId', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'trackId', 'grade', 'academicYear', 'title', 'diagnosticExamId',
+          'diagnosticDurationMinutes', 'expectedNodeOrder', 'unlockThresholdPct',
+          'nodes', 'teacherId', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && data.trackId in ['VL10_2026_2027', 'VL11_2026_2027', 'VL12_2026_2027']
+        && data.grade in ['10', '11', '12']
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 30
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isValidId(data.diagnosticExamId)
+        && data.diagnosticDurationMinutes is int && data.diagnosticDurationMinutes >= 5 && data.diagnosticDurationMinutes <= 180
+        && data.expectedNodeOrder is int && data.expectedNodeOrder >= 1 && data.expectedNodeOrder <= 50
+        && data.unlockThresholdPct is int && data.unlockThresholdPct >= 10 && data.unlockThresholdPct <= 100
+        && data.nodes is list && data.nodes.size() >= 1 && data.nodes.size() <= 30 && data.nodes[0] is map
+        && isValidId(data.teacherId)
+        && data.teacherId == request.auth.uid
+        && data.isPublished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompetencySnapshot(data) {
+      return data.keys().hasAll([
+          'id', 'teacherId', 'studentUid', 'studentName', 'grade',
+          'xpProfile', 'competencyTrack', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'studentUid', 'studentName', 'studentCode', 'classJoinCode',
+          'grade', 'xpProfile', 'competencyTrack', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && isValidId(data.studentUid)
+        && data.studentUid == request.auth.uid
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && (!('studentCode' in data) || (data.studentCode is string && data.studentCode.size() <= 40))
+        && (!('classJoinCode' in data) || (data.classJoinCode is string && data.classJoinCode.size() <= 30))
+        && data.grade in ['10', '11', '12']
+        && isValidXpProfile(data.xpProfile)
+        && isValidCompetencyTrack(data.competencyTrack)
+        && data.updatedAtIso is string && data.updatedAtIso.size() >= 10 && data.updatedAtIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // /users/{userId}
     match /users/{userId} {
       allow get: if isVerified() && isValidId(userId) && (
@@ -455,7 +546,8 @@ service cloud.firestore {
           'displayName', 'role', 'seeded',
           'boundClassJoinCode', 'boundClassId', 'boundClassName', 'boundTeacherId',
           'boundStudentName', 'boundStudentCode', 'boundRosterEntryId',
-          'gamificationJson', 'awardedLabIds', 'avatarConfig', 'aiGeminiKey', 'aiGroqKey',
+          'gamificationJson', 'awardedLabIds', 'avatarConfig', 'xpProfile', 'competencyTrack',
+          'aiGeminiKey', 'aiGroqKey',
           'updatedAt'
         ]);
     }
@@ -1214,6 +1306,64 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(progressId)
+        && (existing().studentUid == request.auth.uid || existing().teacherId == request.auth.uid);
+    }
+
+    // /curriculumTracks/{trackId}
+    match /curriculumTracks/{trackId} {
+      allow get: if isValidId(trackId)
+        && ((isVerified() && existing().teacherId == request.auth.uid) || existing().isPublished == true);
+      allow list: if (isVerified() && existing().teacherId == request.auth.uid)
+        || existing().isPublished == true;
+      allow create: if isVerified() && isValidId(trackId)
+        && isValidCurriculumTrack(incoming())
+        && incoming().trackId == trackId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(trackId)
+        && existing().teacherId == request.auth.uid
+        && isValidCurriculumTrack(incoming())
+        && incoming().trackId == existing().trackId
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'grade', 'academicYear', 'title', 'diagnosticExamId',
+          'diagnosticDurationMinutes', 'expectedNodeOrder', 'unlockThresholdPct',
+          'nodes', 'isPublished', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(trackId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /competencySnapshots/{snapshotId}
+    match /competencySnapshots/{snapshotId} {
+      allow get: if isVerified() && isValidId(snapshotId) && (
+        existing().studentUid == request.auth.uid
+        || existing().teacherId == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        existing().studentUid == request.auth.uid
+        || existing().teacherId == request.auth.uid
+      );
+      allow create: if isVerified() && isValidId(snapshotId)
+        && isValidCompetencySnapshot(incoming())
+        && incoming().id == snapshotId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(snapshotId)
+        && existing().studentUid == request.auth.uid
+        && isValidCompetencySnapshot(incoming())
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid
+        && incoming().teacherId == existing().teacherId
+        && incoming().grade == existing().grade
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'studentName', 'studentCode', 'classJoinCode',
+          'xpProfile', 'competencyTrack', 'updatedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(snapshotId)
         && (existing().studentUid == request.auth.uid || existing().teacherId == request.auth.uid);
     }
   }

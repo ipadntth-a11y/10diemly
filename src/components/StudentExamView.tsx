@@ -5861,6 +5861,7 @@ export function StudentExamView({
             studentUid={!isTeacherPreview && !isGuestMode ? user?.uid : undefined}
             studentName={studentName.trim() || user?.displayName || 'Học sinh Vật lí'}
             studentCode={resolvedStudentCode}
+            studentGrade={resolvedStudentGrade}
             classJoinCode={loadedRoster?.joinCode || activeClassObj?.joinCode}
             studentKey={studentJournalKey}
             activeClassRoster={loadedRoster}
@@ -5940,6 +5941,11 @@ export function StudentExamView({
           />
         ) : phase !== 'taking' && studentPage === 'progress' ? (
           <StudentProgressView
+            studentUid={!isTeacherPreview && !isGuestMode ? user?.uid : undefined}
+            boundTeacherId={
+              loadedRoster?.teacherId || activeClassObj?.teacherId || verifiedStudent?.teacherId
+            }
+            classJoinCode={loadedRoster?.joinCode || activeClassObj?.joinCode}
             studentName={maskedStudentName}
             className={className.trim()}
             gradeHint={resolvedStudentGrade}
@@ -5964,6 +5970,9 @@ export function StudentExamView({
             onEquipFrame={handleEquipFrame}
             onPinShowcase={handlePinShowcase}
             onSaveAvatarConfig={handleSaveAvatarConfig}
+            onOpenChapter3Workbook={(lesson) =>
+              handleOpenWorkbookDeepLink({ book: 'VL12_C3', lesson })
+            }
             onRefresh={() => void refreshStudentJournal()}
             onGoToExamRoom={() => {
               if (isGuestMode) {

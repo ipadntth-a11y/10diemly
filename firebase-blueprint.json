@@ -85,6 +85,34 @@
             "frameId": { "type": "string", "maxLength": 64 }
           }
         },
+        "xpProfile": {
+          "type": "object",
+          "description": "Separate gamification/effort profile (never unlocks academic nodes)",
+          "properties": {
+            "totalXp": { "type": "integer" },
+            "xpTier": { "type": "integer" },
+            "xpTierTitle": { "type": "string", "maxLength": 80 },
+            "streakDays": { "type": "integer" }
+          }
+        },
+        "competencyTrack": {
+          "type": "object",
+          "description": "Academic competency track gated by mandatory diagnostic exam and node checkpoints",
+          "properties": {
+            "trackId": { "type": "string", "enum": ["VL10_2026_2027", "VL11_2026_2027", "VL12_2026_2027"] },
+            "diagnosticStatus": { "type": "string", "enum": ["locked", "in_progress", "completed"] },
+            "diagnosticCompletedAt": { "type": "string", "maxLength": 40 },
+            "diagnosticScoreByNode": { "type": "object" },
+            "currentNodeId": { "type": "string", "maxLength": 64 },
+            "unlockedNodeIds": { "type": "array" },
+            "masteredNodeIds": { "type": "array" },
+            "provisionalNodeIds": { "type": "array" },
+            "remediationQueue": { "type": "array" },
+            "flags": { "type": "array" },
+            "checkpointScoresByNode": { "type": "object" },
+            "miniCheckScoresByNode": { "type": "object" }
+          }
+        },
         "aiGeminiKey": {
           "type": "string",
           "maxLength": 1500
@@ -1163,6 +1191,47 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "teacherId", "bookId", "studentUid", "studentName", "submittedAssignIds", "inProgressAssignIds", "questionOutcomes", "totalAnswered", "totalCorrect", "totalEarnedPoints", "totalPossiblePoints", "createdAt", "updatedAt"]
+    },
+    "CurriculumTrack": {
+      "title": "CurriculumTrack",
+      "description": "Ordered competency node tree and diagnostic exam configuration per grade",
+      "type": "object",
+      "properties": {
+        "trackId": { "type": "string", "enum": ["VL10_2026_2027", "VL11_2026_2027", "VL12_2026_2027"] },
+        "grade": { "type": "string", "enum": ["10", "11", "12"] },
+        "academicYear": { "type": "string", "maxLength": 30 },
+        "title": { "type": "string", "maxLength": 200 },
+        "diagnosticExamId": { "type": "string", "maxLength": 120 },
+        "diagnosticDurationMinutes": { "type": "integer" },
+        "expectedNodeOrder": { "type": "integer" },
+        "unlockThresholdPct": { "type": "integer" },
+        "nodes": { "type": "array" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackId", "grade", "academicYear", "title", "diagnosticExamId", "diagnosticDurationMinutes", "expectedNodeOrder", "unlockThresholdPct", "nodes", "teacherId", "isPublished", "createdAt", "updatedAt"]
+    },
+    "CompetencySnapshot": {
+      "title": "CompetencySnapshot",
+      "description": "Non-PII teacher-queryable snapshot of a student's XP profile vs competency track and alert flags",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "grade": { "type": "string", "enum": ["10", "11", "12"] },
+        "xpProfile": { "type": "object" },
+        "competencyTrack": { "type": "object" },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "studentUid", "studentName", "grade", "xpProfile", "competencyTrack", "updatedAtIso", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1253,6 +1322,14 @@
     "/workbookProgress/{progressId}": {
       "schema": { "$ref": "#/entities/WorkbookProgress" },
       "description": "Teacher-indexed student progress summaries per workbook"
+    },
+    "/curriculumTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/CurriculumTrack" },
+      "description": "Ordered competency node progression tracks and diagnostic exam configurations per grade"
+    },
+    "/competencySnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/CompetencySnapshot" },
+      "description": "Non-PII teacher-queryable student competency tracks, XP tiers, and alert flags"
     }
   }
 }

@@ -16,6 +16,7 @@ import {
   Link2,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -28,7 +29,11 @@ import type { ChangeEvent } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildDefaultVatLi12Chuong3WorkbookBook,
+  CHAPTER3_TOTAL_PAGES,
+  countAnsweredWorkbookQuestions,
   DEFAULT_WORKBOOK_BOOK_ID,
+  TEACHER_ANSWER_KEY_PDF_URL,
+  VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS,
 } from '../data/vatLi12Chuong3WorkbookSample';
 import { isRemoteHttpUrl } from '../services/driveUploadService';
 import {
@@ -40,6 +45,8 @@ import {
   subscribeTeacherWorkbookAssignments,
   subscribeTeacherWorkbookBooks,
   subscribeTeacherWorkbookProgress,
+  syncDefaultChapter3BookWithOfficialKeys,
+  upgradeCanonicalChapter3Book,
 } from '../services/workbookService';
 import type {
   ClassRoster,
@@ -62,11 +69,13 @@ import {
 import {
   buildWorkbookDeepLink,
   filterQuestionsForAssignment,
+  parseWorkbookAnswerKeyPatches,
   parseWorkbookQuestionsFromCsv,
   parseWorkbookQuestionsFromJson,
   SAMPLE_WORKBOOK_CSV_TEMPLATE,
 } from '../utils/workbookParser';
 import { MathText } from './MathText';
+import { TeacherCompetencyPanel } from './TeacherCompetencyPanel';
 
 interface TeacherWorkbookViewProps {
   teacherId: string;
@@ -74,7 +83,7 @@ interface TeacherWorkbookViewProps {
   rosters: ClassRoster[];
 }
 
-type TeacherWorkbookSubTab = 'assign' | 'tracking';
+type TeacherWorkbookSubTab = 'assign' | 'tracking' | 'competency';
 type StudentTrackingStatus = 'submitted' | 'in_progress' | 'not_started';
 
 interface TrackingRow {
@@ -138,6 +147,8 @@ export function TeacherWorkbookView({
     'Vở bài tập Vật lí 12 HK2 · Chương 3 (Bổ sung)'
   );
   const [importMergeIntoSelected, setImportMergeIntoSelected] = useState(true);
+  const [importAsKeyPatchOnly, setImportAsKeyPatchOnly] = useState(false);
+  const [syncingDefaultBank, setSyncingDefaultBank] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const importFileRef = useRef<HTMLInputElement | null>(null);
@@ -168,8 +179,11 @@ export function TeacherWorkbookView({
 
     const unsubBooks = subscribeTeacherWorkbookBooks(teacherId, (rows) => {
       if (!active) return;
+      const normalizedRows = rows.map(upgradeCanonicalChapter3Book);
       const list =
-        rows.length > 0 ? rows : [buildDefaultVatLi12Chuong3WorkbookBook(teacherId)];
+        normalizedRows.length > 0
+          ? normalizedRows
+          : [buildDefaultVatLi12Chuong3WorkbookBook(teacherId)];
       setBooks(list);
       setSelectedBookId((prev) => (prev && list.some((b) => b.id === prev) ? prev : list[0].id));
       setLoading(false);
@@ -197,6 +211,11 @@ export function TeacherWorkbookView({
   const activeBook = useMemo(
     () => books.find((b) => b.id === selectedBookId) || books[0],
     [books, selectedBookId]
+  );
+
+  const activeBookAnsweredStats = useMemo(
+    () => countAnsweredWorkbookQuestions(activeBook?.questions || []),
+    [activeBook]
   );
 
   const lessonsInActiveBook = useMemo(
@@ -343,6 +362,30 @@ export function TeacherWorkbookView({
     }
   };
 
+  const handleSyncOfficialChapter3Bank = async () => {
+    setSyncingDefaultBank(true);
+    setNotice(null);
+    try {
+      const synced = await syncDefaultChapter3BookWithOfficialKeys(teacherId);
+      setSelectedBookId(synced.id);
+      const stats = countAnsweredWorkbookQuestions(synced.questions || []);
+      setNotice({
+        type: 'success',
+        text: `Đã đồng bộ bộ chuẩn ${synced.questionCount} câu (${CHAPTER3_TOTAL_PAGES} trang PDF) · Có đáp án chấm tự động: ${stats.withValidKey}/${stats.total} câu.`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Không thể đồng bộ bộ 491 câu & đáp án chính thức.',
+      });
+    } finally {
+      setSyncingDefaultBank(false);
+    }
+  };
+
   const handleExecuteImport = async () => {
     if (!importText.trim()) {
       setNotice({ type: 'error', text: 'Vui lòng tải file hoặc dán nội dung JSON / CSV.' });
@@ -352,6 +395,46 @@ export function TeacherWorkbookView({
     setImportWarnings([]);
     setNotice(null);
     try {
+      if (importAsKeyPatchOnly && activeBook) {
+        const { patches, warnings } = parseWorkbookAnswerKeyPatches(importText, importMode);
+        const patchMap = new Map(patches.map((p) => [p.id, p]));
+        let updatedCount = 0;
+        const patchedQuestions = activeBook.questions.map((q) => {
+          const patch = patchMap.get(q.id);
+          if (!patch) return q;
+          updatedCount += 1;
+          return {
+            ...q,
+            answerKey: patch.answerKey,
+            ...(patch.tolerance !== undefined ? { tolerance: patch.tolerance } : {}),
+            ...(patch.unit !== undefined ? { unit: patch.unit } : {}),
+            ...(patch.explanation !== undefined ? { explanation: patch.explanation } : {}),
+            ...(patch.points !== undefined ? { points: patch.points } : {}),
+          };
+        });
+        const unmatchedWarnings = patches
+          .filter((p) => !activeBook.questions.some((q) => q.id === p.id))
+          .slice(0, 10)
+          .map((p) => `Không tìm thấy mã câu "${p.id}" trong quyển đang chọn.`);
+        setImportWarnings([...warnings, ...unmatchedWarnings]);
+
+        await saveWorkbookBook({
+          ...activeBook,
+          teacherId,
+          questions: patchedQuestions,
+          questionCount: patchedQuestions.length,
+          isPublished: true,
+        });
+        const stats = countAnsweredWorkbookQuestions(patchedQuestions);
+        setNotice({
+          type: 'success',
+          text: `Đã cập nhật đáp án cho ${updatedCount}/${patches.length} câu trong "${activeBook.title}" (Đã có đáp án: ${stats.withValidKey}/${stats.total}).`,
+        });
+        setShowImportModal(false);
+        setImportText('');
+        return;
+      }
+
       const parsed =
         importMode === 'json'
           ? parseWorkbookQuestionsFromJson(importText)
@@ -805,6 +888,26 @@ export function TeacherWorkbookView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <a
+            href={TEACHER_ANSWER_KEY_PDF_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-bold transition-colors"
+          >
+            <ExternalLink className="w-4 h-4 text-amber-700" />
+            <span>Bảng đáp án GV (PDF)</span>
+          </a>
+
+          <button
+            type="button"
+            disabled={syncingDefaultBank}
+            onClick={() => void handleSyncOfficialChapter3Bank()}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-900 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
+          >
+            <RefreshCw className={`w-4 h-4 text-emerald-700 ${syncingDefaultBank ? 'animate-spin' : ''}`} />
+            <span>Đồng bộ {VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS.length} câu &amp; Đáp án</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowImportModal(true)}
@@ -836,6 +939,17 @@ export function TeacherWorkbookView({
               }`}
             >
               Theo dõi &amp; Chữa bài ({assignments.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('competency')}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
+                subTab === 'competency'
+                  ? 'bg-[#9333EA] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Năng lực &amp; Cảnh báo
             </button>
           </div>
         </div>
@@ -874,8 +988,11 @@ export function TeacherWorkbookView({
                 <Link2 className="w-5 h-5 text-[#2563EB]" />
                 <span>Cấu hình phạm vi giao bài nhanh</span>
               </h2>
-              <span className="text-xs font-bold text-slate-500 tabular-nums">
-                {activeBook?.questionCount || 0} câu trong quyển
+              <span className="text-xs font-bold text-slate-600 tabular-nums text-right">
+                {activeBook?.questionCount || 0} câu · Đã có đáp án:{' '}
+                <span className={activeBookAnsweredStats.pendingCount > 0 ? 'text-amber-700' : 'text-emerald-700'}>
+                  {activeBookAnsweredStats.withValidKey}/{activeBookAnsweredStats.total}
+                </span>
               </span>
             </div>
 
@@ -1218,22 +1335,39 @@ export function TeacherWorkbookView({
                     Không có câu hỏi nào nằm trong bộ lọc này.
                   </div>
                 ) : (
-                  matchedPreviewQuestions.map((q) => (
-                    <div
-                      key={q.id}
-                      className="rounded-xl border border-slate-200 bg-[#FFFDF9] p-3 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                        <span className="text-[#2563EB] tabular-nums">{q.id}</span>
-                        <span className="text-slate-500 tabular-nums">
-                          {q.type} · Tr.{q.page} · {q.points}đ
-                        </span>
+                  matchedPreviewQuestions.map((q) => {
+                    const keyLabel = Array.isArray(q.answerKey)
+                      ? q.answerKey.map((b) => (b ? 'Đ' : 'S')).join('-')
+                      : String(q.answerKey || '').trim() || 'PENDING';
+                    const isPendingKey = keyLabel.toUpperCase() === 'PENDING';
+                    return (
+                      <div
+                        key={q.id}
+                        className="rounded-xl border border-slate-200 bg-[#FFFDF9] p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                          <span className="text-[#2563EB] tabular-nums">{q.id}</span>
+                          <span className="text-slate-500 tabular-nums">
+                            {q.type} · Tr.{q.page} · {q.points}đ
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-800 line-clamp-2">
+                          <MathText text={q.prompt} />
+                        </div>
+                        <div className="flex items-center gap-1.5 pt-0.5">
+                          <span
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold max-w-full truncate ${
+                              isPendingKey
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            }`}
+                          >
+                            ĐA: {keyLabel}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-800 line-clamp-2">
-                        <MathText text={q.prompt} />
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -1324,6 +1458,8 @@ export function TeacherWorkbookView({
             </div>
           </div>
         </div>
+      ) : subTab === 'competency' ? (
+        <TeacherCompetencyPanel teacherId={teacherId} onNotice={setNotice} />
       ) : (
         /* Tracking & Classroom Remediation Tab */
         <div className="space-y-5">
@@ -1786,25 +1922,44 @@ export function TeacherWorkbookView({
             </div>
 
             <div className="space-y-2">
-              <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs font-bold text-emerald-800 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={importMergeIntoSelected}
-                  onChange={(e) => setImportMergeIntoSelected(e.target.checked)}
+                  checked={importAsKeyPatchOnly}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setImportAsKeyPatchOnly(checked);
+                    if (checked) setImportMergeIntoSelected(true);
+                  }}
                 />
                 <span>
-                  Gộp / cập nhật vào quyển đang chọn ({activeBook?.title || DEFAULT_WORKBOOK_BOOK_ID})
+                  Chỉ cập nhật đáp án theo mã câu (id, answerKey, tolerance, unit, explanation)
                 </span>
               </label>
 
-              {!importMergeIntoSelected && (
-                <input
-                  type="text"
-                  value={importTargetBookTitle}
-                  onChange={(e) => setImportTargetBookTitle(e.target.value)}
-                  placeholder="Tên quyển vở bài tập mới..."
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
-                />
+              {!importAsKeyPatchOnly && (
+                <>
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={importMergeIntoSelected}
+                      onChange={(e) => setImportMergeIntoSelected(e.target.checked)}
+                    />
+                    <span>
+                      Gộp / cập nhật vào quyển đang chọn ({activeBook?.title || DEFAULT_WORKBOOK_BOOK_ID})
+                    </span>
+                  </label>
+
+                  {!importMergeIntoSelected && (
+                    <input
+                      type="text"
+                      value={importTargetBookTitle}
+                      onChange={(e) => setImportTargetBookTitle(e.target.value)}
+                      placeholder="Tên quyển vở bài tập mới..."
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
+                    />
+                  )}
+                </>
               )}
             </div>
 

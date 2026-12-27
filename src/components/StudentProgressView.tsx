@@ -103,8 +103,33 @@ import {
 } from './UnlockCelebrationModal';
 import { StudentAvatarBuilderModal, type AvatarConfig } from './StudentAvatarBuilderModal';
 import { StudentAvatarSvg } from './StudentAvatarSvg';
+import {
+  CANONICAL_CURRICULUM_TRACKS,
+  getDiagnosticQuestionsForTrack,
+  getTrackIdForGrade,
+} from '../data/curriculumTracks';
+import {
+  loadCurriculumTrack,
+  loadStudentCompetencyState,
+  persistStudentCompetencyState,
+} from '../services/competencyService';
+import type {
+  CurriculumNode,
+  CurriculumTrack,
+  StudentCompetencyTrack,
+} from '../types';
+import {
+  createInitialCompetencyTrack,
+  resolveXpProfile,
+} from '../utils/competencyTrack';
+import { CompetencyDualBadges } from './CompetencyDualBadges';
+import { CompetencyTrackPanel } from './CompetencyTrackPanel';
+import { DiagnosticGatePanel } from './DiagnosticGatePanel';
 
 interface StudentProgressViewProps {
+  studentUid?: string | null;
+  boundTeacherId?: string | null;
+  classJoinCode?: string;
   studentName: string;
   className: string;
   gradeHint?: '10' | '11' | '12' | null;
@@ -138,6 +163,7 @@ interface StudentProgressViewProps {
   onGoToLab?: () => void;
   onOpenWrongNotebook?: (topic?: string) => void;
   onOpenGuidePrivacy?: () => void;
+  onOpenChapter3Workbook?: (lesson?: string) => void;
   onRetakeExam: (examId: string, examCode?: string) => void;
 }
 
@@ -310,6 +336,9 @@ function getHonorBadgeVisualStyle(badgeId: string, unlocked: boolean): {
 }
 
 export function StudentProgressView({
+  studentUid = null,
+  boundTeacherId = null,
+  classJoinCode,
   studentName,
   className,
   gradeHint = null,
@@ -340,6 +369,7 @@ export function StudentProgressView({
   onGoToLab,
   onOpenWrongNotebook,
   onOpenGuidePrivacy,
+  onOpenChapter3Workbook,
   onRetakeExam,
 }: StudentProgressViewProps) {
   const { effectiveTheme, themeMeta, examCountdown, triggerTetBloom } = useAppTheme();
@@ -717,6 +747,88 @@ export function StudentProgressView({
       labXp: canonicalMetrics.xpThucHanh,
     };
   }, [baseProgression, canonicalMetrics, gradeHint]);
+
+  // Separate Competency Track & Mandatory Diagnostic Gate per grade
+  const compTrackId = useMemo(
+    () => getTrackIdForGrade(gradeHint || '12'),
+    [gradeHint]
+  );
+  const [curriculumTrack, setCurriculumTrack] = useState<CurriculumTrack>(
+    () => CANONICAL_CURRICULUM_TRACKS[compTrackId]
+  );
+  const [competencyState, setCompetencyState] = useState<StudentCompetencyTrack>(() =>
+    createInitialCompetencyTrack(CANONICAL_CURRICULUM_TRACKS[compTrackId])
+  );
+  const [competencyNotice, setCompetencyNotice] = useState<string | null>(null);
+  const [showCompetencySection, setShowCompetencySection] = useState(true);
+
+  const compXpProfile = useMemo(
+    () => resolveXpProfile(progression.totalXp, weeklyKpi.effectiveStreakCount),
+    [progression.totalXp, weeklyKpi.effectiveStreakCount]
+  );
+
+  useEffect(() => {
+    let active = true;
+    async function loadComp() {
+      try {
+        const track = await loadCurriculumTrack(compTrackId);
+        const state = await loadStudentCompetencyState({
+          studentUid,
+          studentKey,
+          track,
+          xpProfile: compXpProfile,
+        });
+        if (!active) return;
+        setCurriculumTrack(track);
+        setCompetencyState(state);
+      } catch (err) {
+        console.warn('Progress competency load warning:', err);
+      }
+    }
+    void loadComp();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compTrackId, studentUid, studentKey]);
+
+  const diagnosticQuestions = useMemo(
+    () => getDiagnosticQuestionsForTrack(curriculumTrack.trackId),
+    [curriculumTrack.trackId]
+  );
+  const isDiagnosticDone = competencyState.diagnosticStatus === 'completed';
+
+  const handlePersistCompetency = async (
+    nextState: StudentCompetencyTrack,
+    noticeText?: string
+  ) => {
+    setCompetencyState(nextState);
+    const saved = await persistStudentCompetencyState({
+      studentUid,
+      studentKey,
+      studentName: rawStudentName || studentName,
+      studentCode: rawStudentCode || studentCode,
+      classJoinCode: classJoinCode || activeClassRoster?.joinCode,
+      teacherId: boundTeacherId || activeClassRoster?.teacherId,
+      track: curriculumTrack,
+      competencyTrack: nextState,
+      xpProfile: compXpProfile,
+    });
+    setCompetencyState(saved);
+    if (noticeText) {
+      setCompetencyNotice(noticeText);
+    }
+  };
+
+  const handleOpenNodeInWorkbook = (node: CurriculumNode) => {
+    if (!onOpenChapter3Workbook) return;
+    const m = node.lessonRange.match(/Bài\s+(\d+)/i);
+    if (m) {
+      onOpenChapter3Workbook(`Bài ${m[1]}`);
+    } else {
+      onOpenChapter3Workbook();
+    }
+  };
 
   const makeupTasks = useMemo(
     () =>
@@ -1580,6 +1692,59 @@ export function StudentProgressView({
             </div>
           </div>
         </div>
+      </section>
+
+      {/* Dual Axis: XP (Effort) vs Competency Track & Mandatory Diagnostic Gate */}
+      <section className="space-y-3.5">
+        <CompetencyDualBadges
+          track={curriculumTrack}
+          competency={competencyState}
+          xpProfile={compXpProfile}
+          onOpenRoadmap={() => setShowCompetencySection((prev) => !prev)}
+        />
+
+        {competencyNotice && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs font-bold text-emerald-900 flex items-center justify-between gap-2">
+            <span>{competencyNotice}</span>
+            <button
+              type="button"
+              onClick={() => setCompetencyNotice(null)}
+              className="underline cursor-pointer shrink-0"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+
+        {showCompetencySection && (
+          <div className="rounded-3xl bg-[#FFFDF7] border border-[#E2CFAF] p-5 sm:p-6 shadow-[0_12px_28px_-16px_rgba(74,42,16,0.28)]">
+            {!isDiagnosticDone ? (
+              <DiagnosticGatePanel
+                track={curriculumTrack}
+                questions={diagnosticQuestions}
+                xpProfile={compXpProfile}
+                onCompleteDiagnostic={async (nextCompetency, summary) => {
+                  await handlePersistCompetency(
+                    nextCompetency,
+                    `Đã hoàn thành bài chẩn đoán đầu vào (${summary.overallScorePct}%) và cập nhật vị trí nấc Khối ${curriculumTrack.grade}!`
+                  );
+                }}
+              />
+            ) : (
+              <CompetencyTrackPanel
+                track={curriculumTrack}
+                competency={competencyState}
+                xpProfile={compXpProfile}
+                onUpdateCompetency={handlePersistCompetency}
+                onSelectNodeForWorkbook={
+                  curriculumTrack.grade === '12' && onOpenChapter3Workbook
+                    ? handleOpenNodeInWorkbook
+                    : undefined
+                }
+              />
+            )}
+          </div>
+        )}
       </section>
 
       {/* Weekly KPI, Attendance Score, Streak & Make-up Dashboard */}

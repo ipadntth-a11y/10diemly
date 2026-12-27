@@ -11,7 +11,14 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { buildDefaultVatLi12Chuong3WorkbookBook, DEFAULT_WORKBOOK_BOOK_ID } from '../data/vatLi12Chuong3WorkbookSample';
+import {
+  buildDefaultVatLi12Chuong3WorkbookBook,
+  CHAPTER3_PDF_URL,
+  CHAPTER3_TOTAL_PAGES,
+  countAnsweredWorkbookQuestions,
+  DEFAULT_WORKBOOK_BOOK_ID,
+  VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS,
+} from '../data/vatLi12Chuong3WorkbookSample';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   StudentWorkbookDoc,
@@ -61,6 +68,105 @@ function stripUndefined<T>(val: T): T {
   return val;
 }
 
+function isCanonicalChapter3BookId(bookId?: string | null): boolean {
+  if (!bookId) return false;
+  return bookId === DEFAULT_WORKBOOK_BOOK_ID || bookId.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`);
+}
+
+function isPendingOrEmptyAnswerKey(answerKey: WorkbookQuestion['answerKey']): boolean {
+  if (Array.isArray(answerKey)) return answerKey.length === 0;
+  const s = String(answerKey ?? '').trim();
+  return !s || s.toUpperCase() === 'PENDING';
+}
+
+export function upgradeCanonicalChapter3Book(book: WorkbookBook): WorkbookBook {
+  if (!isCanonicalChapter3BookId(book.id)) {
+    return book;
+  }
+
+  const existingById = new Map<string, WorkbookQuestion>();
+  (book.questions || []).forEach((q) => {
+    if (q && q.id) existingById.set(q.id, q);
+  });
+
+  const merged: WorkbookQuestion[] = [];
+  const canonicalIds = new Set<string>();
+
+  for (const canonical of VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS) {
+    canonicalIds.add(canonical.id);
+    const existing = existingById.get(canonical.id);
+    if (!existing) {
+      merged.push(canonical);
+      continue;
+    }
+    const useCanonicalKey = isPendingOrEmptyAnswerKey(existing.answerKey);
+    merged.push({
+      ...canonical,
+      ...existing,
+      answerKey: useCanonicalKey ? canonical.answerKey : existing.answerKey,
+      tolerance:
+        typeof existing.tolerance === 'number' && Number.isFinite(existing.tolerance)
+          ? existing.tolerance
+          : canonical.tolerance,
+      unit: existing.unit && existing.unit.trim() ? existing.unit : canonical.unit,
+      explanation:
+        existing.explanation && existing.explanation.trim()
+          ? existing.explanation
+          : canonical.explanation,
+    });
+  }
+
+  // Keep any teacher-added custom questions not in the canonical bank
+  (book.questions || []).forEach((q) => {
+    if (q && q.id && !canonicalIds.has(q.id)) {
+      merged.push(q);
+    }
+  });
+
+  return {
+    ...book,
+    pdfUrl: book.pdfUrl || CHAPTER3_PDF_URL,
+    totalPages: Math.max(book.totalPages || 0, CHAPTER3_TOTAL_PAGES),
+    questions: merged,
+    questionCount: merged.length,
+  };
+}
+
+export async function syncDefaultChapter3BookWithOfficialKeys(
+  teacherId: string
+): Promise<WorkbookBook> {
+  const bookId = sanitizeId(
+    `${DEFAULT_WORKBOOK_BOOK_ID}_${teacherId.slice(0, 10)}`,
+    DEFAULT_WORKBOOK_BOOK_ID
+  );
+  const path = `${BOOKS_COLLECTION}/${bookId}`;
+  try {
+    const ref = doc(db, BOOKS_COLLECTION, bookId);
+    const snap = await getDoc(ref);
+    const baseBook = snap.exists()
+      ? upgradeCanonicalChapter3Book({ ...(snap.data() as WorkbookBook), id: bookId, teacherId })
+      : { ...buildDefaultVatLi12Chuong3WorkbookBook(teacherId), id: bookId, teacherId };
+
+    const questions = (baseBook.questions || []).slice(0, 500);
+    const payload = stripUndefined({
+      ...baseBook,
+      id: bookId,
+      teacherId,
+      pdfUrl: baseBook.pdfUrl || CHAPTER3_PDF_URL,
+      totalPages: Math.max(baseBook.totalPages || 0, CHAPTER3_TOTAL_PAGES),
+      questions,
+      questionCount: questions.length,
+      isPublished: true,
+      createdAt: snap.exists() ? snap.data().createdAt || serverTimestamp() : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(ref, payload);
+    return { ...baseBook, id: bookId, teacherId, questions, questionCount: questions.length };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
 export async function ensureSampleWorkbookBookForTeacher(teacherId: string): Promise<WorkbookBook> {
   const bookId = sanitizeId(`${DEFAULT_WORKBOOK_BOOK_ID}_${teacherId.slice(0, 10)}`, DEFAULT_WORKBOOK_BOOK_ID);
   const path = `${BOOKS_COLLECTION}/${bookId}`;
@@ -68,7 +174,15 @@ export async function ensureSampleWorkbookBookForTeacher(teacherId: string): Pro
     const ref = doc(db, BOOKS_COLLECTION, bookId);
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      return snap.data() as WorkbookBook;
+      const existing = { ...(snap.data() as WorkbookBook), id: bookId };
+      const stats = countAnsweredWorkbookQuestions(existing.questions || []);
+      const needsSync =
+        (existing.questions?.length || 0) < VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS.length ||
+        stats.pendingCount > 0;
+      if (needsSync) {
+        return await syncDefaultChapter3BookWithOfficialKeys(teacherId);
+      }
+      return upgradeCanonicalChapter3Book(existing);
     }
     const sample = buildDefaultVatLi12Chuong3WorkbookBook(teacherId);
     const payload = stripUndefined({
@@ -97,7 +211,9 @@ export function subscribeTeacherWorkbookBooks(
   return onSnapshot(
     q,
     (snap) => {
-      const rows = snap.docs.map((d) => ({ ...(d.data() as WorkbookBook), id: d.id }));
+      const rows = snap.docs.map((d) =>
+        upgradeCanonicalChapter3Book({ ...(d.data() as WorkbookBook), id: d.id })
+      );
       callback(rows);
     },
     (err) => {
@@ -146,7 +262,9 @@ export async function listPublishedWorkbookBooks(): Promise<WorkbookBook[]> {
       limit(60)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ ...(d.data() as WorkbookBook), id: d.id }));
+    return snap.docs.map((d) =>
+      upgradeCanonicalChapter3Book({ ...(d.data() as WorkbookBook), id: d.id })
+    );
   } catch (err) {
     console.warn('Could not load published workbook books, falling back to local sample:', err);
     return [buildDefaultVatLi12Chuong3WorkbookBook('system_sample')];
@@ -161,7 +279,7 @@ export async function getWorkbookBookById(bookId: string): Promise<WorkbookBook 
     try {
       const snap = await getDoc(doc(db, BOOKS_COLLECTION, normalized));
       if (snap.exists()) {
-        return { ...(snap.data() as WorkbookBook), id: snap.id };
+        return upgradeCanonicalChapter3Book({ ...(snap.data() as WorkbookBook), id: snap.id });
       }
     } catch {
       // fall back cleanly to built-in sample
@@ -171,7 +289,7 @@ export async function getWorkbookBookById(bookId: string): Promise<WorkbookBook 
   try {
     const snap = await getDoc(doc(db, BOOKS_COLLECTION, normalized));
     if (snap.exists()) {
-      return { ...(snap.data() as WorkbookBook), id: snap.id };
+      return upgradeCanonicalChapter3Book({ ...(snap.data() as WorkbookBook), id: snap.id });
     }
     if (normalized.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)) {
       return buildDefaultVatLi12Chuong3WorkbookBook('system_sample');
@@ -243,7 +361,7 @@ export async function saveWorkbookAssignment(assignment: WorkbookAssignment): Pr
         : {}),
       ...(assignment.fromCode ? { fromCode: assignment.fromCode.slice(0, 60) } : {}),
       ...(assignment.toCode ? { toCode: assignment.toCode.slice(0, 60) } : {}),
-      questionIds: (assignment.questionIds || []).slice(0, 200),
+      questionIds: (assignment.questionIds || []).slice(0, 500),
       ...(assignment.deadlineAtIso ? { deadlineAtIso: assignment.deadlineAtIso.slice(0, 64) } : {}),
       ...(assignment.note ? { note: assignment.note.slice(0, 600) } : {}),
       isPublished: Boolean(assignment.isPublished),

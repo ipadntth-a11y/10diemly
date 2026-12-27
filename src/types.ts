@@ -206,6 +206,8 @@ export interface UserProfile {
     accessory: string;
     frameId?: string | null;
   };
+  xpProfile?: XpProfile;
+  competencyTrack?: StudentCompetencyTrack;
   aiGeminiKey?: string;
   aiGroqKey?: string;
   createdAt?: unknown;
@@ -770,4 +772,89 @@ export interface WorkbookDeepLinkParams {
   lesson?: string;
 }
 
+// =========================================================================
+// SECTION 7: MANDATORY DIAGNOSTIC GATE & SEQUENTIAL COMPETENCY TRACKS
+// =========================================================================
 
+export type GradeKey = '10' | '11' | '12';
+export type GradeTrackId = 'VL10_2026_2027' | 'VL11_2026_2027' | 'VL12_2026_2027';
+export type DiagnosticStatus = 'locked' | 'in_progress' | 'completed';
+export type CompetencyFlag = 'diagnostic_pending' | 'xp_high_rank_low' | 'behind_track';
+
+export interface CurriculumNode {
+  nodeId: string;
+  order: number;
+  title: string;
+  chapter: string;
+  lessonRange: string;
+  pageRange?: string;
+  questionTagIds: string[];
+  unlockThresholdPct: number;
+}
+
+export interface CurriculumTrack {
+  trackId: GradeTrackId;
+  grade: GradeKey;
+  academicYear: string;
+  title: string;
+  diagnosticExamId: string;
+  diagnosticDurationMinutes: number;
+  expectedNodeOrder: number;
+  unlockThresholdPct: number;
+  nodes: CurriculumNode[];
+  teacherId?: string;
+  isPublished?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface XpProfile {
+  totalXp: number;
+  xpTier: number;
+  xpTierTitle?: string;
+  streakDays: number;
+}
+
+export interface StudentCompetencyTrack {
+  trackId: GradeTrackId;
+  diagnosticStatus: DiagnosticStatus;
+  diagnosticCompletedAt: string | null;
+  diagnosticScoreByNode: Record<string, number>;
+  currentNodeId: string;
+  unlockedNodeIds: string[];
+  masteredNodeIds: string[];
+  provisionalNodeIds: string[];
+  remediationQueue: string[];
+  flags: CompetencyFlag[];
+  checkpointScoresByNode?: Record<string, number>;
+  miniCheckScoresByNode?: Record<string, number>;
+}
+
+export interface DiagnosticQuestionItem {
+  id: string;
+  nodeId: string;
+  type: WorkbookQuestionType;
+  prompt: string;
+  options?: string[];
+  subQuestions?: { label: string; statement: string }[];
+  answerKey: string;
+  tolerance?: number;
+  explain: string;
+  points: number;
+  isVariantFor?: string;
+}
+
+export interface CompetencySnapshotDoc {
+  id: string;
+  teacherId: string;
+  studentUid: string;
+  studentName: string;
+  studentCode?: string;
+  classJoinCode?: string;
+  grade: GradeKey;
+  xpProfile: XpProfile;
+  competencyTrack: StudentCompetencyTrack;
+  updatedAtIso: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

@@ -4,6 +4,7 @@ import type {
   WorkbookQuestion,
   WorkbookQuestionType,
 } from '../types';
+import { parseOptionLetterSet } from './workbookGrading';
 
 export interface WorkbookParseResult {
   questions: WorkbookQuestion[];
@@ -136,11 +137,12 @@ function normalizeAnswerKey(
   }
 
   if (type === 'TN') {
-    const s = String(raw || 'A')
+    const s = String(raw || '')
       .trim()
       .toUpperCase();
-    const first = s[0];
-    return ['A', 'B', 'C', 'D'].includes(first) ? first : 'A';
+    if (!s) return 'A';
+    if (s === 'PENDING') return 'PENDING';
+    return parseOptionLetterSet(s) || 'A';
   }
 
   return String(raw ?? '').trim();
@@ -316,6 +318,150 @@ export function parseWorkbookQuestionsFromCsv(csvText: string): WorkbookParseRes
   }
 
   return { questions, warnings };
+}
+
+export interface WorkbookAnswerKeyPatch {
+  id: string;
+  answerKey: string | boolean[];
+  tolerance?: number;
+  unit?: string;
+  explanation?: string;
+  points?: number;
+}
+
+function normalizePatchAnswerKey(raw: unknown, typeHint?: string): string | boolean[] | null {
+  if (raw === undefined || raw === null) return null;
+  if (Array.isArray(raw)) {
+    return raw.slice(0, 6).map(parseBoolToken);
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+  const upper = str.toUpperCase();
+  if (upper === 'PENDING') return 'PENDING';
+
+  const typeUpper = String(typeHint || '').trim().toUpperCase();
+  if (typeUpper === 'DS' || typeUpper === 'ĐS' || typeUpper === 'TRUE_FALSE') {
+    return normalizeAnswerKey('DS', str);
+  }
+  if (typeUpper === 'TN') {
+    return parseOptionLetterSet(str) || str;
+  }
+  if (str.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        return parsed.slice(0, 6).map(parseBoolToken);
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return str;
+}
+
+export function parseWorkbookAnswerKeyPatches(
+  text: string,
+  mode: 'json' | 'csv'
+): { patches: WorkbookAnswerKeyPatch[]; warnings: string[] } {
+  const warnings: string[] = [];
+  let rawRows: Record<string, unknown>[] = [];
+
+  if (mode === 'json') {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error('Chuỗi JSON đáp án không hợp lệ. Vui lòng kiểm tra dấu ngoặc và dấu phẩy.');
+    }
+    if (Array.isArray(parsed)) {
+      rawRows = parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+    } else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+      if (Array.isArray(obj.patches)) {
+        rawRows = obj.patches.filter(
+          (x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')
+        );
+      } else if (Array.isArray(obj.questions)) {
+        rawRows = obj.questions.filter(
+          (x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')
+        );
+      } else {
+        // Support flat map: { "B14-TN-001": "C", "B14-DS-001": [true, true, false, false] }
+        rawRows = Object.entries(obj).map(([id, val]) => {
+          if (val && typeof val === 'object' && !Array.isArray(val)) {
+            return { id, ...(val as Record<string, unknown>) };
+          }
+          return { id, answerKey: val };
+        });
+      }
+    }
+  } else {
+    const rows = parseCsvRows(text);
+    if (rows.length < 2) {
+      throw new Error('File CSV đáp án cần có dòng tiêu đề và ít nhất 1 dòng dữ liệu.');
+    }
+    const headers = rows[0].map((h) => h.trim());
+    for (let r = 1; r < rows.length; r++) {
+      const cells = rows[r];
+      const rec: Record<string, unknown> = {};
+      headers.forEach((h, idx) => {
+        if (h) rec[h] = cells[idx] ?? '';
+      });
+      rawRows.push(rec);
+    }
+  }
+
+  const patches: WorkbookAnswerKeyPatch[] = [];
+  const seenIds = new Set<string>();
+
+  rawRows.forEach((rec, idx) => {
+    const id = String(rec.id || rec.code || '').trim();
+    if (!id) {
+      warnings.push(`Dòng đáp án #${idx + 1} thiếu mã câu (id), đã bỏ qua.`);
+      return;
+    }
+    const typeHint =
+      typeof rec.type === 'string'
+        ? rec.type
+        : id.includes('-DS-')
+          ? 'DS'
+          : id.includes('-TN-')
+            ? 'TN'
+            : undefined;
+    const answerKey = normalizePatchAnswerKey(rec.answerKey ?? rec.answer ?? rec.key, typeHint);
+    if (answerKey === null) {
+      warnings.push(`Mã câu "${id}" thiếu giá trị đáp án (answerKey), đã bỏ qua.`);
+      return;
+    }
+    if (seenIds.has(id)) {
+      warnings.push(`Mã câu "${id}" bị trùng trong danh sách đáp án, đã giữ dòng đầu tiên.`);
+      return;
+    }
+    seenIds.add(id);
+
+    const tolNum = Number(rec.tolerance);
+    const ptsNum = Number(rec.points);
+    patches.push({
+      id,
+      answerKey,
+      ...(rec.tolerance !== '' && rec.tolerance !== undefined && Number.isFinite(tolNum) && tolNum >= 0
+        ? { tolerance: tolNum }
+        : {}),
+      ...(typeof rec.unit === 'string' && rec.unit.trim() ? { unit: rec.unit.trim() } : {}),
+      ...(typeof rec.explanation === 'string' && rec.explanation.trim()
+        ? { explanation: rec.explanation.trim() }
+        : {}),
+      ...(rec.points !== '' && rec.points !== undefined && Number.isFinite(ptsNum) && ptsNum > 0
+        ? { points: ptsNum }
+        : {}),
+    });
+  });
+
+  if (patches.length === 0) {
+    throw new Error('Không tìm thấy bản vá đáp án hợp lệ nào.');
+  }
+
+  return { patches, warnings };
 }
 
 export const SAMPLE_WORKBOOK_CSV_TEMPLATE = [
