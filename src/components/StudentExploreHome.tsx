@@ -31,7 +31,7 @@ import {
   fetchClassBreakthroughLeaderboard,
   type ClassBreakthroughLeaderEntry,
 } from '../services/firestoreService';
-import type { ClassRoster, Classroom, Exam, StudentJournalEntry } from '../types';
+import type { ClassRoster, Classroom, Exam, StudentJournalEntry, WorkbookDeepLinkParams } from '../types';
 import type { DailyStreakSummary } from '../utils/dailyStreak';
 import {
   formatGradeLabel,
@@ -75,6 +75,7 @@ interface StudentExploreHomeProps {
   onGoToPracticeRoom?: () => void;
   onGoToTheory: (grade?: PhysicsGradeId) => void;
   onGoToLab: (tab: 'sim' | 'virtual' | 'practice') => void;
+  onGoToWorkbook?: (params?: WorkbookDeepLinkParams) => void;
   onGoToProgress: () => void;
 }
 
@@ -101,6 +102,7 @@ export function StudentExploreHome({
   onGoToPracticeRoom,
   onGoToTheory,
   onGoToLab,
+  onGoToWorkbook,
   onGoToProgress,
 }: StudentExploreHomeProps) {
   const { effectiveTheme, themeMeta, examCountdown } = useAppTheme();
@@ -214,6 +216,19 @@ export function StudentExploreHome({
       ctaLabel: 'Khám phá',
       imgKey: 'simFlux3d',
       onOpen: () => onGoToLab('sim'),
+    },
+    {
+      id: 'workbook_vl12_ch3',
+      domain: 'em',
+      mode: 'practice',
+      tag: 'Vở bài tập 12 · Chương 3 (145 trang)',
+      title: 'Vở bài tập Chương 3: Từ trường (Bài 14–19)',
+      description:
+        'Vở bài tập số hóa gáy xoắn kèm phiếu PDF 145 trang, chấm tự động Trắc nghiệm, Đúng/Sai & Trả lời ngắn.',
+      xpText: '+10 XP/câu',
+      ctaLabel: 'Mở vở bài tập',
+      imgKey: 'simFlux3d',
+      onOpen: () => (onGoToWorkbook ? onGoToWorkbook({ book: 'VL12_C3' }) : onGoToPracticeRoom?.()),
     },
     {
       id: 'specific_heat_3d',

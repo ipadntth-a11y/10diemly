@@ -25,6 +25,7 @@ import { SubmissionDetailView } from './components/SubmissionDetailView';
 import { TeacherFeedbackMessagesView } from './components/TeacherFeedbackMessagesView';
 import { TeacherQuickThemeSwitches } from './components/TeacherQuickThemeSwitches';
 import { TeacherThemeView } from './components/TeacherThemeView';
+import { TeacherWorkbookView } from './components/TeacherWorkbookView';
 import { TetBlossomBloomOverlay } from './components/TetBlossomBloomOverlay';
 import { TheoryReviewView } from './components/TheoryReviewView';
 import { AppThemeProvider, useAppTheme } from './contexts/AppThemeContext';
@@ -59,6 +60,7 @@ import {
   readGuestProfile,
   type GuestProfile,
 } from './utils/guestMode';
+import { parseWorkbookDeepLinkFromLocation } from './utils/workbookParser';
 import type {
   ClassRoster,
   Classroom,
@@ -69,6 +71,7 @@ import type {
   ReferenceMaterial,
   Submission,
   TeacherNavTab,
+  WorkbookDeepLinkParams,
 } from './types';
 
 type AppRoute = 'landing' | 'teacher' | 'student' | 'guest_entry';
@@ -101,6 +104,7 @@ function readInitialUrlHints(): {
   examCode?: string;
   studentCode?: string;
   classCode?: string;
+  workbookDeepLink: WorkbookDeepLinkParams | null;
   isGuestMode: boolean;
   hasStudentEntryParams: boolean;
 } {
@@ -111,15 +115,22 @@ function readInitialUrlHints(): {
     const classCode = params.get('classCode') || params.get('class') || undefined;
     const modeParam = (params.get('mode') || '').trim().toLowerCase();
     const isGuestMode = modeParam === 'guest' || modeParam === 'khach';
+    const workbookDeepLink = parseWorkbookDeepLinkFromLocation(
+      window.location.pathname,
+      window.location.search
+    );
     return {
       examCode: examCode?.trim() || undefined,
       studentCode: studentCode?.trim() || undefined,
       classCode: classCode?.trim() || undefined,
+      workbookDeepLink,
       isGuestMode,
-      hasStudentEntryParams: Boolean(classCode?.trim() || examCode?.trim() || studentCode?.trim()),
+      hasStudentEntryParams: Boolean(
+        workbookDeepLink || classCode?.trim() || examCode?.trim() || studentCode?.trim()
+      ),
     };
   } catch {
-    return { isGuestMode: false, hasStudentEntryParams: false };
+    return { workbookDeepLink: null, isGuestMode: false, hasStudentEntryParams: false };
   }
 }
 
@@ -131,6 +142,9 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
   const { effectiveTheme } = useAppTheme();
   const isTet = effectiveTheme === 'tet';
   const [initialHints] = useState(() => readInitialUrlHints());
+  const [workbookDeepLink, setWorkbookDeepLink] = useState<WorkbookDeepLinkParams | null>(
+    initialHints.workbookDeepLink
+  );
   const [guestProfile, setGuestProfile] = useState<GuestProfile | null>(() => readGuestProfile());
   const [isGuestMode, setIsGuestMode] = useState<boolean>(initialHints.isGuestMode);
   const [copiedGuestLink, setCopiedGuestLink] = useState(false);
@@ -160,13 +174,15 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
     initialHints.classCode
   );
   const [studentInitialPage, setStudentInitialPage] = useState<
-    'home' | 'practice' | 'exam' | 'theory' | 'lab' | 'progress'
+    'home' | 'practice' | 'workbook' | 'exam' | 'theory' | 'lab' | 'progress'
   >(() =>
-    initialHints.isGuestMode
-      ? 'practice'
-      : initialHints.hasStudentEntryParams
-        ? 'exam'
-        : 'home'
+    initialHints.workbookDeepLink
+      ? 'workbook'
+      : initialHints.isGuestMode
+        ? 'practice'
+        : initialHints.hasStudentEntryParams
+          ? 'exam'
+          : 'home'
   );
   const [studentInitialTheoryGrade, setStudentInitialTheoryGrade] = useState<
     '10' | '11' | '12'
@@ -616,6 +632,15 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
         initialClassCode={isGuestMode ? undefined : studentClassCodeHint}
         initialStudentPage={isGuestMode ? 'practice' : studentInitialPage}
         initialTheoryGrade={studentInitialTheoryGrade}
+        initialWorkbookDeepLink={isGuestMode ? null : workbookDeepLink}
+        onClearWorkbookDeepLink={() => {
+          setWorkbookDeepLink(null);
+          try {
+            window.history.replaceState({}, '', '/');
+          } catch {
+            // ignore
+          }
+        }}
         teacherExams={exams}
         teacherClasses={classes}
         teacherReferenceMaterials={referenceMaterials}
@@ -1001,6 +1026,12 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
                 onOpenAiKeySettings={() => setShowAiKeyModal(true)}
               />
             )
+          ) : activeTab === 'workbook_assign' ? (
+            <TeacherWorkbookView
+              teacherId={user.uid}
+              classes={classes}
+              rosters={teacherRosters}
+            />
           ) : activeTab === 'reference_bank' ? (
             <ReferenceBankView
               teacherId={user.uid}

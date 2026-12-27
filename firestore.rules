@@ -898,6 +898,174 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/exams/$(existing().examId)).data.teacherId == request.auth.uid;
     }
 
+    function isValidWorkbookBook(data) {
+      return data.keys().hasAll(['id', 'teacherId', 'title', 'grade', 'semester', 'chapter', 'questions', 'questionCount', 'isPublished', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'title', 'grade', 'semester', 'chapter',
+          'sourceFileName', 'pdfUrl', 'totalPages', 'questions', 'questionCount', 'isPublished',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && data.teacherId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
+        && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 20
+        && data.semester is string && data.semester.size() >= 1 && data.semester.size() <= 20
+        && data.chapter is string && data.chapter.size() >= 1 && data.chapter.size() <= 120
+        && (!('sourceFileName' in data) || (data.sourceFileName is string && data.sourceFileName.size() <= 180))
+        && (!('pdfUrl' in data) || (data.pdfUrl is string && data.pdfUrl.size() <= 400))
+        && (!('totalPages' in data) || (data.totalPages is int && data.totalPages >= 1 && data.totalPages <= 1000))
+        && data.questions is list && data.questions.size() <= 500
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.questionCount is int && data.questionCount >= 0 && data.questionCount <= 500
+        && data.isPublished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkbookAssignment(data) {
+      return data.keys().hasAll(['id', 'teacherId', 'bookId', 'title', 'grade', 'chapter', 'questionIds', 'isPublished', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'bookId', 'title', 'grade', 'chapter',
+          'mode', 'policy',
+          'classId', 'className', 'classJoinCode', 'fromPage', 'toPage',
+          'lessons', 'questionTypes', 'fromCode', 'toCode', 'questionIds',
+          'deadlineAtIso', 'note', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && data.teacherId == request.auth.uid
+        && isValidId(data.bookId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
+        && data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 20
+        && data.chapter is string && data.chapter.size() >= 1 && data.chapter.size() <= 120
+        && (!('mode' in data) || data.mode in ['practice', 'assessment'])
+        && (!('policy' in data) || (
+          data.policy is map
+          && data.policy.keys().hasOnly(['allowRetry', 'showHints', 'maxAttempts', 'scoreWeight', 'durationMinutes', 'requireWorkImageForTLN'])
+          && (!('allowRetry' in data.policy) || data.policy.allowRetry is bool)
+          && (!('showHints' in data.policy) || data.policy.showHints is bool)
+          && (!('maxAttempts' in data.policy) || data.policy.maxAttempts == null || (data.policy.maxAttempts is int && data.policy.maxAttempts >= 1 && data.policy.maxAttempts <= 50))
+          && (!('scoreWeight' in data.policy) || data.policy.scoreWeight in ['xp_only', 'graded'])
+          && (!('durationMinutes' in data.policy) || (data.policy.durationMinutes is int && data.policy.durationMinutes >= 1 && data.policy.durationMinutes <= 300))
+          && (!('requireWorkImageForTLN' in data.policy) || data.policy.requireWorkImageForTLN is bool)
+        ))
+        && (!('classId' in data) || (data.classId is string && data.classId.size() <= 128))
+        && (!('className' in data) || (data.className is string && data.className.size() <= 120))
+        && (!('classJoinCode' in data) || (data.classJoinCode is string && data.classJoinCode.size() <= 30))
+        && (!('fromPage' in data) || (data.fromPage is int && data.fromPage >= 1 && data.fromPage <= 1000))
+        && (!('toPage' in data) || (data.toPage is int && data.toPage >= 1 && data.toPage <= 1000))
+        && (!('lessons' in data) || (data.lessons is list && data.lessons.size() <= 50 && (data.lessons.size() == 0 || data.lessons[0] is string)))
+        && (!('questionTypes' in data) || (data.questionTypes is list && data.questionTypes.size() <= 3 && (data.questionTypes.size() == 0 || data.questionTypes[0] in ['TN', 'DS', 'TLN'])))
+        && (!('fromCode' in data) || (data.fromCode is string && data.fromCode.size() <= 60))
+        && (!('toCode' in data) || (data.toCode is string && data.toCode.size() <= 60))
+        && data.questionIds is list && data.questionIds.size() <= 500
+        && (data.questionIds.size() == 0 || data.questionIds[0] is string)
+        && (!('deadlineAtIso' in data) || (data.deadlineAtIso is string && data.deadlineAtIso.size() <= 64))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 600))
+        && data.isPublished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentWorkbook(data, userId, workbookId) {
+      return data.keys().hasAll([
+          'id', 'studentId', 'bookId', 'studentName', 'answers',
+          'submittedAssignIds', 'inProgressAssignIds', 'totalAnswered',
+          'totalCorrect', 'totalEarnedPoints', 'totalPossiblePoints',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'studentId', 'teacherId', 'bookId', 'studentName',
+          'studentCode', 'classJoinCode', 'answers',
+          'answersByMode', 'historyByMode',
+          'practiceScorePct', 'assessmentScorePct',
+          'practiceAnsweredCount', 'assessmentAnsweredCount',
+          'submittedAssignIds',
+          'inProgressAssignIds', 'totalAnswered', 'totalCorrect',
+          'totalEarnedPoints', 'totalPossiblePoints', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == workbookId
+        && isValidId(data.studentId)
+        && data.studentId == userId
+        && (!('teacherId' in data) || isValidId(data.teacherId))
+        && isValidId(data.bookId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && (!('studentCode' in data) || (data.studentCode is string && data.studentCode.size() <= 40))
+        && (!('classJoinCode' in data) || (data.classJoinCode is string && data.classJoinCode.size() <= 30))
+        && data.answers is map && data.answers.size() <= 600
+        && (!('answersByMode' in data) || (
+          data.answersByMode is map
+          && data.answersByMode.keys().hasOnly(['practice', 'assessment'])
+          && (!('practice' in data.answersByMode) || (data.answersByMode.practice is map && data.answersByMode.practice.size() <= 600))
+          && (!('assessment' in data.answersByMode) || (data.answersByMode.assessment is map && data.answersByMode.assessment.size() <= 600))
+        ))
+        && (!('historyByMode' in data) || (
+          data.historyByMode is map
+          && data.historyByMode.keys().hasOnly(['practice', 'assessment'])
+          && (!('practice' in data.historyByMode) || (data.historyByMode.practice is list && data.historyByMode.practice.size() <= 200))
+          && (!('assessment' in data.historyByMode) || (data.historyByMode.assessment is list && data.historyByMode.assessment.size() <= 200))
+        ))
+        && (!('practiceScorePct' in data) || (data.practiceScorePct is number && data.practiceScorePct >= 0 && data.practiceScorePct <= 100))
+        && (!('assessmentScorePct' in data) || (data.assessmentScorePct is number && data.assessmentScorePct >= 0 && data.assessmentScorePct <= 100))
+        && (!('practiceAnsweredCount' in data) || (data.practiceAnsweredCount is int && data.practiceAnsweredCount >= 0 && data.practiceAnsweredCount <= 600))
+        && (!('assessmentAnsweredCount' in data) || (data.assessmentAnsweredCount is int && data.assessmentAnsweredCount >= 0 && data.assessmentAnsweredCount <= 600))
+        && data.submittedAssignIds is list && data.submittedAssignIds.size() <= 100
+        && data.inProgressAssignIds is list && data.inProgressAssignIds.size() <= 100
+        && data.totalAnswered is int && data.totalAnswered >= 0 && data.totalAnswered <= 600
+        && data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= 600
+        && data.totalEarnedPoints is number && data.totalEarnedPoints >= 0 && data.totalEarnedPoints <= 5000
+        && data.totalPossiblePoints is number && data.totalPossiblePoints >= 0 && data.totalPossiblePoints <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkbookProgress(data) {
+      return data.keys().hasAll([
+          'id', 'teacherId', 'bookId', 'studentUid', 'studentName',
+          'submittedAssignIds', 'inProgressAssignIds', 'questionOutcomes',
+          'totalAnswered', 'totalCorrect', 'totalEarnedPoints', 'totalPossiblePoints',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'teacherId', 'bookId', 'studentUid', 'studentName',
+          'studentCode', 'classJoinCode', 'submittedAssignIds', 'inProgressAssignIds',
+          'questionOutcomes', 'questionOutcomesByMode',
+          'practiceScorePct', 'assessmentScorePct',
+          'practiceAnsweredCount', 'assessmentAnsweredCount',
+          'totalAnswered', 'totalCorrect', 'totalEarnedPoints',
+          'totalPossiblePoints', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.teacherId)
+        && isValidId(data.bookId)
+        && isValidId(data.studentUid)
+        && data.studentUid == request.auth.uid
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && (!('studentCode' in data) || (data.studentCode is string && data.studentCode.size() <= 40))
+        && (!('classJoinCode' in data) || (data.classJoinCode is string && data.classJoinCode.size() <= 30))
+        && data.submittedAssignIds is list && data.submittedAssignIds.size() <= 100
+        && data.inProgressAssignIds is list && data.inProgressAssignIds.size() <= 100
+        && data.questionOutcomes is map && data.questionOutcomes.size() <= 600
+        && (!('questionOutcomesByMode' in data) || (
+          data.questionOutcomesByMode is map
+          && data.questionOutcomesByMode.keys().hasOnly(['practice', 'assessment'])
+          && (!('practice' in data.questionOutcomesByMode) || (data.questionOutcomesByMode.practice is map && data.questionOutcomesByMode.practice.size() <= 600))
+          && (!('assessment' in data.questionOutcomesByMode) || (data.questionOutcomesByMode.assessment is map && data.questionOutcomesByMode.assessment.size() <= 600))
+        ))
+        && (!('practiceScorePct' in data) || (data.practiceScorePct is number && data.practiceScorePct >= 0 && data.practiceScorePct <= 100))
+        && (!('assessmentScorePct' in data) || (data.assessmentScorePct is number && data.assessmentScorePct >= 0 && data.assessmentScorePct <= 100))
+        && (!('practiceAnsweredCount' in data) || (data.practiceAnsweredCount is int && data.practiceAnsweredCount >= 0 && data.practiceAnsweredCount <= 600))
+        && (!('assessmentAnsweredCount' in data) || (data.assessmentAnsweredCount is int && data.assessmentAnsweredCount >= 0 && data.assessmentAnsweredCount <= 600))
+        && data.totalAnswered is int && data.totalAnswered >= 0 && data.totalAnswered <= 600
+        && data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= 600
+        && data.totalEarnedPoints is number && data.totalEarnedPoints >= 0 && data.totalEarnedPoints <= 5000
+        && data.totalPossiblePoints is number && data.totalPossiblePoints >= 0 && data.totalPossiblePoints <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // /physicsLifeVideos/{videoId}
     match /physicsLifeVideos/{videoId} {
       allow get: if isValidId(videoId)
@@ -921,6 +1089,132 @@ service cloud.firestore {
           'durationSec', 'xpReward', 'isPublished', 'questions', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(videoId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /workbookBooks/{bookId}
+    match /workbookBooks/{bookId} {
+      allow get: if isValidId(bookId)
+        && ((isVerified() && existing().teacherId == request.auth.uid) || existing().isPublished == true);
+      allow list: if (isVerified() && existing().teacherId == request.auth.uid)
+        || existing().isPublished == true;
+      allow create: if isVerified() && isValidId(bookId)
+        && isValidWorkbookBook(incoming())
+        && incoming().id == bookId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(bookId)
+        && existing().teacherId == request.auth.uid
+        && isValidWorkbookBook(incoming())
+        && incoming().id == existing().id
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'grade', 'semester', 'chapter', 'sourceFileName',
+          'pdfUrl', 'totalPages', 'questions', 'questionCount', 'isPublished', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(bookId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /workbookAssignments/{assignId}
+    match /workbookAssignments/{assignId} {
+      allow get: if isValidId(assignId)
+        && ((isVerified() && existing().teacherId == request.auth.uid) || existing().isPublished == true);
+      allow list: if (isVerified() && existing().teacherId == request.auth.uid)
+        || existing().isPublished == true;
+      allow create: if isVerified() && isValidId(assignId)
+        && isValidWorkbookAssignment(incoming())
+        && incoming().id == assignId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(assignId)
+        && existing().teacherId == request.auth.uid
+        && isValidWorkbookAssignment(incoming())
+        && incoming().id == existing().id
+        && incoming().teacherId == existing().teacherId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bookId', 'title', 'grade', 'chapter', 'mode', 'policy',
+          'classId', 'className', 'classJoinCode',
+          'fromPage', 'toPage', 'lessons', 'questionTypes', 'fromCode', 'toCode',
+          'questionIds', 'deadlineAtIso', 'note', 'isPublished', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(assignId) && existing().teacherId == request.auth.uid;
+    }
+
+    // /users/{userId}/workbooks/{workbookId}
+    match /users/{userId}/workbooks/{workbookId} {
+      allow get: if isVerified() && isValidId(userId) && isValidId(workbookId) && (
+        request.auth.uid == userId
+        || existing().teacherId == request.auth.uid
+        || (exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.boundTeacherId == request.auth.uid)
+      );
+      allow list: if isVerified() && isValidId(userId) && (
+        request.auth.uid == userId
+        || existing().teacherId == request.auth.uid
+        || (exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.boundTeacherId == request.auth.uid)
+      );
+      allow create: if isVerified() && isValidId(userId) && isValidId(workbookId)
+        && request.auth.uid == userId
+        && isValidStudentWorkbook(incoming(), userId, workbookId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isValidId(workbookId)
+        && request.auth.uid == userId
+        && isValidStudentWorkbook(incoming(), userId, workbookId)
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().bookId == existing().bookId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'teacherId', 'studentName', 'studentCode', 'classJoinCode', 'answers',
+          'answersByMode', 'historyByMode',
+          'practiceScorePct', 'assessmentScorePct',
+          'practiceAnsweredCount', 'assessmentAnsweredCount',
+          'submittedAssignIds', 'inProgressAssignIds', 'totalAnswered', 'totalCorrect',
+          'totalEarnedPoints', 'totalPossiblePoints', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(userId) && isValidId(workbookId)
+        && request.auth.uid == userId;
+    }
+
+    // /workbookProgress/{progressId}
+    match /workbookProgress/{progressId} {
+      allow get: if isVerified() && isValidId(progressId) && (
+        existing().studentUid == request.auth.uid
+        || existing().teacherId == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        existing().studentUid == request.auth.uid
+        || existing().teacherId == request.auth.uid
+      );
+      allow create: if isVerified() && isValidId(progressId)
+        && isValidWorkbookProgress(incoming())
+        && incoming().id == progressId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(progressId)
+        && existing().studentUid == request.auth.uid
+        && isValidWorkbookProgress(incoming())
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid
+        && incoming().bookId == existing().bookId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'teacherId', 'studentName', 'studentCode', 'classJoinCode',
+          'submittedAssignIds', 'inProgressAssignIds', 'questionOutcomes', 'questionOutcomesByMode',
+          'practiceScorePct', 'assessmentScorePct',
+          'practiceAnsweredCount', 'assessmentAnsweredCount',
+          'totalAnswered', 'totalCorrect', 'totalEarnedPoints', 'totalPossiblePoints',
+          'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(progressId)
+        && (existing().studentUid == request.auth.uid || existing().teacherId == request.auth.uid);
     }
   }
 }

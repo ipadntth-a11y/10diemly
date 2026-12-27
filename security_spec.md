@@ -10,6 +10,10 @@
 7. A `ReferenceMaterial` at `/referenceMaterials/{materialId}` contains zero PII (only pedagogical question banks, formulas, and explanations) and can only be created, updated, or deleted by its owning `teacherId == request.auth.uid`. Reads/queries by students are permitted only when `resource.data.isActiveForAi == true`.
 8. All document IDs match `^[a-zA-Z0-9_\-]+$` (<= 128 chars), all strings enforce explicit `.size()` bounds, all arrays enforce `.size() <= MAX`, and all `createdAt`/`updatedAt`/`submittedAt` timestamps equal `request.time` on creation/update.
 9. A verified Google user (`email_verified == true`) may save permanent class binding fields on their own `/users/{uid}` document and link/append their entry in `/classRosters/{joinCode}` without shrinking `studentEntries` or altering `teacherId`, `classId`, `joinCode`, `className`, or `subject`.
+10. A `WorkbookBook` at `/workbookBooks/{bookId}` is owned by `teacherId == request.auth.uid`; verified teachers create/update/delete their own books while students may read/list published books (`isPublished == true`).
+11. A `WorkbookAssignment` at `/workbookAssignments/{assignId}` is owned by `teacherId == request.auth.uid` and readable when owned by the teacher or `isPublished == true` for `/vo-bai-tap` deep links.
+12. A `StudentWorkbook` at `/users/{userId}/workbooks/{workbookId}` belongs strictly to `userId == request.auth.uid` for writes (`create`/`update`/`delete`); reads are permitted to the student owner (`request.auth.uid == userId`) or the bound/assigned teacher (`existing().teacherId == request.auth.uid` or parent profile `boundTeacherId == request.auth.uid`).
+13. A `WorkbookProgress` summary at `/workbookProgress/{progressId}` can only be written by the owning verified student (`studentUid == request.auth.uid`) and read/listed by that student or the referenced `teacherId == request.auth.uid`.
 
 ## 2. The "Dirty Dozen" Payloads (All Must Return PERMISSION_DENIED)
 1. **Unauthenticated read/write**: Unauthenticated client requests `get /classes/cls_1` or `create /exams/ex_1`.

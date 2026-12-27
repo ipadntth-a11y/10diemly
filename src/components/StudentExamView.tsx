@@ -4,6 +4,7 @@ import {
   Award,
   BarChart2,
   BookOpen,
+  BookOpenCheck,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -128,6 +129,7 @@ import type {
   StudentAnswer,
   StudentJournalEntry,
   Submission,
+  WorkbookDeepLinkParams,
 } from '../types';
 import { getSubmissionScore10 } from '../utils/classStats';
 import {
@@ -186,6 +188,7 @@ import {
 } from '../utils/practiceEssaySmart';
 import { StudentProgressView } from './StudentProgressView';
 import { StudentSubmissionLookupView } from './StudentSubmissionLookupView';
+import { StudentWorkbookView } from './StudentWorkbookView';
 import { TheoryReviewView } from './TheoryReviewView';
 import { WrongQuestionNotebookView } from './WrongQuestionNotebookView';
 import {
@@ -295,6 +298,7 @@ interface StudentExamViewProps {
     | 'home'
     | 'quests'
     | 'practice'
+    | 'workbook'
     | 'exam'
     | 'wrong_bank'
     | 'theory'
@@ -303,6 +307,8 @@ interface StudentExamViewProps {
     | 'leaderboard'
     | 'guide';
   initialTheoryGrade?: PhysicsGradeId;
+  initialWorkbookDeepLink?: WorkbookDeepLinkParams | null;
+  onClearWorkbookDeepLink?: () => void;
   teacherExams?: Exam[];
   teacherClasses?: Classroom[];
   teacherReferenceMaterials?: ReferenceMaterial[];
@@ -432,6 +438,8 @@ export function StudentExamView({
   initialClassCode,
   initialStudentPage = 'home',
   initialTheoryGrade = '12',
+  initialWorkbookDeepLink = null,
+  onClearWorkbookDeepLink,
   teacherExams = [],
   teacherClasses = [],
   teacherReferenceMaterials,
@@ -650,6 +658,7 @@ export function StudentExamView({
     | 'home'
     | 'quests'
     | 'practice'
+    | 'workbook'
     | 'exam'
     | 'review_submissions'
     | 'wrong_bank'
@@ -660,7 +669,21 @@ export function StudentExamView({
     | 'leaderboard'
     | 'inbox'
     | 'guide'
-  >(initialStudentPage);
+  >(initialWorkbookDeepLink ? 'workbook' : initialStudentPage);
+  const [activeWorkbookDeepLink, setActiveWorkbookDeepLink] =
+    useState<WorkbookDeepLinkParams | null>(initialWorkbookDeepLink);
+
+  useEffect(() => {
+    if (initialWorkbookDeepLink) {
+      setActiveWorkbookDeepLink(initialWorkbookDeepLink);
+      setStudentPage('workbook');
+    }
+  }, [initialWorkbookDeepLink]);
+
+  const handleOpenWorkbookDeepLink = (params?: WorkbookDeepLinkParams) => {
+    setActiveWorkbookDeepLink(params || { book: 'VL12_C3' });
+    setStudentPage('workbook');
+  };
   const [chatDrawerState, setChatDrawerState] = useState<{
     open: boolean;
     initialTab: 'teacher' | 'ai';
@@ -4292,6 +4315,7 @@ export function StudentExamView({
       | 'home'
       | 'quests'
       | 'practice'
+      | 'workbook'
       | 'wrong_bank'
       | 'theory'
       | 'lab'
@@ -4308,6 +4332,7 @@ export function StudentExamView({
     { id: 'home', label: 'Khám phá', icon: Home },
     { id: 'quests', label: 'Nhiệm vụ', icon: Gift },
     { id: 'practice', label: 'Luyện tập', icon: BookOpen },
+    { id: 'workbook', label: 'Vở bài tập điện tử', icon: BookOpenCheck },
     { id: 'wrong_bank', label: 'Sổ tay câu sai', icon: Flag },
     { id: 'theory', label: 'Ôn luyện lí thuyết', icon: Lightbulb },
     { id: 'lab', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },
@@ -5687,6 +5712,7 @@ export function StudentExamView({
               setLabTabIntent(tab);
               setStudentPage('lab');
             }}
+            onGoToWorkbook={handleOpenWorkbookDeepLink}
             onGoToProgress={() => setStudentPage('progress')}
           />
         ) : phase !== 'taking' && studentPage === 'quests' ? (
@@ -5826,6 +5852,31 @@ export function StudentExamView({
               setStudentPage('exam');
               setPhase('setup');
             }}
+            onOpenChapter3Workbook={(lesson) =>
+              handleOpenWorkbookDeepLink({ book: 'VL12_C3', lesson })
+            }
+          />
+        ) : phase !== 'taking' && studentPage === 'workbook' ? (
+          <StudentWorkbookView
+            studentUid={!isTeacherPreview && !isGuestMode ? user?.uid : undefined}
+            studentName={studentName.trim() || user?.displayName || 'Học sinh Vật lí'}
+            studentCode={resolvedStudentCode}
+            classJoinCode={loadedRoster?.joinCode || activeClassObj?.joinCode}
+            studentKey={studentJournalKey}
+            activeClassRoster={loadedRoster}
+            boundTeacherId={
+              loadedRoster?.teacherId || activeClassObj?.teacherId || verifiedStudent?.teacherId
+            }
+            deepLinkParams={activeWorkbookDeepLink}
+            isGuestMode={isGuestMode}
+            isTeacherPreview={isTeacherPreview}
+            rewardState={rewardState}
+            onWorkbookXpAwarded={persistAndSyncRewards}
+            onSignInRequest={onSignInRequest}
+            onClearDeepLink={() => {
+              setActiveWorkbookDeepLink(null);
+              onClearWorkbookDeepLink?.();
+            }}
           />
         ) : phase !== 'taking' && studentPage === 'wrong_bank' ? (
           <WrongQuestionNotebookView
@@ -5857,6 +5908,9 @@ export function StudentExamView({
             awardedTheoryIds={rewardState.awardedTheoryIds}
             awardedChapterIds={rewardState.awardedChapterIds}
             onTheoryQuizCompleted={persistAndSyncRewards}
+            onOpenChapter3Workbook={(lesson) =>
+              handleOpenWorkbookDeepLink({ book: 'VL12_C3', lesson })
+            }
           />
         ) : phase !== 'taking' && studentPage === 'lab' ? (
           <PhysicsLabView

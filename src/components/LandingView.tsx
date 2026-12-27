@@ -33,7 +33,7 @@ interface LandingViewProps {
     examCode?: string,
     studentCode?: string,
     classCode?: string,
-    initialPage?: 'home' | 'exam' | 'theory' | 'lab' | 'progress',
+    initialPage?: 'home' | 'exam' | 'workbook' | 'theory' | 'lab' | 'progress',
     initialTheoryGrade?: PhysicsGradeId
   ) => void;
   onEnterGuestMode?: () => void;

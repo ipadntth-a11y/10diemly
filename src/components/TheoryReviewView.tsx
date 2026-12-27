@@ -67,6 +67,7 @@ interface TheoryReviewViewProps {
   awardedTheoryIds?: string[];
   awardedChapterIds?: string[];
   onTheoryQuizCompleted?: (nextRewardState: StudentRewardState) => void;
+  onOpenChapter3Workbook?: (lesson?: string) => void;
 }
 
 function formMatchesQuery(form: TheoryForm, query: string): boolean {
@@ -126,6 +127,7 @@ export function TheoryReviewView({
   awardedTheoryIds = [],
   awardedChapterIds = [],
   onTheoryQuizCompleted,
+  onOpenChapter3Workbook,
 }: TheoryReviewViewProps) {
   const { effectiveTheme } = useAppTheme();
   const isTet = effectiveTheme === 'tet';
@@ -1011,6 +1013,39 @@ export function TheoryReviewView({
                 </div>
               )}
 
+              {/* Grade 12 Chapter 3 Digital Workbook Callout */}
+              {activeEntry.chapter.id === 'ch3_tutruong' && onOpenChapter3Workbook && (
+                <div className="rounded-xl bg-[#EEF4FF] border border-[#BFD3F6] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-[11px] font-black uppercase tracking-wide text-[#19325A] flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-[#2563EB]" />
+                      <span>Vở bài tập Chương 3 · Từ trường (145 trang · Bài 14–19)</span>
+                    </div>
+                    <p className="text-xs text-[#334155]">
+                      Mở vở bài tập in số hóa gáy xoắn với phiếu PDF gốc &amp; chấm điểm tự động (TN · Đúng/Sai · Trả lời ngắn).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const mappedLesson =
+                        activeEntry.topic.id === 'ch3_t1_tutruong'
+                          ? 'Bài 14 · Từ trường'
+                          : activeEntry.topic.id === 'ch3_t2_luctu'
+                            ? 'Bài 15 · Lực từ tác dụng lên dây dẫn mang dòng điện. Cảm ứng từ'
+                            : activeEntry.topic.id === 'ch3_t3_camung'
+                              ? 'Bài 16 · Từ thông. Hiện tượng cảm ứng điện từ'
+                              : undefined;
+                      onOpenChapter3Workbook(mappedLesson);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#19325A] hover:bg-[#1E40AF] text-white text-xs font-extrabold whitespace-nowrap cursor-pointer shrink-0 transition-colors"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Mở Vở bài tập Chương 3 →</span>
+                  </button>
+                </div>
+              )}
+
               {/* Embedded Quick Question Card */}
               {quickQuestion && (
                 <div className="mt-auto rounded-xl bg-[#FAF3E6] border border-[#E4D1B0] p-3.5 sm:p-4 space-y-2.5">
@@ -1316,8 +1351,22 @@ export function TheoryReviewView({
                 const chTheme = getChapterTheme(chapter.id);
                 return (
                   <div key={chapter.id} className="space-y-1.5">
-                    <div className={`px-1 text-[11px] font-extrabold uppercase tracking-wider ${chTheme.kickerColorClass}`}>
-                      {chapter.code} · {chapter.title}
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <div className={`text-[11px] font-extrabold uppercase tracking-wider ${chTheme.kickerColorClass}`}>
+                        {chapter.code} · {chapter.title}
+                      </div>
+                      {chapter.id === 'ch3_tutruong' && onOpenChapter3Workbook && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsTocOpen(false);
+                            onOpenChapter3Workbook();
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-[#19325A] text-white text-[10px] font-extrabold whitespace-nowrap cursor-pointer hover:bg-[#1E40AF]"
+                        >
+                          Vở BT 145 tr. →
+                        </button>
+                      )}
                     </div>
                     {chapter.topics.map((topic) => {
                       const isSel = activeEntry?.topic.id === topic.id;

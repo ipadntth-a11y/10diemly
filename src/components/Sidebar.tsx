@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookMarked,
   BookOpen,
+  BookOpenCheck,
   Camera,
   ClipboardCheck,
   Download,
@@ -60,6 +61,7 @@ const DASHBOARD_NAV_GROUPS: NavGroup[] = [
     title: 'ĐỀ THI & LUYỆN TẬP',
     items: [
       { id: 'exams', label: 'Đề & bài chấm', icon: BookOpen },
+      { id: 'workbook_assign', label: 'Vở bài tập & Giao link', icon: BookOpenCheck },
       { id: 'homework_check', label: 'Kiểm tra bài tập', icon: ClipboardCheck },
       { id: 'oral_ai_check', label: 'Khảo bài AI', icon: Camera },
       { id: 'reference_bank', label: 'Kho chuẩn AI', icon: BookMarked },
@@ -84,6 +86,7 @@ const SEASONAL_NAV_ITEMS: { id: TeacherNavTab; label: string; icon: typeof Layou
   { id: 'homework_check', label: 'Kiểm tra bài tập', icon: ClipboardCheck },
   { id: 'oral_ai_check', label: 'Khảo bài AI', icon: Camera },
   { id: 'exams', label: 'Đề & bài chấm', icon: BookOpen },
+  { id: 'workbook_assign', label: 'Vở bài tập & Giao link', icon: BookOpenCheck },
   { id: 'reference_bank', label: 'Kho chuẩn AI', icon: BookMarked },
   { id: 'theory_review', label: 'Ôn luyện lí thuyết', icon: Layers },
   { id: 'lab_sim', label: 'Thí nghiệm & Mô phỏng', icon: FlaskConical },

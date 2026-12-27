@@ -299,6 +299,7 @@ export type TeacherNavTab =
   | 'homework_check'
   | 'oral_ai_check'
   | 'exams'
+  | 'workbook_assign'
   | 'reference_bank'
   | 'theory_review'
   | 'lab_sim'
@@ -582,4 +583,191 @@ export interface PhysicsLifeVideo {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export type WorkbookQuestionType = 'TN' | 'DS' | 'TLN';
+
+export interface WorkbookQuestion {
+  id: string;
+  grade: string;
+  semester: string;
+  chapter: string;
+  lesson: string;
+  type: WorkbookQuestionType;
+  page: number;
+  topic: string;
+  prompt: string;
+  imageUrl?: string;
+  options?: string[];
+  subQuestions?: { id: 'a' | 'b' | 'c' | 'd'; text: string }[];
+  answerKey: string | boolean[];
+  tolerance?: number;
+  unit?: string;
+  explanation?: string;
+  points: number;
+}
+
+export interface WorkbookBook {
+  id: string;
+  teacherId: string;
+  title: string;
+  grade: string;
+  semester: string;
+  chapter: string;
+  sourceFileName?: string;
+  pdfUrl?: string;
+  totalPages?: number;
+  questions: WorkbookQuestion[];
+  questionCount: number;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type WorkbookAssignmentMode = 'practice' | 'assessment';
+
+export interface WorkbookAssignmentPolicy {
+  allowRetry: boolean;
+  showHints: boolean;
+  maxAttempts: number | null;
+  scoreWeight?: 'xp_only' | 'graded';
+  durationMinutes?: number;
+  requireWorkImageForTLN?: boolean;
+}
+
+export interface WorkbookModeHistoryEntry {
+  questionId: string;
+  assignId?: string;
+  earnedPoints: number;
+  maxPoints: number;
+  isCorrect: boolean;
+  isPartial?: boolean;
+  needsTeacherReview?: boolean;
+  updatedAtIso: string;
+}
+
+export type WorkbookGapAlertFlag =
+  | 'high_gap'
+  | 'low_both'
+  | 'consistent_high'
+  | 'none'
+  | 'insufficient_data';
+
+export interface WorkbookAnswerRecord {
+  questionId: string;
+  type: WorkbookQuestionType;
+  mode?: WorkbookAssignmentMode;
+  selectedOption?: string;
+  tfAnswers?: (boolean | null)[];
+  textAnswer?: string;
+  scratchpad?: string;
+  imageUrl?: string;
+  isCorrect: boolean;
+  isPartial?: boolean;
+  earnedPoints: number;
+  maxPoints: number;
+  needsTeacherReview?: boolean;
+  assignId?: string;
+  updatedAtIso: string;
+}
+
+export interface StudentWorkbookDoc {
+  id: string;
+  studentId: string;
+  teacherId?: string;
+  bookId: string;
+  studentName: string;
+  studentCode?: string;
+  classJoinCode?: string;
+  answers: Record<string, WorkbookAnswerRecord>;
+  answersByMode?: {
+    practice: Record<string, WorkbookAnswerRecord>;
+    assessment: Record<string, WorkbookAnswerRecord>;
+  };
+  historyByMode?: {
+    practice: WorkbookModeHistoryEntry[];
+    assessment: WorkbookModeHistoryEntry[];
+  };
+  practiceScorePct?: number;
+  assessmentScorePct?: number;
+  practiceAnsweredCount?: number;
+  assessmentAnsweredCount?: number;
+  submittedAssignIds: string[];
+  inProgressAssignIds: string[];
+  totalAnswered: number;
+  totalCorrect: number;
+  totalEarnedPoints: number;
+  totalPossiblePoints: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WorkbookAssignment {
+  id: string;
+  teacherId: string;
+  bookId: string;
+  title: string;
+  grade: string;
+  chapter: string;
+  mode?: WorkbookAssignmentMode;
+  policy?: WorkbookAssignmentPolicy;
+  classId?: string;
+  className?: string;
+  classJoinCode?: string;
+  fromPage?: number;
+  toPage?: number;
+  lessons?: string[];
+  questionTypes?: WorkbookQuestionType[];
+  fromCode?: string;
+  toCode?: string;
+  questionIds: string[];
+  deadlineAtIso?: string;
+  note?: string;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WorkbookQuestionOutcomeSummary {
+  isCorrect: boolean;
+  earnedPoints: number;
+  maxPoints: number;
+  needsTeacherReview?: boolean;
+  updatedAtIso: string;
+}
+
+export interface WorkbookProgressSummary {
+  id: string;
+  teacherId: string;
+  bookId: string;
+  studentUid: string;
+  studentName: string;
+  studentCode?: string;
+  classJoinCode?: string;
+  submittedAssignIds: string[];
+  inProgressAssignIds: string[];
+  questionOutcomes: Record<string, WorkbookQuestionOutcomeSummary>;
+  questionOutcomesByMode?: {
+    practice: Record<string, WorkbookQuestionOutcomeSummary>;
+    assessment: Record<string, WorkbookQuestionOutcomeSummary>;
+  };
+  practiceScorePct?: number;
+  assessmentScorePct?: number;
+  practiceAnsweredCount?: number;
+  assessmentAnsweredCount?: number;
+  totalAnswered: number;
+  totalCorrect: number;
+  totalEarnedPoints: number;
+  totalPossiblePoints: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WorkbookDeepLinkParams {
+  book?: string;
+  fromPage?: number;
+  toPage?: number;
+  assignId?: string;
+  lesson?: string;
+}
+
 

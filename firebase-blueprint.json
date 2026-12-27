@@ -1023,12 +1023,156 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "teacherId", "grade", "title", "sourceKind", "videoUrl", "xpReward", "isPublished", "questions", "createdAt", "updatedAt"]
+    },
+    "WorkbookBook": {
+      "title": "WorkbookBook",
+      "description": "Electronic physics workbook book/chapter question collection owned by teacher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "grade": { "type": "string", "maxLength": 20 },
+        "semester": { "type": "string", "maxLength": 20 },
+        "chapter": { "type": "string", "maxLength": 120 },
+        "sourceFileName": { "type": "string", "maxLength": 180 },
+        "pdfUrl": { "type": "string", "maxLength": 400 },
+        "totalPages": { "type": "integer" },
+        "questions": { "type": "array", "items": { "type": "object" } },
+        "questionCount": { "type": "integer" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "title", "grade", "semester", "chapter", "questions", "questionCount", "isPublished", "createdAt", "updatedAt"]
+    },
+    "WorkbookAssignment": {
+      "title": "WorkbookAssignment",
+      "description": "Teacher-created workbook scope assignment with deep-link metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "grade": { "type": "string", "maxLength": 20 },
+        "chapter": { "type": "string", "maxLength": 120 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 120 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "fromPage": { "type": "integer" },
+        "toPage": { "type": "integer" },
+        "lessons": { "type": "array", "items": { "type": "string", "maxLength": 160 } },
+        "questionTypes": { "type": "array", "items": { "type": "string", "enum": ["TN", "DS", "TLN"] } },
+        "fromCode": { "type": "string", "maxLength": 60 },
+        "toCode": { "type": "string", "maxLength": 60 },
+        "questionIds": { "type": "array", "items": { "type": "string", "maxLength": 80 } },
+        "mode": { "type": "string", "enum": ["practice", "assessment"] },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "allowRetry": { "type": "boolean" },
+            "showHints": { "type": "boolean" },
+            "maxAttempts": { "type": ["integer", "null"] },
+            "scoreWeight": { "type": "string", "enum": ["xp_only", "graded"] },
+            "durationMinutes": { "type": "integer" },
+            "requireWorkImageForTLN": { "type": "boolean" }
+          }
+        },
+        "deadlineAtIso": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 600 },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "bookId", "title", "grade", "chapter", "questionIds", "isPublished", "createdAt", "updatedAt"]
+    },
+    "StudentWorkbook": {
+      "title": "StudentWorkbook",
+      "description": "Per-student electronic workbook answers and cumulative progress keyed by bookId",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "bookId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "answers": { "type": "object" },
+        "answersByMode": {
+          "type": "object",
+          "properties": {
+            "practice": { "type": "object" },
+            "assessment": { "type": "object" }
+          }
+        },
+        "historyByMode": {
+          "type": "object",
+          "properties": {
+            "practice": { "type": "array", "items": { "type": "object" } },
+            "assessment": { "type": "array", "items": { "type": "object" } }
+          }
+        },
+        "practiceScorePct": { "type": "number" },
+        "assessmentScorePct": { "type": "number" },
+        "practiceAnsweredCount": { "type": "integer" },
+        "assessmentAnsweredCount": { "type": "integer" },
+        "submittedAssignIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "inProgressAssignIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "totalAnswered": { "type": "integer" },
+        "totalCorrect": { "type": "integer" },
+        "totalEarnedPoints": { "type": "number" },
+        "totalPossiblePoints": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "bookId", "studentName", "answers", "submittedAssignIds", "inProgressAssignIds", "totalAnswered", "totalCorrect", "totalEarnedPoints", "totalPossiblePoints", "createdAt", "updatedAt"]
+    },
+    "WorkbookProgress": {
+      "title": "WorkbookProgress",
+      "description": "Compact non-PII student workbook summary indexed by teacherId and bookId for teacher tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "submittedAssignIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "inProgressAssignIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "questionOutcomes": { "type": "object" },
+        "questionOutcomesByMode": {
+          "type": "object",
+          "properties": {
+            "practice": { "type": "object" },
+            "assessment": { "type": "object" }
+          }
+        },
+        "practiceScorePct": { "type": "number" },
+        "assessmentScorePct": { "type": "number" },
+        "practiceAnsweredCount": { "type": "integer" },
+        "assessmentAnsweredCount": { "type": "integer" },
+        "totalAnswered": { "type": "integer" },
+        "totalCorrect": { "type": "integer" },
+        "totalEarnedPoints": { "type": "number" },
+        "totalPossiblePoints": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "bookId", "studentUid", "studentName", "submittedAssignIds", "inProgressAssignIds", "questionOutcomes", "totalAnswered", "totalCorrect", "totalEarnedPoints", "totalPossiblePoints", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User profiles keyed by Firebase Auth UID"
+    },
+    "/users/{userId}/workbooks/{workbookId}": {
+      "schema": { "$ref": "#/entities/StudentWorkbook" },
+      "description": "Personal electronic workbook progress & answers per student account"
     },
     "/classes/{classId}": {
       "schema": { "$ref": "#/entities/Classroom" },
@@ -1097,6 +1241,18 @@
     "/physicsLifeVideos/{videoId}": {
       "schema": { "$ref": "#/entities/PhysicsLifeVideo" },
       "description": "Short everyday physics videos with interactive timestamped quiz questions"
+    },
+    "/workbookBooks/{bookId}": {
+      "schema": { "$ref": "#/entities/WorkbookBook" },
+      "description": "Electronic physics workbook books and question datasets"
+    },
+    "/workbookAssignments/{assignId}": {
+      "schema": { "$ref": "#/entities/WorkbookAssignment" },
+      "description": "Teacher-assigned workbook scopes with deep links"
+    },
+    "/workbookProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/WorkbookProgress" },
+      "description": "Teacher-indexed student progress summaries per workbook"
     }
   }
 }

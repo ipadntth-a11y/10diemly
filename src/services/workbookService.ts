@@ -1,0 +1,538 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { buildDefaultVatLi12Chuong3WorkbookBook, DEFAULT_WORKBOOK_BOOK_ID } from '../data/vatLi12Chuong3WorkbookSample';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import type {
+  StudentWorkbookDoc,
+  WorkbookAnswerRecord,
+  WorkbookAssignment,
+  WorkbookAssignmentMode,
+  WorkbookBook,
+  WorkbookModeHistoryEntry,
+  WorkbookProgressSummary,
+  WorkbookQuestion,
+  WorkbookQuestionOutcomeSummary,
+} from '../types';
+import {
+  buildDefaultAssignmentPolicy,
+  computeModeScoresSummary,
+  computeWorkbookSummary,
+} from '../utils/workbookGrading';
+
+const BOOKS_COLLECTION = 'workbookBooks';
+const ASSIGNMENTS_COLLECTION = 'workbookAssignments';
+const PROGRESS_COLLECTION = 'workbookProgress';
+
+function sanitizeId(raw: string, fallback: string = 'item'): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return (cleaned || fallback).slice(0, 120);
+}
+
+/**
+ * Strips `undefined` keys recursively so Firestore setDoc never rejects undefined properties.
+ */
+function stripUndefined<T>(val: T): T {
+  if (Array.isArray(val)) {
+    return val.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    Object.entries(val as Record<string, unknown>).forEach(([k, v]) => {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    });
+    return out as T;
+  }
+  return val;
+}
+
+export async function ensureSampleWorkbookBookForTeacher(teacherId: string): Promise<WorkbookBook> {
+  const bookId = sanitizeId(`${DEFAULT_WORKBOOK_BOOK_ID}_${teacherId.slice(0, 10)}`, DEFAULT_WORKBOOK_BOOK_ID);
+  const path = `${BOOKS_COLLECTION}/${bookId}`;
+  try {
+    const ref = doc(db, BOOKS_COLLECTION, bookId);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as WorkbookBook;
+    }
+    const sample = buildDefaultVatLi12Chuong3WorkbookBook(teacherId);
+    const payload = stripUndefined({
+      ...sample,
+      id: bookId,
+      teacherId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(ref, payload);
+    return { ...sample, id: bookId, teacherId };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeTeacherWorkbookBooks(
+  teacherId: string,
+  callback: (books: WorkbookBook[]) => void
+): () => void {
+  const q = query(
+    collection(db, BOOKS_COLLECTION),
+    where('teacherId', '==', teacherId),
+    limit(60)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ ...(d.data() as WorkbookBook), id: d.id }));
+      callback(rows);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, BOOKS_COLLECTION);
+    }
+  );
+}
+
+export async function saveWorkbookBook(book: WorkbookBook): Promise<string> {
+  const bookId = sanitizeId(book.id, `WB_${Date.now()}`);
+  const path = `${BOOKS_COLLECTION}/${bookId}`;
+  try {
+    const ref = doc(db, BOOKS_COLLECTION, bookId);
+    const snap = await getDoc(ref);
+    const questions = (book.questions || []).slice(0, 500);
+    const payload = stripUndefined({
+      id: bookId,
+      teacherId: book.teacherId,
+      title: book.title.trim().slice(0, 220),
+      grade: book.grade.trim().slice(0, 20) || '12',
+      semester: book.semester.trim().slice(0, 20) || 'HK2',
+      chapter: book.chapter.trim().slice(0, 120) || 'Chương 3 · Từ trường',
+      ...(book.sourceFileName ? { sourceFileName: book.sourceFileName.slice(0, 180) } : {}),
+      ...(book.pdfUrl ? { pdfUrl: book.pdfUrl.slice(0, 400) } : {}),
+      ...(typeof book.totalPages === 'number' && book.totalPages >= 1
+        ? { totalPages: Math.floor(book.totalPages) }
+        : {}),
+      questions,
+      questionCount: questions.length,
+      isPublished: Boolean(book.isPublished),
+      createdAt: snap.exists() ? snap.data().createdAt || serverTimestamp() : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(ref, payload);
+    return bookId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function listPublishedWorkbookBooks(): Promise<WorkbookBook[]> {
+  try {
+    const q = query(
+      collection(db, BOOKS_COLLECTION),
+      where('isPublished', '==', true),
+      limit(60)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ ...(d.data() as WorkbookBook), id: d.id }));
+  } catch (err) {
+    console.warn('Could not load published workbook books, falling back to local sample:', err);
+    return [buildDefaultVatLi12Chuong3WorkbookBook('system_sample')];
+  }
+}
+
+export async function getWorkbookBookById(bookId: string): Promise<WorkbookBook | null> {
+  const normalized = sanitizeId(bookId, '');
+  if (!normalized) return null;
+  if (normalized === DEFAULT_WORKBOOK_BOOK_ID) {
+    // Check Firestore first, otherwise return canonical built-in VL12_C3 sample
+    try {
+      const snap = await getDoc(doc(db, BOOKS_COLLECTION, normalized));
+      if (snap.exists()) {
+        return { ...(snap.data() as WorkbookBook), id: snap.id };
+      }
+    } catch {
+      // fall back cleanly to built-in sample
+    }
+    return buildDefaultVatLi12Chuong3WorkbookBook('system_sample');
+  }
+  try {
+    const snap = await getDoc(doc(db, BOOKS_COLLECTION, normalized));
+    if (snap.exists()) {
+      return { ...(snap.data() as WorkbookBook), id: snap.id };
+    }
+    if (normalized.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)) {
+      return buildDefaultVatLi12Chuong3WorkbookBook('system_sample');
+    }
+    return null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `${BOOKS_COLLECTION}/${normalized}`);
+  }
+}
+
+export function subscribeTeacherWorkbookAssignments(
+  teacherId: string,
+  callback: (rows: WorkbookAssignment[]) => void
+): () => void {
+  const q = query(
+    collection(db, ASSIGNMENTS_COLLECTION),
+    where('teacherId', '==', teacherId),
+    limit(120)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ ...(d.data() as WorkbookAssignment), id: d.id }));
+      rows.sort((a, b) => {
+        const aSec = (a.updatedAt as { seconds?: number } | undefined)?.seconds || 0;
+        const bSec = (b.updatedAt as { seconds?: number } | undefined)?.seconds || 0;
+        return bSec - aSec;
+      });
+      callback(rows);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, ASSIGNMENTS_COLLECTION);
+    }
+  );
+}
+
+export async function saveWorkbookAssignment(assignment: WorkbookAssignment): Promise<string> {
+  const assignId = sanitizeId(assignment.id, `assign_${Date.now()}`);
+  const path = `${ASSIGNMENTS_COLLECTION}/${assignId}`;
+  const mode: WorkbookAssignmentMode =
+    assignment.mode === 'assessment' ? 'assessment' : 'practice';
+  const normalizedPolicy = buildDefaultAssignmentPolicy(mode, assignment.policy);
+  try {
+    const ref = doc(db, ASSIGNMENTS_COLLECTION, assignId);
+    const snap = await getDoc(ref);
+    const payload = stripUndefined({
+      id: assignId,
+      teacherId: assignment.teacherId,
+      bookId: sanitizeId(assignment.bookId, DEFAULT_WORKBOOK_BOOK_ID),
+      title: assignment.title.trim().slice(0, 220),
+      grade: assignment.grade.trim().slice(0, 20) || '12',
+      chapter: assignment.chapter.trim().slice(0, 120) || 'Chương 3 · Từ trường',
+      mode,
+      policy: normalizedPolicy,
+      ...(assignment.classId ? { classId: assignment.classId.slice(0, 128) } : {}),
+      ...(assignment.className ? { className: assignment.className.slice(0, 120) } : {}),
+      ...(assignment.classJoinCode ? { classJoinCode: assignment.classJoinCode.slice(0, 30) } : {}),
+      ...(typeof assignment.fromPage === 'number' && assignment.fromPage > 0
+        ? { fromPage: Math.floor(assignment.fromPage) }
+        : {}),
+      ...(typeof assignment.toPage === 'number' && assignment.toPage > 0
+        ? { toPage: Math.floor(assignment.toPage) }
+        : {}),
+      ...(assignment.lessons && assignment.lessons.length > 0
+        ? { lessons: assignment.lessons.slice(0, 50) }
+        : {}),
+      ...(assignment.questionTypes && assignment.questionTypes.length > 0
+        ? { questionTypes: assignment.questionTypes.slice(0, 3) }
+        : {}),
+      ...(assignment.fromCode ? { fromCode: assignment.fromCode.slice(0, 60) } : {}),
+      ...(assignment.toCode ? { toCode: assignment.toCode.slice(0, 60) } : {}),
+      questionIds: (assignment.questionIds || []).slice(0, 200),
+      ...(assignment.deadlineAtIso ? { deadlineAtIso: assignment.deadlineAtIso.slice(0, 64) } : {}),
+      ...(assignment.note ? { note: assignment.note.slice(0, 600) } : {}),
+      isPublished: Boolean(assignment.isPublished),
+      createdAt: snap.exists() ? snap.data().createdAt || serverTimestamp() : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(ref, payload);
+    return assignId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteWorkbookAssignment(assignId: string): Promise<void> {
+  const id = sanitizeId(assignId, '');
+  if (!id) return;
+  try {
+    await deleteDoc(doc(db, ASSIGNMENTS_COLLECTION, id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `${ASSIGNMENTS_COLLECTION}/${id}`);
+  }
+}
+
+export async function getWorkbookAssignmentById(
+  assignId: string
+): Promise<WorkbookAssignment | null> {
+  const id = sanitizeId(assignId, '');
+  if (!id) return null;
+  try {
+    const snap = await getDoc(doc(db, ASSIGNMENTS_COLLECTION, id));
+    if (!snap.exists()) return null;
+    return { ...(snap.data() as WorkbookAssignment), id: snap.id };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `${ASSIGNMENTS_COLLECTION}/${id}`);
+  }
+}
+
+export async function listPublishedWorkbookAssignments(
+  classJoinCode?: string
+): Promise<WorkbookAssignment[]> {
+  try {
+    const q = query(
+      collection(db, ASSIGNMENTS_COLLECTION),
+      where('isPublished', '==', true),
+      limit(80)
+    );
+    const snap = await getDocs(q);
+    const rows = snap.docs.map((d) => ({ ...(d.data() as WorkbookAssignment), id: d.id }));
+    const normalizedJoin = (classJoinCode || '').trim().toUpperCase();
+    return rows.filter(
+      (a) =>
+        !a.classJoinCode ||
+        !normalizedJoin ||
+        a.classJoinCode.trim().toUpperCase() === normalizedJoin
+    );
+  } catch (err) {
+    console.warn('Could not load published workbook assignments:', err);
+    return [];
+  }
+}
+
+export async function loadStudentWorkbook(
+  studentId: string,
+  bookId: string
+): Promise<StudentWorkbookDoc | null> {
+  const uid = sanitizeId(studentId, '');
+  const wid = sanitizeId(bookId, DEFAULT_WORKBOOK_BOOK_ID);
+  if (!uid || !wid) return null;
+  const path = `users/${uid}/workbooks/${wid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'workbooks', wid));
+    if (!snap.exists()) return null;
+    return { ...(snap.data() as StudentWorkbookDoc), id: snap.id };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+function buildOutcomeSummaryMap(
+  answers: Record<string, WorkbookAnswerRecord>
+): Record<string, WorkbookQuestionOutcomeSummary> {
+  const outcomes: Record<string, WorkbookQuestionOutcomeSummary> = {};
+  Object.entries(answers || {}).forEach(([qId, rec]) => {
+    outcomes[qId] = {
+      isCorrect: Boolean(rec.isCorrect),
+      earnedPoints: Number(rec.earnedPoints) || 0,
+      maxPoints: Number(rec.maxPoints) || 0,
+      ...(rec.needsTeacherReview ? { needsTeacherReview: true } : {}),
+      updatedAtIso: rec.updatedAtIso || new Date().toISOString(),
+    };
+  });
+  return outcomes;
+}
+
+export async function saveStudentWorkbookProgress(params: {
+  studentId: string;
+  teacherId?: string;
+  bookId: string;
+  bookQuestions: WorkbookQuestion[];
+  studentName: string;
+  studentCode?: string;
+  classJoinCode?: string;
+  mode?: WorkbookAssignmentMode;
+  answers: Record<string, WorkbookAnswerRecord>;
+  answersByMode?: {
+    practice: Record<string, WorkbookAnswerRecord>;
+    assessment: Record<string, WorkbookAnswerRecord>;
+  };
+  historyEvents?: WorkbookModeHistoryEntry[];
+  submittedAssessmentQuestionIds?: string[];
+  submittedAssignIds: string[];
+  inProgressAssignIds: string[];
+}): Promise<StudentWorkbookDoc> {
+  const uid = sanitizeId(params.studentId, '');
+  const wid = sanitizeId(params.bookId, DEFAULT_WORKBOOK_BOOK_ID);
+  const path = `users/${uid}/workbooks/${wid}`;
+  const activeMode: WorkbookAssignmentMode =
+    params.mode === 'assessment' ? 'assessment' : 'practice';
+
+  try {
+    const wbRef = doc(db, 'users', uid, 'workbooks', wid);
+    const existingSnap = await getDoc(wbRef);
+    const existingDoc = existingSnap.exists()
+      ? (existingSnap.data() as StudentWorkbookDoc)
+      : null;
+
+    // Never allow practice saves to overwrite existing assessment answers (or vice-versa)
+    const existingPracticeAnswers =
+      existingDoc?.answersByMode?.practice || existingDoc?.answers || {};
+    const existingAssessmentAnswers = existingDoc?.answersByMode?.assessment || {};
+
+    const mergedAnswersByMode = {
+      practice:
+        activeMode === 'practice'
+          ? params.answersByMode?.practice || params.answers
+          : existingPracticeAnswers,
+      assessment:
+        activeMode === 'assessment'
+          ? params.answersByMode?.assessment || params.answers
+          : existingAssessmentAnswers,
+    };
+
+    const existingPracticeHistory = existingDoc?.historyByMode?.practice || [];
+    const existingAssessmentHistory = existingDoc?.historyByMode?.assessment || [];
+    const appendedEvents = (params.historyEvents || []).slice(-40);
+    const mergedHistoryByMode = {
+      practice:
+        activeMode === 'practice'
+          ? [...existingPracticeHistory, ...appendedEvents].slice(-200)
+          : existingPracticeHistory.slice(-200),
+      assessment:
+        activeMode === 'assessment'
+          ? [...existingAssessmentHistory, ...appendedEvents].slice(-200)
+          : existingAssessmentHistory.slice(-200),
+    };
+
+    // Cumulative `answers` combines both modes while keeping per-mode maps authoritative
+    const combinedAnswers: Record<string, WorkbookAnswerRecord> = {
+      ...(existingDoc?.answers || {}),
+      ...params.answers,
+    };
+    const summary = computeWorkbookSummary(params.bookQuestions, combinedAnswers);
+    const modeScores = computeModeScoresSummary(
+      params.bookQuestions,
+      mergedAnswersByMode,
+      undefined,
+      params.submittedAssessmentQuestionIds
+        ? new Set(params.submittedAssessmentQuestionIds)
+        : undefined
+    );
+
+    const payload = stripUndefined({
+      id: wid,
+      studentId: uid,
+      ...(params.teacherId ? { teacherId: sanitizeId(params.teacherId, '') } : {}),
+      bookId: wid,
+      studentName: (params.studentName || 'Học sinh').trim().slice(0, 120),
+      ...(params.studentCode ? { studentCode: params.studentCode.trim().slice(0, 40) } : {}),
+      ...(params.classJoinCode ? { classJoinCode: params.classJoinCode.trim().slice(0, 30) } : {}),
+      answers: combinedAnswers,
+      answersByMode: mergedAnswersByMode,
+      historyByMode: mergedHistoryByMode,
+      practiceScorePct: modeScores.practiceScorePct,
+      assessmentScorePct: modeScores.assessmentScorePct,
+      practiceAnsweredCount: modeScores.practiceAnsweredCount,
+      assessmentAnsweredCount: modeScores.assessmentAnsweredCount,
+      submittedAssignIds: Array.from(new Set(params.submittedAssignIds)).slice(0, 100),
+      inProgressAssignIds: Array.from(new Set(params.inProgressAssignIds)).slice(0, 100),
+      totalAnswered: summary.totalAnswered,
+      totalCorrect: summary.totalCorrect,
+      totalEarnedPoints: summary.totalEarnedPoints,
+      totalPossiblePoints: summary.totalPossiblePoints,
+      createdAt: existingDoc?.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(wbRef, payload);
+
+    // Mirror compact non-PII summary into workbookProgress for teacher dashboard queries
+    const resolvedTeacherId = params.teacherId ? sanitizeId(params.teacherId, '') : '';
+    if (resolvedTeacherId) {
+      const progressId = sanitizeId(`${uid}__${wid}`, `${uid}_${wid}`);
+      const progRef = doc(db, PROGRESS_COLLECTION, progressId);
+      const progSnap = await getDoc(progRef);
+      const questionOutcomes = buildOutcomeSummaryMap(combinedAnswers);
+      const questionOutcomesByMode = {
+        practice: buildOutcomeSummaryMap(mergedAnswersByMode.practice),
+        assessment: buildOutcomeSummaryMap(mergedAnswersByMode.assessment),
+      };
+
+      const progPayload = stripUndefined({
+        id: progressId,
+        teacherId: resolvedTeacherId,
+        bookId: wid,
+        studentUid: uid,
+        studentName: (params.studentName || 'Học sinh').trim().slice(0, 120),
+        ...(params.studentCode ? { studentCode: params.studentCode.trim().slice(0, 40) } : {}),
+        ...(params.classJoinCode ? { classJoinCode: params.classJoinCode.trim().slice(0, 30) } : {}),
+        submittedAssignIds: Array.from(new Set(params.submittedAssignIds)).slice(0, 100),
+        inProgressAssignIds: Array.from(new Set(params.inProgressAssignIds)).slice(0, 100),
+        questionOutcomes,
+        questionOutcomesByMode,
+        practiceScorePct: modeScores.practiceScorePct,
+        assessmentScorePct: modeScores.assessmentScorePct,
+        practiceAnsweredCount: modeScores.practiceAnsweredCount,
+        assessmentAnsweredCount: modeScores.assessmentAnsweredCount,
+        totalAnswered: summary.totalAnswered,
+        totalCorrect: summary.totalCorrect,
+        totalEarnedPoints: summary.totalEarnedPoints,
+        totalPossiblePoints: summary.totalPossiblePoints,
+        createdAt: progSnap.exists()
+          ? progSnap.data().createdAt || serverTimestamp()
+          : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(progRef, progPayload);
+    }
+
+    return {
+      id: wid,
+      studentId: uid,
+      ...(params.teacherId ? { teacherId: params.teacherId } : {}),
+      bookId: wid,
+      studentName: params.studentName,
+      studentCode: params.studentCode,
+      classJoinCode: params.classJoinCode,
+      answers: combinedAnswers,
+      answersByMode: mergedAnswersByMode,
+      historyByMode: mergedHistoryByMode,
+      practiceScorePct: modeScores.practiceScorePct,
+      assessmentScorePct: modeScores.assessmentScorePct,
+      practiceAnsweredCount: modeScores.practiceAnsweredCount,
+      assessmentAnsweredCount: modeScores.assessmentAnsweredCount,
+      submittedAssignIds: params.submittedAssignIds,
+      inProgressAssignIds: params.inProgressAssignIds,
+      totalAnswered: summary.totalAnswered,
+      totalCorrect: summary.totalCorrect,
+      totalEarnedPoints: summary.totalEarnedPoints,
+      totalPossiblePoints: summary.totalPossiblePoints,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeTeacherWorkbookProgress(
+  teacherId: string,
+  callback: (rows: WorkbookProgressSummary[]) => void
+): () => void {
+  const q = query(
+    collection(db, PROGRESS_COLLECTION),
+    where('teacherId', '==', teacherId),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ ...(d.data() as WorkbookProgressSummary), id: d.id }));
+      callback(rows);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, PROGRESS_COLLECTION);
+    }
+  );
+}
+
+export async function getStudentWorkbookForTeacher(
+  studentUid: string,
+  bookId: string
+): Promise<StudentWorkbookDoc | null> {
+  return loadStudentWorkbook(studentUid, bookId);
+}
