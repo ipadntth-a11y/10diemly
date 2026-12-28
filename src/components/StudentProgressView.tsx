@@ -1723,6 +1723,7 @@ export function StudentProgressView({
                 track={curriculumTrack}
                 questions={diagnosticQuestions}
                 xpProfile={compXpProfile}
+                studentId={studentUid || rawStudentCode || studentCode || studentKey}
                 onCompleteDiagnostic={async (nextCompetency, summary) => {
                   await handlePersistCompetency(
                     nextCompetency,

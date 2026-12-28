@@ -126,6 +126,7 @@ export async function saveCurriculumTrackForTeacher(
     title: String(track.title || '').slice(0, 200),
     diagnosticExamId: sanitizeId(track.diagnosticExamId || `DIAG_${trackId}`, 'DIAG').slice(0, 120),
     diagnosticDurationMinutes: Math.max(5, Math.min(180, Math.round(track.diagnosticDurationMinutes || 20))),
+    diagnosticMaxAwayCount: Math.max(1, Math.min(10, Math.round(track.diagnosticMaxAwayCount || 3))),
     expectedNodeOrder: Math.max(1, Math.min(50, Math.round(track.expectedNodeOrder || 1))),
     unlockThresholdPct: Math.max(10, Math.min(100, Math.round(track.unlockThresholdPct || 70))),
     nodes: track.nodes.slice(0, 30).map((n, idx) => ({
@@ -151,6 +152,7 @@ export async function saveCurriculumTrackForTeacher(
         title: payload.title,
         diagnosticExamId: payload.diagnosticExamId,
         diagnosticDurationMinutes: payload.diagnosticDurationMinutes,
+        diagnosticMaxAwayCount: payload.diagnosticMaxAwayCount,
         expectedNodeOrder: payload.expectedNodeOrder,
         unlockThresholdPct: payload.unlockThresholdPct,
         nodes: payload.nodes,
@@ -235,6 +237,11 @@ export async function persistStudentCompetencyState(params: {
     trackId: track.trackId,
     diagnosticStatus: competencyTrack.diagnosticStatus,
     diagnosticCompletedAt: competencyTrack.diagnosticCompletedAt || null,
+    diagnosticAwayCount: Math.max(
+      0,
+      Math.min(500, Math.floor(Number(competencyTrack.diagnosticAwayCount) || 0))
+    ),
+    diagnosticAutoSubmitted: Boolean(competencyTrack.diagnosticAutoSubmitted),
     diagnosticScoreByNode: competencyTrack.diagnosticScoreByNode || {},
     currentNodeId: competencyTrack.currentNodeId || track.nodes[0]?.nodeId || '',
     unlockedNodeIds: Array.from(new Set(competencyTrack.unlockedNodeIds || [])).slice(0, 30),

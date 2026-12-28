@@ -6,6 +6,7 @@ import {
   Save,
   Search,
   Settings2,
+  ShieldAlert,
   Sparkles,
   Wrench,
 } from 'lucide-react';
@@ -61,6 +62,9 @@ export function TeacherCompetencyPanel({
   const [thresholdDraft, setThresholdDraft] = useState<number>(
     activeConfigTrack.unlockThresholdPct || 70
   );
+  const [maxAwayDraft, setMaxAwayDraft] = useState<number>(
+    activeConfigTrack.diagnosticMaxAwayCount || 3
+  );
 
   useEffect(() => {
     const unsub = subscribeTeacherCompetencySnapshots(teacherId, setSnapshots);
@@ -89,6 +93,7 @@ export function TeacherCompetencyPanel({
     const t = tracksById[getTrackIdForGrade(configGrade)];
     setExpectedNodeDraft(t.expectedNodeOrder || 3);
     setThresholdDraft(t.unlockThresholdPct || 70);
+    setMaxAwayDraft(t.diagnosticMaxAwayCount || 3);
   }, [configGrade, tracksById]);
 
   const enrichedRows = useMemo(() => {
@@ -140,11 +145,13 @@ export function TeacherCompetencyPanel({
     const maxOrder = Math.max(1, base.nodes.length);
     const clampedExpected = Math.max(1, Math.min(maxOrder, Math.round(expectedNodeDraft || 1)));
     const clampedThreshold = Math.max(10, Math.min(100, Math.round(thresholdDraft || 70)));
+    const clampedMaxAway = Math.max(1, Math.min(10, Math.round(maxAwayDraft || 3)));
 
     const updated: CurriculumTrack = {
       ...base,
       expectedNodeOrder: clampedExpected,
       unlockThresholdPct: clampedThreshold,
+      diagnosticMaxAwayCount: clampedMaxAway,
       nodes: base.nodes.map((n) => ({
         ...n,
         unlockThresholdPct: clampedThreshold,
@@ -160,7 +167,7 @@ export function TeacherCompetencyPanel({
       }));
       onNotice?.({
         type: 'success',
-        text: `Đã lưu ngưỡng mở nấc (${clampedThreshold}%) & tiến độ chuẩn (Nấc ${clampedExpected}) cho Khối ${configGrade}.`,
+        text: `Đã lưu ngưỡng mở nấc (${clampedThreshold}%), tiến độ chuẩn (Nấc ${clampedExpected}) & giới hạn rời màn hình (${clampedMaxAway} lần) cho Khối ${configGrade}.`,
       });
       setShowConfig(false);
     } catch (err) {
@@ -347,6 +354,19 @@ export function TeacherCompetencyPanel({
                   className="w-24 px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs font-bold text-slate-900 tabular-nums"
                 />
               </div>
+              <div>
+                <label className="block text-[11px] font-extrabold text-[#7E22CE] mb-1">
+                  Giới hạn rời màn hình (tự nộp)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={maxAwayDraft}
+                  onChange={(e) => setMaxAwayDraft(Number(e.target.value))}
+                  className="w-24 px-3 py-1.5 rounded-lg border border-purple-200 bg-white text-xs font-bold text-slate-900 tabular-nums"
+                />
+              </div>
             </div>
 
             <button
@@ -378,6 +398,11 @@ export function TeacherCompetencyPanel({
                   </span>
                 </th>
                 <th className="py-3 px-3.5 font-extrabold">Điểm chẩn đoán theo nấc</th>
+                <th className="py-3 px-3.5 font-extrabold text-amber-800 bg-amber-50/50 whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldAlert className="w-3.5 h-3.5" /> awayCount
+                  </span>
+                </th>
                 <th className="py-3 px-3.5 font-extrabold">Câu cần vá</th>
                 <th className="py-3 px-3.5 font-extrabold">Cờ cảnh báo</th>
               </tr>
@@ -385,7 +410,7 @@ export function TeacherCompetencyPanel({
             <tbody className="divide-y divide-slate-100">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-500 font-medium">
+                  <td colSpan={7} className="py-10 text-center text-slate-500 font-medium">
                     Chưa có dữ liệu năng lực khớp bộ lọc. Khi học sinh hoàn thành bài chẩn đoán hoặc
                     cập nhật nấc trên Vở bài tập / Tiến độ, bảng sẽ tự động đồng bộ.
                   </td>
@@ -452,6 +477,46 @@ export function TeacherCompetencyPanel({
                             })}
                           </div>
                         )}
+                      </td>
+
+                      {/* Diagnostic anti-cheat awayCount */}
+                      <td className="py-3 px-3.5 bg-amber-50/20 whitespace-nowrap">
+                        {row.competencyTrack.diagnosticStatus !== 'completed' ? (
+                          <span className="text-slate-400">—</span>
+                        ) : (() => {
+                          const away = Math.max(0, Math.floor(Number(row.competencyTrack.diagnosticAwayCount) || 0));
+                          const limit = Math.max(1, Math.round(row.track.diagnosticMaxAwayCount || 3));
+                          const autoSub = Boolean(row.competencyTrack.diagnosticAutoSubmitted);
+                          if (autoSub || away >= limit) {
+                            return (
+                              <span
+                                title={`Tự nộp & khóa bài khi rời màn hình ${away}/${limit} lần`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-800 font-extrabold text-[11px] tabular-nums"
+                              >
+                                <ShieldAlert className="w-3 h-3 shrink-0" />
+                                {away}/{limit} · Tự nộp
+                              </span>
+                            );
+                          }
+                          if (away > 0) {
+                            return (
+                              <span
+                                title={`Rời tab hoặc thoát toàn màn hình ${away}/${limit} lần trong lúc làm chẩn đoán`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-extrabold text-[11px] tabular-nums"
+                              >
+                                {away}/{limit} lần
+                              </span>
+                            );
+                          }
+                          return (
+                            <span
+                              title="Hoàn thành liên tục, không rời màn hình"
+                              className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[11px] tabular-nums"
+                            >
+                              0 lần
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       {/* Remediation queue */}

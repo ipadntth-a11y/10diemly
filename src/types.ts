@@ -801,6 +801,7 @@ export interface CurriculumTrack {
   title: string;
   diagnosticExamId: string;
   diagnosticDurationMinutes: number;
+  diagnosticMaxAwayCount?: number;
   expectedNodeOrder: number;
   unlockThresholdPct: number;
   nodes: CurriculumNode[];
@@ -821,6 +822,8 @@ export interface StudentCompetencyTrack {
   trackId: GradeTrackId;
   diagnosticStatus: DiagnosticStatus;
   diagnosticCompletedAt: string | null;
+  diagnosticAwayCount?: number;
+  diagnosticAutoSubmitted?: boolean;
   diagnosticScoreByNode: Record<string, number>;
   currentNodeId: string;
   unlockedNodeIds: string[];

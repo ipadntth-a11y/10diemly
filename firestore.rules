@@ -457,6 +457,7 @@ service cloud.firestore {
         ])
         && ct.keys().hasOnly([
           'trackId', 'diagnosticStatus', 'diagnosticCompletedAt',
+          'diagnosticAwayCount', 'diagnosticAutoSubmitted',
           'diagnosticScoreByNode', 'currentNodeId', 'unlockedNodeIds',
           'masteredNodeIds', 'provisionalNodeIds', 'remediationQueue', 'flags',
           'checkpointScoresByNode', 'miniCheckScoresByNode'
@@ -464,6 +465,8 @@ service cloud.firestore {
         && ct.trackId in ['VL10_2026_2027', 'VL11_2026_2027', 'VL12_2026_2027']
         && ct.diagnosticStatus in ['locked', 'in_progress', 'completed']
         && (ct.diagnosticCompletedAt == null || (ct.diagnosticCompletedAt is string && ct.diagnosticCompletedAt.size() <= 40))
+        && (!('diagnosticAwayCount' in ct) || (ct.diagnosticAwayCount is int && ct.diagnosticAwayCount >= 0 && ct.diagnosticAwayCount <= 500))
+        && (!('diagnosticAutoSubmitted' in ct) || ct.diagnosticAutoSubmitted is bool)
         && ct.diagnosticScoreByNode is map
         && ct.currentNodeId is string && ct.currentNodeId.size() <= 64
         && ct.unlockedNodeIds is list && ct.unlockedNodeIds.size() <= 30 && (ct.unlockedNodeIds.size() == 0 || ct.unlockedNodeIds[0] is string)
@@ -483,7 +486,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'trackId', 'grade', 'academicYear', 'title', 'diagnosticExamId',
-          'diagnosticDurationMinutes', 'expectedNodeOrder', 'unlockThresholdPct',
+          'diagnosticDurationMinutes', 'diagnosticMaxAwayCount', 'expectedNodeOrder', 'unlockThresholdPct',
           'nodes', 'teacherId', 'isPublished', 'createdAt', 'updatedAt'
         ])
         && data.trackId in ['VL10_2026_2027', 'VL11_2026_2027', 'VL12_2026_2027']
@@ -492,6 +495,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && isValidId(data.diagnosticExamId)
         && data.diagnosticDurationMinutes is int && data.diagnosticDurationMinutes >= 5 && data.diagnosticDurationMinutes <= 180
+        && (!('diagnosticMaxAwayCount' in data) || (data.diagnosticMaxAwayCount is int && data.diagnosticMaxAwayCount >= 1 && data.diagnosticMaxAwayCount <= 10))
         && data.expectedNodeOrder is int && data.expectedNodeOrder >= 1 && data.expectedNodeOrder <= 50
         && data.unlockThresholdPct is int && data.unlockThresholdPct >= 10 && data.unlockThresholdPct <= 100
         && data.nodes is list && data.nodes.size() >= 1 && data.nodes.size() <= 30 && data.nodes[0] is map

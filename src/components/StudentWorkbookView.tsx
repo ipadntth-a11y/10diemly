@@ -1777,6 +1777,7 @@ export function StudentWorkbookView({
             track={curriculumTrack}
             questions={diagnosticQuestions}
             xpProfile={effortXpProfile}
+            studentId={studentUid || studentCode || studentKey}
             onCompleteDiagnostic={async (nextCompetency, summary) => {
               await handlePersistCompetency(
                 nextCompetency,

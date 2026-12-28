@@ -52,6 +52,8 @@ export function createInitialCompetencyTrack(
     trackId: track.trackId,
     diagnosticStatus: 'locked',
     diagnosticCompletedAt: null,
+    diagnosticAwayCount: 0,
+    diagnosticAutoSubmitted: false,
     diagnosticScoreByNode: {},
     currentNodeId: firstNodeId,
     unlockedNodeIds: [],
@@ -124,6 +126,8 @@ export function evaluateDiagnosticSubmission(params: {
   responses: Record<string, WorkbookResponseInput>;
   completedAtIso?: string;
   xpProfile?: XpProfile;
+  awayCount?: number;
+  autoSubmitted?: boolean;
 }): {
   competencyTrack: StudentCompetencyTrack;
   overallScorePct: number;
@@ -137,6 +141,8 @@ export function evaluateDiagnosticSubmission(params: {
 } {
   const { track, questions, responses, xpProfile } = params;
   const completedAtIso = params.completedAtIso || new Date().toISOString();
+  const safeAwayCount = Math.max(0, Math.min(500, Math.floor(Number(params.awayCount) || 0)));
+  const safeAutoSubmitted = Boolean(params.autoSubmitted);
   const sorted = getSortedNodes(track);
 
   const earnedByNode = new Map<string, number>();
@@ -226,6 +232,8 @@ export function evaluateDiagnosticSubmission(params: {
     trackId: track.trackId,
     diagnosticStatus: 'completed',
     diagnosticCompletedAt: completedAtIso,
+    diagnosticAwayCount: safeAwayCount,
+    diagnosticAutoSubmitted: safeAutoSubmitted,
     diagnosticScoreByNode,
     currentNodeId,
     unlockedNodeIds: Array.from(new Set(unlockedNodeIds)),
@@ -649,6 +657,8 @@ export function normalizeLoadedCompetencyTrack(
         ? raw.diagnosticStatus
         : 'locked',
     diagnosticCompletedAt: raw.diagnosticCompletedAt || null,
+    diagnosticAwayCount: Math.max(0, Math.min(500, Math.floor(Number(raw.diagnosticAwayCount) || 0))),
+    diagnosticAutoSubmitted: Boolean(raw.diagnosticAutoSubmitted),
     diagnosticScoreByNode: raw.diagnosticScoreByNode || {},
     currentNodeId: raw.currentNodeId || track.nodes[0]?.nodeId || '',
     unlockedNodeIds: Array.isArray(raw.unlockedNodeIds) ? raw.unlockedNodeIds : [],
