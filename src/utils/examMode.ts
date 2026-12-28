@@ -221,3 +221,83 @@ export function computeCappedPracticeXp(params: {
     blockedReason: null,
   };
 }
+
+export type ExamOpenMode = 'exam_and_practice' | 'practice_only' | 'draft';
+
+export function resolveExamOpenMode(exam: {
+  isPublished?: boolean;
+  examLocked?: boolean;
+}): ExamOpenMode {
+  if (!exam.isPublished) return 'draft';
+  if (exam.examLocked) return 'practice_only';
+  return 'exam_and_practice';
+}
+
+export function examOpenModeToFlags(mode: ExamOpenMode): {
+  isPublished: boolean;
+  examLocked: boolean;
+} {
+  if (mode === 'draft') {
+    return { isPublished: false, examLocked: false };
+  }
+  if (mode === 'practice_only') {
+    return { isPublished: true, examLocked: true };
+  }
+  return { isPublished: true, examLocked: false };
+}
+
+export function toVietnamDatetimeLocalInput(iso?: string | null): string {
+  if (!iso) return '';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(ms));
+    const map: Record<string, string> = {};
+    parts.forEach((p) => {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    });
+    const hh = map.hour === '24' ? '00' : map.hour;
+    return `${map.year}-${map.month}-${map.day}T${hh}:${map.minute}`;
+  } catch {
+    return '';
+  }
+}
+
+export function parseVietnamDatetimeLocalInput(value: string): {
+  iso: string | null;
+  error: string | null;
+} {
+  const trimmed = value.trim();
+  if (!trimmed) return { iso: null, error: null };
+  const candidate = trimmed.includes('+') ? trimmed : `${trimmed}:00+07:00`;
+  const ms = Date.parse(candidate);
+  if (!Number.isFinite(ms)) {
+    return { iso: null, error: 'Hạn nộp bài chưa đúng định dạng ngày/giờ.' };
+  }
+  return { iso: new Date(ms).toISOString(), error: null };
+}
+
+export function parseMaxAttemptsInput(value: string): {
+  maxAttempts: number | null;
+  error: string | null;
+} {
+  const trimmed = value.trim();
+  if (!trimmed) return { maxAttempts: null, error: null };
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 1 || parsed > 99 || !Number.isInteger(parsed)) {
+    return {
+      maxAttempts: null,
+      error: 'Số lượt làm Kiểm tra tối đa phải là số nguyên từ 1 đến 99.',
+    };
+  }
+  return { maxAttempts: parsed, error: null };
+}
+

@@ -30,6 +30,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings2,
   ShieldAlert,
   Shuffle,
   Sparkles,
@@ -132,7 +133,15 @@ import {
   resolveAssignedClassLabels,
   type GradeKey,
 } from '../utils/examAssignment';
-import { formatExamDeadlineVi } from '../utils/examMode';
+import {
+  examOpenModeToFlags,
+  formatExamDeadlineVi,
+  parseMaxAttemptsInput,
+  parseVietnamDatetimeLocalInput,
+  resolveExamOpenMode,
+  toVietnamDatetimeLocalInput,
+  type ExamOpenMode,
+} from '../utils/examMode';
 import {
   extractExamCategory,
   getExamTimestampMs,
@@ -148,6 +157,7 @@ import {
 } from '../utils/offlineCompletion';
 import { ClassStatsSection } from './ClassStatsSection';
 import { ExamEditorModal } from './ExamEditorModal';
+import { ExamModeSettingsFields } from './ExamModeSettingsFields';
 import { GradeClassAssignmentField } from './GradeClassAssignmentField';
 import { containsLatexFormula, MathText } from './MathText';
 import { PhotoEssayGraderModal } from './PhotoEssayGraderModal';
@@ -219,7 +229,7 @@ export function ExamsView({
   const [assignExamCode, setAssignExamCode] = useState('');
   const [assignGradeKey, setAssignGradeKey] = useState<GradeKey | ''>('');
   const [assignClassIds, setAssignClassIds] = useState<string[]>([]);
-  const [assignExamLocked, setAssignExamLocked] = useState(false);
+  const [assignOpenMode, setAssignOpenMode] = useState<ExamOpenMode>('exam_and_practice');
   const [assignMaxAttempts, setAssignMaxAttempts] = useState('');
   const [assignDeadlineAt, setAssignDeadlineAt] = useState('');
   const [savingAssignment, setSavingAssignment] = useState(false);
@@ -239,6 +249,9 @@ export function ExamsView({
   const [newShuffleOptions, setNewShuffleOptions] = useState(false);
   const [newLimitQuestionsEnabled, setNewLimitQuestionsEnabled] = useState(false);
   const [newActiveQuestionCount, setNewActiveQuestionCount] = useState(20);
+  const [newOpenMode, setNewOpenMode] = useState<ExamOpenMode>('exam_and_practice');
+  const [newMaxAttempts, setNewMaxAttempts] = useState('');
+  const [newDeadlineAt, setNewDeadlineAt] = useState('');
   const [aiTopic, setAiTopic] = useState('Nhiệt học và Khí lí tưởng — Vật lí 12');
   const [aiMcqCount, setAiMcqCount] = useState(4);
   const [aiTfCount, setAiTfCount] = useState(1);
@@ -545,38 +558,13 @@ export function ExamsView({
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
   }, [exams, examMetaById]);
 
-  const toVietnamDatetimeLocalInput = (iso?: string | null): string => {
-    if (!iso) return '';
-    const ms = Date.parse(iso);
-    if (!Number.isFinite(ms)) return '';
-    try {
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).formatToParts(new Date(ms));
-      const map: Record<string, string> = {};
-      parts.forEach((p) => {
-        if (p.type !== 'literal') map[p.type] = p.value;
-      });
-      const hh = map.hour === '24' ? '00' : map.hour;
-      return `${map.year}-${map.month}-${map.day}T${hh}:${map.minute}`;
-    } catch {
-      return '';
-    }
-  };
-
   const openQuickAssignModal = (exam: Exam) => {
     setAssignmentError(null);
     setAssigningExam(exam);
     setAssignExamCode(exam.examCode);
     setAssignGradeKey(normalizeGradeKey(exam.grade) || inferExamGrade(exam, classes) || '');
     setAssignClassIds(Array.isArray(exam.assignedClassIds) ? [...exam.assignedClassIds] : []);
-    setAssignExamLocked(Boolean(exam.examLocked));
+    setAssignOpenMode(resolveExamOpenMode(exam));
     setAssignMaxAttempts(
       typeof exam.maxAttempts === 'number' && exam.maxAttempts >= 1
         ? String(Math.floor(exam.maxAttempts))
@@ -596,29 +584,20 @@ export function ExamsView({
       return;
     }
 
-    const trimmedAttempts = assignMaxAttempts.trim();
-    let maxAttemptsPatch: number | null = null;
-    if (trimmedAttempts) {
-      const parsed = Number(trimmedAttempts);
-      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 99) {
-        setAssignmentError('Số lượt làm Kiểm tra tối đa phải là số nguyên từ 1 đến 99.');
-        return;
-      }
-      maxAttemptsPatch = Math.floor(parsed);
+    const attemptsCheck = parseMaxAttemptsInput(assignMaxAttempts);
+    if (attemptsCheck.error) {
+      setAssignmentError(attemptsCheck.error);
+      return;
     }
 
-    let deadlinePatch: string | null = null;
-    if (assignDeadlineAt.trim()) {
-      const vnIsoCandidate = assignDeadlineAt.trim().includes('+')
-        ? assignDeadlineAt.trim()
-        : `${assignDeadlineAt.trim()}:00+07:00`;
-      const ms = Date.parse(vnIsoCandidate);
-      if (!Number.isFinite(ms)) {
-        setAssignmentError('Hạn nộp bài chưa đúng định dạng ngày/giờ.');
-        return;
-      }
-      deadlinePatch = new Date(ms).toISOString();
+    const deadlineCheck = parseVietnamDatetimeLocalInput(assignDeadlineAt);
+    if (deadlineCheck.error) {
+      setAssignmentError(deadlineCheck.error);
+      return;
     }
+
+    const { isPublished: nextIsPublished, examLocked: nextExamLocked } =
+      examOpenModeToFlags(assignOpenMode);
 
     const classMap = new Map(classes.map((c) => [c.id, c.name]));
     const cleanIds = assignClassIds.filter((id) => classMap.has(id) || id.length > 0);
@@ -632,9 +611,10 @@ export function ExamsView({
         grade: assignGradeKey ? `Khối ${assignGradeKey}` : '',
         assignedClassIds: cleanIds,
         assignedClassNames: cleanNames,
-        examLocked: assignExamLocked,
-        maxAttempts: maxAttemptsPatch,
-        deadlineAt: deadlinePatch,
+        isPublished: nextIsPublished,
+        examLocked: nextExamLocked,
+        maxAttempts: attemptsCheck.maxAttempts,
+        deadlineAt: deadlineCheck.iso,
       });
       setAssigningExam(null);
     } catch (err) {
@@ -1182,6 +1162,19 @@ export function ExamsView({
       normalizeGradeKey(wordGrade) ||
       (createMode === 'template' ? '12' : '');
 
+    const attemptsCheck = parseMaxAttemptsInput(newMaxAttempts);
+    if (attemptsCheck.error) {
+      setCreateError(attemptsCheck.error);
+      return;
+    }
+    const deadlineCheck = parseVietnamDatetimeLocalInput(newDeadlineAt);
+    if (deadlineCheck.error) {
+      setCreateError(deadlineCheck.error);
+      return;
+    }
+    const { isPublished: createIsPublished, examLocked: createExamLocked } =
+      examOpenModeToFlags(newOpenMode);
+
     setGenerating(true);
     try {
       const id = await createExam(teacherId, {
@@ -1195,7 +1188,10 @@ export function ExamsView({
         ...(cleanTopic ? { topic: cleanTopic } : {}),
         ...(newExamCode.trim() ? { examCode: newExamCode.trim() } : {}),
         durationMinutes: newDuration,
-        isPublished: true,
+        isPublished: createIsPublished,
+        ...(createExamLocked ? { examLocked: true } : {}),
+        ...(attemptsCheck.maxAttempts ? { maxAttempts: attemptsCheck.maxAttempts } : {}),
+        ...(deadlineCheck.iso ? { deadlineAt: deadlineCheck.iso } : {}),
         shuffleQuestions: newShuffleQuestions,
         shuffleOptions: newShuffleOptions,
         ...(resolvedLimit ? { activeQuestionCount: resolvedLimit } : {}),
@@ -1223,6 +1219,9 @@ export function ExamsView({
       setNewShuffleQuestions(false);
       setNewShuffleOptions(false);
       setNewLimitQuestionsEnabled(false);
+      setNewOpenMode('exam_and_practice');
+      setNewMaxAttempts('');
+      setNewDeadlineAt('');
       onSelectExam(id);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Không thể lưu đề.');
@@ -1233,17 +1232,17 @@ export function ExamsView({
 
   const renderQuickAssignModal = () =>
     assigningExam ? (
-      <div className="fixed inset-0 z-50 bg-[#082B23]/45 backdrop-blur-xs flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl border border-[#DAE5E0] max-w-lg w-full p-6 space-y-4 shadow-xl">
+      <div className="fixed inset-0 z-50 bg-[#082B23]/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+        <div className="bg-white rounded-2xl border border-[#DAE5E0] max-w-xl w-full p-6 space-y-4 shadow-xl my-auto max-h-[92vh] overflow-y-auto">
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-[11px] font-semibold tracking-[0.08em] text-[#8A630D] uppercase">
-                Cấu hình đề thi
+                Cài đặt đề thi
               </div>
               <h3 className="font-serif text-xl font-semibold text-[#0D221D] mt-0.5">
-                Chỉnh mã đề &amp; phân đề cho lớp
+                Cài đặt chế độ mở đề, số lượt &amp; giao lớp
               </h3>
-              <p className="text-xs text-[#597169] mt-0.5 truncate max-w-sm">
+              <p className="text-xs text-[#597169] mt-0.5 truncate max-w-md">
                 {assigningExam.title}
               </p>
             </div>
@@ -1257,6 +1256,15 @@ export function ExamsView({
           </div>
 
           <form onSubmit={handleSaveQuickAssignment} className="space-y-4">
+            <ExamModeSettingsFields
+              openMode={assignOpenMode}
+              onChangeOpenMode={setAssignOpenMode}
+              maxAttempts={assignMaxAttempts}
+              onChangeMaxAttempts={setAssignMaxAttempts}
+              deadlineAt={assignDeadlineAt}
+              onChangeDeadlineAt={setAssignDeadlineAt}
+            />
+
             <div>
               <label className="block text-xs font-medium text-[#3A524A] mb-1">
                 Mã đề (3–30 ký tự không dấu) *
@@ -1287,61 +1295,6 @@ export function ExamsView({
               titlePrefix="Phân loại khối & giao đề"
             />
 
-            <div className="rounded-xl border border-[#DAE5E0] bg-[#F8FAF9] p-3.5 space-y-3">
-              <div className="text-xs font-semibold text-[#0D221D]">
-                Quy chế chế độ Kiểm tra (Luyện tập vẫn luôn mở)
-              </div>
-              <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#3A524A]">
-                <input
-                  type="checkbox"
-                  checked={assignExamLocked}
-                  onChange={(e) => setAssignExamLocked(e.target.checked)}
-                  className="mt-0.5 rounded border-[#CEDCD6] text-[#0F4C3F] focus:ring-[#0F4C3F]"
-                />
-                <span>
-                  <strong className="text-[#0D221D]">Khóa chế độ Kiểm tra</strong>{' '}
-                  (chỉ cho phép học sinh bấm «Luyện tập đề này» để ôn tập, không ghi điểm kiểm tra)
-                </span>
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-[#3A524A] mb-1">
-                    Số lượt làm Kiểm tra tối đa (để trống = không giới hạn)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    step={1}
-                    value={assignMaxAttempts}
-                    onChange={(e) => setAssignMaxAttempts(e.target.value)}
-                    placeholder="VD: 1 hoặc 2"
-                    className="w-full px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-[#3A524A] mb-1">
-                    Hạn nộp Kiểm tra chính thức (giờ VN)
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={assignDeadlineAt}
-                    onChange={(e) => setAssignDeadlineAt(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-[#CEDCD6] bg-white text-xs text-[#0D221D] focus:outline-none focus:border-[#0F4C3F]"
-                  />
-                </div>
-              </div>
-              {assignDeadlineAt && (
-                <button
-                  type="button"
-                  onClick={() => setAssignDeadlineAt('')}
-                  className="text-[11px] font-medium text-[#B45309] hover:underline cursor-pointer"
-                >
-                  Xóa hạn nộp (mở không giới hạn thời gian)
-                </button>
-              )}
-            </div>
-
             {assignmentError && (
               <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
                 {assignmentError}
@@ -1361,7 +1314,7 @@ export function ExamsView({
                 disabled={savingAssignment}
                 className="px-4 py-2 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] disabled:opacity-60 cursor-pointer"
               >
-                {savingAssignment ? 'Đang lưu...' : 'Lưu cấu hình đề'}
+                {savingAssignment ? 'Đang lưu...' : 'Lưu cài đặt đề'}
               </button>
             </div>
           </form>
@@ -2304,8 +2257,8 @@ export function ExamsView({
                 onClick={() => openQuickAssignModal(activeExam)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CEDCD6] bg-white text-xs font-semibold text-[#0D221D] hover:border-[#0F4C3F] hover:bg-[#EFF7F3] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Users className="w-3.5 h-3.5 text-[#8A630D]" />
-                <span>Mã đề &amp; Giao lớp</span>
+                <Settings2 className="w-3.5 h-3.5 text-[#8A630D]" />
+                <span>Cài đặt đề thi</span>
               </button>
 
               <button
@@ -5214,10 +5167,18 @@ export function ExamsView({
                                       <td className="py-2.5 px-2.5 align-middle whitespace-nowrap">
                                         <span
                                           className={`text-xs font-semibold ${
-                                            exam.isPublished ? 'text-[#0F6D4F]' : 'text-[#8A630D]'
+                                            !exam.isPublished
+                                              ? 'text-[#B91C1C]'
+                                              : exam.examLocked
+                                                ? 'text-[#8A630D]'
+                                                : 'text-[#0F6D4F]'
                                           }`}
                                         >
-                                          {exam.isPublished ? 'Đang mở' : 'Đã khóa'}
+                                          {!exam.isPublished
+                                            ? 'Đã đóng'
+                                            : exam.examLocked
+                                              ? 'Chỉ Luyện tập'
+                                              : 'Kiểm tra & LT'}
                                         </span>
                                       </td>
 
@@ -5269,11 +5230,11 @@ export function ExamsView({
                                             <button
                                               type="button"
                                               onClick={() => openQuickAssignModal(exam)}
-                                              title="Mã đề & Giao lớp"
-                                              aria-label="Mã đề & Giao lớp"
+                                              title="Cài đặt đề thi (Chế độ mở, số lượt tối đa, giao lớp)"
+                                              aria-label="Cài đặt đề thi"
                                               className="p-1.5 rounded-lg text-[#597169] hover:text-[#8A630D] hover:bg-[#FDF8EB] transition-colors cursor-pointer"
                                             >
-                                              <Users className="w-3.5 h-3.5" />
+                                              <Settings2 className="w-3.5 h-3.5" />
                                             </button>
 
                                             <button
@@ -5401,20 +5362,27 @@ export function ExamsView({
 
                                       <span
                                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                                          exam.isPublished
-                                            ? 'bg-[#EFF7F3] text-[#0F6D4F]'
-                                            : 'bg-[#FEF2F2] text-[#B91C1C]'
+                                          !exam.isPublished
+                                            ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                                            : exam.examLocked
+                                              ? 'bg-[#FDF8EB] text-[#8A630D]'
+                                              : 'bg-[#EFF7F3] text-[#0F6D4F]'
                                         }`}
                                       >
-                                        {exam.isPublished ? (
-                                          <>
-                                            <CheckCircle2 className="w-3 h-3" />
-                                            <span>Đang mở</span>
-                                          </>
-                                        ) : (
+                                        {!exam.isPublished ? (
                                           <>
                                             <Lock className="w-3 h-3" />
                                             <span>Đã đóng</span>
+                                          </>
+                                        ) : exam.examLocked ? (
+                                          <>
+                                            <BookOpen className="w-3 h-3" />
+                                            <span>Chỉ Luyện tập</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <CheckCircle2 className="w-3 h-3" />
+                                            <span>Kiểm tra &amp; LT</span>
                                           </>
                                         )}
                                       </span>
@@ -5624,11 +5592,11 @@ export function ExamsView({
                                           <button
                                             type="button"
                                             onClick={() => openQuickAssignModal(exam)}
-                                            title="Mã đề & Giao lớp"
+                                            title="Cài đặt đề thi (Chế độ mở, số lượt tối đa, giao lớp)"
                                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#CEDCD6] bg-[#F8FAF9] text-[11px] font-semibold text-[#0D221D] hover:bg-[#EFF7F3] whitespace-nowrap cursor-pointer"
                                           >
-                                            <Users className="w-3 h-3 text-[#597169]" />
-                                            <span>Giao</span>
+                                            <Settings2 className="w-3 h-3 text-[#597169]" />
+                                            <span>Cài đặt</span>
                                           </button>
                                           <button
                                             type="button"
@@ -5895,6 +5863,15 @@ export function ExamsView({
                   />
                 )}
               </div>
+
+              <ExamModeSettingsFields
+                openMode={newOpenMode}
+                onChangeOpenMode={setNewOpenMode}
+                maxAttempts={newMaxAttempts}
+                onChangeMaxAttempts={setNewMaxAttempts}
+                deadlineAt={newDeadlineAt}
+                onChangeDeadlineAt={setNewDeadlineAt}
+              />
 
               {createMode === 'word' && (
                 <div className="p-4 rounded-xl bg-[#F8FAF9] border border-[#DAE5E0] space-y-4">

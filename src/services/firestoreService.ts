@@ -2155,6 +2155,7 @@ export async function updateExam(
     category?: string;
     examCode?: string;
     durationMinutes?: number;
+    isPublished?: boolean;
     isPinned?: boolean;
     questions?: ExamQuestion[];
     assignedClassIds?: string[];
@@ -2275,6 +2276,9 @@ export async function updateExam(
   }
   if (patch.category !== undefined) {
     updatePayload.category = clampStr(patch.category, 160);
+  }
+  if (patch.isPublished !== undefined) {
+    updatePayload.isPublished = Boolean(patch.isPublished);
   }
   if (patch.isPinned !== undefined) {
     updatePayload.isPinned = Boolean(patch.isPinned);

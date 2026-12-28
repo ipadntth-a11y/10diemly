@@ -39,6 +39,15 @@ import {
   normalizeGradeKey,
   type GradeKey,
 } from '../utils/examAssignment';
+import {
+  examOpenModeToFlags,
+  parseMaxAttemptsInput,
+  parseVietnamDatetimeLocalInput,
+  resolveExamOpenMode,
+  toVietnamDatetimeLocalInput,
+  type ExamOpenMode,
+} from '../utils/examMode';
+import { ExamModeSettingsFields } from './ExamModeSettingsFields';
 import { compressExamPhoto } from '../utils/imageUtils';
 import { parseExamJsonText } from '../utils/jsonExamImporter';
 import {
@@ -175,6 +184,15 @@ export function ExamEditorModal({
     typeof exam.activeQuestionCount === 'number' && exam.activeQuestionCount >= 1
       ? exam.activeQuestionCount
       : exam.questions.length
+  );
+  const [openMode, setOpenMode] = useState<ExamOpenMode>(() => resolveExamOpenMode(exam));
+  const [maxAttempts, setMaxAttempts] = useState<string>(() =>
+    typeof exam.maxAttempts === 'number' && exam.maxAttempts >= 1
+      ? String(Math.floor(exam.maxAttempts))
+      : ''
+  );
+  const [deadlineAt, setDeadlineAt] = useState<string>(() =>
+    toVietnamDatetimeLocalInput(exam.deadlineAt)
   );
   const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
     exam.questions.map((q) => ({
@@ -478,6 +496,19 @@ export function ExamEditorModal({
     const cleanAssignedIds = assignedClassIds.filter((id) => classMap.has(id) || id.length > 0);
     const cleanAssignedNames = cleanAssignedIds.map((id) => classMap.get(id) || id);
 
+    const attemptsCheck = parseMaxAttemptsInput(maxAttempts);
+    if (attemptsCheck.error) {
+      setError(attemptsCheck.error);
+      return;
+    }
+    const deadlineCheck = parseVietnamDatetimeLocalInput(deadlineAt);
+    if (deadlineCheck.error) {
+      setError(deadlineCheck.error);
+      return;
+    }
+    const { isPublished: nextIsPublished, examLocked: nextExamLocked } =
+      examOpenModeToFlags(openMode);
+
     setSaving(true);
     try {
       const resolvedLimit =
@@ -491,6 +522,10 @@ export function ExamEditorModal({
         topic: examTopic.trim(),
         examCode: normalizedExamCode,
         durationMinutes,
+        isPublished: nextIsPublished,
+        examLocked: nextExamLocked,
+        maxAttempts: attemptsCheck.maxAttempts,
+        deadlineAt: deadlineCheck.iso,
         shuffleQuestions,
         shuffleOptions,
         activeQuestionCount: resolvedLimit ?? questions.length,
@@ -740,6 +775,16 @@ export function ExamEditorModal({
                   )}
                 </div>
               </div>
+
+              <ExamModeSettingsFields
+                openMode={openMode}
+                onChangeOpenMode={setOpenMode}
+                maxAttempts={maxAttempts}
+                onChangeMaxAttempts={setMaxAttempts}
+                deadlineAt={deadlineAt}
+                onChangeDeadlineAt={setDeadlineAt}
+                compact
+              />
             </aside>
 
             {/* RIGHT COLUMN (4/5): Fixed Toolbar + Independently Scrollable Question List */}
