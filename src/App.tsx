@@ -1037,6 +1037,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
               teacherId={user.uid}
               materials={referenceMaterials}
               exams={exams}
+              classes={classes}
             />
           ) : activeTab === 'theory_review' ? (
             <TheoryReviewView

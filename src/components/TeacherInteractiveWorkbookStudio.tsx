@@ -317,9 +317,9 @@ export function TeacherInteractiveWorkbookStudio({
       setQuestionImagesMap(parsed.questionImagesMap);
       setDocxImages(parsed.extractedImages);
       setShowDocxImageMapper(parsed.extractedImages.length > 0);
-      if (parsed.pins.length > 0) {
-        setPins(parsed.pins);
-      }
+      if (parsed.detectedGrade) setGrade(parsed.detectedGrade);
+      if (parsed.detectedSemester) setSemester(parsed.detectedSemester);
+      setPins([]); // Default to preview mode (empty pins)
       if (!title.trim() || title.includes('Phần 1') || title.includes('Phần mới')) {
         setTitle(file.name.replace(/\.docx$/i, ''));
       }
@@ -327,7 +327,7 @@ export function TeacherInteractiveWorkbookStudio({
         type: parsed.questions.length > 0 ? 'success' : 'error',
         text:
           parsed.questions.length > 0
-            ? `Đã nạp DOCX "${parsed.fileName}": tách ${parsed.questions.length} câu hỏi & ${parsed.extractedImages.length} ảnh. Có thể chỉnh map ảnh theo mã câu ngay bên dưới.`
+            ? `Đã nạp DOCX "${parsed.fileName}": tách ${parsed.questions.length} câu hỏi (Khối ${parsed.detectedGrade || '12'} · ${parsed.detectedSemester || 'HK2'}). Đang ở chế độ Preview. Bấm "Tự căn ô không chồng lấn" bên dưới nếu muốn tạo khung ghim tự động.`
             : parsed.warnings[0] || 'Không tách được câu hỏi từ DOCX.',
       });
     } catch (err) {
@@ -338,6 +338,45 @@ export function TeacherInteractiveWorkbookStudio({
     } finally {
       setParsingDocx(false);
     }
+  };
+
+  const handleAutoArrangeNonOverlappingPins = () => {
+    if (extractedQuestions.length === 0) {
+      setNotice({ type: 'error', text: 'Chưa có câu hỏi trích xuất từ DOCX để căn ô.' });
+      return;
+    }
+    const newPins: WorkbookInteractivePin[] = [];
+    extractedQuestions.forEach((q, idx) => {
+      const page = q.page || Math.floor(idx / 4) + 1;
+      const slotInPage = idx % 4;
+      const yPct = 14 + slotInPage * 22; // Non-overlapping vertical positions (14%, 36%, 58%, 80%)
+      const pinType = q.type === 'DS' ? 'box_tf' : q.type === 'TLN' ? 'work_photo' : 'circle_abcd';
+      newPins.push({
+        pinId: `pin_auto_${idx + 1}_${q.id}`,
+        questionCode: q.id,
+        page,
+        type: pinType,
+        xPct: 8,
+        yPct,
+        wPct: pinType === 'work_photo' ? 84 : 76,
+        hPct: pinType === 'box_tf' ? 19 : pinType === 'work_photo' ? 16 : 12,
+        points: q.points || (pinType === 'box_tf' ? 1 : pinType === 'work_photo' ? 0.5 : 0.25),
+        answerKey: q.answerKey,
+      });
+    });
+    setPins(newPins);
+    setNotice({
+      type: 'success',
+      text: `Đã tự căn ${newPins.length} ô ghim không chồng lấn trên các trang sổ!`,
+    });
+  };
+
+  const handleClearAllPins = () => {
+    setPins([]);
+    setNotice({
+      type: 'success',
+      text: 'Đã xóa toàn bộ ô ghim (trở về chế độ Preview sạch).',
+    });
   };
 
   const handleRemapDocxImage = (rId: string, nextCodeRaw: string) => {
@@ -1121,6 +1160,21 @@ export function TeacherInteractiveWorkbookStudio({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={handleAutoArrangeNonOverlappingPins}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <span>✨ Tự căn ô không chồng lấn</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearAllPins}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-900 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-700" />
+              <span>Xóa toàn bộ ô ghim lỗi</span>
+            </button>
           </div>
 
           {savedShareLink && (

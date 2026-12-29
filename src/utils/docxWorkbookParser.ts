@@ -14,6 +14,9 @@ export interface DocxExtractedImage {
 
 export interface DocxWorkbookParseResult {
   fileName: string;
+  detectedGrade: string;
+  detectedSemester: string;
+  knowledgeSummary: string;
   questions: WorkbookQuestion[];
   questionImagesMap: Record<string, string>;
   extractedImages: DocxExtractedImage[];
@@ -76,6 +79,34 @@ function normalizeCodeToken(raw: string): string {
     .slice(0, 48);
 }
 
+function detectGradeAndSemester(fullText: string): { grade: string; semester: string } {
+  let grade = '12';
+  let semester = 'HK2';
+
+  const gMatch = fullText.match(/(?:lớp|khối)\s*(10|11|12)/i);
+  if (gMatch) {
+    grade = gMatch[1];
+  } else if (/\b10\b/.test(fullText)) {
+    grade = '10';
+  } else if (/\b11\b/.test(fullText)) {
+    grade = '11';
+  } else if (/\b12\b/.test(fullText)) {
+    grade = '12';
+  }
+
+  const sMatch = fullText.match(/(?:học kì|học kỳ|hk)\s*([12iI])/i);
+  if (sMatch) {
+    const rawS = sMatch[1].toUpperCase();
+    semester = rawS === '1' || rawS === 'I' ? 'HK1' : 'HK2';
+  } else if (/học kì 1|học kỳ 1|hk1/i.test(fullText)) {
+    semester = 'HK1';
+  } else if (/học kì 2|học kỳ 2|hk2/i.test(fullText)) {
+    semester = 'HK2';
+  }
+
+  return { grade, semester };
+}
+
 function detectQuestionStart(line: string): {
   code?: string;
   labelNumber?: number;
@@ -122,7 +153,6 @@ function parseInlineAnswerHint(line: string): {
     return { kind: 'TN', value: upper };
   }
 
-  // True/False sequence like "Đ,S,Đ,S" or "T F T F" or "Đúng - Sai - Đúng - Sai"
   const tokens = rawVal
     .split(/[,;|/\-\s]+/)
     .map((t) => t.trim().toLowerCase())
@@ -195,6 +225,19 @@ export async function parseDocxWorkbookFile(
   const docDom = new DOMParser().parseFromString(docXmlText, 'application/xml');
   const paragraphs = Array.from(docDom.getElementsByTagName('w:p'));
 
+  const allParagraphTexts: string[] = [];
+  paragraphs.forEach((p) => {
+    const tNodes = Array.from(p.getElementsByTagName('w:t'));
+    const t = tNodes.map((n) => n.textContent || '').join('').trim();
+    if (t) allParagraphTexts.push(t);
+  });
+  const fullDocumentText = allParagraphTexts.join('\n');
+  const detectedMeta = detectGradeAndSemester(fullDocumentText);
+
+  // Separate theory / lead-in summary from question list
+  const summaryLines: string[] = [];
+  let inTheorySection = false;
+
   interface DraftQuestionBlock {
     code: string;
     lines: string[];
@@ -243,8 +286,29 @@ export async function parseDocxWorkbookFile(
     if (!rawText && rIds.length === 0) continue;
 
     if (rawText) {
+      const lower = rawText.toLowerCase();
+      if (
+        lower.includes('kiến thức cần nhớ') ||
+        lower.includes('tóm tắt lý thuyết') ||
+        lower.includes('họ và tên') ||
+        lower.includes('trường:') ||
+        lower.includes('lớp:')
+      ) {
+        inTheorySection = true;
+        summaryLines.push(rawText);
+        continue;
+      }
+      if (inTheorySection && (lower.includes('phần i') || lower.includes('trắc nghiệm') || lower.includes('bài 1'))) {
+        inTheorySection = false;
+      }
+      if (inTheorySection && !detectQuestionStart(rawText)) {
+        summaryLines.push(rawText);
+        continue;
+      }
+
       const start = detectQuestionStart(rawText);
       if (start) {
+        inTheorySection = false;
         fallbackCounter += 1;
         const code = start.code || `CAU-${String(fallbackCounter).padStart(2, '0')}`;
         current = {
@@ -265,26 +329,40 @@ export async function parseDocxWorkbookFile(
         blk.explicitType = ansHint.kind;
         blk.explicitAnswer = ansHint.value;
       } else {
-        // Check multiple choice options A. B. C. D. on same or separate lines
-        const mcqMatches = rawText.match(/\b([A-D])\.\s*([^A-D]+?)(?=\s+[A-D]\.|$)/g);
-        if (mcqMatches && mcqMatches.length >= 2) {
-          mcqMatches.forEach((m) => {
-            const cleanOpt = m.replace(/^[A-D]\.\s*/, '').trim();
-            if (cleanOpt) blk.options.push(cleanOpt);
-          });
-        } else {
-          const singleMcq = rawText.match(/^([A-D])[.)]\s+(.+)$/);
-          const singleTf = rawText.match(/^([a-d])[.)]\s+(.+)$/);
-          if (singleMcq) {
-            blk.options.push(singleMcq[2].trim());
-          } else if (singleTf) {
-            blk.subStatements.push({
-              id: singleTf[1].toLowerCase() as 'a' | 'b' | 'c' | 'd',
-              text: singleTf[2].trim(),
-            });
-          } else {
-            blk.lines.push(rawText);
+        // Parse options A., B., C., D. or a), b), c), d) robustly
+        const optMatch = rawText.match(/^([A-Da-d])[.)]\s+(.+)$/);
+        if (optMatch) {
+          const letter = optMatch[1].toUpperCase();
+          const optContent = optMatch[2].trim();
+          if (['A', 'B', 'C', 'D'].includes(letter)) {
+            blk.options.push(optContent);
+          } else if (['A', 'B', 'C', 'D'].includes(letter.toLowerCase() === 'a' ? 'a' : '')) {
+            // sub statement
           }
+        }
+
+        // Sub-statements a), b), c), d) for Đúng/Sai
+        const subMatch = rawText.match(/^([a-d])[.)]\s+(.+)$/i);
+        if (subMatch && !['A', 'B', 'C', 'D'].includes(subMatch[1].toUpperCase())) {
+          blk.subStatements.push({
+            id: subMatch[1].toLowerCase() as 'a' | 'b' | 'c' | 'd',
+            text: subMatch[2].trim(),
+          });
+        }
+
+        // Multiple options in single line check
+        const multiMcq = rawText.match(/\b([A-D])\.\s*([^A-D]+?)(?=\s+[A-D]\.|$)/g);
+        if (multiMcq && multiMcq.length >= 2) {
+          multiMcq.forEach((m) => {
+            const cleanOpt = m.replace(/^[A-D]\.\s*/, '').trim();
+            if (cleanOpt && !blk.options.includes(cleanOpt)) {
+              blk.options.push(cleanOpt);
+            }
+          });
+        }
+
+        if (!optMatch && !subMatch && (!multiMcq || multiMcq.length < 2)) {
+          blk.lines.push(rawText);
         }
       }
       rIds.forEach((rid) => blk.imageRIds.push(rid));
@@ -300,9 +378,9 @@ export async function parseDocxWorkbookFile(
 
   const questions: WorkbookQuestion[] = [];
   const answerKey: Record<string, string | boolean[]> = {};
-  const pins: WorkbookInteractivePin[] = [];
-  const grade = defaults?.grade || '12';
-  const semester = defaults?.semester || 'HK2';
+  const pins: WorkbookInteractivePin[] = []; // Default to empty pins (Preview mode without overlapping pins)
+  const grade = defaults?.grade || detectedMeta.grade;
+  const semester = defaults?.semester || detectedMeta.semester;
   const chapter = defaults?.chapter || 'Tài liệu DOCX tải lên';
 
   blocks.forEach((blk, idx) => {
@@ -314,13 +392,13 @@ export async function parseDocxWorkbookFile(
       type = 'DS';
     } else if (blk.options.length >= 2) {
       type = 'TN';
-    } else if (!blk.explicitType && promptText) {
+    } else if (blk.explicitType) {
+      type = blk.explicitType;
+    } else {
       type = 'TLN';
     }
 
     const page = Math.floor(idx / 4) + 1;
-    const slotInPage = idx % 4;
-    const yPct = 14 + slotInPage * 21;
 
     const imageDataUrls: string[] = [];
     blk.imageRIds.forEach((rid) => {
@@ -371,22 +449,9 @@ export async function parseDocxWorkbookFile(
       answerKey: resolvedAnswerKey,
       points: type === 'DS' ? 1 : type === 'TLN' ? 0.5 : 0.25,
     });
-
-    pins.push({
-      pinId: `pin_docx_${idx + 1}_${blk.code}`,
-      questionCode: blk.code,
-      page,
-      type: type === 'DS' ? 'box_tf' : type === 'TLN' ? 'work_photo' : 'circle_abcd',
-      xPct: 8,
-      yPct: Math.min(82, yPct),
-      wPct: type === 'TLN' ? 84 : 76,
-      hPct: type === 'DS' ? 20 : type === 'TLN' ? 16 : 12,
-      points: type === 'DS' ? 1 : type === 'TLN' ? 0.5 : 0.25,
-      answerKey: resolvedAnswerKey,
-    });
   });
 
-  // Include any unreferenced media images so teacher can manually map them
+  // Include any unreferenced media images
   relMap.forEach((target, rId) => {
     if (usedRIds.has(rId)) return;
     const dataUrl = mediaDataUrlMap.get(target);
@@ -407,11 +472,14 @@ export async function parseDocxWorkbookFile(
 
   return {
     fileName: file.name,
+    detectedGrade: detectedMeta.grade,
+    detectedSemester: detectedMeta.semester,
+    knowledgeSummary: summaryLines.join('\n\n').trim(),
     questions,
     questionImagesMap,
     extractedImages,
     answerKey,
-    pins,
+    pins: [], // Default to empty pins (Preview mode without auto-generated overlapping pins)
     totalPages: Math.max(1, Math.ceil(questions.length / 4)),
     warnings,
   };
