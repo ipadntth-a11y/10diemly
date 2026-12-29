@@ -58,6 +58,7 @@ import type {
   WorkbookAssignment,
   WorkbookAssignmentMode,
   WorkbookBook,
+  WorkbookConductLevel,
   WorkbookGapAlertFlag,
   WorkbookPdfPart,
   WorkbookPdfProgressSummary,
@@ -65,6 +66,7 @@ import type {
   WorkbookQuestion,
   WorkbookQuestionType,
 } from '../types';
+import { evaluateWorkbookConductAndAlerts } from '../utils/competencyTrack';
 import {
   buildDefaultAssignmentPolicy,
   computeModeScoresSummary,
@@ -89,6 +91,7 @@ import {
 } from '../utils/workbookImages';
 import { MathText } from './MathText';
 import { TeacherCompetencyPanel } from './TeacherCompetencyPanel';
+import { TeacherInteractiveWorkbookStudio } from './TeacherInteractiveWorkbookStudio';
 import { TeacherWorkbookBookJsonTab } from './TeacherWorkbookBookJsonTab';
 import { TeacherWorkbookPdfPartsPanel } from './TeacherWorkbookPdfPartsPanel';
 import { TeacherWorkbookPdfTrackingSection } from './TeacherWorkbookPdfTrackingSection';
@@ -99,7 +102,12 @@ interface TeacherWorkbookViewProps {
   rosters: ClassRoster[];
 }
 
-type TeacherWorkbookSubTab = 'assign' | 'book_json' | 'tracking' | 'competency';
+type TeacherWorkbookSubTab =
+  | 'assign'
+  | 'interactive_studio'
+  | 'book_json'
+  | 'tracking'
+  | 'competency';
 type StudentTrackingStatus = 'submitted' | 'in_progress' | 'not_started';
 
 interface TrackingRow {
@@ -122,6 +130,11 @@ interface TrackingRow {
   gapFlag: WorkbookGapAlertFlag;
   gapLabel: string;
   gapHint: string;
+  unansweredQuestionIds: string[];
+  wrongQuestionIds: string[];
+  conductLevel: WorkbookConductLevel;
+  conductReasons: string[];
+  awayCount: number;
 }
 
 export function TeacherWorkbookView({
@@ -132,6 +145,7 @@ export function TeacherWorkbookView({
   const [subTab, setSubTab] = useState<TeacherWorkbookSubTab>('assign');
   const [trackingTier, setTrackingTier] = useState<'bank_491' | 'pdf_parts'>('bank_491');
   const [selectedPdfPartIdForTracking, setSelectedPdfPartIdForTracking] = useState<string>('');
+  const [selectedStudioPartId, setSelectedStudioPartId] = useState<string | null>(null);
   const [onlyMissingImagePreview, setOnlyMissingImagePreview] = useState(false);
   const [books, setBooks] = useState<WorkbookBook[]>([]);
   const [assignments, setAssignments] = useState<WorkbookAssignment[]>([]);
@@ -178,6 +192,7 @@ export function TeacherWorkbookView({
   const [selectedAssignId, setSelectedAssignId] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'all' | StudentTrackingStatus>('all');
   const [gapFilter, setGapFilter] = useState<'all' | WorkbookGapAlertFlag>('all');
+  const [conductFilter, setConductFilter] = useState<'all' | WorkbookConductLevel>('all');
   const [searchStudent, setSearchStudent] = useState('');
   const [viewingStudentModal, setViewingStudentModal] = useState<{
     studentName: string;
@@ -339,8 +354,10 @@ export function TeacherWorkbookView({
         requireWorkImageForTLN: assignMode === 'assessment' ? requireWorkImageForTLN : false,
       });
 
+      const dueIso = deadlineLocal ? new Date(deadlineLocal).toISOString() : undefined;
       const assignment: WorkbookAssignment = {
         id: assignId,
+        assignmentId: assignId,
         teacherId,
         bookId: activeBook.id,
         title: fallbackTitle,
@@ -362,7 +379,7 @@ export function TeacherWorkbookView({
         ...(fromCodeInput.trim() ? { fromCode: fromCodeInput.trim() } : {}),
         ...(toCodeInput.trim() ? { toCode: toCodeInput.trim() } : {}),
         questionIds: matchedPreviewQuestions.map((q) => q.id),
-        ...(deadlineLocal ? { deadlineAtIso: new Date(deadlineLocal).toISOString() } : {}),
+        ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
         ...(assignNote.trim() ? { note: assignNote.trim() } : {}),
         isPublished: true,
       };
@@ -586,10 +603,19 @@ export function TeacherWorkbookView({
 
     const rowsMap = new Map<string, TrackingRow>();
 
+    const dueIso = trackedAssignment.dueAt || trackedAssignment.deadlineAtIso;
+
     // Seed from roster entries so students who haven't opened link appear as "Chưa làm"
     if (rosterForClass) {
       rosterForClass.studentEntries.forEach((entry) => {
         const key = entry.linkedUid || `code_${entry.studentCode || entry.id}`;
+        const evalRes = evaluateWorkbookConductAndAlerts({
+          totalQuestions: trackedAssignment.questionIds.length,
+          answeredCount: 0,
+          correctCount: 0,
+          status: 'not_started',
+          dueAtIso: dueIso,
+        });
         rowsMap.set(key, {
           key,
           studentUid: entry.linkedUid,
@@ -610,6 +636,11 @@ export function TeacherWorkbookView({
           gapFlag: 'insufficient_data',
           gapLabel: 'Chưa đủ dữ liệu đối chiếu',
           gapHint: 'Học sinh chưa có đủ tối thiểu 5 câu ở cả 2 chế độ.',
+          unansweredQuestionIds: [],
+          wrongQuestionIds: [],
+          conductLevel: evalRes.conductLevel,
+          conductReasons: evalRes.conductReasons,
+          awayCount: 0,
         });
       });
     }
@@ -655,6 +686,14 @@ export function TeacherWorkbookView({
         0
       );
       const reviewCount = answeredInScope.filter(([, outcome]) => outcome.needsTeacherReview).length;
+      const unansweredIds =
+        status === 'not_started'
+          ? []
+          : trackedAssignment.questionIds.filter((qId) => !modeOutcomes[qId]);
+      const wrongIds = answeredInScope
+        .filter(([, outcome]) => !outcome.isCorrect && !outcome.needsTeacherReview)
+        .map(([qId]) => qId);
+      const correctInScope = answeredInScope.filter(([, outcome]) => outcome.isCorrect).length;
 
       // Compute 2-column Practice vs Assessment percentages + Gap Alert
       const computedModeScores = computeModeScoresSummary(
@@ -690,6 +729,17 @@ export function TeacherWorkbookView({
         assessmentAnsweredCount,
       });
 
+      const conductEval = evaluateWorkbookConductAndAlerts({
+        totalQuestions: trackedAssignment.questionIds.length,
+        answeredCount: answeredInScope.length,
+        correctCount: correctInScope,
+        unansweredCount: unansweredIds.length,
+        wrongCount: wrongIds.length,
+        status,
+        dueAtIso: dueIso,
+        awayCount: prog.awayCount || 0,
+      });
+
       // Match existing roster row by UID or studentCode
       let matchKey = prog.studentUid;
       if (!rowsMap.has(matchKey) && prog.studentCode) {
@@ -717,6 +767,14 @@ export function TeacherWorkbookView({
         gapFlag: gapEval.flag,
         gapLabel: gapEval.label,
         gapHint: gapEval.hint,
+        unansweredQuestionIds: unansweredIds,
+        wrongQuestionIds: wrongIds,
+        conductLevel: prog.conductLevel || conductEval.conductLevel,
+        conductReasons:
+          prog.conductReasons && prog.conductReasons.length > 0
+            ? prog.conductReasons
+            : conductEval.conductReasons,
+        awayCount: prog.awayCount || 0,
       });
     });
 
@@ -736,13 +794,14 @@ export function TeacherWorkbookView({
     return trackingRows.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (gapFilter !== 'all' && r.gapFlag !== gapFilter) return false;
+      if (conductFilter !== 'all' && r.conductLevel !== conductFilter) return false;
       if (!q) return true;
       return (
         r.studentName.toLowerCase().includes(q) ||
         (r.studentCode || '').toLowerCase().includes(q)
       );
     });
-  }, [trackingRows, statusFilter, gapFilter, searchStudent]);
+  }, [trackingRows, statusFilter, gapFilter, conductFilter, searchStudent]);
 
   const topMissedStats = useMemo(() => {
     if (!trackedAssignment || !trackedBook) return [];
@@ -764,6 +823,17 @@ export function TeacherWorkbookView({
     );
   }, [trackedAssignment, trackedBook, progressRows]);
 
+  const blankCountsByQuestion = useMemo(() => {
+    const countsMap = new Map<string, number>();
+    trackingRows.forEach((r) => {
+      if (r.status === 'not_started') return;
+      r.unansweredQuestionIds.forEach((qId) => {
+        countsMap.set(qId, (countsMap.get(qId) || 0) + 1);
+      });
+    });
+    return countsMap;
+  }, [trackingRows]);
+
   const statusCounts = useMemo(() => {
     let submitted = 0;
     let inProgress = 0;
@@ -771,6 +841,9 @@ export function TeacherWorkbookView({
     let highGap = 0;
     let lowBoth = 0;
     let consistentHigh = 0;
+    let goodConduct = 0;
+    let slowWeak = 0;
+    let poorConduct = 0;
     trackingRows.forEach((r) => {
       if (r.status === 'submitted') submitted += 1;
       else if (r.status === 'in_progress') inProgress += 1;
@@ -778,6 +851,9 @@ export function TeacherWorkbookView({
       if (r.gapFlag === 'high_gap') highGap += 1;
       else if (r.gapFlag === 'low_both') lowBoth += 1;
       else if (r.gapFlag === 'consistent_high') consistentHigh += 1;
+      if (r.conductLevel === 'good') goodConduct += 1;
+      else if (r.conductLevel === 'slow_weak') slowWeak += 1;
+      else poorConduct += 1;
     });
     return {
       submitted,
@@ -787,8 +863,16 @@ export function TeacherWorkbookView({
       highGap,
       lowBoth,
       consistentHigh,
+      goodConduct,
+      slowWeak,
+      poorConduct,
     };
   }, [trackingRows]);
+
+  const poorConductStudents = useMemo(
+    () => trackingRows.filter((r) => r.conductLevel === 'poor_conduct'),
+    [trackingRows]
+  );
 
   const handleExportDepartmentReportCsv = () => {
     if (!trackedAssignment) return;
@@ -1000,7 +1084,7 @@ export function TeacherWorkbookView({
           </div>
 
           {/* Sub-tab switcher */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 border border-slate-200 max-w-full w-fit">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 border border-slate-200 max-w-full min-w-0">
             <button
               type="button"
               onClick={() => setSubTab('assign')}
@@ -1011,6 +1095,17 @@ export function TeacherWorkbookView({
               }`}
             >
               Giao bài &amp; Tạo Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('interactive_studio')}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                subTab === 'interactive_studio'
+                  ? 'bg-[#19325A] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Vở tương tác (Ghim PDF)
             </button>
             <button
               type="button"
@@ -1615,9 +1710,21 @@ export function TeacherWorkbookView({
               setTrackingTier('pdf_parts');
               setSubTab('tracking');
             }}
+            onOpenPartInStudio={(partId) => {
+              setSelectedStudioPartId(partId);
+              setSubTab('interactive_studio');
+            }}
             onNotice={setNotice}
           />
         </div>
+      ) : subTab === 'interactive_studio' ? (
+        <TeacherInteractiveWorkbookStudio
+          teacherId={teacherId}
+          classes={classes}
+          pdfParts={pdfParts}
+          initialPart={pdfParts.find((p) => p.partId === selectedStudioPartId) || null}
+          onPartSaved={(savedId) => setSelectedStudioPartId(savedId)}
+        />
       ) : subTab === 'book_json' ? (
         <TeacherWorkbookBookJsonTab
           teacherId={teacherId}
@@ -1831,36 +1938,79 @@ export function TeacherWorkbookView({
                       </div>
                     </div>
 
-                    {/* Gap Alert Quick Filter Bar */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
-                      <span className="text-[11px] font-bold text-slate-500 mr-1">
-                        Lọc cảnh báo chênh lệch (N ≥ 5 câu/chế độ):
-                      </span>
-                      {(
-                        [
-                          { id: 'all', label: 'Tất cả mức' },
-                          { id: 'high_gap', label: `Cần đối chiếu (${statusCounts.highGap})` },
-                          { id: 'low_both', label: `Hổng kiến thức nền (${statusCounts.lowBoth})` },
-                          {
-                            id: 'consistent_high',
-                            label: `Vững chắc (${statusCounts.consistentHigh})`,
-                          },
-                        ] as const
-                      ).map((g) => (
-                        <button
-                          key={g.id}
-                          type="button"
-                          onClick={() => setGapFilter(g.id)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
-                            gapFilter === g.id
-                              ? 'bg-[#2563EB] text-white'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                          }`}
-                        >
-                          {g.label}
-                        </button>
-                      ))}
+                  {poorConductStudents.length > 0 && (
+                    <div className="rounded-xl border-2 border-red-300 bg-red-50 p-3.5 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-extrabold text-red-900 uppercase tracking-wide">
+                        <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                        <span>
+                          Cảnh báo ý thức kém ({poorConductStudents.length} HS cần giáo viên nhắc nhở)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {poorConductStudents.map((st) => (
+                          <div
+                            key={`p-t1-${st.key}`}
+                            className="rounded-lg bg-white border border-red-200 px-2.5 py-1.5 text-xs text-red-950"
+                          >
+                            <strong>{st.studentName}</strong>
+                            {st.conductReasons[0] ? (
+                              <span className="text-red-700"> · {st.conductReasons[0]}</span>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
                     </div>
+                  )}
+
+                  {/* Gap Alert & Conduct Quick Filter Bar */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                    <span className="text-[11px] font-bold text-slate-500 mr-1">
+                      Ý thức &amp; Năng lực:
+                    </span>
+                    {(
+                      [
+                        { id: 'all', label: 'Tất cả' },
+                        { id: 'good', label: `Tốt (${statusCounts.goodConduct})` },
+                        { id: 'slow_weak', label: `Chậm / Yếu (${statusCounts.slowWeak})` },
+                        { id: 'poor_conduct', label: `Ý thức kém (${statusCounts.poorConduct})` },
+                      ] as const
+                    ).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setConductFilter(c.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                          conductFilter === c.id
+                            ? 'bg-rose-700 text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                    <span className="text-slate-300 mx-1">|</span>
+                    {(
+                      [
+                        { id: 'all', label: 'Mọi mức chênh' },
+                        { id: 'high_gap', label: `Cần đối chiếu (${statusCounts.highGap})` },
+                        { id: 'low_both', label: `Hổng nền (${statusCounts.lowBoth})` },
+                        { id: 'consistent_high', label: `Vững (${statusCounts.consistentHigh})` },
+                      ] as const
+                    ).map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setGapFilter(g.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                          gapFilter === g.id
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
                   </div>
 
                   <div className="overflow-x-auto">
@@ -1868,9 +2018,9 @@ export function TeacherWorkbookView({
                       <thead>
                         <tr className="border-b border-slate-200 text-xs font-bold text-slate-500">
                           <th className="py-2.5 pr-3">Học sinh</th>
-                          <th className="py-2.5 px-2.5">Trạng thái &amp; Bài giao</th>
-                          <th className="py-2.5 px-2.5 whitespace-nowrap">Điểm Luyện tập (%)</th>
-                          <th className="py-2.5 px-2.5 whitespace-nowrap">Điểm Kiểm tra (%)</th>
+                          <th className="py-2.5 px-2.5">Trạng thái &amp; Ý thức</th>
+                          <th className="py-2.5 px-2.5">Câu bỏ trống &amp; Câu sai</th>
+                          <th className="py-2.5 px-2.5 whitespace-nowrap">Luyện tập / Kiểm tra</th>
                           <th className="py-2.5 px-2.5">Cảnh báo chênh lệch</th>
                           <th className="py-2.5 pl-2.5 text-right">Thao tác</th>
                         </tr>
@@ -1891,12 +2041,12 @@ export function TeacherWorkbookView({
                                   {row.studentCode || 'Google HS'}
                                   {row.needsReviewCount > 0 && (
                                     <span className="ml-2 text-amber-700 font-semibold">
-                                      · {row.needsReviewCount} ảnh TLN cần xem
+                                      · {row.needsReviewCount} ảnh TLN
                                     </span>
                                   )}
                                 </div>
                               </td>
-                              <td className="py-3 px-2.5 whitespace-nowrap">
+                              <td className="py-3 px-2.5 whitespace-nowrap space-y-1">
                                 <div>
                                   {row.status === 'submitted' ? (
                                     <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 text-xs font-bold">
@@ -1912,80 +2062,96 @@ export function TeacherWorkbookView({
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[11px] text-slate-600 tabular-nums mt-1 font-semibold">
-                                  {row.answeredCount}/{row.totalQuestions} câu · {row.earnedPoints}/
-                                  {row.possiblePoints}đ
+                                <div>
+                                  {row.conductLevel === 'good' ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[10px] font-extrabold">
+                                      <Award className="w-3 h-3" /> Tốt
+                                    </span>
+                                  ) : row.conductLevel === 'slow_weak' ? (
+                                    <span
+                                      title={row.conductReasons.join(' ')}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-950 text-[10px] font-extrabold"
+                                    >
+                                      <AlertTriangle className="w-3 h-3" /> Chậm · Yếu
+                                    </span>
+                                  ) : (
+                                    <span
+                                      title={row.conductReasons.join(' ')}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold"
+                                    >
+                                      <AlertTriangle className="w-3 h-3" /> Ý thức kém
+                                    </span>
+                                  )}
                                 </div>
                               </td>
-                              <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
-                                {row.practiceScorePct !== null ? (
-                                  <div>
-                                    <div className="text-sm font-extrabold text-[#1D4ED8]">
-                                      {row.practiceScorePct}%
-                                    </div>
-                                    <div className="text-[11px] text-slate-500">
-                                      {row.practiceAnsweredCount} câu
-                                    </div>
-                                  </div>
+                              <td className="py-3 px-2.5 min-w-[205px] space-y-1">
+                                {row.status === 'not_started' ? (
+                                  <span className="text-[11px] text-rose-700 font-semibold">
+                                    Chưa bắt đầu làm bài
+                                  </span>
                                 ) : (
-                                  <span className="text-xs text-slate-400">—</span>
+                                  <>
+                                    <div className="text-[11px]">
+                                      <span className="font-bold text-slate-600">Ko làm: </span>
+                                      {row.unansweredQuestionIds.length === 0 ? (
+                                        <span className="text-emerald-700 font-bold">Đủ hết</span>
+                                      ) : (
+                                        <span className="text-amber-900 font-bold">
+                                          {row.unansweredQuestionIds.slice(0, 5).join(', ')}
+                                          {row.unansweredQuestionIds.length > 5
+                                            ? ` (+${row.unansweredQuestionIds.length - 5})`
+                                            : ''}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px]">
+                                      <span className="font-bold text-slate-600">Làm sai: </span>
+                                      {row.wrongQuestionIds.length === 0 ? (
+                                        <span className="text-emerald-700 font-bold">0 câu</span>
+                                      ) : (
+                                        <span className="text-rose-700 font-bold">
+                                          {row.wrongQuestionIds.slice(0, 5).join(', ')}
+                                          {row.wrongQuestionIds.length > 5
+                                            ? ` (+${row.wrongQuestionIds.length - 5})`
+                                            : ''}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </>
                                 )}
                               </td>
-                              <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
-                                {row.assessmentScorePct !== null ? (
-                                  <div>
-                                    <div className="text-sm font-extrabold text-[#1E1B4B]">
-                                      {row.assessmentScorePct}%
-                                    </div>
-                                    <div className="text-[11px] text-slate-500">
-                                      {row.assessmentAnsweredCount} câu
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <span className="text-xs text-slate-400">—</span>
-                                )}
+                              <td className="py-3 px-2.5 tabular-nums whitespace-nowrap text-xs">
+                                <div className="font-bold text-[#1D4ED8]">
+                                  LT: {row.practiceScorePct !== null ? `${row.practiceScorePct}%` : '—'}
+                                </div>
+                                <div className="font-bold text-[#1E1B4B] mt-0.5">
+                                  KT: {row.assessmentScorePct !== null ? `${row.assessmentScorePct}%` : '—'}
+                                </div>
+                                <div className="text-[10px] text-slate-500 mt-0.5">
+                                  {row.answeredCount}/{row.totalQuestions} câu
+                                </div>
                               </td>
-                              <td className="py-3 px-2.5 min-w-[200px]">
+                              <td className="py-3 px-2.5 min-w-[180px]">
                                 {row.gapFlag === 'high_gap' ? (
                                   <div className="space-y-1">
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-extrabold tabular-nums">
                                       <AlertTriangle className="w-3 h-3 shrink-0" />
                                       <span>Cần đối chiếu (+{row.gap}%)</span>
                                     </span>
-                                    <div className="text-[11px] text-rose-700 leading-snug">
-                                      {row.gapHint}
-                                    </div>
                                   </div>
                                 ) : row.gapFlag === 'low_both' ? (
-                                  <div className="space-y-1">
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-extrabold">
-                                      <AlertCircle className="w-3 h-3 shrink-0" />
-                                      <span>Hổng kiến thức nền</span>
-                                    </span>
-                                    <div className="text-[11px] text-amber-800 leading-snug">
-                                      {row.gapHint}
-                                    </div>
-                                  </div>
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-extrabold">
+                                    <AlertCircle className="w-3 h-3 shrink-0" />
+                                    <span>Hổng kiến thức nền</span>
+                                  </span>
                                 ) : row.gapFlag === 'consistent_high' ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold tabular-nums">
                                     <Award className="w-3 h-3 shrink-0" />
-                                    <span>
-                                      Vững chắc ({row.gap !== null && row.gap >= 0 ? `+${row.gap}` : row.gap}
-                                      %)
-                                    </span>
-                                  </span>
-                                ) : row.gapFlag === 'none' ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold tabular-nums">
-                                    Bình thường ({row.gap !== null && row.gap >= 0 ? `+${row.gap}` : row.gap}
-                                    %)
+                                    <span>Vững chắc</span>
                                   </span>
                                 ) : (
-                                  <span
-                                    title={row.gapHint}
-                                    className="inline-flex items-center gap-1 text-[11px] text-slate-400 font-medium"
-                                  >
-                                    <Clock className="w-3 h-3 shrink-0" />
-                                    <span>Chưa đủ 5 câu/chế độ</span>
+                                  <span className="text-[11px] text-slate-400">
+                                    {row.gapFlag === 'none' ? 'Bình thường' : 'Chờ đủ 5 câu/chế độ'}
                                   </span>
                                 )}
                               </td>
@@ -2008,15 +2174,15 @@ export function TeacherWorkbookView({
                   </div>
                 </div>
 
-                {/* Top Most Missed Codes Panel */}
+                {/* Top Most Missed & Unanswered Codes Panel */}
                 <div className="rounded-2xl bg-white border border-slate-200/90 p-5 space-y-4 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
                   <div className="space-y-0.5 pb-2 border-b border-slate-100">
                     <h3 className="text-sm font-extrabold text-[#1E1B4B] flex items-center gap-2">
                       <AlertCircle className="w-4 h-4 text-rose-600" />
-                      <span>Top mã câu sai nhiều nhất để chữa trên lớp</span>
+                      <span>Top mã câu bỏ trống &amp; sai nhiều để sửa trên lớp</span>
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Sắp xếp theo số lượt làm sai thực tế của học sinh.
+                      Sắp xếp theo số lượt làm sai &amp; bỏ trống thực tế của học sinh.
                     </p>
                   </div>
 
@@ -2026,30 +2192,33 @@ export function TeacherWorkbookView({
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {topMissedStats.slice(0, 8).map((item, idx) => (
-                        <div
-                          key={item.questionId}
-                          className="rounded-xl border border-slate-200 p-3 space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="text-xs font-extrabold text-[#1E1B4B] tabular-nums">
-                              #{idx + 1} · {item.questionId}
+                      {topMissedStats.slice(0, 8).map((item, idx) => {
+                        const blankCount = blankCountsByQuestion.get(item.questionId) || 0;
+                        return (
+                          <div
+                            key={item.questionId}
+                            className="rounded-xl border border-slate-200 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-xs font-extrabold text-[#1E1B4B] tabular-nums">
+                                #{idx + 1} · {item.questionId}
+                              </div>
+                              <div className="text-xs font-bold text-rose-700 tabular-nums">
+                                {item.wrongCount} sai ({item.wrongRatePct}%) · {blankCount} bỏ trống
+                              </div>
                             </div>
-                            <div className="text-xs font-bold text-rose-700 tabular-nums">
-                              {item.wrongCount}/{item.attemptCount} lượt sai ({item.wrongRatePct}%)
+                            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                              <div
+                                className="h-full bg-rose-500 rounded-full"
+                                style={{ width: `${Math.min(100, item.wrongRatePct)}%` }}
+                              />
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              {item.lesson} · Trang {item.page} · {item.topic}
                             </div>
                           </div>
-                          <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                            <div
-                              className="h-full bg-rose-500 rounded-full"
-                              style={{ width: `${Math.min(100, item.wrongRatePct)}%` }}
-                            />
-                          </div>
-                          <div className="text-[11px] text-slate-600">
-                            {item.lesson} · Trang {item.page} · {item.topic}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>

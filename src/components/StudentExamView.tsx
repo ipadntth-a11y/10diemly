@@ -5664,6 +5664,9 @@ export function StudentExamView({
         {phase !== 'taking' && studentPage === 'home' ? (
           <StudentExploreHome
             studentName={studentName}
+            studentUid={!isTeacherPreview && !isGuestMode ? user?.uid : undefined}
+            studentKey={studentJournalKey}
+            isGuestMode={isGuestMode}
             availableExams={availableExams}
             journalEntries={journalEntries}
             progression={studentProgression}

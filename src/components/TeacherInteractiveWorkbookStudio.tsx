@@ -1,0 +1,1535 @@
+import {
+  BookOpen,
+  CalendarClock,
+  Camera,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  CircleDot,
+  Copy,
+  Download,
+  Eye,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  FileUp,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Lock,
+  Menu,
+  MousePointer2,
+  Save,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
+import type { ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
+import { CHAPTER3_PDF_URL, CHAPTER3_TOTAL_PAGES } from '../data/vatLi12Chuong3WorkbookSample';
+import { saveWorkbookPdfPart } from '../services/workbookService';
+import type {
+  Classroom,
+  WorkbookAssignmentMode,
+  WorkbookInteractivePin,
+  WorkbookInteractivePinType,
+  WorkbookPdfPart,
+  WorkbookPdfPartAttemptMode,
+  WorkbookQuestion,
+} from '../types';
+import { parseDocxWorkbookFile, type DocxExtractedImage } from '../utils/docxWorkbookParser';
+import {
+  applyAnswerCsvToPins,
+  buildInteractiveAnswerKeyMap,
+  buildInteractiveWorkbookPackageJson,
+  formatPinAnswerKey,
+  parseInteractiveAnswerCsv,
+  parseInteractiveWorkbookPackageJson,
+  parseTfAnswerKey,
+  SAMPLE_INTERACTIVE_ANSWERS_CSV,
+} from '../utils/interactiveWorkbookPackage';
+import { fileToDataUrl, loadPdfFromSource, type LoadedPdfHandle } from '../utils/pdfPageRenderer';
+import { downloadTextFile } from '../utils/workbookImages';
+import { buildWorkbookPdfPartDeepLink } from '../utils/workbookParser';
+import { InteractivePdfPageCanvas } from './InteractivePdfPageCanvas';
+import { StudentWorkbookPdfPartRunner } from './StudentWorkbookPdfPartRunner';
+import {
+  SaveToTetThemeButton,
+  TetWorkbookLanternsOverlay,
+  TetWorkbookPageHeader,
+  TetWorkbookSpine,
+} from './TetWorkbookChrome';
+import { ZoomableMediaModal } from './ZoomableMediaModal';
+
+interface TeacherInteractiveWorkbookStudioProps {
+  teacherId: string;
+  classes: Classroom[];
+  pdfParts: WorkbookPdfPart[];
+  initialPart?: WorkbookPdfPart | null;
+  onPartSaved?: (partId: string) => void;
+}
+
+export function TeacherInteractiveWorkbookStudio({
+  teacherId,
+  classes,
+  pdfParts,
+  initialPart,
+  onPartSaved,
+}: TeacherInteractiveWorkbookStudioProps) {
+  const { effectiveTheme } = useAppTheme();
+  const isTetTheme = effectiveTheme === 'tet';
+
+  const [partId, setPartId] = useState<string>(
+    () => initialPart?.partId || `part_${Date.now().toString(36)}`
+  );
+  const [assignId, setAssignId] = useState<string>(
+    () => initialPart?.assignId || `assign_${Date.now().toString(36)}`
+  );
+  const [title, setTitle] = useState<string>(
+    () => initialPart?.title || 'Vở Bài Tập Tương Tác Vật Lí · Phần 1'
+  );
+  const [grade, setGrade] = useState<string>(initialPart?.grade || '12');
+  const [semester, setSemester] = useState<string>(initialPart?.semester || 'HK2');
+  const [chapter, setChapter] = useState<string>(
+    initialPart?.chapter || 'Chương 3 · Từ trường'
+  );
+  const [selectedClassId, setSelectedClassId] = useState<string>(initialPart?.classId || '');
+  const [dueAtLocal, setDueAtLocal] = useState<string>(() => {
+    const raw = initialPart?.dueAt || initialPart?.deadlineAtIso;
+    return raw ? new Date(raw).toISOString().slice(0, 16) : '';
+  });
+  const [mode, setMode] = useState<WorkbookAssignmentMode>(initialPart?.mode || 'practice');
+  const [attemptMode, setAttemptMode] = useState<WorkbookPdfPartAttemptMode>(
+    initialPart?.attemptMode || 'unlimited'
+  );
+  const [sourceFileType, setSourceFileType] = useState<'pdf' | 'docx'>(
+    initialPart?.sourceFileType === 'docx' ? 'docx' : 'pdf'
+  );
+  const [pdfUrlInput, setPdfUrlInput] = useState<string>(initialPart?.pdfUrl || '');
+  const [pdfFileName, setPdfFileName] = useState<string>(
+    initialPart?.pdfMeta?.fileName || ''
+  );
+  const [localPdfDataUrl, setLocalPdfDataUrl] = useState<string>(
+    initialPart?.pdfMeta?.pdfDataUrl || ''
+  );
+  const [totalPages, setTotalPages] = useState<number>(initialPart?.totalPages || 2);
+  const [pageAspectRatio, setPageAspectRatio] = useState<number | undefined>(
+    initialPart?.pdfMeta?.pageAspectRatio
+  );
+  const [pins, setPins] = useState<WorkbookInteractivePin[]>(initialPart?.pins || []);
+  const [extractedQuestions, setExtractedQuestions] = useState<WorkbookQuestion[]>(
+    initialPart?.extractedQuestions || []
+  );
+  const [questionImagesMap, setQuestionImagesMap] = useState<Record<string, string>>(
+    initialPart?.questionImagesMap || {}
+  );
+  const [docxImages, setDocxImages] = useState<DocxExtractedImage[]>(() => {
+    const map = initialPart?.questionImagesMap || {};
+    return Object.entries(map).map(([code, dataUrl], idx) => ({
+      rId: `saved_${idx}`,
+      fileName: `${code}.jpg`,
+      dataUrl,
+      mappedQuestionCode: code,
+    }));
+  });
+  const [showDocxImageMapper, setShowDocxImageMapper] = useState(false);
+
+  const [pdfHandle, setPdfHandle] = useState<LoadedPdfHandle | null>(null);
+  const [loadingPdf, setLoadingPdf] = useState(false);
+  const [parsingDocx, setParsingDocx] = useState(false);
+  const [pairStartPage, setPairStartPage] = useState<number>(1);
+  const [activeTool, setActiveTool] = useState<'select' | WorkbookInteractivePinType>('circle_abcd');
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showStudentPreview, setShowStudentPreview] = useState(false);
+  const [savingCloud, setSavingCloud] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [savedShareLink, setSavedShareLink] = useState<string | null>(
+    initialPart?.partId
+      ? buildWorkbookPdfPartDeepLink({
+          partId: initialPart.partId,
+          assignId: initialPart.assignId,
+        })
+      : null
+  );
+  const [zoomMedia, setZoomMedia] = useState<{ src: string; title: string } | null>(null);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+
+  const pdfFileInputRef = useRef<HTMLInputElement | null>(null);
+  const docxFileInputRef = useRef<HTMLInputElement | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Sync when initialPart prop changes
+  useEffect(() => {
+    if (!initialPart) return;
+    setPartId(initialPart.partId);
+    setAssignId(initialPart.assignId || `assign_${Date.now().toString(36)}`);
+    setTitle(initialPart.title);
+    setGrade(initialPart.grade || '12');
+    setSemester(initialPart.semester || 'HK2');
+    setChapter(initialPart.chapter || 'Chương 3 · Từ trường');
+    setSelectedClassId(initialPart.classId || '');
+    const rawDue = initialPart.dueAt || initialPart.deadlineAtIso;
+    setDueAtLocal(rawDue ? new Date(rawDue).toISOString().slice(0, 16) : '');
+    setMode(initialPart.mode || 'practice');
+    setAttemptMode(initialPart.attemptMode || 'unlimited');
+    setSourceFileType(initialPart.sourceFileType === 'docx' ? 'docx' : 'pdf');
+    setPdfUrlInput(initialPart.pdfUrl || '');
+    setPdfFileName(initialPart.pdfMeta?.fileName || '');
+    setLocalPdfDataUrl(initialPart.pdfMeta?.pdfDataUrl || '');
+    setTotalPages(initialPart.totalPages || 2);
+    setPageAspectRatio(initialPart.pdfMeta?.pageAspectRatio);
+    setPins(initialPart.pins || []);
+    setExtractedQuestions(initialPart.extractedQuestions || []);
+    const qImgMap = initialPart.questionImagesMap || {};
+    setQuestionImagesMap(qImgMap);
+    setDocxImages(
+      Object.entries(qImgMap).map(([code, dataUrl], idx) => ({
+        rId: `saved_${idx}`,
+        fileName: `${code}.jpg`,
+        dataUrl,
+        mappedQuestionCode: code,
+      }))
+    );
+    setPairStartPage(1);
+    setSelectedPinId(null);
+    setSavedShareLink(
+      buildWorkbookPdfPartDeepLink({
+        partId: initialPart.partId,
+        assignId: initialPart.assignId,
+      })
+    );
+  }, [initialPart]);
+
+  // Load PDF handle whenever source changes
+  useEffect(() => {
+    let active = true;
+    let handleToCleanup: LoadedPdfHandle | null = null;
+    async function openPdf() {
+      const cleanUrl = pdfUrlInput.trim();
+      if (!localPdfDataUrl && (!cleanUrl || cleanUrl.startsWith('docx://'))) {
+        setPdfHandle(null);
+        return;
+      }
+      setLoadingPdf(true);
+      try {
+        const handle = await loadPdfFromSource(
+          localPdfDataUrl ? { dataUrl: localPdfDataUrl } : { url: cleanUrl }
+        );
+        if (!active) {
+          await handle.destroy();
+          return;
+        }
+        handleToCleanup = handle;
+        setPdfHandle(handle);
+        setTotalPages(handle.numPages);
+        setPairStartPage((prev) => Math.max(1, Math.min(handle.numPages, prev)));
+        const first = await handle.renderPageImage(1, 0.7).catch(() => null);
+        if (active && first) {
+          setPageAspectRatio(first.aspectRatio);
+        }
+      } catch (err) {
+        if (!active) return;
+        setPdfHandle(null);
+        setNotice({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Không đọc được file PDF từ URL này (có thể file Google Drive chưa bật chia sẻ công khai).',
+        });
+      } finally {
+        if (active) setLoadingPdf(false);
+      }
+    }
+    void openPdf();
+    return () => {
+      active = false;
+      if (handleToCleanup) {
+        void handleToCleanup.destroy();
+      }
+    };
+  }, [localPdfDataUrl, pdfUrlInput]);
+
+  const answerKeyMap = useMemo(() => buildInteractiveAnswerKeyMap(pins), [pins]);
+  const selectedPin = useMemo(
+    () => pins.find((p) => p.pinId === selectedPinId) || null,
+    [pins, selectedPinId]
+  );
+
+  const handleLoadPdfFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLoadingPdf(true);
+    setNotice(null);
+    setMobileMenuOpen(false);
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setSourceFileType('pdf');
+      setPdfFileName(file.name);
+      setLocalPdfDataUrl(dataUrl);
+      setPairStartPage(1);
+      setNotice({
+        type: 'success',
+        text: `Đã nạp PDF đề "${file.name}". Chọn loại ô ở thanh công cụ rồi bấm lên trang để ghim.`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không thể đọc file PDF.',
+      });
+    } finally {
+      setLoadingPdf(false);
+    }
+  };
+
+  const handleLoadDocxFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setParsingDocx(true);
+    setNotice(null);
+    setMobileMenuOpen(false);
+    try {
+      const parsed = await parseDocxWorkbookFile(file, {
+        grade: grade.trim() || '12',
+        semester: semester.trim() || 'HK2',
+        chapter: chapter.trim() || 'Tài liệu DOCX',
+      });
+      setSourceFileType('docx');
+      setPdfFileName(parsed.fileName);
+      setLocalPdfDataUrl('');
+      setPdfUrlInput('docx://extracted');
+      setTotalPages(parsed.totalPages);
+      setPairStartPage(1);
+      setExtractedQuestions(parsed.questions);
+      setQuestionImagesMap(parsed.questionImagesMap);
+      setDocxImages(parsed.extractedImages);
+      setShowDocxImageMapper(parsed.extractedImages.length > 0);
+      if (parsed.pins.length > 0) {
+        setPins(parsed.pins);
+      }
+      if (!title.trim() || title.includes('Phần 1') || title.includes('Phần mới')) {
+        setTitle(file.name.replace(/\.docx$/i, ''));
+      }
+      setNotice({
+        type: parsed.questions.length > 0 ? 'success' : 'error',
+        text:
+          parsed.questions.length > 0
+            ? `Đã nạp DOCX "${parsed.fileName}": tách ${parsed.questions.length} câu hỏi & ${parsed.extractedImages.length} ảnh. Có thể chỉnh map ảnh theo mã câu ngay bên dưới.`
+            : parsed.warnings[0] || 'Không tách được câu hỏi từ DOCX.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không thể đọc file DOCX.',
+      });
+    } finally {
+      setParsingDocx(false);
+    }
+  };
+
+  const handleRemapDocxImage = (rId: string, nextCodeRaw: string) => {
+    const nextCode = nextCodeRaw.trim();
+    const updatedImages = docxImages.map((img) =>
+      img.rId === rId ? { ...img, mappedQuestionCode: nextCode } : img
+    );
+    setDocxImages(updatedImages);
+
+    const nextMap: Record<string, string> = {};
+    updatedImages.forEach((img) => {
+      const code = img.mappedQuestionCode.trim();
+      if (code && !nextMap[code]) {
+        nextMap[code] = img.dataUrl;
+      }
+    });
+    setQuestionImagesMap(nextMap);
+    setExtractedQuestions((prev) =>
+      prev.map((q) => {
+        const mappedImg = nextMap[q.id];
+        return mappedImg ? { ...q, imageUrl: mappedImg } : q;
+      })
+    );
+  };
+
+  const handleDownloadSampleCsv = () => {
+    downloadTextFile('mau-dap-an-vo-tuong-tac.csv', SAMPLE_INTERACTIVE_ANSWERS_CSV, 'text/csv;charset=utf-8');
+    setMobileMenuOpen(false);
+    setNotice({
+      type: 'success',
+      text: 'Đã tải file mẫu đáp án (Cau,Loai,DapAn,Trang).',
+    });
+  };
+
+  const handleImportAnswerCsv = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setMobileMenuOpen(false);
+    try {
+      const text = await file.text();
+      const { rows, warnings } = parseInteractiveAnswerCsv(text);
+      if (rows.length === 0) {
+        setNotice({
+          type: 'error',
+          text: warnings[0] || 'Không tìm thấy dòng đáp án hợp lệ (Cau,Loai,DapAn,Trang).',
+        });
+        return;
+      }
+      const applied = applyAnswerCsvToPins(pins, rows, totalPages);
+      setPins(applied.pins);
+      setNotice({
+        type: 'success',
+        text: `Đã nạp ${rows.length} đáp án từ CSV (cập nhật ${applied.updatedCount} ô, tạo mới ${applied.createdCount} ô).${
+          warnings.length > 0 ? ` Lưu ý: ${warnings[0]}` : ''
+        }`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không thể đọc file CSV đáp án.',
+      });
+    }
+  };
+
+  const handleExportPackageJson = () => {
+    const pkg = buildInteractiveWorkbookPackageJson({
+      partId,
+      title: title.trim() || 'Vở Bài Tập Tương Tác Vật Lí',
+      grade,
+      semester,
+      chapter,
+      pdfMeta: {
+        ...(pdfFileName ? { fileName: pdfFileName } : {}),
+        ...(pdfUrlInput.trim() ? { pdfUrl: pdfUrlInput.trim() } : {}),
+        ...(localPdfDataUrl && localPdfDataUrl.length <= 12 * 1024 * 1024
+          ? { pdfDataUrl: localPdfDataUrl }
+          : {}),
+        totalPages,
+        ...(pageAspectRatio ? { pageAspectRatio } : {}),
+      },
+      pins,
+      mode,
+      attemptMode,
+    });
+    const safeName = (partId || 'vo-tuong-tac').replace(/[^a-zA-Z0-9_-]/g, '_');
+    downloadTextFile(`${safeName}.json`, JSON.stringify(pkg, null, 2), 'application/json;charset=utf-8');
+    setMobileMenuOpen(false);
+    setNotice({
+      type: 'success',
+      text: `Đã xuất gói JSON hoàn chỉnh (${pins.length} ô ghim, ${Object.keys(pkg.answerKey).length} đáp án).`,
+    });
+  };
+
+  const handleImportPackageJson = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setMobileMenuOpen(false);
+    try {
+      const text = await file.text();
+      const pkg = parseInteractiveWorkbookPackageJson(text);
+      setPartId(pkg.partId);
+      setTitle(pkg.title);
+      if (pkg.grade) setGrade(pkg.grade);
+      if (pkg.semester) setSemester(pkg.semester);
+      if (pkg.chapter) setChapter(pkg.chapter);
+      setMode(pkg.mode);
+      setAttemptMode(pkg.attemptMode);
+      setTotalPages(pkg.pdfMeta.totalPages);
+      setPageAspectRatio(pkg.pdfMeta.pageAspectRatio);
+      setPdfFileName(pkg.pdfMeta.fileName || '');
+      setPdfUrlInput(pkg.pdfMeta.pdfUrl || '');
+      setLocalPdfDataUrl(pkg.pdfMeta.pdfDataUrl || '');
+      setPins(pkg.pins);
+      setPairStartPage(1);
+      setSelectedPinId(null);
+      setNotice({
+        type: 'success',
+        text: `Đã nhập gói "${pkg.title}" (${pkg.pins.length} ô ghim · ${pkg.pdfMeta.totalPages} trang).`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'File JSON gói bài tập không hợp lệ.',
+      });
+    }
+  };
+
+  const handleSaveToCloudPart = async () => {
+    const cleanPdfUrl = pdfUrlInput.trim() || (sourceFileType === 'docx' ? 'docx://extracted' : '');
+    if (!cleanPdfUrl) {
+      setNotice({
+        type: 'error',
+        text: 'Vui lòng nạp DOCX, dán URL file PDF (Google Drive/HTTPS) hoặc dùng nút "Xuất gói (.json)".',
+      });
+      return;
+    }
+    setSavingCloud(true);
+    setNotice(null);
+    try {
+      const targetClass = classes.find((c) => c.id === selectedClassId);
+      const nextAssignId = `assign_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const dueIso = dueAtLocal ? new Date(dueAtLocal).toISOString() : undefined;
+      const trimmedQuestionImagesMap = Object.keys(questionImagesMap).length > 0 ? questionImagesMap : undefined;
+      const trimmedExtractedQuestions =
+        extractedQuestions.length > 0 ? extractedQuestions.slice(0, 120) : undefined;
+
+      const savedId = await saveWorkbookPdfPart({
+        partId,
+        assignId: nextAssignId,
+        teacherId,
+        grade: grade.trim() || '12',
+        semester: semester.trim() || 'HK2',
+        chapter: chapter.trim() || 'Chương 3 · Từ trường',
+        title: title.trim() || 'Vở Bài Tập Tương Tác Vật Lí',
+        sourceFileType,
+        pdfUrl: cleanPdfUrl,
+        totalPages,
+        mode,
+        attemptMode,
+        pins,
+        answerKey: answerKeyMap,
+        ...(trimmedQuestionImagesMap ? { questionImagesMap: trimmedQuestionImagesMap } : {}),
+        ...(trimmedExtractedQuestions ? { extractedQuestions: trimmedExtractedQuestions } : {}),
+        pdfMeta: {
+          ...(pdfFileName ? { fileName: pdfFileName } : {}),
+          pdfUrl: cleanPdfUrl,
+          totalPages,
+          ...(pageAspectRatio ? { pageAspectRatio } : {}),
+        },
+        ...(targetClass
+          ? {
+              classId: targetClass.id,
+              className: targetClass.name,
+              classJoinCode: targetClass.joinCode,
+            }
+          : {}),
+        ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
+        isPublished: true,
+      });
+      const link = buildWorkbookPdfPartDeepLink({ partId: savedId, assignId: nextAssignId });
+      setPartId(savedId);
+      setAssignId(nextAssignId);
+      setSavedShareLink(link);
+      onPartSaved?.(savedId);
+      setNotice({
+        type: 'success',
+        text: `Đã lưu & phát hành bài (${pins.length} ô ghim · mã giao ${nextAssignId}) cho ${
+          targetClass ? `lớp ${targetClass.name}` : 'tất cả HS có link'
+        }!`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không thể lưu Phần Vở Bài Tập tương tác.',
+      });
+    } finally {
+      setSavingCloud(false);
+    }
+  };
+
+  const previewPart = useMemo<WorkbookPdfPart>(() => {
+    const targetClass = classes.find((c) => c.id === selectedClassId);
+    const dueIso = dueAtLocal ? new Date(dueAtLocal).toISOString() : undefined;
+    return {
+      partId,
+      assignId,
+      teacherId: 'preview_teacher',
+      grade: grade.trim() || '12',
+      semester: semester.trim() || 'HK2',
+      chapter: chapter.trim() || 'Chương 3 · Từ trường',
+      title: title.trim() || 'Vở Bài Tập Tương Tác Vật Lí',
+      sourceFileType,
+      pdfUrl: pdfUrlInput.trim() || 'docx://extracted',
+      totalPages,
+      mode,
+      attemptMode,
+      pins,
+      answerKey: answerKeyMap,
+      ...(Object.keys(questionImagesMap).length > 0 ? { questionImagesMap } : {}),
+      ...(extractedQuestions.length > 0 ? { extractedQuestions } : {}),
+      pdfMeta: {
+        ...(pdfFileName ? { fileName: pdfFileName } : {}),
+        ...(pdfUrlInput.trim() ? { pdfUrl: pdfUrlInput.trim() } : {}),
+        ...(localPdfDataUrl ? { pdfDataUrl: localPdfDataUrl } : {}),
+        totalPages,
+        ...(pageAspectRatio ? { pageAspectRatio } : {}),
+      },
+      ...(targetClass
+        ? {
+            classId: targetClass.id,
+            className: targetClass.name,
+            classJoinCode: targetClass.joinCode,
+          }
+        : {}),
+      ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
+      isPublished: true,
+    };
+  }, [
+    partId,
+    assignId,
+    grade,
+    semester,
+    chapter,
+    title,
+    sourceFileType,
+    pdfUrlInput,
+    totalPages,
+    mode,
+    attemptMode,
+    pins,
+    answerKeyMap,
+    questionImagesMap,
+    extractedQuestions,
+    pdfFileName,
+    localPdfDataUrl,
+    pageAspectRatio,
+    classes,
+    selectedClassId,
+    dueAtLocal,
+  ]);
+
+  const leftPage = pairStartPage;
+  const rightPage = pairStartPage + 1;
+  const canGoPrev = pairStartPage > 1;
+  const canGoNextDesktop = pairStartPage + 2 <= totalPages;
+  const canGoNextMobile = pairStartPage + 1 <= totalPages;
+
+  const updatePin = (targetPinId: string, patch: Partial<WorkbookInteractivePin>) => {
+    setPins((prev) => prev.map((p) => (p.pinId === targetPinId ? { ...p, ...patch } : p)));
+  };
+
+  const deletePin = (targetPinId: string) => {
+    setPins((prev) => prev.filter((p) => p.pinId !== targetPinId));
+    if (selectedPinId === targetPinId) setSelectedPinId(null);
+  };
+
+  const renderAdminActionButtons = (inDrawer = false) => (
+    <div className={inDrawer ? 'flex flex-col gap-2' : 'hidden md:flex flex-wrap items-center gap-2 min-w-0'}>
+      <button
+        type="button"
+        onClick={() => pdfFileInputRef.current?.click()}
+        className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
+          isTetTheme
+            ? 'bg-[#B91C1C] hover:bg-[#991B1B] text-[#FFFBEB] border border-[#EAB851]'
+            : 'bg-[#19325A] hover:bg-[#1E40AF] text-white'
+        }`}
+      >
+        <FileUp className="w-3.5 h-3.5 shrink-0" />
+        <span>Tải PDF đề</span>
+      </button>
+
+      <button
+        type="button"
+        disabled={parsingDocx}
+        onClick={() => docxFileInputRef.current?.click()}
+        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#DFB963] bg-[#FFF4D2] hover:bg-[#FCE8B2] text-[#7B110D] text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-60"
+      >
+        {parsingDocx ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+        ) : (
+          <FileText className="w-3.5 h-3.5 shrink-0 text-[#B45309]" />
+        )}
+        <span>Nạp DOCX (tách ảnh)</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setMobileMenuOpen(false);
+          setShowStudentPreview(true);
+        }}
+        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors"
+      >
+        <Eye className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+        <span>Xem thử góc nhìn HS</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={handleDownloadSampleCsv}
+        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#D4C4A6] bg-[#FAF3E4] hover:bg-[#EFE1C6] text-[#4A2611] text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+      >
+        <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+        <span>Mẫu đáp án (.csv)</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => csvFileInputRef.current?.click()}
+        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+      >
+        <Upload className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+        <span>Nạp file đáp án</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={handleExportPackageJson}
+        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+      >
+        <Download className="w-3.5 h-3.5 shrink-0 text-indigo-700" />
+        <span>Xuất gói (.json)</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => jsonFileInputRef.current?.click()}
+        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+      >
+        <FileJson className="w-3.5 h-3.5 shrink-0 text-slate-600" />
+        <span>Nhập gói (.json)</span>
+      </button>
+
+      <button
+        type="button"
+        disabled={savingCloud}
+        onClick={() => void handleSaveToCloudPart()}
+        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-55 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors"
+      >
+        {savingCloud ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+        ) : (
+          <Save className="w-3.5 h-3.5 shrink-0" />
+        )}
+        <span>Lưu &amp; Giao bài</span>
+      </button>
+    </div>
+  );
+
+  return (
+    <div
+      className={`space-y-4 ${
+        isTetTheme ? 'tet-workbook-desk rounded-[26px] p-3 sm:p-5 border border-[#DFB963]/70' : ''
+      }`}
+    >
+      {isTetTheme && <TetWorkbookLanternsOverlay />}
+
+      <input
+        ref={pdfFileInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={(e) => void handleLoadPdfFile(e)}
+      />
+      <input
+        ref={docxFileInputRef}
+        type="file"
+        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        className="hidden"
+        onChange={(e) => void handleLoadDocxFile(e)}
+      />
+      <input
+        ref={csvFileInputRef}
+        type="file"
+        accept=".csv,text/csv"
+        className="hidden"
+        onChange={(e) => void handleImportAnswerCsv(e)}
+      />
+      <input
+        ref={jsonFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => void handleImportPackageJson(e)}
+      />
+
+      {/* Tet Festive Header Banner */}
+      {isTetTheme && (
+        <div className="tet-workbook-header rounded-2xl px-4 py-3 text-[#FFFDF5] shadow-md">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-full bg-[#FFF7DF] border-2 border-[#EAB851] flex items-center justify-center shrink-0 shadow-xs text-lg">
+                🏮
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm sm:text-base font-black tracking-wide truncate">
+                  10điểmly · VỞ BÀI TẬP TƯƠNG TÁC VẬT LÍ
+                </div>
+                <div className="text-[11px] font-bold text-[#FDE68A] truncate">
+                  🌸 Xuân Đinh Mùi 2027 · Học Vui Tết Đón Điểm 10 · Studio Giáo Viên
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <SaveToTetThemeButton teacherId={teacherId} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Studio Header Bar (flex-wrap gap-2 min-w-0 — never overflows/clips right edge) */}
+      <div
+        className={`rounded-2xl p-4 shadow-xs space-y-3 ${
+          isTetTheme
+            ? 'bg-[#FFFDF6] border border-[#E2BA64]'
+            : 'bg-[#FFFDF7] border border-[#DFCFAF]'
+        }`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                className={`flex flex-wrap items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.06em] ${
+                  isTetTheme ? 'text-[#9A1B16]' : 'text-[#9A5B13]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Vở Bài Tập Tương Tác Vật Lí · Studio Giáo Viên ({sourceFileType === 'docx' ? 'DOCX' : 'PDF'})
+                </span>
+              </div>
+              {!isTetTheme && <SaveToTetThemeButton teacherId={teacherId} compact />}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold text-[#5B4B3A] min-w-0">
+              <span className="truncate max-w-full font-bold text-[#162B4D]">
+                {pdfFileName || (pdfUrlInput && !pdfUrlInput.startsWith('docx://') ? 'PDF từ liên kết' : 'Chưa tải PDF/DOCX đề')}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{totalPages} trang</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{pins.length} ô ghim</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums text-emerald-700 font-bold">
+                {Object.keys(answerKeyMap).length} đáp án
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-bold text-[#1D4ED8]">
+                {mode === 'assessment' ? 'Kiểm tra' : 'Luyện tập'} /{' '}
+                {attemptMode === 'once' ? '1 lượt khóa' : 'Nhiều lần'}
+              </span>
+            </div>
+          </div>
+
+          {/* Mobile Menu Trigger (< 768px) */}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="md:hidden min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#19325A] text-white text-xs font-extrabold cursor-pointer shrink-0"
+          >
+            <Menu className="w-4 h-4" />
+            <span>Menu GV</span>
+          </button>
+
+          {/* Desktop/Tablet Wrapped Action Bar */}
+          {renderAdminActionButtons(false)}
+        </div>
+
+        {/* Metadata, Class, dueAt & Part Loader Row */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2.5 border-t border-[#EFE3CE]">
+          <div>
+            <label className="block text-[11px] font-bold text-[#5B4B3A] mb-1">
+              Chọn Phần có sẵn hoặc tạo mới
+            </label>
+            <select
+              value={pdfParts.some((p) => p.partId === partId) ? partId : '__new__'}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '__new__') {
+                  setPartId(`part_${Date.now().toString(36)}`);
+                  setAssignId(`assign_${Date.now().toString(36)}`);
+                  setTitle('Vở Bài Tập Tương Tác Vật Lí · Phần mới');
+                  setPins([]);
+                  setExtractedQuestions([]);
+                  setQuestionImagesMap({});
+                  setDocxImages([]);
+                  setSourceFileType('pdf');
+                  setLocalPdfDataUrl('');
+                  setPdfUrlInput('');
+                  setPdfFileName('');
+                  setDueAtLocal('');
+                  setSavedShareLink(null);
+                  return;
+                }
+                const found = pdfParts.find((p) => p.partId === val);
+                if (found) {
+                  setPartId(found.partId);
+                  setAssignId(found.assignId || `assign_${Date.now().toString(36)}`);
+                  setTitle(found.title);
+                  setGrade(found.grade || '12');
+                  setSemester(found.semester || 'HK2');
+                  setChapter(found.chapter || 'Chương 3 · Từ trường');
+                  setSelectedClassId(found.classId || '');
+                  const rawDue = found.dueAt || found.deadlineAtIso;
+                  setDueAtLocal(rawDue ? new Date(rawDue).toISOString().slice(0, 16) : '');
+                  setMode(found.mode);
+                  setAttemptMode(found.attemptMode);
+                  setSourceFileType(found.sourceFileType === 'docx' ? 'docx' : 'pdf');
+                  setPdfUrlInput(found.pdfUrl || '');
+                  setLocalPdfDataUrl('');
+                  setPdfFileName(found.pdfMeta?.fileName || '');
+                  setTotalPages(found.totalPages || 2);
+                  setPins(found.pins || []);
+                  setExtractedQuestions(found.extractedQuestions || []);
+                  const qMap = found.questionImagesMap || {};
+                  setQuestionImagesMap(qMap);
+                  setDocxImages(
+                    Object.entries(qMap).map(([code, dataUrl], idx) => ({
+                      rId: `saved_${idx}`,
+                      fileName: `${code}.jpg`,
+                      dataUrl,
+                      mappedQuestionCode: code,
+                    }))
+                  );
+                  setPairStartPage(1);
+                  setSavedShareLink(
+                    buildWorkbookPdfPartDeepLink({
+                      partId: found.partId,
+                      assignId: found.assignId,
+                    })
+                  );
+                }
+              }}
+              className="w-full px-2.5 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-bold text-[#162B4D]"
+            >
+              <option value="__new__">+ Tạo gói phần tương tác mới</option>
+              {pdfParts.map((p) => (
+                <option key={p.partId} value={p.partId}>
+                  {p.title} ({p.pins?.length || 0} ô)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-[#5B4B3A] mb-1">
+              Tiêu đề phần bài tập
+            </label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full px-2.5 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-bold text-[#162B4D]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-[#5B4B3A] mb-1">
+              URL PDF online (hoặc DOCX tự tách)
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={pdfUrlInput}
+                onChange={(e) => {
+                  setLocalPdfDataUrl('');
+                  if (!e.target.value.startsWith('docx://')) setSourceFileType('pdf');
+                  setPdfUrlInput(e.target.value);
+                }}
+                placeholder="https://... hoặc /assets/..."
+                className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-mono text-[#162B4D]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalPdfDataUrl('');
+                  setSourceFileType('pdf');
+                  setPdfUrlInput(CHAPTER3_PDF_URL);
+                  setTotalPages(CHAPTER3_TOTAL_PAGES);
+                  setPdfFileName('VatLi12_HK2_Chuong3_BaiTap_HS.pdf');
+                }}
+                className="px-2 py-2 rounded-xl bg-[#FAF3E4] hover:bg-[#EFE1C6] border border-[#D6C7AC] text-[10px] font-extrabold text-[#4A2611] whitespace-nowrap cursor-pointer"
+                title="Nạp nhanh PDF Chương 3 (145 trang)"
+              >
+                PDF C3
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="flex items-center gap-1 text-[11px] font-bold text-[#5B4B3A] mb-1">
+              <Users className="w-3.5 h-3.5 text-[#9A1B16]" />
+              <span>Giao cho lớp (HS chỉ thấy bài lớp mình)</span>
+            </label>
+            <select
+              value={selectedClassId}
+              onChange={(e) => setSelectedClassId(e.target.value)}
+              className="w-full px-2.5 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-bold text-[#162B4D]"
+            >
+              <option value="">Tất cả học sinh có link</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.joinCode})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="flex items-center gap-1 text-[11px] font-bold text-[#5B4B3A] mb-1">
+              <CalendarClock className="w-3.5 h-3.5 text-[#9A1B16]" />
+              <span>Hạn nộp (dueAt)</span>
+            </label>
+            <input
+              type="datetime-local"
+              value={dueAtLocal}
+              onChange={(e) => setDueAtLocal(e.target.value)}
+              className="w-full px-2.5 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-bold text-[#162B4D]"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <div>
+              <label className="block text-[11px] font-bold text-[#5B4B3A] mb-1">Chế độ</label>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = mode === 'practice' ? 'assessment' : 'practice';
+                  setMode(next);
+                  if (next === 'assessment') setAttemptMode('once');
+                }}
+                className={`w-full px-2 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                  mode === 'assessment'
+                    ? 'bg-rose-50 border-rose-300 text-rose-800'
+                    : 'bg-blue-50 border-blue-200 text-[#1D4ED8]'
+                }`}
+              >
+                {mode === 'assessment' ? (
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                ) : (
+                  <BookOpen className="w-3.5 h-3.5" />
+                )}
+                <span>{mode === 'assessment' ? 'Kiểm tra' : 'Luyện tập'}</span>
+              </button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-[#5B4B3A] mb-1">Số lượt</label>
+              <button
+                type="button"
+                onClick={() =>
+                  setAttemptMode((prev) => (prev === 'once' ? 'unlimited' : 'once'))
+                }
+                className={`w-full px-2 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                  attemptMode === 'once'
+                    ? 'bg-rose-700 border-rose-700 text-white'
+                    : 'bg-[#19325A] border-[#19325A] text-white'
+                }`}
+              >
+                {attemptMode === 'once' && <Lock className="w-3 h-3" />}
+                <span>{attemptMode === 'once' ? '1 lượt' : 'Nhiều lần'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Collapsible DOCX Extracted Images Map Editor */}
+        {docxImages.length > 0 && (
+          <div className="rounded-xl border border-[#E6C577] bg-[#FFF8E4] p-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowDocxImageMapper((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 text-xs font-extrabold text-[#7B110D] cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-[#B45309]" />
+                <span>
+                  Ảnh tách từ DOCX &amp; Map theo mã câu ({docxImages.length} ảnh ·{' '}
+                  {Object.keys(questionImagesMap).length} mã đã gắn)
+                </span>
+              </span>
+              {showDocxImageMapper ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </button>
+            {showDocxImageMapper && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-[#EED79B]">
+                {docxImages.map((img) => (
+                  <div
+                    key={img.rId}
+                    className="rounded-lg bg-white border border-[#E6D4AA] p-2 flex items-center gap-2.5"
+                  >
+                    <img
+                      src={img.dataUrl}
+                      alt={img.fileName}
+                      onClick={() => setZoomMedia({ src: img.dataUrl, title: img.fileName })}
+                      className="w-14 h-14 rounded border border-slate-200 object-contain bg-slate-50 cursor-zoom-in shrink-0"
+                    />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="text-[10px] font-bold text-slate-500 truncate">
+                        {img.fileName}
+                      </div>
+                      <input
+                        type="text"
+                        value={img.mappedQuestionCode}
+                        onChange={(e) => handleRemapDocxImage(img.rId, e.target.value)}
+                        placeholder="Mã câu (VD: CAU-01)"
+                        className="w-full px-2 py-1 rounded border border-[#D6C7AC] text-xs font-bold text-[#162B4D]"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Pinning Tool Palette (Wrapped in Tet Ribbon when active) */}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EFE3CE] ${
+            isTetTheme ? 'tet-workbook-ribbon rounded-xl px-3 py-2 text-[#FFFBEB]' : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span
+              className={`text-[11px] font-extrabold uppercase mr-1 ${
+                isTetTheme ? 'text-[#FDE68A]' : 'text-[#6B5439]'
+              }`}
+            >
+              Ghim nhanh ô tương tác:
+            </span>
+            {(
+              [
+                { id: 'select', label: 'Chọn / Kéo', icon: MousePointer2 },
+                { id: 'circle_abcd', label: '+ Ô A/B/C/D', icon: CircleDot },
+                { id: 'box_tf', label: '+ Ô Đúng/Sai', icon: CheckSquare },
+                { id: 'work_photo', label: '+ Ảnh bài làm', icon: Camera },
+              ] as const
+            ).map((tool) => {
+              const Icon = tool.icon;
+              const isActive = activeTool === tool.id;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => setActiveTool(tool.id)}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                    isActive
+                      ? isTetTheme
+                        ? 'bg-[#FFF5D4] border-[#FBBF24] text-[#7B110D] shadow-xs'
+                        : 'bg-[#19325A] border-[#19325A] text-white shadow-xs'
+                      : isTetTheme
+                        ? 'bg-[#88140F]/70 border-[#E5B856]/55 text-[#FFFBEB] hover:bg-[#9D1A14]'
+                        : 'bg-white border-[#D6C7AC] text-[#162B4D] hover:bg-[#FAF3E4]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{tool.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {savedShareLink && (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(savedShareLink);
+                  setCopiedLink(true);
+                  window.setTimeout(() => setCopiedLink(false), 1800);
+                }}
+                className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFF8E6] border border-[#E5B856] text-[#7B110D] text-xs font-bold cursor-pointer"
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedLink ? 'Đã chép link HS' : 'Chép link HS'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {notice && (
+        <div
+          className={`px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 ${
+            notice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : 'bg-rose-50 border-rose-300 text-rose-950'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-xs font-bold underline cursor-pointer shrink-0"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {/* Selected Pin Quick Inspector */}
+      {selectedPin && (
+        <div className="rounded-2xl bg-indigo-50/90 border border-indigo-200 p-3.5 flex flex-wrap items-end gap-3">
+          <div className="min-w-[110px]">
+            <label className="block text-[10px] font-extrabold uppercase text-indigo-900 mb-1">
+              Mã câu
+            </label>
+            <input
+              type="text"
+              value={selectedPin.questionCode}
+              onChange={(e) => updatePin(selectedPin.pinId, { questionCode: e.target.value })}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold text-[#162B4D]"
+            />
+          </div>
+
+          <div className="min-w-[120px]">
+            <label className="block text-[10px] font-extrabold uppercase text-indigo-900 mb-1">
+              Loại ô
+            </label>
+            <select
+              value={selectedPin.type}
+              onChange={(e) => {
+                const nextType = e.target.value as WorkbookInteractivePinType;
+                updatePin(selectedPin.pinId, {
+                  type: nextType,
+                  answerKey:
+                    nextType === 'circle_abcd'
+                      ? 'A'
+                      : nextType === 'box_tf'
+                        ? [true, false, true, false]
+                        : '',
+                });
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold text-[#162B4D]"
+            >
+              <option value="circle_abcd">TN (A/B/C/D)</option>
+              <option value="box_tf">Đúng/Sai (a-d)</option>
+              <option value="work_photo">Ảnh bài làm + Đáp số</option>
+            </select>
+          </div>
+
+          <div className="w-20">
+            <label className="block text-[10px] font-extrabold uppercase text-indigo-900 mb-1">
+              Điểm
+            </label>
+            <input
+              type="number"
+              step="0.25"
+              min="0"
+              value={selectedPin.points ?? 0.25}
+              onChange={(e) =>
+                updatePin(selectedPin.pinId, { points: Number(e.target.value) || 0 })
+              }
+              className="w-full px-2 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold tabular-nums"
+            />
+          </div>
+
+          <div className="flex-1 min-w-[200px]">
+            <label className="block text-[10px] font-extrabold uppercase text-indigo-900 mb-1">
+              Đáp án chuẩn ({selectedPin.type === 'box_tf' ? 'a/b/c/d' : selectedPin.questionCode})
+            </label>
+            {selectedPin.type === 'circle_abcd' ? (
+              <div className="flex items-center gap-1.5">
+                {(['A', 'B', 'C', 'D'] as const).map((ltr) => (
+                  <button
+                    key={ltr}
+                    type="button"
+                    onClick={() => updatePin(selectedPin.pinId, { answerKey: ltr })}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-black cursor-pointer ${
+                      String(selectedPin.answerKey || '').toUpperCase() === ltr
+                        ? 'bg-[#19325A] border-[#19325A] text-white'
+                        : 'bg-white border-indigo-200 text-[#162B4D]'
+                    }`}
+                  >
+                    {ltr}
+                  </button>
+                ))}
+              </div>
+            ) : selectedPin.type === 'box_tf' ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['a', 'b', 'c', 'd'] as const).map((lbl, idx) => {
+                  const arr = parseTfAnswerKey(selectedPin.answerKey || '');
+                  const cur = arr[idx];
+                  return (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => {
+                        const next = [...arr];
+                        next[idx] = !cur;
+                        updatePin(selectedPin.pinId, { answerKey: next });
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg border text-xs font-black cursor-pointer ${
+                        cur
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-rose-50 border-rose-300 text-rose-800'
+                      }`}
+                    >
+                      {lbl}) {cur ? 'Đ' : 'S'}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={typeof selectedPin.answerKey === 'string' ? selectedPin.answerKey : ''}
+                onChange={(e) => updatePin(selectedPin.pinId, { answerKey: e.target.value })}
+                placeholder="Đáp số chuẩn (để trống nếu chấm tay)"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold"
+              />
+            )}
+          </div>
+
+          <div className="text-[11px] font-mono text-indigo-800 tabular-nums">
+            x:{selectedPin.xPct}% y:{selectedPin.yPct}% ({selectedPin.wPct}×{selectedPin.hPct}%)
+          </div>
+
+          <button
+            type="button"
+            onClick={() => deletePin(selectedPin.pinId)}
+            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Xóa ô</span>
+          </button>
+        </div>
+      )}
+
+      {/* 2-Page Spiral Notebook Spread (Desktop >=1024px) / 1-Column Vertical (Mobile <1024px) */}
+      <div
+        className={`relative rounded-[22px] p-2 sm:p-3 lg:p-3.5 ${
+          isTetTheme
+            ? 'tet-workbook-bezel'
+            : 'bg-[#19325A] shadow-[0_24px_56px_-18px_rgba(32,20,8,0.5)] border-2 border-[#C7A14A]/55'
+        }`}
+      >
+        <div
+          className={`grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_32px_minmax(0,1fr)] items-stretch rounded-[14px] overflow-hidden border ${
+            isTetTheme
+              ? 'border-[#E6C577] bg-[#8E140F]'
+              : 'border-[#C7B390] bg-[#FAF3E4]'
+          }`}
+        >
+          {/* Left Page */}
+          <section
+            className={`min-w-0 space-y-3 ${
+              isTetTheme ? 'tet-workbook-page' : 'bg-[#FFFDF7] p-3 sm:p-5'
+            }`}
+          >
+            {isTetTheme && (
+              <TetWorkbookPageHeader leftText={`Tài liệu Vật Lí ${grade} · ${semester}`} />
+            )}
+            <div className="p-3 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
+                <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#6B5439]">
+                  TRANG TRÁI · TRANG {leftPage}/{totalPages}
+                </span>
+                {loadingPdf && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D4ED8]">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Đang tải PDF...
+                  </span>
+                )}
+              </div>
+
+              <InteractivePdfPageCanvas
+                pageNumber={leftPage}
+                totalPages={totalPages}
+                pdfHandle={pdfHandle}
+                fallbackPdfUrl={pdfUrlInput && !pdfUrlInput.startsWith('docx://') ? pdfUrlInput : null}
+                pins={pins}
+                role="teacher"
+                activeTool={activeTool}
+                selectedPinId={selectedPinId}
+                onSelectPin={setSelectedPinId}
+                onCreatePin={(pin) => setPins((prev) => [...prev, pin])}
+                onUpdatePin={updatePin}
+                onDeletePin={deletePin}
+                onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
+                extractedQuestions={extractedQuestions}
+                questionImagesMap={questionImagesMap}
+                isTetTheme={isTetTheme}
+              />
+            </div>
+          </section>
+
+          {/* Center Spiral Wire Spine (hidden on mobile/tablet < 1024px) */}
+          {isTetTheme ? (
+            <TetWorkbookSpine />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="hidden lg:flex flex-col items-center justify-between py-4 bg-gradient-to-r from-[#DCD0B8] via-[#BFA987] to-[#DCD0B8] border-x border-[#B5A07D]/60 select-none"
+            >
+              {Array.from({ length: 18 }).map((_, idx) => (
+                <div key={idx} className="relative w-full flex items-center justify-center h-5">
+                  <span className="w-1.5 h-2 rounded-full bg-[#4A3621]/55 -ml-0.5" />
+                  <span className="w-7 h-2 rounded-full border border-[#64748B] bg-gradient-to-b from-[#F8FAFC] via-[#94A3B8] to-[#CBD5E1] shadow-2xs mx-[-3px]" />
+                  <span className="w-1.5 h-2 rounded-full bg-[#4A3621]/55 -mr-0.5" />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Right Page */}
+          <section
+            className={`min-w-0 border-t lg:border-t-0 space-y-3 ${
+              isTetTheme
+                ? 'tet-workbook-page border-[#E7CFA0]'
+                : 'bg-[#FFFDF7] border-[#D8CBB2] p-3 sm:p-5'
+            }`}
+          >
+            {isTetTheme && (
+              <TetWorkbookPageHeader leftText={`Tài liệu Vật Lí ${grade} · ${semester}`} />
+            )}
+            <div className="p-3 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
+                <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#6B5439]">
+                  TRANG PHẢI ·{' '}
+                  {rightPage <= totalPages ? `TRANG ${rightPage}/${totalPages}` : 'KẾT THÚC PHẦN'}
+                </span>
+                <span className="text-[11px] font-bold text-[#19325A] tabular-nums">
+                  Cặp trang {leftPage}–{Math.min(rightPage, totalPages)}
+                </span>
+              </div>
+
+              <InteractivePdfPageCanvas
+                pageNumber={rightPage}
+                totalPages={totalPages}
+                pdfHandle={pdfHandle}
+                fallbackPdfUrl={pdfUrlInput && !pdfUrlInput.startsWith('docx://') ? pdfUrlInput : null}
+                pins={pins}
+                role="teacher"
+                activeTool={activeTool}
+                selectedPinId={selectedPinId}
+                onSelectPin={setSelectedPinId}
+                onCreatePin={(pin) => setPins((prev) => [...prev, pin])}
+                onUpdatePin={updatePin}
+                onDeletePin={deletePin}
+                onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
+                extractedQuestions={extractedQuestions}
+                questionImagesMap={questionImagesMap}
+                isTetTheme={isTetTheme}
+              />
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Pairwise Page Flip Footer */}
+      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+        <button
+          type="button"
+          disabled={!canGoPrev}
+          onClick={() => setPairStartPage((p) => Math.max(1, p - 2))}
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#DFCFAF] bg-[#FFFDF7] hover:bg-[#FAF3E4] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer"
+        >
+          <ChevronLeft className="w-4 h-4" />
+          <span>Cặp trang trước</span>
+        </button>
+
+        <span className="px-3 py-1.5 rounded-full bg-[#FFFDF7] border border-[#DFCFAF] text-xs font-black text-[#19325A] tabular-nums">
+          Trang {leftPage}
+          {rightPage <= totalPages ? `–${rightPage}` : ''} / {totalPages}
+        </span>
+
+        <button
+          type="button"
+          disabled={!canGoNextDesktop && !canGoNextMobile}
+          onClick={() =>
+            setPairStartPage((p) => (p + 2 <= totalPages ? p + 2 : Math.min(totalPages, p + 1)))
+          }
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#DFCFAF] bg-[#FFFDF7] hover:bg-[#FAF3E4] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer"
+        >
+          <span>Cặp trang sau</span>
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Mobile Teacher Admin Menu Drawer (< 768px) */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex justify-end md:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu quản trị giáo viên"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs h-full bg-[#FFFDF7] border-l border-[#DFCFAF] shadow-2xl p-4 flex flex-col gap-4 overflow-y-auto"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[#EFE3CE]">
+              <span className="text-sm font-black text-[#19325A]">Menu Quản trị GV</span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl hover:bg-[#FAF3E4] text-[#4A2611] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {renderAdminActionButtons(true)}
+
+            <div className="pt-2 border-t border-[#EFE3CE] space-y-2">
+              <label className="block text-xs font-bold text-[#5B4B3A]">
+                Giao cho lớp (tùy chọn)
+              </label>
+              <select
+                value={selectedClassId}
+                onChange={(e) => setSelectedClassId(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-bold"
+              >
+                <option value="">Tất cả học sinh có link</option>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.joinCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Teacher Student-Perspective Preview Modal (Zero DB Writes) */}
+      {showStudentPreview && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs overflow-y-auto p-2 sm:p-5"
+          onClick={() => setShowStudentPreview(false)}
+        >
+          <div
+            className="max-w-6xl mx-auto rounded-2xl bg-[#FFFDF7] border-2 border-[#E2BA64] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-[#7B110D] text-[#FFFDF5] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
+                <Eye className="w-4 h-4 text-[#FDE68A]" />
+                <span>Chế độ Xem thử góc nhìn Học sinh (Chỉ xem · Không ghi DB)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStudentPreview(false)}
+                className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-extrabold cursor-pointer"
+              >
+                Đóng xem thử
+              </button>
+            </div>
+            <div className="p-3 sm:p-5">
+              <StudentWorkbookPdfPartRunner
+                part={previewPart}
+                linkedQuestions={extractedQuestions}
+                studentKey={`preview_${teacherId}`}
+                studentName="Học sinh xem thử"
+                isTeacherPreview={true}
+                onBackToWorkbookBank={() => setShowStudentPreview(false)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ZoomableMediaModal
+        src={zoomMedia?.src || null}
+        title={zoomMedia?.title}
+        onClose={() => setZoomMedia(null)}
+      />
+    </div>
+  );
+}

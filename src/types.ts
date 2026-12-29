@@ -715,6 +715,7 @@ export interface StudentWorkbookDoc {
 
 export interface WorkbookAssignment {
   id: string;
+  assignmentId?: string;
   teacherId: string;
   bookId: string;
   title: string;
@@ -732,6 +733,7 @@ export interface WorkbookAssignment {
   fromCode?: string;
   toCode?: string;
   questionIds: string[];
+  dueAt?: string;
   deadlineAtIso?: string;
   note?: string;
   isPublished: boolean;
@@ -747,10 +749,13 @@ export interface WorkbookQuestionOutcomeSummary {
   updatedAtIso: string;
 }
 
+export type WorkbookConductLevel = 'good' | 'slow_weak' | 'poor_conduct';
+
 export interface WorkbookProgressSummary {
   id: string;
   teacherId: string;
   bookId: string;
+  assignmentId?: string;
   studentUid: string;
   studentName: string;
   studentCode?: string;
@@ -770,6 +775,11 @@ export interface WorkbookProgressSummary {
   totalCorrect: number;
   totalEarnedPoints: number;
   totalPossiblePoints: number;
+  unansweredQuestionIds?: string[];
+  wrongQuestionIds?: string[];
+  conductLevel?: WorkbookConductLevel;
+  conductReasons?: string[];
+  awayCount?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -786,6 +796,50 @@ export interface WorkbookDeepLinkParams {
 export type WorkbookPdfPartAttemptMode = 'unlimited' | 'once';
 export type WorkbookPdfSubmissionStatus = 'draft' | 'submitted';
 
+export type WorkbookInteractivePinType = 'circle_abcd' | 'box_tf' | 'work_photo';
+
+export interface WorkbookInteractivePin {
+  pinId: string;
+  questionCode: string;
+  page: number;
+  type: WorkbookInteractivePinType;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  points?: number;
+  answerKey?: string | boolean[];
+  unit?: string;
+}
+
+export interface WorkbookInteractivePdfMeta {
+  fileName?: string;
+  pdfUrl?: string;
+  pdfDataUrl?: string;
+  totalPages: number;
+  pageAspectRatio?: number;
+}
+
+export interface WorkbookInteractivePackageJson {
+  schemaVersion: 1;
+  partId: string;
+  assignId?: string;
+  title: string;
+  grade?: string;
+  semester?: string;
+  chapter?: string;
+  dueAt?: string;
+  sourceFileType?: 'pdf' | 'docx';
+  questionImagesMap?: Record<string, string>;
+  extractedQuestions?: WorkbookQuestion[];
+  pdfMeta: WorkbookInteractivePdfMeta;
+  pins: WorkbookInteractivePin[];
+  answerKey: Record<string, string | boolean[]>;
+  mode: WorkbookAssignmentMode;
+  attemptMode: WorkbookPdfPartAttemptMode;
+  updatedAtIso?: string;
+}
+
 export interface WorkbookPdfPart {
   partId: string;
   teacherId: string;
@@ -799,10 +853,17 @@ export interface WorkbookPdfPart {
   totalPages: number;
   mode: WorkbookAssignmentMode;
   attemptMode: WorkbookPdfPartAttemptMode;
+  sourceFileType?: 'pdf' | 'docx';
+  questionImagesMap?: Record<string, string>;
+  extractedQuestions?: WorkbookQuestion[];
   linkedQuestionIds?: string[];
+  pins?: WorkbookInteractivePin[];
+  answerKey?: Record<string, string | boolean[]>;
+  pdfMeta?: WorkbookInteractivePdfMeta;
   classId?: string;
   className?: string;
   classJoinCode?: string;
+  dueAt?: string;
   deadlineAtIso?: string;
   note?: string;
   isPublished: boolean;
@@ -818,6 +879,7 @@ export interface WorkbookPdfSubmission {
   studentCode?: string;
   classJoinCode?: string;
   partTitle?: string;
+  assignmentId?: string;
   mode: WorkbookAssignmentMode;
   attemptMode: WorkbookPdfPartAttemptMode;
   status: WorkbookPdfSubmissionStatus;
@@ -827,6 +889,11 @@ export interface WorkbookPdfSubmission {
   correctCount?: number;
   answeredCount?: number;
   totalQuestions?: number;
+  unansweredQuestionIds?: string[];
+  wrongQuestionIds?: string[];
+  conductLevel?: WorkbookConductLevel;
+  conductReasons?: string[];
+  awayCount?: number;
   answers?: Record<string, WorkbookAnswerRecord>;
   textNote?: string;
   workImageUrls?: string[];
@@ -846,6 +913,7 @@ export interface WorkbookPdfProgressSummary {
   studentCode?: string;
   classJoinCode?: string;
   partTitle?: string;
+  assignmentId?: string;
   mode: WorkbookAssignmentMode;
   attemptMode: WorkbookPdfPartAttemptMode;
   status: WorkbookPdfSubmissionStatus;
@@ -855,6 +923,11 @@ export interface WorkbookPdfProgressSummary {
   correctCount?: number;
   answeredCount?: number;
   totalQuestions?: number;
+  unansweredQuestionIds?: string[];
+  wrongQuestionIds?: string[];
+  conductLevel?: WorkbookConductLevel;
+  conductReasons?: string[];
+  awayCount?: number;
   workImageCount?: number;
   workImageUrls?: string[];
   textNote?: string;
@@ -872,7 +945,12 @@ export interface WorkbookPdfProgressSummary {
 export type GradeKey = '10' | '11' | '12';
 export type GradeTrackId = 'VL10_2026_2027' | 'VL11_2026_2027' | 'VL12_2026_2027';
 export type DiagnosticStatus = 'locked' | 'in_progress' | 'completed';
-export type CompetencyFlag = 'diagnostic_pending' | 'xp_high_rank_low' | 'behind_track';
+export type CompetencyFlag =
+  | 'diagnostic_pending'
+  | 'xp_high_rank_low'
+  | 'behind_track'
+  | 'low_mastery'
+  | 'poor_conduct';
 
 export interface CurriculumNode {
   nodeId: string;

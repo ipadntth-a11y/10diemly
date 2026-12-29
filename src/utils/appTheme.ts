@@ -61,7 +61,8 @@ export const APP_THEME_CATALOG: Record<AppThemeMode, AppThemeMeta> = {
     name: 'Tết Nguyên Đán',
     shortLabel: 'Tết',
     tagline: 'Mừng Xuân Đinh Mùi 2027 · Đỏ sơn mài · Vàng kim',
-    description: 'Thanh menu sơn mài đỏ son #6E0C0C, nền kem giấy dó #FFF9E9, khung ảnh viền vàng kim, đèn lồng, hoa đào, bao lì xì cùng trọn bộ khung & trang phục Avatar Tết (tóc, áo, mắt, phụ kiện).',
+    description:
+      'Thanh menu sơn mài đỏ son #6E0C0C, nền kem giấy dó #FFF9E9, Sổ lò xo 2 trang Vở Bài Tập Vật Lí giao diện Tết (bìa đỏ gáy xoắn đồng, đèn lồng, lì xì XP), khung ảnh viền vàng kim, hoa đào nở cùng trọn bộ Avatar Tết.',
     swatches: ['#6E0C0C', '#D9A842', '#FFF9E9'],
     canvasHex: '#FFF9E9',
     giftBoxName: 'Bao lì xì may mắn',

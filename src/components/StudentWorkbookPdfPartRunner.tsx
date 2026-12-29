@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Camera,
@@ -7,24 +8,31 @@ import {
   ChevronRight,
   Clock,
   ExternalLink,
+  FileJson,
   FileText,
+  FileUp,
   Image as ImageIcon,
   Loader2,
   Lock,
+  MessageSquare,
   Save,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  ZoomIn,
 } from 'lucide-react';
 import type { ChangeEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAppTheme } from '../contexts/AppThemeContext';
 import {
   buildDriveBatchName,
   buildEssayDriveFileName,
   isRemoteHttpUrl,
   uploadEssayPhotoToDrive,
 } from '../services/driveUploadService';
+import { sendDirectMessage } from '../services/feedbackChatService';
 import {
   loadStudentPdfSubmission,
   saveStudentPdfSubmission,
@@ -32,12 +40,27 @@ import {
 import type {
   ClassRoster,
   WorkbookAnswerRecord,
+  WorkbookInteractivePin,
   WorkbookPdfPart,
   WorkbookPdfSubmission,
   WorkbookPdfSubmissionStatus,
   WorkbookQuestion,
 } from '../types';
+import { evaluateWorkbookConductAndAlerts } from '../utils/competencyTrack';
 import { compressPhotoForDrive } from '../utils/imageUtils';
+import {
+  gradeInteractivePin,
+  parseInteractiveWorkbookPackageJson,
+} from '../utils/interactiveWorkbookPackage';
+import {
+  awardXPAndUpdateStreak,
+  type StudentRewardState,
+} from '../utils/mysteryRewards';
+import {
+  fileToDataUrl,
+  loadPdfFromSource,
+  type LoadedPdfHandle,
+} from '../utils/pdfPageRenderer';
 import {
   buildWorkbookAnswerRecord,
   computeWorkbookSummary,
@@ -45,7 +68,17 @@ import {
   type WorkbookResponseInput,
 } from '../utils/workbookGrading';
 import { resolveEmbeddablePdfUrl } from '../utils/workbookParser';
+import { InteractivePdfPageCanvas } from './InteractivePdfPageCanvas';
+import { StudentChatDrawerModal, type StudentChatContext } from './StudentChatDrawerModal';
+import {
+  SaveToTetThemeButton,
+  TetWorkbookLanternsOverlay,
+  TetWorkbookLuckyEnvelopeBadge,
+  TetWorkbookPageHeader,
+  TetWorkbookSpine,
+} from './TetWorkbookChrome';
 import { WorkbookQuestionCard } from './WorkbookQuestionCard';
+import { ZoomableMediaModal } from './ZoomableMediaModal';
 
 interface StudentWorkbookPdfPartRunnerProps {
   part: WorkbookPdfPart;
@@ -56,9 +89,14 @@ interface StudentWorkbookPdfPartRunnerProps {
   studentCode?: string;
   classJoinCode?: string;
   activeClassRoster?: ClassRoster | null;
+  boundTeacherId?: string | null;
   isGuestMode?: boolean;
   isTeacherPreview?: boolean;
+  rewardState?: StudentRewardState;
+  onWorkbookXpAwarded?: (nextState: StudentRewardState) => void;
+  onWrongQuestionsEnqueued?: (questionCodes: string[]) => void;
   onSubmissionSaved?: (sub: WorkbookPdfSubmission) => void;
+  onPartLoadedFromJson?: (part: WorkbookPdfPart) => void;
   onBackToWorkbookBank: () => void;
 }
 
@@ -97,12 +135,20 @@ export function StudentWorkbookPdfPartRunner({
   studentCode,
   classJoinCode,
   activeClassRoster,
+  boundTeacherId,
   isGuestMode = false,
   isTeacherPreview = false,
+  rewardState,
+  onWorkbookXpAwarded,
+  onWrongQuestionsEnqueued,
   onSubmissionSaved,
+  onPartLoadedFromJson,
   onBackToWorkbookBank,
 }: StudentWorkbookPdfPartRunnerProps) {
-  const [currentPage, setCurrentPage] = useState<number>(1);
+  const { effectiveTheme } = useAppTheme();
+  const isTet = effectiveTheme === 'tet';
+
+  const [pairStartPage, setPairStartPage] = useState<number>(1);
   const [loading, setLoading] = useState<boolean>(true);
   const [submission, setSubmission] = useState<WorkbookPdfSubmission | null>(null);
   const [textNote, setTextNote] = useState<string>('');
@@ -110,12 +156,34 @@ export function StudentWorkbookPdfPartRunner({
   const [answersMap, setAnswersMap] = useState<Record<string, WorkbookAnswerRecord>>({});
   const [draftInputs, setDraftInputs] = useState<Record<string, WorkbookResponseInput>>({});
   const [uploadingPhoto, setUploadingPhoto] = useState<boolean>(false);
+  const [uploadingPinId, setUploadingPinId] = useState<string | null>(null);
   const [savingStatus, setSavingStatus] = useState<WorkbookPdfSubmissionStatus | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
+  const [zoomMedia, setZoomMedia] = useState<{ src: string; title: string } | null>(null);
+  const [awayCount, setAwayCount] = useState<number>(0);
+  const [conductBannerDismissed, setConductBannerDismissed] = useState<boolean>(false);
+  const [poorOverlayDismissed, setPoorOverlayDismissed] = useState<boolean>(false);
+
+  const [pdfHandle, setPdfHandle] = useState<LoadedPdfHandle | null>(null);
+  const [loadingPdf, setLoadingPdf] = useState<boolean>(false);
+  const [overridePdfDataUrl, setOverridePdfDataUrl] = useState<string>('');
+  const [detectedTotalPages, setDetectedTotalPages] = useState<number>(part.totalPages || 1);
+
+  const [chatState, setChatState] = useState<{
+    open: boolean;
+    context?: StudentChatContext;
+  }>({ open: false });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const localPdfInputRef = useRef<HTMLInputElement | null>(null);
   const questionPhotoTargetRef = useRef<string | null>(null);
+  const pinPhotoTargetRef = useRef<WorkbookInteractivePin | null>(null);
+
+  const pins = useMemo(() => part.pins || [], [part.pins]);
+  const hasInteractivePins = pins.length > 0;
+  const hasExtractedDocx = Boolean(part.extractedQuestions && part.extractedQuestions.length > 0);
+  const totalPages = Math.max(1, detectedTotalPages || part.totalPages || 1);
 
   const isLocked =
     part.attemptMode === 'once' && submission?.status === 'submitted';
@@ -123,18 +191,67 @@ export function StudentWorkbookPdfPartRunner({
     part.mode === 'practice' || submission?.status === 'submitted';
 
   useEffect(() => {
-    setCurrentPage(1);
+    setPairStartPage(1);
     setNotice(null);
-  }, [part.partId]);
+    setOverridePdfDataUrl('');
+    setDetectedTotalPages(part.totalPages || 1);
+    setConductBannerDismissed(false);
+    setPoorOverlayDismissed(false);
+  }, [part.partId, part.totalPages]);
+
+  // Load PDF handle (dataUrl from .json / override OR part.pdfUrl via pdfjs-dist)
+  useEffect(() => {
+    let active = true;
+    let handleToCleanup: LoadedPdfHandle | null = null;
+    async function openPdf() {
+      const dataUrlSource = overridePdfDataUrl || part.pdfMeta?.pdfDataUrl || '';
+      const urlSource = (part.pdfUrl || part.pdfMeta?.pdfUrl || '').trim();
+      if (!dataUrlSource && !urlSource) {
+        setPdfHandle(null);
+        return;
+      }
+      setLoadingPdf(true);
+      try {
+        const handle = await loadPdfFromSource(
+          dataUrlSource ? { dataUrl: dataUrlSource } : { url: urlSource }
+        );
+        if (!active) {
+          await handle.destroy();
+          return;
+        }
+        handleToCleanup = handle;
+        setPdfHandle(handle);
+        setDetectedTotalPages(handle.numPages);
+      } catch {
+        if (!active) return;
+        setPdfHandle(null);
+      } finally {
+        if (active) setLoadingPdf(false);
+      }
+    }
+    void openPdf();
+    return () => {
+      active = false;
+      if (handleToCleanup) {
+        void handleToCleanup.destroy();
+      }
+    };
+  }, [part.partId, part.pdfUrl, part.pdfMeta?.pdfDataUrl, part.pdfMeta?.pdfUrl, overridePdfDataUrl]);
 
   useEffect(() => {
     let active = true;
     async function load() {
       setLoading(true);
-      const localSub = loadLocalPdfSubmission(studentKey, part.partId);
+      const localSub = isTeacherPreview ? null : loadLocalPdfSubmission(studentKey, part.partId);
       let resolved: WorkbookPdfSubmission | null = localSub;
 
-      if (studentUid && !isGuestMode && !isTeacherPreview) {
+      if (
+        studentUid &&
+        !isGuestMode &&
+        !isTeacherPreview &&
+        part.teacherId &&
+        part.teacherId !== 'local_json'
+      ) {
         try {
           const cloudSub = await loadStudentPdfSubmission(studentUid, part.partId);
           if (cloudSub) {
@@ -148,6 +265,7 @@ export function StudentWorkbookPdfPartRunner({
 
       if (!active) return;
       setSubmission(resolved);
+      setAwayCount(resolved?.awayCount || 0);
       setTextNote(resolved?.textNote || '');
       setWorkImageUrls(resolved?.workImageUrls || []);
       const loadedAnswers = resolved?.answers || {};
@@ -170,11 +288,23 @@ export function StudentWorkbookPdfPartRunner({
     return () => {
       active = false;
     };
-  }, [part.partId, studentUid, studentKey, isGuestMode, isTeacherPreview]);
+  }, [part.partId, part.teacherId, studentUid, studentKey, isGuestMode, isTeacherPreview]);
+
+  // Track visibility transitions for conduct monitoring (strictly skipped in Teacher Preview or after locked)
+  useEffect(() => {
+    if (isTeacherPreview || isLocked) return;
+    const handleVisibility = () => {
+      if (document.hidden) {
+        setAwayCount((prev) => prev + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [isTeacherPreview, isLocked]);
 
   const embedUrl = useMemo(
-    () => resolveEmbeddablePdfUrl(part.pdfUrl, currentPage),
-    [part.pdfUrl, currentPage]
+    () => resolveEmbeddablePdfUrl(part.pdfUrl || part.pdfMeta?.pdfUrl || '', pairStartPage),
+    [part.pdfUrl, part.pdfMeta?.pdfUrl, pairStartPage]
   );
 
   const updateDraft = useCallback(
@@ -189,6 +319,38 @@ export function StudentWorkbookPdfPartRunner({
       }));
     },
     [isLocked]
+  );
+
+  const handleStudentUpdatePin = useCallback(
+    (pin: WorkbookInteractivePin, patch: Partial<WorkbookAnswerRecord>) => {
+      if (isLocked) return;
+      setAnswersMap((prev) => {
+        const existing = prev[pin.pinId] || prev[pin.questionCode];
+        const merged: WorkbookAnswerRecord = {
+          ...(existing || {}),
+          ...patch,
+          questionId: pin.pinId,
+          type:
+            pin.type === 'circle_abcd' ? 'TN' : pin.type === 'box_tf' ? 'DS' : 'TLN',
+          mode: part.mode,
+          isCorrect: false,
+          earnedPoints: 0,
+          maxPoints: pin.points ?? (pin.type === 'circle_abcd' ? 0.25 : 1),
+          updatedAtIso: new Date().toISOString(),
+        };
+        const g = gradeInteractivePin(pin, merged, part.answerKey);
+        merged.isCorrect = g.isCorrect;
+        merged.isPartial = g.isPartial;
+        merged.needsTeacherReview = g.needsTeacherReview;
+        merged.earnedPoints = g.earnedPoints;
+        merged.maxPoints = g.possiblePoints;
+        return {
+          ...prev,
+          [pin.pinId]: merged,
+        };
+      });
+    },
+    [isLocked, part.mode, part.answerKey]
   );
 
   const computeAnswersAndStats = useCallback(
@@ -210,20 +372,98 @@ export function StudentWorkbookPdfPartRunner({
         }
       });
 
-      const summary =
-        linkedQuestions.length > 0
-          ? computeWorkbookSummary(linkedQuestions, nextAnswers)
-          : null;
+      let earned = 0;
+      let possible = 0;
+      let correctCount = 0;
+      let answeredCount = 0;
+      let totalQuestions = 0;
+      const unansweredQuestionIds: string[] = [];
+      const wrongQuestionIds: string[] = [];
+
+      if (pins.length > 0) {
+        pins.forEach((pin) => {
+          const rec = nextAnswers[pin.pinId] || nextAnswers[pin.questionCode];
+          const g = gradeInteractivePin(pin, rec, part.answerKey);
+          totalQuestions += 1;
+          possible += g.possiblePoints;
+          if (g.isAnswered) {
+            answeredCount += 1;
+            earned += g.earnedPoints;
+            if (g.isCorrect) {
+              correctCount += 1;
+            } else if (!g.needsTeacherReview) {
+              wrongQuestionIds.push(pin.questionCode);
+            }
+            nextAnswers[pin.pinId] = {
+              ...(rec || {}),
+              questionId: pin.pinId,
+              type:
+                pin.type === 'circle_abcd' ? 'TN' : pin.type === 'box_tf' ? 'DS' : 'TLN',
+              mode: part.mode,
+              isCorrect: g.isCorrect,
+              isPartial: g.isPartial,
+              needsTeacherReview: g.needsTeacherReview,
+              earnedPoints: g.earnedPoints,
+              maxPoints: g.possiblePoints,
+              updatedAtIso: new Date().toISOString(),
+            };
+          } else {
+            unansweredQuestionIds.push(pin.questionCode);
+          }
+        });
+      }
+
+      if (linkedQuestions.length > 0) {
+        const summary = computeWorkbookSummary(linkedQuestions, nextAnswers);
+        totalQuestions += summary.totalQuestions;
+        possible += summary.totalPossiblePoints;
+        earned += summary.totalEarnedPoints;
+        correctCount += summary.totalCorrect;
+        answeredCount += summary.totalAnswered;
+        linkedQuestions.forEach((q) => {
+          const rec = nextAnswers[q.id];
+          if (!rec) {
+            unansweredQuestionIds.push(q.id);
+          } else if (!rec.isCorrect && !rec.needsTeacherReview) {
+            wrongQuestionIds.push(q.id);
+          }
+        });
+      }
+
+      const roundedEarned = Math.round(earned * 100) / 100;
+      const roundedPossible = Math.round(possible * 100) / 100;
       const accuracyPct =
-        summary && summary.totalPossiblePoints > 0
-          ? Math.round((summary.totalEarnedPoints / summary.totalPossiblePoints) * 1000) / 10
-          : summary && summary.totalQuestions > 0
-            ? Math.round((summary.totalCorrect / summary.totalQuestions) * 1000) / 10
+        totalQuestions > 0
+          ? Math.round((correctCount / totalQuestions) * 1000) / 10
+          : roundedPossible > 0
+            ? Math.round((roundedEarned / roundedPossible) * 1000) / 10
             : undefined;
 
-      return { nextAnswers, summary, accuracyPct };
+      return {
+        nextAnswers,
+        hasStructured: totalQuestions > 0,
+        unansweredQuestionIds: Array.from(new Set(unansweredQuestionIds)),
+        wrongQuestionIds: Array.from(new Set(wrongQuestionIds)),
+        summary: {
+          totalEarnedPoints: roundedEarned,
+          totalPossiblePoints: roundedPossible,
+          totalCorrect: correctCount,
+          totalAnswered: answeredCount,
+          totalQuestions,
+        },
+        accuracyPct,
+      };
     },
-    [draftInputs, answersMap, linkedQuestions, part.assignId, part.partId, part.mode]
+    [
+      draftInputs,
+      answersMap,
+      linkedQuestions,
+      pins,
+      part.assignId,
+      part.partId,
+      part.mode,
+      part.answerKey,
+    ]
   );
 
   const handleSavePart = useCallback(
@@ -236,28 +476,86 @@ export function StudentWorkbookPdfPartRunner({
         return;
       }
 
-      const { nextAnswers, summary, accuracyPct } = computeAnswersAndStats();
+      const {
+        nextAnswers,
+        hasStructured,
+        summary,
+        accuracyPct,
+        unansweredQuestionIds,
+        wrongQuestionIds,
+      } = computeAnswersAndStats();
+
       if (nextStatus === 'submitted') {
         const hasNote = textNote.trim().length > 0;
         const hasImages = workImageUrls.length > 0;
-        const hasLinkedAnswers = (summary?.totalAnswered || 0) > 0;
-        if (!hasNote && !hasImages && !hasLinkedAnswers) {
+        const hasPinOrLinked = summary.totalAnswered > 0;
+        if (!hasNote && !hasImages && !hasPinOrLinked) {
           setNotice({
             type: 'error',
-            text: 'Em hãy tải ít nhất 1 ảnh bài làm, nhập ghi chú/đáp án, hoặc trả lời câu hỏi liên kết trước khi nộp phần này.',
+            text: 'Em hãy chọn đáp án trên phiếu, tải ảnh bài làm, hoặc nhập ghi chú trước khi nộp phần này.',
           });
           return;
         }
       }
 
+      const submittedAtIso =
+        nextStatus === 'submitted'
+          ? submission?.submittedAtIso || new Date().toISOString()
+          : submission?.submittedAtIso;
+
+      const conductEval = evaluateWorkbookConductAndAlerts({
+        totalQuestions: summary.totalQuestions,
+        answeredCount: summary.totalAnswered,
+        correctCount: summary.totalCorrect,
+        unansweredCount: unansweredQuestionIds.length,
+        wrongCount: wrongQuestionIds.length,
+        status: nextStatus,
+        dueAtIso: part.dueAt || part.deadlineAtIso,
+        submittedAtIso,
+        awayCount,
+      });
+
+      // Strict read-only Teacher Preview: simulate UI only, ZERO DB or localStorage writes
+      if (isTeacherPreview) {
+        setAnswersMap(nextAnswers);
+        setSubmission({
+          partId: part.partId,
+          teacherId: part.teacherId,
+          studentId: 'teacher_preview',
+          studentName: 'Xem thử (GV)',
+          partTitle: part.title,
+          mode: part.mode,
+          attemptMode: part.attemptMode,
+          status: nextStatus,
+          ...(hasStructured
+            ? {
+                accuracyPct,
+                correctCount: summary.totalCorrect,
+                answeredCount: summary.totalAnswered,
+                totalQuestions: summary.totalQuestions,
+                unansweredQuestionIds,
+                wrongQuestionIds,
+                answers: nextAnswers,
+              }
+            : {}),
+          conductLevel: conductEval.conductLevel,
+          conductReasons: conductEval.conductReasons,
+          awayCount,
+          ...(submittedAtIso ? { submittedAtIso } : {}),
+        });
+        setNotice({
+          type: 'success',
+          text:
+            nextStatus === 'draft'
+              ? `[Xem thử GV] Đã thử lưu nháp "${part.title}" (không ghi dữ liệu).`
+              : `[Xem thử GV] Đã thử nộp "${part.title}" (Đúng ${summary.totalCorrect}/${summary.totalQuestions} câu · không ghi dữ liệu).`,
+        });
+        return;
+      }
+
       setSavingStatus(nextStatus);
       setNotice(null);
       try {
-        const submittedAtIso =
-          nextStatus === 'submitted'
-            ? submission?.submittedAtIso || new Date().toISOString()
-            : submission?.submittedAtIso;
-
         const localPayload: WorkbookPdfSubmission = {
           partId: part.partId,
           teacherId: part.teacherId,
@@ -271,7 +569,7 @@ export function StudentWorkbookPdfPartRunner({
           mode: part.mode,
           attemptMode: part.attemptMode,
           status: nextStatus,
-          ...(summary
+          ...(hasStructured
             ? {
                 score: summary.totalEarnedPoints,
                 possiblePoints: summary.totalPossiblePoints,
@@ -279,9 +577,14 @@ export function StudentWorkbookPdfPartRunner({
                 correctCount: summary.totalCorrect,
                 answeredCount: summary.totalAnswered,
                 totalQuestions: summary.totalQuestions,
+                unansweredQuestionIds,
+                wrongQuestionIds,
                 answers: nextAnswers,
               }
             : {}),
+          conductLevel: conductEval.conductLevel,
+          conductReasons: conductEval.conductReasons,
+          awayCount,
           ...(textNote.trim() ? { textNote: textNote.trim() } : {}),
           ...(workImageUrls.length > 0 ? { workImageUrls } : {}),
           ...(typeof submission?.teacherScore === 'number'
@@ -296,7 +599,12 @@ export function StudentWorkbookPdfPartRunner({
         saveLocalPdfSubmission(studentKey, part.partId, localPayload);
 
         let savedResult = localPayload;
-        if (studentUid && !isGuestMode && !isTeacherPreview) {
+        if (
+          studentUid &&
+          !isGuestMode &&
+          part.teacherId &&
+          part.teacherId !== 'local_json'
+        ) {
           savedResult = await saveStudentPdfSubmission({
             studentId: studentUid,
             part,
@@ -304,13 +612,18 @@ export function StudentWorkbookPdfPartRunner({
             studentCode,
             classJoinCode: classJoinCode || activeClassRoster?.joinCode,
             status: nextStatus,
-            score: summary?.totalEarnedPoints,
-            possiblePoints: summary?.totalPossiblePoints,
+            score: hasStructured ? summary.totalEarnedPoints : undefined,
+            possiblePoints: hasStructured ? summary.totalPossiblePoints : undefined,
             accuracyPct,
-            correctCount: summary?.totalCorrect,
-            answeredCount: summary?.totalAnswered,
-            totalQuestions: summary?.totalQuestions,
-            answers: summary ? nextAnswers : undefined,
+            correctCount: hasStructured ? summary.totalCorrect : undefined,
+            answeredCount: hasStructured ? summary.totalAnswered : undefined,
+            totalQuestions: hasStructured ? summary.totalQuestions : undefined,
+            unansweredQuestionIds: hasStructured ? unansweredQuestionIds : undefined,
+            wrongQuestionIds: hasStructured ? wrongQuestionIds : undefined,
+            conductLevel: conductEval.conductLevel,
+            conductReasons: conductEval.conductReasons,
+            awayCount,
+            answers: hasStructured ? nextAnswers : undefined,
             textNote,
             workImageUrls,
             submittedAtIso,
@@ -322,14 +635,45 @@ export function StudentWorkbookPdfPartRunner({
         setSubmission(savedResult);
         onSubmissionSaved?.(savedResult);
 
+        let awardedXp = 0;
+        if (nextStatus === 'submitted' && onWorkbookXpAwarded) {
+          const xpDedupKey = `diem10_pdf_xp_awarded_${studentKey}_${part.partId}`;
+          let alreadyAwarded = false;
+          try {
+            alreadyAwarded = Boolean(localStorage.getItem(xpDedupKey));
+          } catch {
+            alreadyAwarded = false;
+          }
+          if (!alreadyAwarded) {
+            try {
+              const amount = Math.max(15, Math.min(80, summary.totalCorrect * 10 + 10));
+              const outcome = awardXPAndUpdateStreak({
+                studentKey,
+                amount,
+                source: part.mode === 'assessment' ? 'exam' : 'practice',
+                state: rewardState,
+              });
+              awardedXp = outcome.xpAwarded;
+              onWorkbookXpAwarded(outcome.state);
+              localStorage.setItem(xpDedupKey, new Date().toISOString());
+            } catch {
+              // non-blocking XP
+            }
+          }
+        }
+
+        if (nextStatus === 'submitted' && wrongQuestionIds.length > 0) {
+          onWrongQuestionsEnqueued?.(wrongQuestionIds);
+        }
+
         setNotice({
           type: 'success',
           text:
             nextStatus === 'draft'
               ? `Đã lưu bản nháp riêng cho "${part.title}".`
               : part.attemptMode === 'once'
-                ? `Đã nộp riêng phần "${part.title}" và khóa chỉnh sửa (1 lượt)!`
-                : `Đã nộp riêng phần "${part.title}" thành công!`,
+                ? `Đã nộp riêng phần "${part.title}" (Đúng ${summary.totalCorrect}/${summary.totalQuestions} câu · ${accuracyPct ?? 0}%${awardedXp > 0 ? ` · +${awardedXp} XP` : ''}) và khóa chỉnh sửa!`
+                : `Đã nộp riêng phần "${part.title}" (Đúng ${summary.totalCorrect}/${summary.totalQuestions} câu${awardedXp > 0 ? ` · +${awardedXp} XP` : ''}) thành công!`,
         });
       } catch (err) {
         setNotice({
@@ -349,6 +693,8 @@ export function StudentWorkbookPdfPartRunner({
       submission?.teacherScore,
       submission?.teacherFeedback,
       part,
+      awayCount,
+      isTeacherPreview,
       studentUid,
       studentKey,
       studentName,
@@ -356,8 +702,10 @@ export function StudentWorkbookPdfPartRunner({
       classJoinCode,
       activeClassRoster?.joinCode,
       isGuestMode,
-      isTeacherPreview,
       onSubmissionSaved,
+      onWorkbookXpAwarded,
+      onWrongQuestionsEnqueued,
+      rewardState,
     ]
   );
 
@@ -365,10 +713,13 @@ export function StudentWorkbookPdfPartRunner({
     const file = e.target.files?.[0];
     e.target.value = '';
     const targetQuestionId = questionPhotoTargetRef.current;
+    const targetPin = pinPhotoTargetRef.current;
     questionPhotoTargetRef.current = null;
+    pinPhotoTargetRef.current = null;
     if (!file || isLocked) return;
 
     setUploadingPhoto(true);
+    if (targetPin) setUploadingPinId(targetPin.pinId);
     setNotice(null);
     try {
       const compressed = await compressPhotoForDrive(file);
@@ -379,13 +730,15 @@ export function StudentWorkbookPdfPartRunner({
           className: activeClassRoster?.className || classJoinCode || 'Lop',
           studentCode: studentCode || 'HS',
           studentName,
-          questionLabel: targetQuestionId || part.partId,
+          questionLabel: targetPin?.questionCode || targetQuestionId || part.partId,
         }),
         mimeType: compressed.mimeType,
         base64: compressed.base64,
       });
 
-      if (targetQuestionId) {
+      if (targetPin) {
+        handleStudentUpdatePin(targetPin, { imageUrl: uploaded.fileUrl });
+      } else if (targetQuestionId) {
         updateDraft(targetQuestionId, { imageUrl: uploaded.fileUrl });
       } else {
         setWorkImageUrls((prev) => [...prev, uploaded.fileUrl].slice(0, 20));
@@ -393,7 +746,7 @@ export function StudentWorkbookPdfPartRunner({
 
       setNotice({
         type: 'success',
-        text: 'Đã tải ảnh bài làm lên Google Drive. Bấm "Lưu nháp" hoặc "Nộp riêng phần này" để ghi nhận.',
+        text: 'Đã tải ảnh bài làm lên Google Drive. Bấm "Lưu nháp" hoặc "Nộp bài" để ghi nhận.',
       });
     } catch (err) {
       setNotice({
@@ -402,26 +755,290 @@ export function StudentWorkbookPdfPartRunner({
       });
     } finally {
       setUploadingPhoto(false);
+      setUploadingPinId(null);
     }
   };
 
+  const handleOpenStudentJsonPackage = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const pkg = parseInteractiveWorkbookPackageJson(text);
+      const nextPart: WorkbookPdfPart = {
+        partId: pkg.partId,
+        teacherId: boundTeacherId || 'local_json',
+        grade: pkg.grade || '12',
+        semester: pkg.semester || 'HK2',
+        chapter: pkg.chapter || 'Chương 3 · Từ trường',
+        title: pkg.title,
+        pdfUrl: pkg.pdfMeta.pdfUrl || '',
+        totalPages: pkg.pdfMeta.totalPages,
+        mode: pkg.mode,
+        attemptMode: pkg.attemptMode,
+        pins: pkg.pins,
+        answerKey: pkg.answerKey,
+        pdfMeta: pkg.pdfMeta,
+        isPublished: true,
+      };
+      onPartLoadedFromJson?.(nextPart);
+      setNotice({
+        type: 'success',
+        text: `Đã mở gói bài tập "${pkg.title}" (${pkg.pins.length} câu ghim · ${pkg.pdfMeta.totalPages} trang).`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'File .json gói bài tập không hợp lệ.',
+      });
+    }
+  };
+
+  const handleOpenLocalPdfForJson = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setOverridePdfDataUrl(dataUrl);
+      setNotice({
+        type: 'success',
+        text: `Đã nạp file PDF đề "${file.name}" vào gói bài tập.`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không đọc được file PDF.',
+      });
+    }
+  };
+
+  const handleAskTeacherPin = (pin: WorkbookInteractivePin) => {
+    const rec = answersMap[pin.pinId] || answersMap[pin.questionCode];
+    const g = gradeInteractivePin(pin, rec, part.answerKey);
+    const workImg = rec?.imageUrl || workImageUrls[0];
+
+    setChatState({
+      open: true,
+      context: {
+        examId: part.partId,
+        examTitle: part.title,
+        subject: 'Vật lí',
+        questionId: pin.questionCode,
+        questionSnippet: `${pin.questionCode} · Trang ${pin.page}`,
+        questionPrompt: `Câu ${pin.questionCode} (Trang ${pin.page}) trong ${part.title}`,
+        studentAnswer: g.formattedStudent,
+        correctAnswer: g.formattedCorrect,
+        ...(workImg ? { workImageUrl: workImg } : {}),
+      },
+    });
+  };
+
+  const handleAskTeacherLinkedQuestion = (q: WorkbookQuestion) => {
+    const draft = draftInputs[q.id];
+    const rec = answersMap[q.id];
+    const stuAns =
+      q.type === 'TN'
+        ? draft?.selectedOption || rec?.selectedOption || 'Chưa chọn'
+        : q.type === 'DS'
+          ? (draft?.tfAnswers || rec?.tfAnswers || [])
+              .map((v, idx) => `${['a', 'b', 'c', 'd'][idx]}) ${v === true ? 'Đ' : v === false ? 'S' : '?'}`)
+              .join(' · ') || 'Chưa chọn'
+          : draft?.textAnswer || rec?.textAnswer || 'Chưa nhập';
+    const corAns = Array.isArray(q.answerKey)
+      ? q.answerKey.map((v, i) => `${['a', 'b', 'c', 'd'][i]}) ${v ? 'Đ' : 'S'}`).join(' · ')
+      : String(q.answerKey || '');
+    const workImg = draft?.imageUrl || rec?.imageUrl || workImageUrls[0];
+
+    setChatState({
+      open: true,
+      context: {
+        examId: part.partId,
+        examTitle: part.title,
+        subject: 'Vật lí',
+        questionId: q.id,
+        questionSnippet: `${q.id} · Tr.${q.page}`,
+        questionPrompt: q.prompt.slice(0, 1800),
+        ...(q.imageUrl ? { questionImageUrl: q.imageUrl } : {}),
+        studentAnswer: stuAns,
+        ...(corAns ? { correctAnswer: corAns } : {}),
+        ...(workImg ? { workImageUrl: workImg } : {}),
+      },
+    });
+  };
+
+  const liveEvalStats = useMemo(() => computeAnswersAndStats(), [computeAnswersAndStats]);
+
   const liveSummary = useMemo(() => {
-    if (linkedQuestions.length === 0) return null;
-    const { summary, accuracyPct } = computeAnswersAndStats();
-    return summary ? { ...summary, accuracyPct } : null;
-  }, [linkedQuestions.length, computeAnswersAndStats]);
+    const { hasStructured, summary, accuracyPct } = liveEvalStats;
+    return hasStructured ? { ...summary, accuracyPct } : null;
+  }, [liveEvalStats]);
+
+  const conductEvaluation = useMemo(
+    () =>
+      evaluateWorkbookConductAndAlerts({
+        totalQuestions: liveEvalStats.summary.totalQuestions,
+        answeredCount: liveEvalStats.summary.totalAnswered,
+        correctCount: liveEvalStats.summary.totalCorrect,
+        unansweredCount: liveEvalStats.unansweredQuestionIds.length,
+        wrongCount: liveEvalStats.wrongQuestionIds.length,
+        status: submission?.status || 'in_progress',
+        dueAtIso: part.dueAt || part.deadlineAtIso,
+        submittedAtIso: submission?.submittedAtIso,
+        awayCount,
+      }),
+    [
+      liveEvalStats,
+      submission?.status,
+      submission?.submittedAtIso,
+      part.dueAt,
+      part.deadlineAtIso,
+      awayCount,
+    ]
+  );
+
+  useEffect(() => {
+    if (conductEvaluation.conductLevel !== 'poor_conduct') {
+      setPoorOverlayDismissed(false);
+    }
+  }, [conductEvaluation.conductLevel]);
+
+  const leftPage = pairStartPage;
+  const rightPage = pairStartPage + 1;
+  const canGoPrev = pairStartPage > 1;
+  const canGoNext = pairStartPage + 2 <= totalPages || pairStartPage + 1 <= totalPages;
+  const resolvedChatTeacherId =
+    (part.teacherId && part.teacherId !== 'local_json' ? part.teacherId : '') ||
+    boundTeacherId ||
+    activeClassRoster?.teacherId ||
+    '';
+
+  // Auto-send 1-time reminder to class teacher on poor_conduct (never in teacher preview or guest mode)
+  useEffect(() => {
+    if (
+      loading ||
+      isTeacherPreview ||
+      isGuestMode ||
+      conductEvaluation.conductLevel !== 'poor_conduct' ||
+      !resolvedChatTeacherId
+    ) {
+      return;
+    }
+    const alertKey = `diem10_pdf_alert_${studentKey}_${part.partId}`;
+    try {
+      if (localStorage.getItem(alertKey)) return;
+      localStorage.setItem(alertKey, new Date().toISOString());
+    } catch {
+      return;
+    }
+    const reasonsText = conductEvaluation.conductReasons.join(' ');
+    void sendDirectMessage({
+      teacherId: resolvedChatTeacherId,
+      studentId: studentUid || studentKey,
+      studentUid: studentUid || undefined,
+      studentName,
+      studentCode,
+      className: activeClassRoster?.className || classJoinCode || 'Vở bài tập',
+      classJoinCode: classJoinCode || activeClassRoster?.joinCode,
+      senderRole: 'student',
+      senderName: studentName,
+      examId: part.partId,
+      examTitle: part.title,
+      askReason: 'Cảnh báo ý thức làm bài',
+      content: `[Cảnh báo ý thức tự động] Em ${studentName}${studentCode ? ` (${studentCode})` : ''} ở phần "${part.title}": ${reasonsText}`,
+    }).catch((err) => {
+      console.warn('Auto poor_conduct teacher reminder warning:', err);
+    });
+  }, [
+    loading,
+    isTeacherPreview,
+    isGuestMode,
+    conductEvaluation.conductLevel,
+    conductEvaluation.conductReasons,
+    resolvedChatTeacherId,
+    studentKey,
+    studentUid,
+    studentName,
+    studentCode,
+    activeClassRoster?.className,
+    activeClassRoster?.joinCode,
+    classJoinCode,
+    part.partId,
+    part.title,
+  ]);
 
   if (loading) {
     return (
       <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-12 flex items-center justify-center gap-3 text-sm font-bold text-[#5B4B3A]">
         <Loader2 className="w-5 h-5 animate-spin text-[#19325A]" />
-        <span>Đang mở Phần PDF độc lập...</span>
+        <span>Đang mở Phần Vở bài tập độc lập...</span>
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div
+      className={`relative space-y-4 pb-20 sm:pb-4 ${
+        isTet ? 'tet-workbook-desk rounded-3xl p-2.5 sm:p-4' : ''
+      }`}
+    >
+      {isTet && !isTeacherPreview && (
+        <TetWorkbookLanternsOverlay
+          leftPoem="Khai bút đầu xuân"
+          rightPoem="Học vui đón Tết"
+        />
+      )}
+
+      {/* Calm, non-flashing full-screen red overlay for poor_conduct */}
+      {!isTeacherPreview &&
+        conductEvaluation.conductLevel === 'poor_conduct' &&
+        !poorOverlayDismissed && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Cảnh báo ý thức làm bài"
+            className="fixed inset-0 z-50 bg-rose-950/92 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="max-w-lg w-full rounded-3xl bg-[#FFF8F8] border-2 border-rose-400 shadow-2xl p-6 space-y-4 text-[#450A0A]">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-xs font-black uppercase tracking-wider text-rose-700">
+                    Nhắc nhở từ hệ thống lớp học 10điểmly
+                  </div>
+                  <h3 className="text-lg font-black text-rose-950">
+                    {conductEvaluation.warningTitle}
+                  </h3>
+                </div>
+              </div>
+
+              <ul className="space-y-1.5 text-sm font-semibold text-rose-900 bg-rose-50 border border-rose-200 rounded-2xl p-3.5">
+                {conductEvaluation.conductReasons.map((reason, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>{reason}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <p className="text-xs font-medium text-rose-900/90">
+                Thông báo nhắc nhở đã được ghi nhận gửi về giáo viên quản lí lớp. Em hãy tập trung hoàn thành đầy đủ các câu còn trống nhé!
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setPoorOverlayDismissed(true)}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-rose-700 hover:bg-rose-800 text-white text-sm font-extrabold shadow-sm cursor-pointer transition-colors"
+              >
+                <span>Đã hiểu · Vào làm ngay</span>
+              </button>
+            </div>
+          </div>
+        )}
+
       <input
         ref={fileInputRef}
         type="file"
@@ -430,86 +1047,155 @@ export function StudentWorkbookPdfPartRunner({
         className="hidden"
         onChange={(e) => void handlePhotoSelected(e)}
       />
+      <input
+        ref={jsonInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => void handleOpenStudentJsonPackage(e)}
+      />
+      <input
+        ref={localPdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={(e) => void handleOpenLocalPdfForJson(e)}
+      />
 
-      {/* Part Header Bar */}
-      <div className="rounded-2xl bg-[#FFFDF7]/95 border border-[#C7D7F5] px-4 py-3.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-extrabold uppercase tracking-wide text-indigo-700">
+      {isTeacherPreview && (
+        <div className="rounded-xl bg-amber-100 border border-amber-300 px-3.5 py-2 text-xs font-extrabold text-amber-950 flex items-center justify-between gap-2">
+          <span>
+            Chế độ Xem thử góc nhìn Học sinh (Chỉ đọc · Mọi thao tác làm thử không ghi vào cơ sở dữ liệu).
+          </span>
+        </div>
+      )}
+
+      {/* Part Header Bar (Tết or Default, clean flex-wrap gap-2 min-w-0, no right overflow) */}
+      <div
+        className={`rounded-2xl px-4 py-3.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+          isTet
+            ? 'tet-workbook-header text-[#FFF9E8]'
+            : 'bg-[#FFFDF7]/95 border border-[#C7D7F5]'
+        }`}
+      >
+        <div className="space-y-1 min-w-0 flex-1">
+          <div
+            className={`flex flex-wrap items-center gap-2 text-[11px] font-extrabold uppercase tracking-wide min-w-0 ${
+              isTet ? 'text-[#FDE68A]' : 'text-indigo-700'
+            }`}
+          >
             <button
               type="button"
               onClick={onBackToWorkbookBank}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 normal-case cursor-pointer"
+              className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg normal-case cursor-pointer ${
+                isTet
+                  ? 'bg-[#FFF7DF]/15 hover:bg-[#FFF7DF]/25 text-[#FFF9E8] border border-[#F5C560]/40'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Về Vở bài tập 491 câu</span>
+              <span>Về Vở 491 câu</span>
             </button>
-            <span>·</span>
-            <span>
+            <span aria-hidden="true">·</span>
+            <span className="truncate">
               Lớp {part.grade} · {part.semester} · {part.chapter}
             </span>
           </div>
-          <h2 className="text-base sm:text-lg font-extrabold text-[#162B4D] truncate">
+          <h2
+            className={`text-base sm:text-lg font-extrabold leading-snug ${
+              isTet ? 'text-[#FFFDF5]' : 'text-[#162B4D]'
+            }`}
+          >
             {part.title}
           </h2>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${
-                part.mode === 'assessment'
-                  ? 'bg-rose-50 border border-rose-200 text-rose-800'
-                  : 'bg-blue-50 border border-blue-200 text-[#1D4ED8]'
-              }`}
-            >
+          <div
+            className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-bold ${
+              isTet ? 'text-[#FDECB8]' : 'text-[#5B4B3A]'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1">
               {part.mode === 'assessment' ? (
-                <ShieldCheck className="w-3.5 h-3.5" />
+                <ShieldCheck className={`w-3.5 h-3.5 ${isTet ? 'text-[#FCA5A5]' : 'text-rose-700'}`} />
               ) : (
-                <BookOpen className="w-3.5 h-3.5" />
+                <BookOpen className={`w-3.5 h-3.5 ${isTet ? 'text-[#FCD34D]' : 'text-[#1D4ED8]'}`} />
               )}
-              <span>{part.mode === 'assessment' ? 'Kiểm tra chốt' : 'Luyện tập'}</span>
+              <span>{part.mode === 'assessment' ? 'Kiểm tra' : 'Luyện tập'}</span>
             </span>
-
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
-              {part.attemptMode === 'once' ? (
-                <>
-                  <Lock className="w-3 h-3" />
-                  <span>1 lượt nộp</span>
-                </>
-              ) : (
-                <span>Làm lại nhiều lần</span>
-              )}
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1">
+              {part.attemptMode === 'once' && <Lock className="w-3 h-3" />}
+              <span>{part.attemptMode === 'once' ? '1 lượt nộp khóa' : 'Làm nhiều lần'}</span>
             </span>
-
-            {submission?.status === 'submitted' ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Đã nộp phần này</span>
-              </span>
-            ) : submission?.status === 'draft' ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800">
-                <Clock className="w-3.5 h-3.5" />
-                <span>Đang lưu bản nháp</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 text-slate-600">
-                Chưa nộp
-              </span>
-            )}
-
-            {part.deadlineAtIso && (
-              <span className="text-amber-800 tabular-nums">
-                · Hạn: {new Date(part.deadlineAtIso).toLocaleString('vi-VN')}
-              </span>
+            <span aria-hidden="true">·</span>
+            <span
+              className={
+                submission?.status === 'submitted'
+                  ? isTet
+                    ? 'text-emerald-300 font-extrabold'
+                    : 'text-emerald-700 font-extrabold'
+                  : submission?.status === 'draft'
+                    ? isTet
+                      ? 'text-amber-200 font-extrabold'
+                      : 'text-amber-700 font-extrabold'
+                    : ''
+              }
+            >
+              {submission?.status === 'submitted'
+                ? 'Đã nộp phần này'
+                : submission?.status === 'draft'
+                  ? 'Đang lưu nháp'
+                  : 'Chưa nộp'}
+            </span>
+            {(part.dueAt || part.deadlineAtIso) && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums inline-flex items-center gap-1">
+                  <Clock className="w-3 h-3" />
+                  Hạn: {new Date(part.dueAt || part.deadlineAtIso || '').toLocaleString('vi-VN')}
+                </span>
+              </>
             )}
           </div>
-          {part.note && <p className="text-xs text-[#5B4B3A] italic">{part.note}</p>}
+          {part.note && (
+            <p className={`text-xs italic ${isTet ? 'text-[#FEF3C7]/90' : 'text-[#5B4B3A]'}`}>
+              {part.note}
+            </p>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 min-w-0">
+          {!isTeacherPreview && <SaveToTetThemeButton compact />}
+
+          <button
+            type="button"
+            onClick={() => jsonInputRef.current?.click()}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+              isTet
+                ? 'border-[#EBB852]/55 bg-[#FFF8E2]/95 hover:bg-white text-[#6B120C]'
+                : 'border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900'
+            }`}
+          >
+            <FileJson className="w-3.5 h-3.5" />
+            <span>Mở gói (.json)</span>
+          </button>
+
+          {!pdfHandle && !hasExtractedDocx && (
+            <button
+              type="button"
+              onClick={() => localPdfInputRef.current?.click()}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-bold cursor-pointer"
+            >
+              <FileUp className="w-3.5 h-3.5" />
+              <span>Chọn PDF đề</span>
+            </button>
+          )}
+
           {!isLocked && (
             <button
               type="button"
               disabled={savingStatus !== null}
               onClick={() => void handleSavePart('draft')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D4C4A6] bg-white hover:bg-[#FAF3E4] text-[#4A2611] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D4C4A6] bg-white hover:bg-[#FAF3E4] text-[#4A2611] text-xs font-extrabold cursor-pointer disabled:opacity-50"
             >
               {savingStatus === 'draft' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -519,11 +1205,16 @@ export function StudentWorkbookPdfPartRunner({
               <span>Lưu nháp</span>
             </button>
           )}
+
           <button
             type="button"
             disabled={isLocked || savingStatus !== null}
             onClick={() => void handleSavePart('submitted')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-55 text-white text-xs sm:text-sm font-extrabold shadow-xs cursor-pointer"
+            className={`hidden sm:inline-flex min-h-[40px] items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold shadow-xs cursor-pointer disabled:opacity-55 ${
+              isTet
+                ? 'bg-gradient-to-r from-[#FDE68A] to-[#F59E0B] text-[#5C0D09] border border-[#FFFBEB]'
+                : 'bg-indigo-700 hover:bg-indigo-800 text-white'
+            }`}
           >
             {savingStatus === 'submitted' ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -534,14 +1225,55 @@ export function StudentWorkbookPdfPartRunner({
             )}
             <span>
               {isLocked
-                ? 'Đã nộp & Khóa (1/1 lượt)'
+                ? 'Đã nộp & Khóa (1/1)'
                 : submission?.status === 'submitted'
-                  ? 'Cập nhật bài nộp phần này'
+                  ? 'Cập nhật bài nộp'
                   : 'Nộp riêng phần này'}
             </span>
           </button>
         </div>
       </div>
+
+      {/* 3-Tier Conduct Feedback Banner (Tốt praise OR Chậm/yếu reminder) */}
+      {!isTeacherPreview &&
+        !conductBannerDismissed &&
+        conductEvaluation.conductLevel === 'good' && (
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50/95 px-4 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-emerald-950 shadow-2xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                <strong>{conductEvaluation.praiseTitle}:</strong> {conductEvaluation.praiseMessage}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConductBannerDismissed(true)}
+              className="text-xs font-bold underline cursor-pointer shrink-0"
+            >
+              Ẩn
+            </button>
+          </div>
+        )}
+
+      {!isTeacherPreview &&
+        !conductBannerDismissed &&
+        conductEvaluation.conductLevel === 'slow_weak' && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50/95 px-4 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-amber-950 shadow-2xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                <strong>{conductEvaluation.warningTitle}:</strong> {conductEvaluation.warningMessage}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConductBannerDismissed(true)}
+              className="text-xs font-bold underline cursor-pointer shrink-0"
+            >
+              Đã rõ
+            </button>
+          </div>
+        )}
 
       {notice && (
         <div
@@ -562,250 +1294,434 @@ export function StudentWorkbookPdfPartRunner({
         </div>
       )}
 
-      {/* Teacher Grade & Feedback Card (if graded) */}
+      {/* Teacher Qualitative Feedback Card (NO numeric score displayed to student) */}
       {(typeof submission?.teacherScore === 'number' || submission?.teacherFeedback) && (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="text-xs font-extrabold uppercase tracking-wide text-emerald-800 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Kết quả giáo viên chấm cho phần này</span>
+              <span>Nhận xét của giáo viên cho phần này</span>
             </div>
-            {submission.teacherFeedback && (
-              <div className="text-sm text-emerald-950">{submission.teacherFeedback}</div>
-            )}
+            <div className="text-sm text-emerald-950">
+              {submission.teacherFeedback || 'Giáo viên đã kiểm tra và xác nhận phần bài nộp này.'}
+            </div>
           </div>
-          {typeof submission.teacherScore === 'number' && (
-            <div className="px-3.5 py-1.5 rounded-xl bg-white border border-emerald-300 text-base font-black text-emerald-900 tabular-nums">
-              {submission.teacherScore} điểm
+          <span className="px-3 py-1 rounded-xl bg-white border border-emerald-300 text-xs font-black text-emerald-900">
+            GV đã đối chiếu
+          </span>
+        </div>
+      )}
+
+      {/* Live Đúng/Sai & XP Summary Bar (NO numeric point scores) */}
+      {liveSummary && (
+        <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-[#19325A]">
+            <span>
+              Tiến độ phần này: {liveSummary.totalAnswered}/{liveSummary.totalQuestions} câu
+            </span>
+            {isTet && <TetWorkbookLuckyEnvelopeBadge xpText="+10 XP/câu" />}
+          </div>
+          {canRevealCorrectness && (
+            <div className="flex flex-wrap items-center gap-3 text-sm font-extrabold text-[#162B4D] tabular-nums">
+              <span>
+                Đúng/Sai:{' '}
+                <strong className="text-emerald-700">
+                  Đúng {liveSummary.totalCorrect}/{liveSummary.totalQuestions} câu ({liveSummary.accuracyPct ?? 0}%)
+                </strong>
+              </span>
             </div>
           )}
         </div>
       )}
 
-      {/* 2-Column Workspace: PDF Viewer + Independent Submission Controls */}
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] gap-4 items-start">
-        {/* Left: Embedded PDF */}
-        <div className="rounded-2xl bg-[#FFFDF7] border border-[#C7B89E] overflow-hidden shadow-md">
-          <div className="px-4 py-2.5 bg-[#FAF3E4] border-b border-[#DFD2BA] flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-extrabold text-[#162B4D]">
-              <FileText className="w-4 h-4 text-indigo-700" />
-              <span>
-                Phiếu PDF phần này · Trang {currentPage}/{part.totalPages}
+      {/* ============ 2-PAGE SPIRAL NOTEBOOK SPREAD (Desktop >= 1024px) / 1-COLUMN VERTICAL (Mobile < 1024px) ============ */}
+      <div
+        className={`relative p-2 sm:p-3 lg:p-3.5 ${
+          isTet
+            ? 'tet-workbook-bezel'
+            : 'rounded-[22px] bg-[#19325A] shadow-[0_24px_56px_-18px_rgba(32,20,8,0.55)] border-2 border-[#C7A14A]/55'
+        }`}
+      >
+        <div
+          className={`grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_30px_minmax(0,1fr)] items-stretch rounded-[14px] overflow-hidden border ${
+            isTet ? 'border-[#E6C987] bg-[#FDF6E2]' : 'border-[#C7B390] bg-[#FAF3E4]'
+          }`}
+        >
+          {/* LEFT NOTEBOOK PAGE */}
+          <section
+            className={`flex flex-col justify-between p-3 sm:p-5 min-w-0 space-y-3 ${
+              isTet ? 'tet-workbook-page' : 'bg-[#FFFDF7]'
+            }`}
+          >
+            {isTet && (
+              <TetWorkbookPageHeader
+                leftText={`TRANG TRÁI · TRANG ${leftPage}/${totalPages}`}
+                rightText="TẾT SUM VẦY · 10ĐIỂMLY"
+              />
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
+              <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#6B5439]">
+                TRANG TRÁI · TRANG {leftPage}/{totalPages}
               </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="p-1 rounded-md bg-white border border-[#D4C4A6] disabled:opacity-40 text-[#4A2611] cursor-pointer"
-                title="Trang trước"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                disabled={currentPage >= part.totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(part.totalPages, p + 1))}
-                className="p-1 rounded-md bg-white border border-[#D4C4A6] disabled:opacity-40 text-[#4A2611] cursor-pointer"
-                title="Trang sau"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              <a
-                href={part.pdfUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EEF2F9] hover:bg-[#DCE7F8] text-[#1D4ED8] text-xs font-bold"
-              >
-                <span>Mở tab mới</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            </div>
-          </div>
-
-          <iframe
-            key={`${embedUrl}-${currentPage}`}
-            src={embedUrl}
-            title={part.title}
-            className="w-full h-[520px] sm:h-[620px] bg-white"
-          />
-        </div>
-
-        {/* Right: Independent Submission Form (Work photos + Note + Optional linked 491 questions) */}
-        <div className="space-y-4">
-          {/* Score / Accuracy Card if linkedQuestionIds exist */}
-          {liveSummary && (
-            <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-4 space-y-2 shadow-xs">
-              <div className="flex items-center justify-between gap-2 text-xs font-extrabold uppercase tracking-wide text-[#19325A]">
-                <span>Chấm tự động câu hỏi liên kết ({linkedQuestions.length} câu)</span>
-                <span className="tabular-nums text-emerald-800">
-                  {liveSummary.totalAnswered}/{liveSummary.totalQuestions} đã chọn
-                </span>
-              </div>
-              {canRevealCorrectness && (
-                <div className="flex flex-wrap items-center gap-3 text-sm font-extrabold text-[#162B4D] tabular-nums">
-                  <span>
-                    Điểm phần này:{' '}
-                    <strong className="text-indigo-800">
-                      {liveSummary.totalEarnedPoints}/{liveSummary.totalPossiblePoints}
-                    </strong>
+              <div className="flex items-center gap-2">
+                {loadingPdf && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D4ED8]">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Đang dựng PDF...
                   </span>
-                  <span>·</span>
-                  <span>
-                    Tỉ lệ đúng:{' '}
-                    <strong className="text-emerald-700">
-                      {liveSummary.accuracyPct ?? 0}%
-                    </strong>
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Upload Work Photos & Short Note */}
-          <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-4 space-y-3.5 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-extrabold text-[#162B4D]">
-                  Nộp ảnh bài làm / Đáp án riêng phần này
-                </h3>
-                <p className="text-xs text-[#5B4B3A]">
-                  Ảnh và kết quả được lưu riêng cho phần này, không gộp vào các phần khác.
-                </p>
-              </div>
-              {!isLocked && (
-                <button
-                  type="button"
-                  disabled={uploadingPhoto}
-                  onClick={() => {
-                    questionPhotoTargetRef.current = null;
-                    fileInputRef.current?.click();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-55 text-white text-xs font-bold cursor-pointer shrink-0"
-                >
-                  {uploadingPhoto ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Camera className="w-3.5 h-3.5" />
-                  )}
-                  <span>Tải ảnh bài làm</span>
-                </button>
-              )}
-            </div>
-
-            {workImageUrls.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {workImageUrls.map((url, idx) => (
-                  <div
-                    key={`${url}-${idx}`}
-                    className="relative rounded-xl border border-[#DFCFAF] bg-white p-1.5 space-y-1"
+                )}
+                {(part.pdfUrl || part.pdfMeta?.pdfUrl) && !String(part.pdfUrl).startsWith('docx://') && (
+                  <a
+                    href={part.pdfUrl || part.pdfMeta?.pdfUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#EEF2F9] hover:bg-[#DCE7F8] text-[#1D4ED8] text-[11px] font-bold"
                   >
-                    {isRemoteHttpUrl(url) ? (
-                      <button
-                        type="button"
-                        onClick={() => setZoomImageUrl(url)}
-                        className="w-full h-24 rounded-lg overflow-hidden bg-slate-100 flex items-center justify-center cursor-pointer"
-                      >
-                        <img
-                          src={url}
-                          alt={`Bài làm #${idx + 1}`}
-                          className="w-full h-full object-cover"
-                        />
-                      </button>
-                    ) : null}
-                    <div className="flex items-center justify-between text-[11px] font-bold px-1">
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-indigo-700 hover:underline truncate"
-                      >
-                        <ImageIcon className="w-3 h-3 shrink-0" />
-                        <span>Ảnh #{idx + 1}</span>
-                      </a>
-                      {!isLocked && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setWorkImageUrls((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          aria-label="Xóa ảnh"
-                          className="text-rose-600 hover:text-rose-800 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                    <span>Mở PDF gốc</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {pdfHandle || hasInteractivePins || hasExtractedDocx ? (
+              <InteractivePdfPageCanvas
+                pageNumber={leftPage}
+                totalPages={totalPages}
+                pdfHandle={pdfHandle}
+                fallbackPdfUrl={embedUrl}
+                pins={pins}
+                role="student"
+                studentAnswers={answersMap}
+                partAnswerKey={part.answerKey}
+                isLocked={isLocked}
+                showComparison={canRevealCorrectness && (submission?.status === 'submitted' || part.mode === 'practice')}
+                uploadingPinId={uploadingPinId}
+                extractedQuestions={part.extractedQuestions}
+                questionImagesMap={part.questionImagesMap}
+                isTetTheme={isTet}
+                onStudentUpdatePin={handleStudentUpdatePin}
+                onTriggerWorkPhoto={(pin) => {
+                  pinPhotoTargetRef.current = pin;
+                  fileInputRef.current?.click();
+                }}
+                onAskTeacher={handleAskTeacherPin}
+                onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
+              />
+            ) : (
+              <div className="rounded-xl border border-[#C7B89E] bg-white overflow-hidden shadow-xs">
+                <iframe
+                  key={`${embedUrl}-${leftPage}`}
+                  src={embedUrl}
+                  title={part.title}
+                  className="w-full h-[460px] sm:h-[580px] bg-white"
+                />
               </div>
             )}
+          </section>
 
-            <div>
-              <label className="block text-xs font-bold text-[#4A2611] mb-1">
-                Đáp án gõ nhanh / Ghi chú gửi giáo viên (tùy chọn)
-              </label>
-              <textarea
-                rows={4}
-                disabled={isLocked}
-                value={textNote}
-                onChange={(e) => setTextNote(e.target.value)}
-                placeholder="VD: Câu 1A, 2C, 3B... Hoặc ghi chú câu em còn vướng mắc."
-                className="w-full px-3 py-2 rounded-xl border border-[#D6C7AC] bg-white disabled:bg-slate-50 text-sm text-[#162B4D]"
-              />
-            </div>
-          </div>
-
-          {/* Linked 491-Question Bank Interactive Cards (if teacher configured linkedQuestionIds) */}
-          {linkedQuestions.length > 0 && (
-            <div className="space-y-3">
-              <div className="text-xs font-extrabold uppercase tracking-wide text-[#19325A] px-1">
-                Phiếu trả lời đối chiếu kho 491 câu ({linkedQuestions.length} câu)
-              </div>
-              {linkedQuestions.map((q, idx) => (
-                <WorkbookQuestionCard
-                  key={q.id}
-                  question={q}
-                  displayIndex={idx + 1}
-                  totalScopedCount={linkedQuestions.length}
-                  draft={draftInputs[q.id]}
-                  savedRecord={answersMap[q.id]}
-                  isLocked={isLocked}
-                  isSubmittedLocked={isLocked}
-                  canRevealCorrectness={canRevealCorrectness}
-                  showComparisonFeedback={submission?.status === 'submitted'}
-                  effectiveMode={part.mode}
-                  requireWorkImageForTLN={false}
-                  isSaving={false}
-                  isUploadingPhoto={uploadingPhoto}
-                  onJumpToPdfPage={(p) => setCurrentPage(Math.min(part.totalPages, Math.max(1, p)))}
-                  onUpdateDraft={updateDraft}
-                  onSaveSingle={() => void handleSavePart('draft')}
-                  onTriggerPhotoUpload={(item) => {
-                    if (isLocked) return;
-                    questionPhotoTargetRef.current = item.id;
-                    fileInputRef.current?.click();
-                  }}
-                  onZoomImage={(url) => setZoomImageUrl(url)}
-                />
+          {/* CENTER SPIRAL WIRE SPINE (hidden on mobile < 1024px) */}
+          {isTet ? (
+            <TetWorkbookSpine />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="hidden lg:flex flex-col items-center justify-between py-4 bg-gradient-to-r from-[#DCD0B8] via-[#BFA987] to-[#DCD0B8] border-x border-[#B5A07D]/60 select-none"
+            >
+              {Array.from({ length: 18 }).map((_, idx) => (
+                <div key={idx} className="relative w-full flex items-center justify-center h-5">
+                  <span className="w-1.5 h-2 rounded-full bg-[#4A3621]/55 -ml-0.5" />
+                  <span className="w-7 h-2 rounded-full border border-[#64748B] bg-gradient-to-b from-[#F8FAFC] via-[#94A3B8] to-[#CBD5E1] shadow-2xs mx-[-3px]" />
+                  <span className="w-1.5 h-2 rounded-full bg-[#4A3621]/55 -mr-0.5" />
+                </div>
               ))}
             </div>
           )}
+
+          {/* RIGHT NOTEBOOK PAGE */}
+          <section
+            className={`flex flex-col justify-between p-3 sm:p-5 min-w-0 border-t lg:border-t-0 border-[#D8CBB2] space-y-4 ${
+              isTet ? 'tet-workbook-page' : 'bg-[#FFFDF7]'
+            }`}
+          >
+            {isTet && (
+              <TetWorkbookPageHeader
+                leftText={
+                  (hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages
+                    ? `TRANG PHẢI · TRANG ${rightPage}/${totalPages}`
+                    : 'TRANG PHẢI · BÀI LÀM & NỘP BÀI'
+                }
+                rightText={`CẶP TRANG ${leftPage}–${Math.min(rightPage, totalPages)}/${totalPages}`}
+              />
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
+              <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#6B5439]">
+                {(hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages
+                  ? `TRANG PHẢI · TRANG ${rightPage}/${totalPages}`
+                  : 'TRANG PHẢI · NỘP BÀI LÀM & ĐÁP ÁN'}
+              </span>
+              <span className="text-[11px] font-bold text-[#19325A] tabular-nums">
+                Cặp trang {leftPage}–{Math.min(rightPage, totalPages)}/{totalPages}
+              </span>
+            </div>
+
+            {(hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages ? (
+              <InteractivePdfPageCanvas
+                pageNumber={rightPage}
+                totalPages={totalPages}
+                pdfHandle={pdfHandle}
+                fallbackPdfUrl={embedUrl}
+                pins={pins}
+                role="student"
+                studentAnswers={answersMap}
+                partAnswerKey={part.answerKey}
+                isLocked={isLocked}
+                showComparison={canRevealCorrectness && (submission?.status === 'submitted' || part.mode === 'practice')}
+                uploadingPinId={uploadingPinId}
+                extractedQuestions={part.extractedQuestions}
+                questionImagesMap={part.questionImagesMap}
+                isTetTheme={isTet}
+                onStudentUpdatePin={handleStudentUpdatePin}
+                onTriggerWorkPhoto={(pin) => {
+                  pinPhotoTargetRef.current = pin;
+                  fileInputRef.current?.click();
+                }}
+                onAskTeacher={handleAskTeacherPin}
+                onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
+              />
+            ) : null}
+
+            {/* Essay Photo Upload & Quick Answer Box (always available for standalone PDF work) */}
+            <div className="rounded-2xl bg-white border border-[#DFCFAF] p-4 space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#162B4D]">
+                    Ảnh bài làm tự luận &amp; Ghi chú riêng phần này
+                  </h3>
+                  <p className="text-xs text-[#5B4B3A]">
+                    Lưu tách biệt cho phần &ldquo;{part.title}&rdquo;.
+                  </p>
+                </div>
+                {!isLocked && (
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => {
+                      questionPhotoTargetRef.current = null;
+                      pinPhotoTargetRef.current = null;
+                      fileInputRef.current?.click();
+                    }}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-55 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                  >
+                    {uploadingPhoto && !uploadingPinId ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Camera className="w-4 h-4" />
+                    )}
+                    <span>Tải ảnh bài làm</span>
+                  </button>
+                )}
+              </div>
+
+              {workImageUrls.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {workImageUrls.map((url, idx) => (
+                    <div
+                      key={`${url}-${idx}`}
+                      className="relative rounded-xl border border-[#DFCFAF] bg-[#FFFDF7] p-1.5 space-y-1.5"
+                    >
+                      {isRemoteHttpUrl(url) && (
+                        <button
+                          type="button"
+                          onClick={() => setZoomMedia({ src: url, title: `Ảnh bài làm #${idx + 1}` })}
+                          className="w-full h-24 rounded-lg overflow-hidden bg-slate-100 flex items-center justify-center cursor-pointer"
+                        >
+                          <img
+                            src={url}
+                            alt={`Bài làm #${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      )}
+                      <div className="flex items-center justify-between text-[11px] font-bold px-1">
+                        <button
+                          type="button"
+                          onClick={() => setZoomMedia({ src: url, title: `Ảnh bài làm #${idx + 1}` })}
+                          className="inline-flex items-center gap-1 text-indigo-700 hover:underline truncate cursor-pointer"
+                        >
+                          <ZoomIn className="w-3 h-3 shrink-0" />
+                          <span>Phóng to #{idx + 1}</span>
+                        </button>
+                        {!isLocked && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWorkImageUrls((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="Xóa ảnh"
+                            className="p-1 text-rose-600 hover:text-rose-800 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-[#4A2611] mb-1">
+                  Đáp án gõ nhanh / Ghi chú gửi giáo viên (tùy chọn)
+                </label>
+                <textarea
+                  rows={3}
+                  disabled={isLocked}
+                  value={textNote}
+                  onChange={(e) => setTextNote(e.target.value)}
+                  placeholder="VD: Câu 1A, 2C, 3B... Hoặc ghi chú câu em cần hỏi."
+                  className="w-full px-3 py-2 rounded-xl border border-[#D6C7AC] bg-white disabled:bg-slate-50 text-sm text-[#162B4D]"
+                />
+              </div>
+            </div>
+
+            {/* Optional Linked 491-Question Bank Cards */}
+            {linkedQuestions.length > 0 && (
+              <div className="space-y-3">
+                <div className="text-xs font-extrabold uppercase tracking-wide text-[#19325A]">
+                  Câu hỏi đối chiếu kho 491 câu ({linkedQuestions.length} câu)
+                </div>
+                {linkedQuestions.map((q, idx) => (
+                  <WorkbookQuestionCard
+                    key={q.id}
+                    question={q}
+                    displayIndex={idx + 1}
+                    totalScopedCount={linkedQuestions.length}
+                    draft={draftInputs[q.id]}
+                    savedRecord={answersMap[q.id]}
+                    isLocked={isLocked}
+                    isSubmittedLocked={isLocked}
+                    canRevealCorrectness={canRevealCorrectness}
+                    showComparisonFeedback={submission?.status === 'submitted'}
+                    effectiveMode={part.mode}
+                    requireWorkImageForTLN={false}
+                    isSaving={false}
+                    isUploadingPhoto={uploadingPhoto}
+                    onJumpToPdfPage={(p) =>
+                      setPairStartPage(
+                        Math.min(totalPages, Math.max(1, p % 2 === 0 ? p - 1 : p))
+                      )
+                    }
+                    onUpdateDraft={updateDraft}
+                    onSaveSingle={() => void handleSavePart('draft')}
+                    onTriggerPhotoUpload={(item) => {
+                      if (isLocked) return;
+                      questionPhotoTargetRef.current = item.id;
+                      pinPhotoTargetRef.current = null;
+                      fileInputRef.current?.click();
+                    }}
+                    onZoomImage={(url) => setZoomMedia({ src: url, title: `Hình minh họa ${q.id}` })}
+                    onAskTeacher={handleAskTeacherLinkedQuestion}
+                    hideScore
+                  />
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       </div>
 
-      {zoomImageUrl && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-          onClick={() => setZoomImageUrl(null)}
-        >
-          <img
-            src={zoomImageUrl}
-            alt="Ảnh bài làm phóng to"
-            className="max-w-full max-h-[90vh] rounded-2xl shadow-2xl"
-          />
+      {/* Bottom Sticky Navigation + Submit Bar (Mobile: Page Nav + Submit ONLY, <= 15% height) */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 sm:static bg-[#FFFDF7]/95 backdrop-blur-md sm:bg-transparent border-t border-[#DFCFAF] sm:border-0 px-3 py-2 sm:p-0">
+        <div className="max-w-5xl mx-auto sm:rounded-full sm:bg-[#FFFDF7]/95 sm:border sm:border-[#DFCFAF] sm:shadow-md sm:px-4 sm:py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!canGoPrev}
+              onClick={() => setPairStartPage((p) => Math.max(1, p - 2))}
+              aria-label="Trang trước"
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#DFCFAF] bg-[#FAF3E4] hover:bg-[#EFE1C6] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Trang trước</span>
+            </button>
+
+            <span className="px-2.5 py-1 text-xs font-black text-[#19325A] tabular-nums whitespace-nowrap">
+              Tr. {leftPage}
+              {(hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages ? `–${rightPage}` : ''}/{totalPages}
+            </span>
+
+            <button
+              type="button"
+              disabled={!canGoNext}
+              onClick={() =>
+                setPairStartPage((p) => (p + 2 <= totalPages ? p + 2 : Math.min(totalPages, p + 1)))
+              }
+              aria-label="Trang tiếp"
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#DFCFAF] bg-[#FAF3E4] hover:bg-[#EFE1C6] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer"
+            >
+              <span className="hidden sm:inline">Trang sau</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {pins.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleAskTeacherPin(pins[0])}
+                className="hidden sm:inline-flex min-h-[38px] items-center gap-1 px-3 py-1.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Hỏi GV</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isLocked || savingStatus !== null}
+              onClick={() => void handleSavePart('submitted')}
+              className={`min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full disabled:opacity-55 text-xs sm:text-sm font-extrabold shadow-xs cursor-pointer whitespace-nowrap ${
+                isTet
+                  ? 'bg-gradient-to-r from-[#C8251C] to-[#9A1812] text-[#FFFDF5] border border-[#EAB851]'
+                  : 'bg-indigo-700 hover:bg-indigo-800 text-white'
+              }`}
+            >
+              {savingStatus === 'submitted' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : isLocked ? (
+                <Lock className="w-4 h-4" />
+              ) : (
+                <Send className="w-4 h-4" />
+              )}
+              <span>{isLocked ? 'Đã nộp (1/1)' : 'Nộp bài'}</span>
+            </button>
+          </div>
         </div>
+      </div>
+
+      {/* Pinch-to-Zoom Modal */}
+      <ZoomableMediaModal
+        src={zoomMedia?.src || null}
+        title={zoomMedia?.title}
+        onClose={() => setZoomMedia(null)}
+      />
+
+      {/* Ask Teacher / AI Tutor Drawer */}
+      {chatState.open && (
+        <StudentChatDrawerModal
+          mode="modal"
+          initialTab="teacher"
+          teacherId={resolvedChatTeacherId}
+          studentId={studentUid || studentKey}
+          studentUid={studentUid || undefined}
+          studentName={studentName}
+          studentCode={studentCode}
+          className={activeClassRoster?.className || 'Vở bài tập'}
+          classJoinCode={classJoinCode || activeClassRoster?.joinCode}
+          context={chatState.context}
+          onClose={() => setChatState({ open: false })}
+        />
       )}
     </div>
   );

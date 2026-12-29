@@ -1,4 +1,6 @@
 import {
+  AlertTriangle,
+  Award,
   Check,
   CheckCircle2,
   Clock,
@@ -12,6 +14,7 @@ import {
   Loader2,
   Save,
   Search,
+  ShieldAlert,
   Users,
   X,
 } from 'lucide-react';
@@ -23,10 +26,12 @@ import {
 } from '../services/workbookService';
 import type {
   ClassRoster,
+  WorkbookConductLevel,
   WorkbookPdfPart,
   WorkbookPdfProgressSummary,
   WorkbookPdfSubmission,
 } from '../types';
+import { evaluateWorkbookConductAndAlerts } from '../utils/competencyTrack';
 import { buildWorkbookPdfPartDeepLink } from '../utils/workbookParser';
 
 interface TeacherWorkbookPdfTrackingSectionProps {
@@ -54,6 +59,11 @@ interface PartStudentRow {
   correctCount?: number;
   answeredCount?: number;
   totalQuestions?: number;
+  unansweredQuestionIds: string[];
+  wrongQuestionIds: string[];
+  conductLevel: WorkbookConductLevel;
+  conductReasons: string[];
+  awayCount: number;
   workImageCount: number;
   workImageUrls: string[];
   textNote?: string;
@@ -75,6 +85,7 @@ export function TeacherWorkbookPdfTrackingSection({
     initialPartId || pdfParts[0]?.partId || ''
   );
   const [statusFilter, setStatusFilter] = useState<'all' | PartRowStatus>('all');
+  const [conductFilter, setConductFilter] = useState<'all' | WorkbookConductLevel>('all');
   const [searchStudent, setSearchStudent] = useState('');
 
   const [detailModal, setDetailModal] = useState<{
@@ -140,6 +151,14 @@ export function TeacherWorkbookPdfTrackingSection({
     });
   }, [pdfParts, pdfProgressRows, rosters]);
 
+  const activePartQuestionCodes = useMemo(() => {
+    if (!activePart) return [];
+    const fromPins = (activePart.pins || []).map((p) => p.questionCode);
+    const fromExtracted = (activePart.extractedQuestions || []).map((q) => q.id);
+    const fromLinked = activePart.linkedQuestionIds || [];
+    return Array.from(new Set([...fromPins, ...fromExtracted, ...fromLinked])).filter(Boolean);
+  }, [activePart]);
+
   // Student rows for selected partId
   const studentRows = useMemo<PartStudentRow[]>(() => {
     if (!activePart) return [];
@@ -153,11 +172,20 @@ export function TeacherWorkbookPdfTrackingSection({
         ? rosters.find((r) => r.classId === activePart.classId)
         : undefined;
 
+    const dueIso = activePart.dueAt || activePart.deadlineAtIso;
+    const expectedTotal = Math.max(activePartQuestionCodes.length, 0);
     const map = new Map<string, PartStudentRow>();
 
     if (roster) {
       roster.studentEntries.forEach((entry) => {
         const key = entry.linkedUid || `code_${entry.studentCode || entry.id}`;
+        const evalRes = evaluateWorkbookConductAndAlerts({
+          totalQuestions: expectedTotal,
+          answeredCount: 0,
+          correctCount: 0,
+          status: 'not_started',
+          dueAtIso: dueIso,
+        });
         map.set(key, {
           key,
           studentUid: entry.linkedUid,
@@ -165,6 +193,11 @@ export function TeacherWorkbookPdfTrackingSection({
           studentCode: entry.studentCode,
           classJoinCode: roster.joinCode,
           status: 'owed',
+          unansweredQuestionIds: [],
+          wrongQuestionIds: [],
+          conductLevel: evalRes.conductLevel,
+          conductReasons: evalRes.conductReasons,
+          awayCount: 0,
           workImageCount: 0,
           workImageUrls: [],
         });
@@ -179,6 +212,21 @@ export function TeacherWorkbookPdfTrackingSection({
       }
 
       const status: PartRowStatus = prog.status === 'submitted' ? 'submitted' : 'draft';
+      const unansweredIds = prog.unansweredQuestionIds || [];
+      const wrongIds = prog.wrongQuestionIds || [];
+      const totalQ = prog.totalQuestions ?? expectedTotal;
+      const evalRes = evaluateWorkbookConductAndAlerts({
+        totalQuestions: totalQ,
+        answeredCount: prog.answeredCount ?? Math.max(0, totalQ - unansweredIds.length),
+        correctCount: prog.correctCount ?? 0,
+        unansweredCount: unansweredIds.length,
+        wrongCount: wrongIds.length,
+        status: status === 'submitted' ? 'submitted' : 'draft',
+        dueAtIso: dueIso,
+        submittedAtIso: prog.submittedAtIso,
+        awayCount: prog.awayCount || 0,
+      });
+
       map.set(matchKey, {
         key: matchKey,
         studentUid: prog.studentUid,
@@ -192,6 +240,14 @@ export function TeacherWorkbookPdfTrackingSection({
         correctCount: prog.correctCount,
         answeredCount: prog.answeredCount,
         totalQuestions: prog.totalQuestions,
+        unansweredQuestionIds: unansweredIds,
+        wrongQuestionIds: wrongIds,
+        conductLevel: prog.conductLevel || evalRes.conductLevel,
+        conductReasons:
+          prog.conductReasons && prog.conductReasons.length > 0
+            ? prog.conductReasons
+            : evalRes.conductReasons,
+        awayCount: prog.awayCount || 0,
         workImageCount: prog.workImageCount ?? (prog.workImageUrls?.length || 0),
         workImageUrls: prog.workImageUrls || [],
         textNote: prog.textNote,
@@ -210,31 +266,72 @@ export function TeacherWorkbookPdfTrackingSection({
     return Array.from(map.values()).sort(
       (a, b) => rank[a.status] - rank[b.status] || a.studentName.localeCompare(b.studentName, 'vi')
     );
-  }, [activePart, pdfProgressRows, rosters]);
+  }, [activePart, activePartQuestionCodes, pdfProgressRows, rosters]);
 
   const counts = useMemo(() => {
     let submitted = 0;
     let draft = 0;
     let owed = 0;
+    let good = 0;
+    let slowWeak = 0;
+    let poorConduct = 0;
     studentRows.forEach((r) => {
       if (r.status === 'submitted') submitted += 1;
       else if (r.status === 'draft') draft += 1;
       else owed += 1;
+      if (r.conductLevel === 'good') good += 1;
+      else if (r.conductLevel === 'slow_weak') slowWeak += 1;
+      else poorConduct += 1;
     });
-    return { submitted, draft, owed, total: studentRows.length };
+    return { submitted, draft, owed, total: studentRows.length, good, slowWeak, poorConduct };
+  }, [studentRows]);
+
+  const poorConductStudents = useMemo(
+    () => studentRows.filter((r) => r.conductLevel === 'poor_conduct'),
+    [studentRows]
+  );
+
+  // Class-wide aggregation of blank & wrong questions to reteach in class
+  const topClassGapQuestions = useMemo(() => {
+    const submittedOrDraft = studentRows.filter((r) => r.status !== 'owed');
+    if (submittedOrDraft.length === 0) return [];
+    const stats = new Map<string, { code: string; blankCount: number; wrongCount: number }>();
+
+    submittedOrDraft.forEach((row) => {
+      row.unansweredQuestionIds.forEach((code) => {
+        const cur = stats.get(code) || { code, blankCount: 0, wrongCount: 0 };
+        cur.blankCount += 1;
+        stats.set(code, cur);
+      });
+      row.wrongQuestionIds.forEach((code) => {
+        const cur = stats.get(code) || { code, blankCount: 0, wrongCount: 0 };
+        cur.wrongCount += 1;
+        stats.set(code, cur);
+      });
+    });
+
+    return Array.from(stats.values())
+      .map((item) => ({
+        ...item,
+        totalStudentsAffected: item.blankCount + item.wrongCount,
+        participantCount: submittedOrDraft.length,
+      }))
+      .sort((a, b) => b.totalStudentsAffected - a.totalStudentsAffected || b.wrongCount - a.wrongCount)
+      .slice(0, 10);
   }, [studentRows]);
 
   const filteredRows = useMemo(() => {
     const q = searchStudent.trim().toLowerCase();
     return studentRows.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
+      if (conductFilter !== 'all' && r.conductLevel !== conductFilter) return false;
       if (!q) return true;
       return (
         r.studentName.toLowerCase().includes(q) ||
         (r.studentCode || '').toLowerCase().includes(q)
       );
     });
-  }, [studentRows, statusFilter, searchStudent]);
+  }, [studentRows, statusFilter, conductFilter, searchStudent]);
 
   const handleOpenDetail = async (row: PartStudentRow) => {
     if (!activePart || !row.studentUid) {
@@ -500,13 +597,13 @@ export function TeacherWorkbookPdfTrackingSection({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 tabular-nums">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 pt-2 border-t border-slate-100 tabular-nums">
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
                 <div className="text-xs font-semibold text-slate-500">Tổng theo dõi</div>
                 <div className="text-xl font-extrabold text-slate-900 mt-0.5">{counts.total}</div>
               </div>
               <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3">
-                <div className="text-xs font-semibold text-emerald-800">Đã nộp phần này</div>
+                <div className="text-xs font-semibold text-emerald-800">Đã nộp</div>
                 <div className="text-xl font-extrabold text-emerald-900 mt-0.5">
                   {counts.submitted}
                 </div>
@@ -516,158 +613,322 @@ export function TeacherWorkbookPdfTrackingSection({
                 <div className="text-xl font-extrabold text-amber-900 mt-0.5">{counts.draft}</div>
               </div>
               <div className="rounded-xl bg-rose-50/70 border border-rose-200 p-3">
-                <div className="text-xs font-semibold text-rose-800">Còn nợ phần này</div>
+                <div className="text-xs font-semibold text-rose-800">Chưa nộp</div>
                 <div className="text-xl font-extrabold text-rose-900 mt-0.5">{counts.owed}</div>
               </div>
+              <div className="rounded-xl bg-emerald-50/40 border border-emerald-200 p-3">
+                <div className="text-xs font-semibold text-emerald-800">Ý thức Tốt</div>
+                <div className="text-xl font-extrabold text-emerald-900 mt-0.5">{counts.good}</div>
+              </div>
+              <div className="rounded-xl bg-amber-50/60 border border-amber-200 p-3">
+                <div className="text-xs font-semibold text-amber-800">Chậm / Yếu</div>
+                <div className="text-xl font-extrabold text-amber-900 mt-0.5">{counts.slowWeak}</div>
+              </div>
+              <div className="rounded-xl bg-red-50 border border-red-300 p-3">
+                <div className="text-xs font-semibold text-red-800">Ý thức kém</div>
+                <div className="text-xl font-extrabold text-red-900 mt-0.5">{counts.poorConduct}</div>
+              </div>
             </div>
+
+            {poorConductStudents.length > 0 && (
+              <div className="rounded-xl border-2 border-red-300 bg-red-50 p-3.5 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-red-900 uppercase tracking-wide">
+                  <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" />
+                  <span>
+                    Cảnh báo ý thức kém ({poorConductStudents.length} HS cần nhắc nhở trực tiếp)
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {poorConductStudents.map((st) => (
+                    <div
+                      key={`poor-${st.key}`}
+                      className="rounded-lg bg-white border border-red-200 px-2.5 py-1.5 text-xs text-red-950"
+                    >
+                      <strong>{st.studentName}</strong>
+                      {st.conductReasons[0] ? (
+                        <span className="text-red-700"> · {st.conductReasons[0]}</span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Student List for activePart */}
-          <div className="rounded-2xl bg-white border border-slate-200/90 p-5 space-y-4 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: `Tất cả (${counts.total})` },
-                    { id: 'submitted', label: `Đã nộp (${counts.submitted})` },
-                    { id: 'draft', label: `Bản nháp (${counts.draft})` },
-                    { id: 'owed', label: `Còn nợ (${counts.owed})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setStatusFilter(tab.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                      statusFilter === tab.id
-                        ? 'bg-[#1E1B4B] text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,0.75fr)] gap-5 items-start">
+            {/* Student List for activePart */}
+            <div className="rounded-2xl bg-white border border-slate-200/90 p-5 space-y-4 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
+              <div className="space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `Tất cả (${counts.total})` },
+                        { id: 'submitted', label: `Đã nộp (${counts.submitted})` },
+                        { id: 'draft', label: `Bản nháp (${counts.draft})` },
+                        { id: 'owed', label: `Chưa nộp (${counts.owed})` },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setStatusFilter(tab.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                          statusFilter === tab.id
+                            ? 'bg-[#1E1B4B] text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchStudent}
+                      onChange={(e) => setSearchStudent(e.target.value)}
+                      placeholder="Tìm tên hoặc mã HS..."
+                      className="pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs sm:text-sm w-full sm:w-52"
+                    />
+                  </div>
+                </div>
+
+                {/* Conduct Filter */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                  <span className="text-[11px] font-bold text-slate-500 mr-1">
+                    Phân loại ý thức &amp; tiến độ:
+                  </span>
+                  {(
+                    [
+                      { id: 'all', label: 'Tất cả' },
+                      { id: 'good', label: `Tốt (${counts.good})` },
+                      { id: 'slow_weak', label: `Chậm / Yếu (${counts.slowWeak})` },
+                      { id: 'poor_conduct', label: `Ý thức kém (${counts.poorConduct})` },
+                    ] as const
+                  ).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setConductFilter(c.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                        conductFilter === c.id
+                          ? 'bg-[#19325A] text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchStudent}
-                  onChange={(e) => setSearchStudent(e.target.value)}
-                  placeholder="Tìm tên hoặc mã HS..."
-                  className="pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs sm:text-sm w-full sm:w-52"
-                />
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-bold text-slate-500">
+                      <th className="py-2.5 pr-3">Học sinh</th>
+                      <th className="py-2.5 px-2.5">Trạng thái &amp; Ý thức</th>
+                      <th className="py-2.5 px-2.5 whitespace-nowrap">Đúng / Sai</th>
+                      <th className="py-2.5 px-2.5">Câu bỏ trống &amp; Câu sai</th>
+                      <th className="py-2.5 px-2.5 whitespace-nowrap">Ảnh bài làm</th>
+                      <th className="py-2.5 pl-2.5 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-xs text-slate-500">
+                          Chưa có học sinh nào phù hợp bộ lọc.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRows.map((row) => (
+                        <tr key={row.key} className="hover:bg-slate-50/80 align-top">
+                          <td className="py-3 pr-3">
+                            <div className="font-bold text-slate-900">{row.studentName}</div>
+                            <div className="text-xs text-slate-500 tabular-nums">
+                              {row.studentCode || 'Google HS'}
+                              {row.classJoinCode ? ` · ${row.classJoinCode}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-3 px-2.5 whitespace-nowrap space-y-1">
+                            <div>
+                              {row.status === 'submitted' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Đã nộp
+                                </span>
+                              ) : row.status === 'draft' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">
+                                  <Clock className="w-3 h-3" />
+                                  Đang làm
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold">
+                                  Chưa nộp
+                                </span>
+                              )}
+                            </div>
+                            <div>
+                              {row.conductLevel === 'good' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[10px] font-extrabold">
+                                  <Award className="w-3 h-3" /> Tốt
+                                </span>
+                              ) : row.conductLevel === 'slow_weak' ? (
+                                <span
+                                  title={row.conductReasons.join(' ')}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-950 text-[10px] font-extrabold"
+                                >
+                                  <AlertTriangle className="w-3 h-3" /> Chậm · Yếu
+                                </span>
+                              ) : (
+                                <span
+                                  title={row.conductReasons.join(' ')}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold"
+                                >
+                                  <ShieldAlert className="w-3 h-3" /> Ý thức kém
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
+                            {typeof row.accuracyPct === 'number' || typeof row.correctCount === 'number' ? (
+                              <div>
+                                <div className="text-sm font-extrabold text-[#1E1B4B]">
+                                  {typeof row.accuracyPct === 'number' ? `${row.accuracyPct}%` : '—'}
+                                </div>
+                                {typeof row.correctCount === 'number' &&
+                                  typeof row.totalQuestions === 'number' && (
+                                    <div className="text-[11px] text-slate-600 font-semibold">
+                                      Đúng {row.correctCount}/{row.totalQuestions} câu
+                                    </div>
+                                  )}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-2.5 min-w-[210px] space-y-1.5">
+                            {row.status === 'owed' ? (
+                              <span className="text-[11px] text-rose-700 font-semibold">
+                                Chưa mở/nộp bài này
+                              </span>
+                            ) : (
+                              <>
+                                <div className="text-[11px]">
+                                  <span className="font-bold text-slate-600">Ko làm: </span>
+                                  {row.unansweredQuestionIds.length === 0 ? (
+                                    <span className="text-emerald-700 font-bold">Đủ hết</span>
+                                  ) : (
+                                    <span className="text-amber-900 font-bold">
+                                      {row.unansweredQuestionIds.slice(0, 6).join(', ')}
+                                      {row.unansweredQuestionIds.length > 6
+                                        ? ` (+${row.unansweredQuestionIds.length - 6})`
+                                        : ''}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px]">
+                                  <span className="font-bold text-slate-600">Làm sai: </span>
+                                  {row.wrongQuestionIds.length === 0 ? (
+                                    <span className="text-emerald-700 font-bold">0 câu</span>
+                                  ) : (
+                                    <span className="text-rose-700 font-bold">
+                                      {row.wrongQuestionIds.slice(0, 6).join(', ')}
+                                      {row.wrongQuestionIds.length > 6
+                                        ? ` (+${row.wrongQuestionIds.length - 6})`
+                                        : ''}
+                                    </span>
+                                  )}
+                                </div>
+                                {row.awayCount > 0 && (
+                                  <div className="text-[10px] text-red-700 font-bold">
+                                    Thoát màn hình: {row.awayCount} lần
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </td>
+                          <td className="py-3 px-2.5 max-w-[160px]">
+                            <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                              <ImageIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>{row.workImageCount} ảnh</span>
+                            </div>
+                            {row.textNote && (
+                              <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                                {row.textNote}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 pl-2.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              disabled={!row.studentUid || row.status === 'owed'}
+                              onClick={() => void handleOpenDetail(row)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-40 text-indigo-800 text-xs font-bold cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Xem &amp; Chữa</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs font-bold text-slate-500">
-                    <th className="py-2.5 pr-3">Học sinh</th>
-                    <th className="py-2.5 px-2.5">Trạng thái phần</th>
-                    <th className="py-2.5 px-2.5 whitespace-nowrap">Điểm / Tỉ lệ đúng</th>
-                    <th className="py-2.5 px-2.5 whitespace-nowrap">Ảnh bài làm &amp; Ghi chú</th>
-                    <th className="py-2.5 px-2.5 whitespace-nowrap">GV chấm</th>
-                    <th className="py-2.5 pl-2.5 text-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-xs text-slate-500">
-                        Chưa có học sinh nào phù hợp bộ lọc.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredRows.map((row) => (
-                      <tr key={row.key} className="hover:bg-slate-50/80 align-top">
-                        <td className="py-3 pr-3">
-                          <div className="font-bold text-slate-900">{row.studentName}</div>
-                          <div className="text-xs text-slate-500 tabular-nums">
-                            {row.studentCode || 'Google HS'}
-                            {row.classJoinCode ? ` · ${row.classJoinCode}` : ''}
-                          </div>
-                        </td>
-                        <td className="py-3 px-2.5 whitespace-nowrap">
-                          {row.status === 'submitted' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
-                              <CheckCircle2 className="w-3 h-3" />
-                              Đã nộp
-                            </span>
-                          ) : row.status === 'draft' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">
-                              <Clock className="w-3 h-3" />
-                              Bản nháp
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold">
-                              Còn nợ
-                            </span>
-                          )}
-                          {row.submittedAtIso && (
-                            <div className="text-[10px] text-slate-400 mt-1 tabular-nums">
-                              {new Date(row.submittedAtIso).toLocaleString('vi-VN')}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
-                          {typeof row.accuracyPct === 'number' || typeof row.score === 'number' ? (
-                            <div>
-                              <div className="text-sm font-extrabold text-[#1E1B4B]">
-                                {typeof row.accuracyPct === 'number' ? `${row.accuracyPct}%` : '—'}
-                              </div>
-                              {typeof row.score === 'number' && (
-                                <div className="text-[11px] text-slate-500">
-                                  {row.score}/{row.possiblePoints ?? 10} đ
-                                  {typeof row.correctCount === 'number' &&
-                                  typeof row.totalQuestions === 'number'
-                                    ? ` (${row.correctCount}/${row.totalQuestions})`
-                                    : ''}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-2.5 max-w-[220px]">
-                          <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                            <ImageIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            <span>{row.workImageCount} ảnh</span>
-                          </div>
-                          {row.textNote && (
-                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                              {row.textNote}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
-                          {typeof row.teacherScore === 'number' ? (
-                            <span className="inline-flex px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-extrabold">
-                              {row.teacherScore} đ
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-400">Chưa chấm</span>
-                          )}
-                        </td>
-                        <td className="py-3 pl-2.5 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            disabled={!row.studentUid || row.status === 'owed'}
-                            onClick={() => void handleOpenDetail(row)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-40 text-indigo-800 text-xs font-bold cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Xem &amp; Chấm</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+            {/* Class-Wide Reteach Summary: Top Blank & Wrong Questions */}
+            <div className="rounded-2xl bg-white border border-slate-200/90 p-5 space-y-4 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
+              <div className="space-y-0.5 pb-2 border-b border-slate-100">
+                <h3 className="text-sm font-extrabold text-[#1E1B4B] flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600" />
+                  <span>Top câu bỏ trống &amp; làm sai để sửa trên lớp</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Thống kê tổng hợp trên bài đã nộp / đang làm của phần này.
+                </p>
+              </div>
+
+              {topClassGapQuestions.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-500">
+                  Chưa ghi nhận câu bỏ trống hay làm sai nào.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {topClassGapQuestions.map((item, idx) => {
+                    const pct = Math.min(
+                      100,
+                      Math.round((item.totalStudentsAffected / Math.max(1, item.participantCount)) * 100)
+                    );
+                    return (
+                      <div
+                        key={item.code}
+                        className="rounded-xl border border-slate-200 p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#1E1B4B]">
+                            #{idx + 1} · {item.code}
+                          </span>
+                          <span className="text-[11px] font-bold text-rose-700 tabular-nums">
+                            {item.wrongCount} sai · {item.blankCount} bỏ trống
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className="h-full bg-rose-500 rounded-full"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </>

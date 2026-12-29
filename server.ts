@@ -1256,6 +1256,84 @@ app.all('/api/ai/video-auto-quiz', (req: Request, res: Response) => {
   });
 });
 
+function normalizeRemotePdfFetchUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^169\.254\./.test(host)
+    ) {
+      return null;
+    }
+    if (host === 'drive.google.com') {
+      const fileMatch = parsed.pathname.match(/\/file\/d\/([^/]+)/);
+      const id = fileMatch?.[1] || parsed.searchParams.get('id');
+      if (id && /^[a-zA-Z0-9_-]{8,128}$/.test(id)) {
+        return new URL(`https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`);
+      }
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+app.get('/api/pdf-proxy', async (req: Request, res: Response) => {
+  const rawUrl = String(req.query.url || '').trim();
+  const targetUrl = normalizeRemotePdfFetchUrl(rawUrl);
+  if (!targetUrl) {
+    res.status(400).json({ error: 'URL PDF không hợp lệ (chỉ hỗ trợ HTTPS công khai).' });
+    return;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const upstream = await fetch(targetUrl.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: { 'User-Agent': '10diemly-pdf-reader/1.0' },
+    });
+    if (!upstream.ok) {
+      res.status(upstream.status).json({ error: `Không tải được PDF từ nguồn (${upstream.status}).` });
+      return;
+    }
+    const contentLength = Number(upstream.headers.get('content-length') || 0);
+    if (contentLength > 25 * 1024 * 1024) {
+      res.status(413).json({ error: 'File PDF vượt quá giới hạn 25MB.' });
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.length > 25 * 1024 * 1024) {
+      res.status(413).json({ error: 'File PDF vượt quá giới hạn 25MB.' });
+      return;
+    }
+    const headerSig = buf.subarray(0, 5).toString('ascii');
+    if (headerSig !== '%PDF-') {
+      res.status(415).json({ error: 'Liên kết không trả về dữ liệu PDF hợp lệ (có thể cần mở quyền chia sẻ công khai).' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buf);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Lỗi tải PDF';
+    res.status(502).json({ error: `Không thể tải PDF: ${msg}` });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok' });
 });

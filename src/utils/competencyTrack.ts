@@ -493,7 +493,161 @@ export function computeCompetencyFlags(
     flags.add('xp_high_rank_low');
   }
 
+  if ((competency.remediationQueue || []).length >= 3 || lowDiag) {
+    flags.add('low_mastery');
+  }
+
+  if ((competency.diagnosticAwayCount || 0) >= 3) {
+    flags.add('poor_conduct');
+  }
+
   return Array.from(flags);
+}
+
+export function enqueueRemediationItems(params: {
+  track: CurriculumTrack;
+  competency: StudentCompetencyTrack;
+  questionIds: string[];
+  xpProfile?: XpProfile | null;
+}): StudentCompetencyTrack {
+  const { track, competency, questionIds, xpProfile } = params;
+  const clean = questionIds.map((id) => id.trim()).filter(Boolean);
+  if (clean.length === 0) return competency;
+  const nextQueue = Array.from(new Set([...(competency.remediationQueue || []), ...clean])).slice(0, 80);
+  const updated: StudentCompetencyTrack = {
+    ...competency,
+    remediationQueue: nextQueue,
+  };
+  updated.flags = computeCompetencyFlags(updated, xpProfile, track);
+  return updated;
+}
+
+export interface WorkbookConductEvaluation {
+  conductLevel: 'good' | 'slow_weak' | 'poor_conduct';
+  conductReasons: string[];
+  flags: CompetencyFlag[];
+  isOverdue: boolean;
+  skipRatePct: number;
+  accuracyPct: number;
+  praiseTitle: string;
+  praiseMessage: string;
+  warningTitle: string;
+  warningMessage: string;
+}
+
+export function evaluateWorkbookConductAndAlerts(params: {
+  totalQuestions: number;
+  answeredCount: number;
+  correctCount: number;
+  unansweredCount?: number;
+  wrongCount?: number;
+  status: 'not_started' | 'in_progress' | 'draft' | 'submitted';
+  dueAtIso?: string;
+  submittedAtIso?: string;
+  awayCount?: number;
+}): WorkbookConductEvaluation {
+  const total = Math.max(0, params.totalQuestions);
+  const answered = Math.max(0, params.answeredCount);
+  const correct = Math.max(0, params.correctCount);
+  const unanswered =
+    typeof params.unansweredCount === 'number'
+      ? Math.max(0, params.unansweredCount)
+      : Math.max(0, total - answered);
+  const wrong =
+    typeof params.wrongCount === 'number'
+      ? Math.max(0, params.wrongCount)
+      : Math.max(0, answered - correct);
+  const skipRatePct = total > 0 ? Math.round((unanswered / total) * 100) : 0;
+  const accuracyPct = total > 0 ? Math.round((correct / total) * 100) : 0;
+
+  const dueMs = params.dueAtIso ? new Date(params.dueAtIso).getTime() : NaN;
+  const refMs = params.submittedAtIso ? new Date(params.submittedAtIso).getTime() : Date.now();
+  const isOverdue = Number.isFinite(dueMs) && dueMs > 0 && refMs > dueMs;
+  const isSubmitted = params.status === 'submitted';
+  const awayCount = Math.max(0, Math.floor(params.awayCount || 0));
+
+  const reasons: string[] = [];
+  const flags = new Set<CompetencyFlag>();
+
+  const poorByOverdueUnsubmitted = isOverdue && !isSubmitted;
+  const poorByHighSkip = isSubmitted && total >= 3 && skipRatePct >= 40;
+  const poorByEmptySubmit = isSubmitted && total > 0 && answered === 0;
+  const poorByAway = awayCount >= 3;
+
+  if (poorByOverdueUnsubmitted) {
+    reasons.push('Quá hạn nộp bài nhưng chưa hoàn thành nộp bài.');
+    flags.add('behind_track');
+  }
+  if (poorByHighSkip || poorByEmptySubmit) {
+    reasons.push(`Bỏ trống ${unanswered}/${total} câu (${skipRatePct}%).`);
+    flags.add('poor_conduct');
+  }
+  if (poorByAway) {
+    reasons.push(`Thoát khỏi màn hình làm bài ${awayCount} lần.`);
+    flags.add('poor_conduct');
+  }
+
+  if (poorByOverdueUnsubmitted || poorByHighSkip || poorByEmptySubmit || poorByAway) {
+    flags.add('poor_conduct');
+    return {
+      conductLevel: 'poor_conduct',
+      conductReasons: reasons,
+      flags: Array.from(flags),
+      isOverdue,
+      skipRatePct,
+      accuracyPct,
+      praiseTitle: '',
+      praiseMessage: '',
+      warningTitle: 'CẢNH BÁO Ý THỨC LÀM BÀI CHƯA TỐT',
+      warningMessage: reasons.join(' '),
+    };
+  }
+
+  const isLowMastery =
+    (answered >= 3 && accuracyPct < 55) || (wrong >= 3 && accuracyPct < 65);
+  const isSlowBehind =
+    isOverdue || (isSubmitted && skipRatePct >= 15) || (!isSubmitted && total > 0 && answered === 0 && Boolean(params.dueAtIso));
+
+  if (isLowMastery) {
+    flags.add('low_mastery');
+    reasons.push(`Làm sai ${wrong} câu (độ chính xác ${accuracyPct}%).`);
+  }
+  if (isSlowBehind) {
+    flags.add('behind_track');
+    if (isOverdue) reasons.push('Nộp bài sau hạn quy định.');
+    if (skipRatePct >= 15) reasons.push(`Còn bỏ trống ${unanswered} câu.`);
+  }
+
+  if (isLowMastery || isSlowBehind) {
+    return {
+      conductLevel: 'slow_weak',
+      conductReasons: reasons,
+      flags: Array.from(flags),
+      isOverdue,
+      skipRatePct,
+      accuracyPct,
+      praiseTitle: '',
+      praiseMessage: '',
+      warningTitle: 'Cần ôn tập & bổ sung lỗ hổng kiến thức',
+      warningMessage: reasons.join(' '),
+    };
+  }
+
+  return {
+    conductLevel: 'good',
+    conductReasons: ['Hoàn thành bài đúng tiến độ, thái độ nghiêm túc.'],
+    flags: [],
+    isOverdue: false,
+    skipRatePct,
+    accuracyPct,
+    praiseTitle: 'Xuất sắc! Phong độ rất ổn định',
+    praiseMessage:
+      answered > 0
+        ? `Bạn đang duy trì tốt nhịp độ học (đúng ${correct}/${total} câu, không bỏ sót bài). Tiếp tục giữ phong độ nhé!`
+        : 'Bạn không có bài tập quá hạn hay tồn đọng. Bắt đầu khai bút làm bài ngay để nhận +10 XP!',
+    warningTitle: '',
+    warningMessage: '',
+  };
 }
 
 export function getNodeLockStates(
@@ -636,8 +790,20 @@ export function getCompetencyFlagMeta(flag: CompetencyFlag): {
     case 'behind_track':
       return {
         label: 'Chậm tiến độ',
-        description: 'Vị trí nấc hiện tại đang thấp hơn mốc tiến độ dự kiến của khối.',
+        description: 'Chưa hoàn thành hoặc nộp trễ hạn so với mốc tiến độ dự kiến của lớp.',
         toneClass: 'bg-orange-50 text-orange-900 border-orange-300',
+      };
+    case 'low_mastery':
+      return {
+        label: 'Yếu kiến thức',
+        description: 'Tỉ lệ làm đúng thấp hoặc còn nhiều câu tương tự cần vá lỗ hổng.',
+        toneClass: 'bg-amber-50 text-amber-900 border-amber-300',
+      };
+    case 'poor_conduct':
+      return {
+        label: 'Ý thức kém',
+        description: 'Quá hạn chưa nộp, bỏ trống nhiều câu hoặc rời màn hình làm bài nhiều lần.',
+        toneClass: 'bg-red-50 text-red-900 border-red-400',
       };
   }
 }

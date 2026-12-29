@@ -335,15 +335,21 @@ export function subscribeTeacherWorkbookAssignments(
 
 export async function saveWorkbookAssignment(assignment: WorkbookAssignment): Promise<string> {
   const assignId = sanitizeId(assignment.id, `assign_${Date.now()}`);
+  const uniqueAssignmentId = sanitizeId(
+    assignment.assignmentId || assignId,
+    assignId
+  );
   const path = `${ASSIGNMENTS_COLLECTION}/${assignId}`;
   const mode: WorkbookAssignmentMode =
     assignment.mode === 'assessment' ? 'assessment' : 'practice';
   const normalizedPolicy = buildDefaultAssignmentPolicy(mode, assignment.policy);
+  const resolvedDueAt = (assignment.dueAt || assignment.deadlineAtIso || '').trim().slice(0, 64);
   try {
     const ref = doc(db, ASSIGNMENTS_COLLECTION, assignId);
     const snap = await getDoc(ref);
     const payload = stripUndefined({
       id: assignId,
+      assignmentId: uniqueAssignmentId,
       teacherId: assignment.teacherId,
       bookId: sanitizeId(assignment.bookId, DEFAULT_WORKBOOK_BOOK_ID),
       title: assignment.title.trim().slice(0, 220),
@@ -369,7 +375,7 @@ export async function saveWorkbookAssignment(assignment: WorkbookAssignment): Pr
       ...(assignment.fromCode ? { fromCode: assignment.fromCode.slice(0, 60) } : {}),
       ...(assignment.toCode ? { toCode: assignment.toCode.slice(0, 60) } : {}),
       questionIds: (assignment.questionIds || []).slice(0, 500),
-      ...(assignment.deadlineAtIso ? { deadlineAtIso: assignment.deadlineAtIso.slice(0, 64) } : {}),
+      ...(resolvedDueAt ? { dueAt: resolvedDueAt, deadlineAtIso: resolvedDueAt } : {}),
       ...(assignment.note ? { note: assignment.note.slice(0, 600) } : {}),
       isPublished: Boolean(assignment.isPublished),
       createdAt: snap.exists() ? snap.data().createdAt || serverTimestamp() : serverTimestamp(),
@@ -407,23 +413,38 @@ export async function getWorkbookAssignmentById(
 }
 
 export async function listPublishedWorkbookAssignments(
-  classJoinCode?: string
+  classJoinCode?: string,
+  classId?: string
 ): Promise<WorkbookAssignment[]> {
   try {
     const q = query(
       collection(db, ASSIGNMENTS_COLLECTION),
       where('isPublished', '==', true),
-      limit(80)
+      limit(120)
     );
     const snap = await getDocs(q);
-    const rows = snap.docs.map((d) => ({ ...(d.data() as WorkbookAssignment), id: d.id }));
+    const rows = snap.docs.map((d) => {
+      const data = d.data() as WorkbookAssignment;
+      return { ...data, id: d.id, assignmentId: data.assignmentId || d.id };
+    });
     const normalizedJoin = (classJoinCode || '').trim().toUpperCase();
-    return rows.filter(
-      (a) =>
-        !a.classJoinCode ||
-        !normalizedJoin ||
-        a.classJoinCode.trim().toUpperCase() === normalizedJoin
-    );
+    const normalizedClassId = (classId || '').trim();
+    // Strict class isolation: when a student has a classJoinCode or classId,
+    // ONLY show assignments targeted to that exact class.
+    if (normalizedJoin || normalizedClassId) {
+      return rows.filter((a) => {
+        const matchJoin =
+          normalizedJoin &&
+          a.classJoinCode &&
+          a.classJoinCode.trim().toUpperCase() === normalizedJoin;
+        const matchId =
+          normalizedClassId &&
+          a.classId &&
+          a.classId.trim() === normalizedClassId;
+        return Boolean(matchJoin || matchId);
+      });
+    }
+    return rows.filter((a) => !a.classJoinCode && !a.classId);
   } catch (err) {
     console.warn('Could not load published workbook assignments:', err);
     return [];
@@ -467,6 +488,7 @@ export async function saveStudentWorkbookProgress(params: {
   studentId: string;
   teacherId?: string;
   bookId: string;
+  assignmentId?: string;
   bookQuestions: WorkbookQuestion[];
   studentName: string;
   studentCode?: string;
@@ -481,6 +503,11 @@ export async function saveStudentWorkbookProgress(params: {
   submittedAssessmentQuestionIds?: string[];
   submittedAssignIds: string[];
   inProgressAssignIds: string[];
+  unansweredQuestionIds?: string[];
+  wrongQuestionIds?: string[];
+  conductLevel?: 'good' | 'slow_weak' | 'poor_conduct';
+  conductReasons?: string[];
+  awayCount?: number;
 }): Promise<StudentWorkbookDoc> {
   const uid = sanitizeId(params.studentId, '');
   const wid = sanitizeId(params.bookId, DEFAULT_WORKBOOK_BOOK_ID);
@@ -578,11 +605,22 @@ export async function saveStudentWorkbookProgress(params: {
         practice: buildOutcomeSummaryMap(mergedAnswersByMode.practice),
         assessment: buildOutcomeSummaryMap(mergedAnswersByMode.assessment),
       };
+      const autoUnanswered =
+        params.unansweredQuestionIds ||
+        params.bookQuestions
+          .filter((q) => !combinedAnswers[q.id])
+          .map((q) => q.id);
+      const autoWrong =
+        params.wrongQuestionIds ||
+        Object.entries(combinedAnswers)
+          .filter(([, rec]) => !rec.isCorrect && !rec.needsTeacherReview)
+          .map(([qId]) => qId);
 
       const progPayload = stripUndefined({
         id: progressId,
         teacherId: resolvedTeacherId,
         bookId: wid,
+        ...(params.assignmentId ? { assignmentId: sanitizeId(params.assignmentId, '') } : {}),
         studentUid: uid,
         studentName: (params.studentName || 'Học sinh').trim().slice(0, 120),
         ...(params.studentCode ? { studentCode: params.studentCode.trim().slice(0, 40) } : {}),
@@ -599,6 +637,15 @@ export async function saveStudentWorkbookProgress(params: {
         totalCorrect: summary.totalCorrect,
         totalEarnedPoints: summary.totalEarnedPoints,
         totalPossiblePoints: summary.totalPossiblePoints,
+        unansweredQuestionIds: autoUnanswered.slice(0, 500),
+        wrongQuestionIds: autoWrong.slice(0, 500),
+        ...(params.conductLevel ? { conductLevel: params.conductLevel } : {}),
+        ...(params.conductReasons && params.conductReasons.length > 0
+          ? { conductReasons: params.conductReasons.slice(0, 20) }
+          : {}),
+        ...(typeof params.awayCount === 'number'
+          ? { awayCount: Math.max(0, Math.min(500, Math.floor(params.awayCount))) }
+          : {}),
         createdAt: progSnap.exists()
           ? progSnap.data().createdAt || serverTimestamp()
           : serverTimestamp(),
@@ -701,6 +748,37 @@ export async function saveWorkbookPdfPart(part: WorkbookPdfPart): Promise<string
   const mode: WorkbookAssignmentMode = part.mode === 'assessment' ? 'assessment' : 'practice';
   const attemptMode: WorkbookPdfPartAttemptMode =
     part.attemptMode === 'once' ? 'once' : 'unlimited';
+  const resolvedAssignId = sanitizeId(
+    part.assignId || `assign_${partId}_${Date.now().toString(36)}`,
+    `assign_${partId}`
+  );
+  const resolvedDueAt = (part.dueAt || part.deadlineAtIso || '').trim().slice(0, 64);
+
+  // Keep Firestore document cleanly under 1MB even if DOCX contained several images
+  const safeImagesMap: Record<string, string> = {};
+  let totalImgBytes = 0;
+  if (part.questionImagesMap) {
+    Object.entries(part.questionImagesMap).forEach(([code, url]) => {
+      if (!url || typeof url !== 'string') return;
+      if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('/assets/')) {
+        safeImagesMap[code.slice(0, 48)] = url.slice(0, 1000);
+      } else if (url.startsWith('data:image/') && totalImgBytes + url.length < 480000) {
+        safeImagesMap[code.slice(0, 48)] = url;
+        totalImgBytes += url.length;
+      }
+    });
+  }
+
+  const compactExtractedQuestions = (part.extractedQuestions || []).slice(0, 200).map((q) => {
+    const { images: _ignoredImgs, image: _ignoredImg, imageUrl, ...rest } = q;
+    return stripUndefined({
+      ...rest,
+      ...(imageUrl && (imageUrl.startsWith('http') || imageUrl.startsWith('/assets/'))
+        ? { imageUrl: imageUrl.slice(0, 1000) }
+        : {}),
+    });
+  });
+
   try {
     const ref = doc(db, PDF_PARTS_COLLECTION, partId);
     const snap = await getDoc(ref);
@@ -708,15 +786,20 @@ export async function saveWorkbookPdfPart(part: WorkbookPdfPart): Promise<string
       partId,
       teacherId: part.teacherId,
       ...(part.bookId ? { bookId: sanitizeId(part.bookId, DEFAULT_WORKBOOK_BOOK_ID) } : {}),
-      ...(part.assignId ? { assignId: sanitizeId(part.assignId, '') } : {}),
+      assignId: resolvedAssignId,
       grade: (part.grade || '12').trim().slice(0, 20) || '12',
       semester: (part.semester || 'HK2').trim().slice(0, 20) || 'HK2',
       chapter: (part.chapter || 'Chương 3 · Từ trường').trim().slice(0, 120),
       title: part.title.trim().slice(0, 220),
-      pdfUrl: part.pdfUrl.trim().slice(0, 1000),
+      pdfUrl: (part.pdfUrl || 'docx://extracted').trim().slice(0, 1000),
       totalPages: Math.max(1, Math.min(1000, Math.floor(Number(part.totalPages) || 1))),
       mode,
       attemptMode,
+      ...(part.sourceFileType ? { sourceFileType: part.sourceFileType } : {}),
+      ...(Object.keys(safeImagesMap).length > 0 ? { questionImagesMap: safeImagesMap } : {}),
+      ...(compactExtractedQuestions.length > 0
+        ? { extractedQuestions: compactExtractedQuestions }
+        : {}),
       ...(part.linkedQuestionIds && part.linkedQuestionIds.length > 0
         ? {
             linkedQuestionIds: Array.from(
@@ -724,10 +807,29 @@ export async function saveWorkbookPdfPart(part: WorkbookPdfPart): Promise<string
             ).slice(0, 500),
           }
         : {}),
+      ...(part.pins && part.pins.length > 0
+        ? { pins: part.pins.slice(0, 500) }
+        : {}),
+      ...(part.answerKey && Object.keys(part.answerKey).length > 0
+        ? { answerKey: part.answerKey }
+        : {}),
+      ...(part.pdfMeta
+        ? {
+            pdfMeta: stripUndefined({
+              fileName: part.pdfMeta.fileName?.slice(0, 220),
+              pdfUrl: part.pdfMeta.pdfUrl?.slice(0, 1000),
+              totalPages: Math.max(
+                1,
+                Math.min(1000, Math.floor(Number(part.pdfMeta.totalPages) || 1))
+              ),
+              pageAspectRatio: part.pdfMeta.pageAspectRatio,
+            }),
+          }
+        : {}),
       ...(part.classId ? { classId: part.classId.slice(0, 128) } : {}),
       ...(part.className ? { className: part.className.slice(0, 120) } : {}),
       ...(part.classJoinCode ? { classJoinCode: part.classJoinCode.slice(0, 30) } : {}),
-      ...(part.deadlineAtIso ? { deadlineAtIso: part.deadlineAtIso.slice(0, 64) } : {}),
+      ...(resolvedDueAt ? { dueAt: resolvedDueAt, deadlineAtIso: resolvedDueAt } : {}),
       ...(part.note ? { note: part.note.slice(0, 600) } : {}),
       isPublished: Boolean(part.isPublished),
       createdAt: snap.exists() ? snap.data().createdAt || serverTimestamp() : serverTimestamp(),
@@ -764,7 +866,8 @@ export async function getWorkbookPdfPartById(partId: string): Promise<WorkbookPd
 }
 
 export async function listPublishedWorkbookPdfParts(
-  classJoinCode?: string
+  classJoinCode?: string,
+  classId?: string
 ): Promise<WorkbookPdfPart[]> {
   try {
     const q = query(
@@ -778,12 +881,21 @@ export async function listPublishedWorkbookPdfParts(
       return { ...data, partId: data.partId || d.id };
     });
     const normalizedJoin = (classJoinCode || '').trim().toUpperCase();
-    return rows.filter(
-      (p) =>
-        !p.classJoinCode ||
-        !normalizedJoin ||
-        p.classJoinCode.trim().toUpperCase() === normalizedJoin
-    );
+    const normalizedClassId = (classId || '').trim();
+    if (normalizedJoin || normalizedClassId) {
+      return rows.filter((p) => {
+        const matchJoin =
+          normalizedJoin &&
+          p.classJoinCode &&
+          p.classJoinCode.trim().toUpperCase() === normalizedJoin;
+        const matchId =
+          normalizedClassId &&
+          p.classId &&
+          p.classId.trim() === normalizedClassId;
+        return Boolean(matchJoin || matchId);
+      });
+    }
+    return rows.filter((p) => !p.classJoinCode && !p.classId);
   } catch (err) {
     console.warn('Could not load published workbook PDF parts:', err);
     return [];
@@ -840,6 +952,11 @@ export async function saveStudentPdfSubmission(params: {
   correctCount?: number;
   answeredCount?: number;
   totalQuestions?: number;
+  unansweredQuestionIds?: string[];
+  wrongQuestionIds?: string[];
+  conductLevel?: 'good' | 'slow_weak' | 'poor_conduct';
+  conductReasons?: string[];
+  awayCount?: number;
   answers?: Record<string, WorkbookAnswerRecord>;
   textNote?: string;
   workImageUrls?: string[];
@@ -848,6 +965,7 @@ export async function saveStudentPdfSubmission(params: {
   const uid = sanitizeId(params.studentId, '');
   const pId = sanitizeId(params.part.partId, '');
   const teacherId = sanitizeId(params.part.teacherId, '');
+  const assignmentId = sanitizeId(params.part.assignId || pId, pId);
   const path = `users/${uid}/pdfSubmissions/${pId}`;
 
   try {
@@ -879,6 +997,7 @@ export async function saveStudentPdfSubmission(params: {
       ...(params.studentCode ? { studentCode: params.studentCode.trim().slice(0, 40) } : {}),
       ...(params.classJoinCode ? { classJoinCode: params.classJoinCode.trim().slice(0, 30) } : {}),
       partTitle: params.part.title.trim().slice(0, 220),
+      assignmentId,
       mode: params.part.mode,
       attemptMode: params.part.attemptMode,
       status: params.status,
@@ -899,6 +1018,19 @@ export async function saveStudentPdfSubmission(params: {
         : {}),
       ...(typeof params.totalQuestions === 'number' && Number.isFinite(params.totalQuestions)
         ? { totalQuestions: Math.max(0, Math.floor(params.totalQuestions)) }
+        : {}),
+      ...(params.unansweredQuestionIds
+        ? { unansweredQuestionIds: params.unansweredQuestionIds.slice(0, 500) }
+        : {}),
+      ...(params.wrongQuestionIds
+        ? { wrongQuestionIds: params.wrongQuestionIds.slice(0, 500) }
+        : {}),
+      ...(params.conductLevel ? { conductLevel: params.conductLevel } : {}),
+      ...(params.conductReasons && params.conductReasons.length > 0
+        ? { conductReasons: params.conductReasons.slice(0, 20) }
+        : {}),
+      ...(typeof params.awayCount === 'number'
+        ? { awayCount: Math.max(0, Math.min(500, Math.floor(params.awayCount))) }
         : {}),
       ...(params.answers ? { answers: params.answers } : {}),
       ...(params.textNote && params.textNote.trim()
@@ -930,6 +1062,7 @@ export async function saveStudentPdfSubmission(params: {
         ...(params.studentCode ? { studentCode: params.studentCode.trim().slice(0, 40) } : {}),
         ...(params.classJoinCode ? { classJoinCode: params.classJoinCode.trim().slice(0, 30) } : {}),
         partTitle: params.part.title.trim().slice(0, 220),
+        assignmentId,
         mode: params.part.mode,
         attemptMode: params.part.attemptMode,
         status: params.status,
@@ -950,6 +1083,19 @@ export async function saveStudentPdfSubmission(params: {
           : {}),
         ...(typeof params.totalQuestions === 'number' && Number.isFinite(params.totalQuestions)
           ? { totalQuestions: Math.max(0, Math.floor(params.totalQuestions)) }
+          : {}),
+        ...(params.unansweredQuestionIds
+          ? { unansweredQuestionIds: params.unansweredQuestionIds.slice(0, 500) }
+          : {}),
+        ...(params.wrongQuestionIds
+          ? { wrongQuestionIds: params.wrongQuestionIds.slice(0, 500) }
+          : {}),
+        ...(params.conductLevel ? { conductLevel: params.conductLevel } : {}),
+        ...(params.conductReasons && params.conductReasons.length > 0
+          ? { conductReasons: params.conductReasons.slice(0, 20) }
+          : {}),
+        ...(typeof params.awayCount === 'number'
+          ? { awayCount: Math.max(0, Math.min(500, Math.floor(params.awayCount))) }
           : {}),
         workImageCount: workImages.length,
         ...(workImages.length > 0 ? { workImageUrls: workImages } : {}),
@@ -977,6 +1123,7 @@ export async function saveStudentPdfSubmission(params: {
       studentCode: params.studentCode,
       classJoinCode: params.classJoinCode,
       partTitle: params.part.title,
+      assignmentId,
       mode: params.part.mode,
       attemptMode: params.part.attemptMode,
       status: params.status,
@@ -986,6 +1133,11 @@ export async function saveStudentPdfSubmission(params: {
       correctCount: params.correctCount,
       answeredCount: params.answeredCount,
       totalQuestions: params.totalQuestions,
+      unansweredQuestionIds: params.unansweredQuestionIds,
+      wrongQuestionIds: params.wrongQuestionIds,
+      conductLevel: params.conductLevel,
+      conductReasons: params.conductReasons,
+      awayCount: params.awayCount,
       answers: params.answers,
       textNote: params.textNote,
       workImageUrls: workImages,

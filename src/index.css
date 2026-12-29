@@ -327,6 +327,39 @@
   box-shadow: 0 10px 26px -14px rgba(120, 40, 12, 0.2), 0 1px 4px rgba(217, 168, 66, 0.14);
 }
 
+.tet-workbook-desk {
+  background: radial-gradient(circle at top center, #FFFDF6 0%, #FAF0D8 56%, #F4E4BE 100%);
+}
+
+.tet-workbook-header {
+  background: linear-gradient(100deg, #740A0B 0%, #9E1914 48%, #7F0E0D 100%);
+  border-bottom: 2px solid #D9A842;
+  box-shadow: 0 10px 26px -12px rgba(90, 10, 10, 0.55);
+}
+
+.tet-workbook-ribbon {
+  background: linear-gradient(90deg, #7C100E 0%, #A91E18 50%, #7C100E 100%);
+  border: 1.5px solid #E2B354;
+  box-shadow: 0 8px 20px -10px rgba(96, 12, 10, 0.5);
+}
+
+.tet-workbook-bezel {
+  background: linear-gradient(160deg, #9C1B15 0%, #7D100D 55%, #650909 100%);
+  border: 2px solid #DFB04C;
+  box-shadow: 0 24px 48px -20px rgba(82, 12, 8, 0.48), inset 0 1px 0 rgba(255, 232, 168, 0.35);
+}
+
+.tet-workbook-page {
+  background: linear-gradient(180deg, #FFFDF7 0%, #FBF5E6 100%);
+  border: 1px solid #DFC287;
+  box-shadow: inset 0 0 22px rgba(202, 155, 68, 0.1);
+}
+
+.tet-workbook-spine-ring {
+  background: linear-gradient(90deg, #8B5E17 0%, #F6D889 45%, #B88428 80%, #6D460B 100%);
+  box-shadow: 0 2px 4px rgba(45, 10, 6, 0.45), inset 0 1px 1px rgba(255, 248, 220, 0.65);
+}
+
 .theme-landing-bg {
   background-image: var(--landing-bg);
 }

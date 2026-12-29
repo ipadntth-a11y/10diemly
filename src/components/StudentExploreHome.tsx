@@ -1,10 +1,13 @@
 import {
+  AlertTriangle,
   ArrowRight,
   Award,
   BookOpen,
   Box,
   Check,
   CheckCircle2,
+  ClipboardList,
+  Clock,
   Flame,
   FlaskConical,
   Gift,
@@ -31,7 +34,23 @@ import {
   fetchClassBreakthroughLeaderboard,
   type ClassBreakthroughLeaderEntry,
 } from '../services/firestoreService';
-import type { ClassRoster, Classroom, Exam, StudentJournalEntry, WorkbookDeepLinkParams } from '../types';
+import {
+  listPublishedWorkbookAssignments,
+  listPublishedWorkbookPdfParts,
+  listStudentPdfSubmissions,
+  loadStudentWorkbook,
+} from '../services/workbookService';
+import type {
+  ClassRoster,
+  Classroom,
+  Exam,
+  StudentJournalEntry,
+  StudentWorkbookDoc,
+  WorkbookAssignment,
+  WorkbookDeepLinkParams,
+  WorkbookPdfPart,
+  WorkbookPdfSubmission,
+} from '../types';
 import type { DailyStreakSummary } from '../utils/dailyStreak';
 import {
   formatGradeLabel,
@@ -57,6 +76,9 @@ import { TetNameFrameBanner } from './TetNameFrameAssets';
 
 interface StudentExploreHomeProps {
   studentName: string;
+  studentUid?: string | null;
+  studentKey?: string;
+  isGuestMode?: boolean;
   availableExams: Exam[];
   journalEntries: StudentJournalEntry[];
   progression: StudentProgressionSummary;
@@ -84,6 +106,9 @@ type DomainFilter = 'all' | 'thermal' | 'em' | 'nuclear';
 
 export function StudentExploreHome({
   studentName,
+  studentUid = null,
+  studentKey = '',
+  isGuestMode = false,
   availableExams,
   journalEntries,
   progression,
@@ -119,6 +144,89 @@ export function StudentExploreHome({
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [leaderboardReloadTick, setLeaderboardReloadTick] = useState(0);
+
+  const [classWorkbookAssignments, setClassWorkbookAssignments] = useState<WorkbookAssignment[]>([]);
+  const [classPdfParts, setClassPdfParts] = useState<WorkbookPdfPart[]>([]);
+  const [pdfSubMap, setPdfSubMap] = useState<Record<string, WorkbookPdfSubmission>>({});
+  const [workbookDocMap, setWorkbookDocMap] = useState<Record<string, StudentWorkbookDoc>>({});
+  const [loadingTasks, setLoadingTasks] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    async function loadAssignedWorkbookTasks() {
+      const joinCode = activeClassRoster?.joinCode;
+      const classId = activeClassRoster?.classId;
+      if (!joinCode && !classId) {
+        setClassWorkbookAssignments([]);
+        setClassPdfParts([]);
+        return;
+      }
+      setLoadingTasks(true);
+      try {
+        const [assignRows, partRows, cloudPdfSubs] = await Promise.all([
+          listPublishedWorkbookAssignments(joinCode, classId).catch(() => [] as WorkbookAssignment[]),
+          listPublishedWorkbookPdfParts(joinCode, classId).catch(() => [] as WorkbookPdfPart[]),
+          studentUid && !isGuestMode
+            ? listStudentPdfSubmissions(studentUid).catch(() => [] as WorkbookPdfSubmission[])
+            : Promise.resolve([] as WorkbookPdfSubmission[]),
+        ]);
+        if (!active) return;
+
+        const nextPdfMap: Record<string, WorkbookPdfSubmission> = {};
+        partRows.forEach((p) => {
+          if (studentKey) {
+            try {
+              const raw = localStorage.getItem(`diem10_pdf_sub_v1_${studentKey}_${p.partId}`);
+              if (raw) nextPdfMap[p.partId] = JSON.parse(raw) as WorkbookPdfSubmission;
+            } catch {
+              // ignore
+            }
+          }
+        });
+        cloudPdfSubs.forEach((s) => {
+          nextPdfMap[s.partId] = s;
+        });
+
+        const uniqueBookIds = Array.from(new Set(assignRows.map((a) => a.bookId).filter(Boolean)));
+        const nextBookDocs: Record<string, StudentWorkbookDoc> = {};
+        await Promise.all(
+          uniqueBookIds.map(async (bookId) => {
+            if (studentUid && !isGuestMode) {
+              try {
+                const cloudDoc = await loadStudentWorkbook(studentUid, bookId);
+                if (cloudDoc) {
+                  nextBookDocs[bookId] = cloudDoc;
+                  return;
+                }
+              } catch {
+                // fallback local
+              }
+            }
+            if (studentKey) {
+              try {
+                const raw = localStorage.getItem(`diem10_student_workbook_v1_${studentKey}_${bookId}`);
+                if (raw) nextBookDocs[bookId] = JSON.parse(raw) as StudentWorkbookDoc;
+              } catch {
+                // ignore
+              }
+            }
+          })
+        );
+
+        if (!active) return;
+        setClassWorkbookAssignments(assignRows);
+        setClassPdfParts(partRows);
+        setPdfSubMap(nextPdfMap);
+        setWorkbookDocMap(nextBookDocs);
+      } finally {
+        if (active) setLoadingTasks(false);
+      }
+    }
+    void loadAssignedWorkbookTasks();
+    return () => {
+      active = false;
+    };
+  }, [activeClassRoster?.joinCode, activeClassRoster?.classId, studentUid, studentKey, isGuestMode]);
 
   const activeRosterGrade = useMemo(
     () => (activeClassRoster ? inferRosterGrade(activeClassRoster, teacherClasses) : null),
@@ -737,6 +845,233 @@ export function StudentExploreHome({
           </div>
         </button>
       </div>
+
+      {/* Post-Login Assigned Workbook Tasks & Deadlines (dueAt) Card */}
+      {activeClassRoster && (loadingTasks || classPdfParts.length > 0 || classWorkbookAssignments.length > 0) && (
+        <section
+          aria-label="Nhiệm vụ vở bài tập được giao và hạn nộp"
+          className={`rounded-3xl p-5 space-y-3.5 ${
+            isTet
+              ? 'tet-student-card border-2 border-[#E4BE72]'
+              : 'bg-white border border-indigo-200 shadow-[0_12px_26px_-14px_rgba(79,70,229,0.18)]'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className={`text-base sm:text-lg font-extrabold flex items-center gap-2 ${isTet ? 'text-[#6E1610]' : 'text-[#1E1B4B]'}`}>
+                <ClipboardList className={`w-5 h-5 shrink-0 ${isTet ? 'text-[#C8251C]' : 'text-[#4F46E5]'}`} />
+                <span>Nhiệm vụ Vở bài tập được giao · Lớp {activeClassRoster.className}</span>
+              </h2>
+              <p className="text-xs text-[#6B5439] mt-0.5">
+                Theo dõi hạn nộp &amp; trạng thái hoàn thành Đúng/Sai của riêng lớp bạn.
+              </p>
+            </div>
+            {onGoToWorkbook && (
+              <button
+                type="button"
+                onClick={() => onGoToWorkbook()}
+                className={`text-xs font-extrabold hover:underline cursor-pointer whitespace-nowrap ${
+                  isTet ? 'text-[#9A2118]' : 'text-[#4F46E5]'
+                }`}
+              >
+                Mở toàn bộ Vở bài tập →
+              </button>
+            )}
+          </div>
+
+          {loadingTasks ? (
+            <div className="flex items-center gap-2 py-4 text-xs font-bold text-[#6B5439]">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Đang tải danh sách bài được giao cho lớp...</span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {classPdfParts.map((part) => {
+                const sub = pdfSubMap[part.partId];
+                const dueIso = part.dueAt || part.deadlineAtIso;
+                const dueMs = dueIso ? new Date(dueIso).getTime() : NaN;
+                const isSubmitted = sub?.status === 'submitted';
+                const isOverdue = !isSubmitted && Number.isFinite(dueMs) && dueMs > 0 && Date.now() > dueMs;
+                const totalQ = sub?.totalQuestions || part.pins?.length || part.extractedQuestions?.length || 0;
+                const correctQ = sub?.correctCount ?? 0;
+
+                return (
+                  <div
+                    key={`part-${part.partId}`}
+                    className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 ${
+                      isOverdue
+                        ? 'border-rose-300 bg-rose-50/75'
+                        : isSubmitted
+                          ? 'border-emerald-300 bg-emerald-50/60'
+                          : isTet
+                            ? 'border-[#E6C987] bg-[#FFFDF7]'
+                            : 'border-indigo-100 bg-[#F8FAFF]'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-extrabold">
+                        <span className={isTet ? 'text-[#9A2118]' : 'text-[#4F46E5]'}>
+                          {part.mode === 'assessment' ? 'Kiểm tra chốt' : 'Luyện tập'} · Lớp {part.grade}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            isSubmitted
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : isOverdue
+                                ? 'bg-rose-600 text-white'
+                                : sub?.status === 'draft'
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {isSubmitted
+                            ? 'Đã nộp'
+                            : isOverdue
+                              ? 'Quá hạn'
+                              : sub?.status === 'draft'
+                                ? 'Đang làm'
+                                : 'Chưa nộp'}
+                        </span>
+                      </div>
+                      <h3 className="text-sm font-extrabold text-[#162B4D] line-clamp-2 leading-snug">
+                        {part.title}
+                      </h3>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#5B4B3A] tabular-nums">
+                        {dueIso && (
+                          <span className={`inline-flex items-center gap-1 ${isOverdue ? 'text-rose-700 font-extrabold' : 'text-amber-800'}`}>
+                            {isOverdue ? <AlertTriangle className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                            <span>Hạn: {new Date(dueIso).toLocaleString('vi-VN')}</span>
+                          </span>
+                        )}
+                        {isSubmitted && totalQ > 0 && (
+                          <span className="text-emerald-700 font-extrabold">
+                            Đúng {correctQ}/{totalQ} câu
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {onGoToWorkbook && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onGoToWorkbook({
+                            partId: part.partId,
+                            assignId: part.assignId || part.partId,
+                          })
+                        }
+                        className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all ${
+                          isTet
+                            ? 'bg-gradient-to-r from-[#C8251C] to-[#9A1812] text-[#FFFDF5] border border-[#EAB851]'
+                            : 'bg-[#19325A] hover:bg-[#1E40AF] text-white'
+                        }`}
+                      >
+                        <span>{isSubmitted ? 'Xem lại bài nộp' : 'Vào làm bài ngay'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
+              {classWorkbookAssignments.map((assign) => {
+                const wbDoc = workbookDocMap[assign.bookId];
+                const isSubmitted = Boolean(wbDoc?.submittedAssignIds?.includes(assign.id));
+                const isInProgress = Boolean(wbDoc?.inProgressAssignIds?.includes(assign.id));
+                const dueIso = assign.dueAt || assign.deadlineAtIso;
+                const dueMs = dueIso ? new Date(dueIso).getTime() : NaN;
+                const isOverdue = !isSubmitted && Number.isFinite(dueMs) && dueMs > 0 && Date.now() > dueMs;
+
+                const modeAnsMap =
+                  assign.mode === 'assessment'
+                    ? wbDoc?.answersByMode?.assessment || {}
+                    : wbDoc?.answersByMode?.practice || wbDoc?.answers || {};
+                const correctCount = assign.questionIds.filter((qId) => modeAnsMap[qId]?.isCorrect).length;
+
+                return (
+                  <div
+                    key={`assign-${assign.id}`}
+                    className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 ${
+                      isOverdue
+                        ? 'border-rose-300 bg-rose-50/75'
+                        : isSubmitted
+                          ? 'border-emerald-300 bg-emerald-50/60'
+                          : isTet
+                            ? 'border-[#E6C987] bg-[#FFFDF7]'
+                            : 'border-indigo-100 bg-[#F8FAFF]'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-extrabold">
+                        <span className={isTet ? 'text-[#9A2118]' : 'text-[#4F46E5]'}>
+                          {assign.mode === 'assessment' ? 'Kiểm tra' : 'Luyện tập'} · {assign.questionIds.length} câu
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            isSubmitted
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : isOverdue
+                                ? 'bg-rose-600 text-white'
+                                : isInProgress
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {isSubmitted
+                            ? 'Đã nộp'
+                            : isOverdue
+                              ? 'Quá hạn'
+                              : isInProgress
+                                ? 'Đang làm'
+                                : 'Chưa nộp'}
+                        </span>
+                      </div>
+                      <h3 className="text-sm font-extrabold text-[#162B4D] line-clamp-2 leading-snug">
+                        {assign.title}
+                      </h3>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#5B4B3A] tabular-nums">
+                        {dueIso && (
+                          <span className={`inline-flex items-center gap-1 ${isOverdue ? 'text-rose-700 font-extrabold' : 'text-amber-800'}`}>
+                            {isOverdue ? <AlertTriangle className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                            <span>Hạn: {new Date(dueIso).toLocaleString('vi-VN')}</span>
+                          </span>
+                        )}
+                        {(isSubmitted || isInProgress) && (
+                          <span className="text-emerald-700 font-extrabold">
+                            Đúng {correctCount}/{assign.questionIds.length} câu
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {onGoToWorkbook && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onGoToWorkbook({
+                            assignId: assign.id,
+                            book: assign.bookId,
+                            fromPage: assign.fromPage,
+                            toPage: assign.toPage,
+                          })
+                        }
+                        className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold cursor-pointer transition-all ${
+                          isTet
+                            ? 'bg-gradient-to-r from-[#C8251C] to-[#9A1812] text-[#FFFDF5] border border-[#EAB851]'
+                            : 'bg-[#19325A] hover:bg-[#1E40AF] text-white'
+                        }`}
+                      >
+                        <span>{isSubmitted ? 'Xem lại kết quả' : 'Vào làm bài ngay'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Honor Badges + Class 'Top bứt phá' Leaderboard */}
       <section

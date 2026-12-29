@@ -7,9 +7,11 @@ import {
   Image as ImageIcon,
   Loader2,
   Lock,
+  MessageSquare,
   Save,
   Sparkles,
   XCircle,
+  ZoomIn,
 } from 'lucide-react';
 import { useState } from 'react';
 import { isRemoteHttpUrl } from '../services/driveUploadService';
@@ -49,6 +51,8 @@ interface WorkbookQuestionCardProps {
   onSaveSingle: (question: WorkbookQuestion) => void;
   onTriggerPhotoUpload: (question: WorkbookQuestion) => void;
   onZoomImage: (url: string) => void;
+  onAskTeacher?: (question: WorkbookQuestion) => void;
+  hideScore?: boolean;
 }
 
 export function formatWorkbookCorrectAnswer(question: WorkbookQuestion): string {
@@ -112,6 +116,8 @@ export function WorkbookQuestionCard({
   onSaveSingle,
   onTriggerPhotoUpload,
   onZoomImage,
+  onAskTeacher,
+  hideScore = false,
 }: WorkbookQuestionCardProps) {
   const [failedImageUrls, setFailedImageUrls] = useState<Record<string, boolean>>({});
 
@@ -236,10 +242,15 @@ export function WorkbookQuestionCard({
         </div>
 
         <span className="text-[11px] font-extrabold text-[#5B4B3A] tabular-nums">
-          Câu {displayIndex}/{totalScopedCount} ·{' '}
-          {showResultBadge
-            ? `${savedRecord?.earnedPoints ?? 0}/${question.points} đ`
-            : `${question.points} đ`}
+          Câu {displayIndex}/{totalScopedCount}
+          {!hideScore && (
+            <>
+              {' · '}
+              {showResultBadge
+                ? `${savedRecord?.earnedPoints ?? 0}/${question.points} đ`
+                : `${question.points} đ`}
+            </>
+          )}
         </span>
       </div>
 
@@ -264,12 +275,13 @@ export function WorkbookQuestionCard({
                 {validImages.map((imgSrc, imgIdx) => (
                   <div
                     key={`${question.id}-img-${imgIdx}`}
-                    className="rounded-lg border border-[#DFD2BA] bg-white p-1.5 w-fit"
+                    className="rounded-lg border border-[#DFD2BA] bg-white p-1.5 w-fit space-y-1.5"
                   >
                     <img
                       src={imgSrc}
                       alt={`Hình minh họa ${question.id}${validImages.length > 1 ? ` (${imgIdx + 1})` : ''}`}
                       loading="lazy"
+                      referrerPolicy="no-referrer"
                       className="max-h-48 rounded object-contain cursor-zoom-in"
                       onClick={() => onZoomImage(imgSrc)}
                       onError={() =>
@@ -278,6 +290,14 @@ export function WorkbookQuestionCard({
                         )
                       }
                     />
+                    <button
+                      type="button"
+                      onClick={() => onZoomImage(imgSrc)}
+                      className="w-full min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md bg-[#FAF3E4] hover:bg-[#EFE1C6] text-[#19325A] text-[11px] font-bold cursor-pointer transition-colors"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                      <span>Phóng to hình</span>
+                    </button>
                   </div>
                 ))}
               </div>
@@ -341,12 +361,12 @@ export function WorkbookQuestionCard({
                   type="button"
                   disabled={isLocked}
                   onClick={() => onUpdateDraft(question.id, { selectedOption: letter })}
-                  className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-xs leading-snug transition-all flex items-start gap-2 ${optCls} ${
+                  className={`w-full min-h-[44px] sm:min-h-0 text-left px-3 sm:px-2.5 py-2 sm:py-1.5 rounded-lg border text-sm sm:text-xs leading-snug transition-all flex items-start gap-2 ${optCls} ${
                     isLocked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'
                   }`}
                 >
                   <span
-                    className={`w-5 h-5 rounded text-[11px] font-black flex items-center justify-center shrink-0 border ${
+                    className={`w-6 h-6 sm:w-5 sm:h-5 rounded text-xs sm:text-[11px] font-black flex items-center justify-center shrink-0 border ${
                       isSelected
                         ? showResultBadge && !isCorrect
                           ? 'bg-rose-600 border-rose-600 text-white'
@@ -367,9 +387,9 @@ export function WorkbookQuestionCard({
           </div>
 
           {/* Compact Worksheet Answer Bubble Strip: [ ] A [ ] B [ ] C [ ] D */}
-          <div className="rounded-md bg-[#FAF3E4] border border-[#E0D2B8] px-2.5 py-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-extrabold text-[#19325A]">
+          <div className="rounded-md bg-[#FAF3E4] border border-[#E0D2B8] px-2.5 py-1 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-[11px] font-extrabold text-[#19325A]">
             <span>Tô đáp án:</span>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 sm:gap-3">
               {['A', 'B', 'C', 'D'].map((letter) => {
                 const isSelected = (draft?.selectedOption || '') === letter;
                 const isKeyOption =
@@ -382,12 +402,12 @@ export function WorkbookQuestionCard({
                     type="button"
                     disabled={isLocked}
                     onClick={() => onUpdateDraft(question.id, { selectedOption: letter })}
-                    className={`inline-flex items-center gap-1 ${
+                    className={`inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 gap-1 ${
                       isLocked ? 'cursor-not-allowed opacity-85' : 'cursor-pointer'
                     }`}
                   >
                     <span
-                      className={`w-4 h-4 rounded-xs border flex items-center justify-center text-[10px] ${
+                      className={`w-5 h-5 sm:w-4 sm:h-4 rounded-xs border flex items-center justify-center text-[11px] sm:text-[10px] ${
                         isSelected
                           ? showResultBadge && !isCorrect
                             ? 'bg-rose-600 border-rose-600 text-white'
@@ -411,13 +431,13 @@ export function WorkbookQuestionCard({
       {/* TYPE: DS — Compact 4-Column Interactive Table */}
       {question.type === 'DS' && (
         <div className="overflow-x-auto rounded-lg border border-[#D4C5AA] bg-white">
-          <table className="w-full text-left border-collapse text-xs">
+          <table className="w-full text-left border-collapse text-sm sm:text-xs">
             <thead>
               <tr className="bg-[#EFE3CC] text-[#19325A] border-b border-[#D4C5AA]">
-                <th className="px-2 py-1 font-black text-center w-8">Ý</th>
-                <th className="px-2 py-1 font-black">Mệnh đề</th>
-                <th className="px-1.5 py-1 font-black text-center w-11">Đúng</th>
-                <th className="px-1.5 py-1 font-black text-center w-11">Sai</th>
+                <th className="px-2 py-1.5 font-black text-center w-8">Ý</th>
+                <th className="px-2 py-1.5 font-black">Mệnh đề</th>
+                <th className="px-1.5 py-1.5 font-black text-center w-12">Đúng</th>
+                <th className="px-1.5 py-1.5 font-black text-center w-12">Sai</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDE2CD]">
@@ -446,19 +466,19 @@ export function WorkbookQuestionCard({
                     key={sub.id}
                     className={isSubWrong ? 'bg-rose-50/45' : 'hover:bg-[#FFFBF2]'}
                   >
-                    <td className="px-2 py-1.5 text-center font-black text-[#19325A] align-top">
+                    <td className="px-2 py-2 text-center font-black text-[#19325A] align-top">
                       {sub.id})
                     </td>
-                    <td className="px-2 py-1.5 text-[#162B4D] leading-snug align-top">
+                    <td className="px-2 py-2 text-[#162B4D] leading-snug align-top">
                       <MathText text={sub.text} />
                     </td>
-                    <td className="px-1.5 py-1 text-center align-middle">
+                    <td className="px-1 py-1 text-center align-middle">
                       <button
                         type="button"
                         disabled={isLocked}
                         aria-label={`${question.id} ý ${sub.id} Đúng`}
                         onClick={() => setSubChoice(true)}
-                        className={`w-6 h-6 rounded border inline-flex items-center justify-center font-black text-[11px] transition-colors ${
+                        className={`min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-6 sm:h-6 rounded border inline-flex items-center justify-center font-black text-xs sm:text-[11px] transition-colors ${
                           isLocked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'
                         } ${
                           val === true
@@ -473,13 +493,13 @@ export function WorkbookQuestionCard({
                         ✓
                       </button>
                     </td>
-                    <td className="px-1.5 py-1 text-center align-middle">
+                    <td className="px-1 py-1 text-center align-middle">
                       <button
                         type="button"
                         disabled={isLocked}
                         aria-label={`${question.id} ý ${sub.id} Sai`}
                         onClick={() => setSubChoice(false)}
-                        className={`w-6 h-6 rounded border inline-flex items-center justify-center font-black text-[11px] transition-colors ${
+                        className={`min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-6 sm:h-6 rounded border inline-flex items-center justify-center font-black text-xs sm:text-[11px] transition-colors ${
                           isLocked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'
                         } ${
                           val === false
@@ -513,12 +533,12 @@ export function WorkbookQuestionCard({
               type="button"
               disabled={isLocked || isUploadingPhoto}
               onClick={() => onTriggerPhotoUpload(question)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#1D4ED8]/35 bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] text-[10px] font-bold cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded border border-[#1D4ED8]/35 bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] text-xs sm:text-[10px] font-bold cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed"
             >
               {isUploadingPhoto ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 sm:w-3 sm:h-3 animate-spin" />
               ) : (
-                <Camera className="w-3 h-3" />
+                <Camera className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
               )}
               <span>
                 {isUploadingPhoto
@@ -602,22 +622,34 @@ export function WorkbookQuestionCard({
         </div>
       )}
 
-      {/* Inline Quick Save Button (hidden when already locked after single-attempt submit) */}
-      {!isLocked && (
-        <div className="flex items-center justify-end pt-0.5">
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={() => onSaveSingle(question)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#19325A]/90 hover:bg-[#19325A] disabled:opacity-55 text-white text-[11px] font-bold cursor-pointer transition-colors"
-          >
-            {isSaving ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
-              <Save className="w-3 h-3" />
-            )}
-            <span>{effectiveMode === 'assessment' ? 'Lưu câu' : 'Chấm câu này'}</span>
-          </button>
+      {/* Inline Quick Save + Hỏi GV Footer */}
+      {(!isLocked || onAskTeacher) && (
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+          {onAskTeacher && (
+            <button
+              type="button"
+              onClick={() => onAskTeacher(question)}
+              className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg border border-[#2563EB]/30 bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] text-xs sm:text-[11px] font-bold cursor-pointer transition-colors"
+            >
+              <MessageSquare className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+              <span>Hỏi GV</span>
+            </button>
+          )}
+          {!isLocked && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => onSaveSingle(question)}
+              className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg bg-[#19325A]/90 hover:bg-[#19325A] disabled:opacity-55 text-white text-xs sm:text-[11px] font-bold cursor-pointer transition-colors"
+            >
+              {isSaving ? (
+                <Loader2 className="w-3.5 h-3.5 sm:w-3 sm:h-3 animate-spin" />
+              ) : (
+                <Save className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+              )}
+              <span>{effectiveMode === 'assessment' ? 'Lưu câu' : 'Chấm câu này'}</span>
+            </button>
+          )}
         </div>
       )}
     </article>

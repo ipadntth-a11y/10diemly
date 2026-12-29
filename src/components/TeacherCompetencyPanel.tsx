@@ -136,6 +136,8 @@ export function TeacherCompetencyPanel({
       pending: base.filter((r) => r.liveFlags.includes('diagnostic_pending')).length,
       xpMismatch: base.filter((r) => r.liveFlags.includes('xp_high_rank_low')).length,
       behind: base.filter((r) => r.liveFlags.includes('behind_track')).length,
+      lowMastery: base.filter((r) => r.liveFlags.includes('low_mastery')).length,
+      poorConduct: base.filter((r) => r.liveFlags.includes('poor_conduct')).length,
     };
   }, [enrichedRows, gradeFilter]);
 
@@ -183,7 +185,7 @@ export function TeacherCompetencyPanel({
   return (
     <div className="space-y-5">
       {/* KPI Summary Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
         <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-2xs">
           <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
             Học sinh theo dõi
@@ -206,11 +208,11 @@ export function TeacherCompetencyPanel({
           }`}
         >
           <div className="text-[11px] font-bold uppercase tracking-wide opacity-75">
-            Chưa làm chẩn đoán
+            Chưa chẩn đoán
           </div>
           <div className="text-2xl font-black mt-1 tabular-nums">{kpi.pending}</div>
           <div className="text-[11px] opacity-75 mt-0.5 flex items-center gap-1">
-            <Lock className="w-3 h-3" /> Đang khóa toàn bộ nấc
+            <Lock className="w-3 h-3" /> Khóa nấc
           </div>
         </button>
 
@@ -230,7 +232,7 @@ export function TeacherCompetencyPanel({
           </div>
           <div className="text-2xl font-black mt-1 tabular-nums">{kpi.xpMismatch}</div>
           <div className="text-[11px] opacity-80 mt-0.5 flex items-center gap-1">
-            <AlertTriangle className="w-3 h-3" /> Nghi cày XP / hổng nền tảng
+            <AlertTriangle className="w-3 h-3" /> Hổng nền tảng
           </div>
         </button>
 
@@ -246,11 +248,51 @@ export function TeacherCompetencyPanel({
           }`}
         >
           <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">
-            Chậm tiến độ lớp
+            Chậm tiến độ
           </div>
           <div className="text-2xl font-black mt-1 tabular-nums">{kpi.behind}</div>
           <div className="text-[11px] opacity-80 mt-0.5">
-            Cần giao phiếu vá lỗ hổng
+            Giao phiếu vá
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setFlagFilter((prev) => (prev === 'low_mastery' ? 'all' : 'low_mastery'))
+          }
+          className={`text-left rounded-2xl border p-4 cursor-pointer transition-colors ${
+            flagFilter === 'low_mastery'
+              ? 'bg-orange-600 border-orange-700 text-white'
+              : 'bg-orange-50 border-orange-200 hover:border-orange-300 text-orange-950'
+          }`}
+        >
+          <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">
+            Yếu kiến thức
+          </div>
+          <div className="text-2xl font-black mt-1 tabular-nums">{kpi.lowMastery}</div>
+          <div className="text-[11px] opacity-80 mt-0.5">
+            Cần luyện câu tương tự
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setFlagFilter((prev) => (prev === 'poor_conduct' ? 'all' : 'poor_conduct'))
+          }
+          className={`text-left rounded-2xl border p-4 cursor-pointer transition-colors ${
+            flagFilter === 'poor_conduct'
+              ? 'bg-red-700 border-red-800 text-white'
+              : 'bg-red-50 border-red-200 hover:border-red-300 text-red-950'
+          }`}
+        >
+          <div className="text-[11px] font-bold uppercase tracking-wide opacity-80">
+            Ý thức kém
+          </div>
+          <div className="text-2xl font-black mt-1 tabular-nums">{kpi.poorConduct}</div>
+          <div className="text-[11px] opacity-80 mt-0.5">
+            Cần nhắc nhở ngay
           </div>
         </button>
       </div>
@@ -285,6 +327,8 @@ export function TeacherCompetencyPanel({
               <option value="diagnostic_pending">Chưa chẩn đoán đầu vào</option>
               <option value="xp_high_rank_low">Cảnh báo XP cao nhưng nấc thấp</option>
               <option value="behind_track">Chậm tiến độ chuẩn lớp</option>
+              <option value="low_mastery">Yếu kiến thức / hổng nền</option>
+              <option value="poor_conduct">Ý thức kém</option>
             </select>
           </div>
 

@@ -3,8 +3,10 @@ import {
   Check,
   Copy,
   Edit3,
+  Eye,
   ExternalLink,
   FileText,
+  FileUp,
   Layers,
   Link2,
   Loader2,
@@ -14,7 +16,8 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import type { ChangeEvent } from 'react';
+import { useRef, useState } from 'react';
 import {
   CHAPTER3_PDF_URL,
   CHAPTER3_TOTAL_PAGES,
@@ -28,11 +31,14 @@ import type {
   Classroom,
   WorkbookAssignmentMode,
   WorkbookBook,
+  WorkbookInteractivePin,
   WorkbookPdfPart,
   WorkbookPdfPartAttemptMode,
   WorkbookQuestion,
 } from '../types';
+import { parseDocxWorkbookFile } from '../utils/docxWorkbookParser';
 import { buildWorkbookPdfPartDeepLink } from '../utils/workbookParser';
+import { StudentWorkbookPdfPartRunner } from './StudentWorkbookPdfPartRunner';
 
 interface TeacherWorkbookPdfPartsPanelProps {
   teacherId: string;
@@ -43,6 +49,7 @@ interface TeacherWorkbookPdfPartsPanelProps {
   copiedLinkId: string | null;
   onCopyLink: (url: string, key: string) => void;
   onSelectPartForTracking: (partId: string) => void;
+  onOpenPartInStudio?: (partId: string) => void;
   onNotice: (notice: { type: 'success' | 'error'; text: string }) => void;
 }
 
@@ -55,6 +62,7 @@ export function TeacherWorkbookPdfPartsPanel({
   copiedLinkId,
   onCopyLink,
   onSelectPartForTracking,
+  onOpenPartInStudio,
   onNotice,
 }: TeacherWorkbookPdfPartsPanelProps) {
   const [editingPartId, setEditingPartId] = useState<string | null>(null);
@@ -72,8 +80,16 @@ export function TeacherWorkbookPdfPartsPanel({
   const [deadlineLocal, setDeadlineLocal] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const [linkedIdsText, setLinkedIdsText] = useState<string>('');
+  const [sourceFileType, setSourceFileType] = useState<'pdf' | 'docx'>('pdf');
+  const [docxExtractedQuestions, setDocxExtractedQuestions] = useState<WorkbookQuestion[]>([]);
+  const [docxQuestionImagesMap, setDocxQuestionImagesMap] = useState<Record<string, string>>({});
+  const [docxPins, setDocxPins] = useState<WorkbookInteractivePin[]>([]);
+  const [docxAnswerKey, setDocxAnswerKey] = useState<Record<string, string | boolean[]>>({});
+  const [parsingDocx, setParsingDocx] = useState(false);
+  const [previewPart, setPreviewPart] = useState<WorkbookPdfPart | null>(null);
   const [saving, setSaving] = useState(false);
   const [latestPartLink, setLatestPartLink] = useState<string | null>(null);
+  const docxInputRef = useRef<HTMLInputElement | null>(null);
 
   const resetForm = () => {
     setEditingPartId(null);
@@ -81,6 +97,7 @@ export function TeacherWorkbookPdfPartsPanel({
     setSemester(activeBook?.semester || 'HK2');
     setChapter(activeBook?.chapter || 'Chương 3 · Từ trường');
     setTitle('');
+    setSourceFileType('pdf');
     setPdfUrl('');
     setTotalPagesInput('12');
     setMode('practice');
@@ -89,6 +106,10 @@ export function TeacherWorkbookPdfPartsPanel({
     setDeadlineLocal('');
     setNote('');
     setLinkedIdsText('');
+    setDocxExtractedQuestions([]);
+    setDocxQuestionImagesMap({});
+    setDocxPins([]);
+    setDocxAnswerKey({});
   };
 
   const handleLoadPartForEdit = (part: WorkbookPdfPart) => {
@@ -97,17 +118,59 @@ export function TeacherWorkbookPdfPartsPanel({
     setSemester(part.semester || 'HK2');
     setChapter(part.chapter || 'Chương 3 · Từ trường');
     setTitle(part.title);
+    setSourceFileType(part.sourceFileType === 'docx' ? 'docx' : 'pdf');
     setPdfUrl(part.pdfUrl);
     setTotalPagesInput(String(part.totalPages || 1));
     setMode(part.mode === 'assessment' ? 'assessment' : 'practice');
     setAttemptMode(part.attemptMode === 'once' ? 'once' : 'unlimited');
     setSelectedClassId(part.classId || '');
-    setDeadlineLocal(
-      part.deadlineAtIso ? new Date(part.deadlineAtIso).toISOString().slice(0, 16) : ''
-    );
+    const rawDue = part.dueAt || part.deadlineAtIso;
+    setDeadlineLocal(rawDue ? new Date(rawDue).toISOString().slice(0, 16) : '');
     setNote(part.note || '');
     setLinkedIdsText((part.linkedQuestionIds || []).join(', '));
+    setDocxExtractedQuestions(part.extractedQuestions || []);
+    setDocxQuestionImagesMap(part.questionImagesMap || {});
+    setDocxPins(part.pins || []);
+    setDocxAnswerKey(part.answerKey || {});
     setLatestPartLink(buildWorkbookPdfPartDeepLink({ partId: part.partId, assignId: part.assignId }));
+  };
+
+  const handleUploadDocx = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setParsingDocx(true);
+    try {
+      const parsed = await parseDocxWorkbookFile(file, {
+        grade: grade.trim() || '12',
+        semester: semester.trim() || 'HK2',
+        chapter: chapter.trim() || 'Tài liệu DOCX',
+      });
+      setSourceFileType('docx');
+      setPdfUrl('docx://extracted');
+      setTotalPagesInput(String(parsed.totalPages));
+      setDocxExtractedQuestions(parsed.questions);
+      setDocxQuestionImagesMap(parsed.questionImagesMap);
+      setDocxPins(parsed.pins);
+      setDocxAnswerKey(parsed.answerKey);
+      if (!title.trim()) {
+        setTitle(file.name.replace(/\.docx$/i, ''));
+      }
+      onNotice({
+        type: parsed.questions.length > 0 ? 'success' : 'error',
+        text:
+          parsed.questions.length > 0
+            ? `Đã tách DOCX "${parsed.fileName}": ${parsed.questions.length} câu hỏi và ${parsed.extractedImages.length} ảnh map theo mã câu.`
+            : parsed.warnings[0] || 'Không tách được câu hỏi từ DOCX.',
+      });
+    } catch (err) {
+      onNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không thể đọc file DOCX.',
+      });
+    } finally {
+      setParsingDocx(false);
+    }
   };
 
   const handleFillLinkedIdsFromFilter = () => {
@@ -136,17 +199,63 @@ export function TeacherWorkbookPdfPartsPanel({
     ).slice(0, 500);
   };
 
+  const buildDraftPreviewPart = (): WorkbookPdfPart => {
+    const targetClass = classes.find((c) => c.id === selectedClassId);
+    const totalPages = Math.max(1, Math.min(1000, Math.floor(Number(totalPagesInput) || 1)));
+    const dueIso = deadlineLocal ? new Date(deadlineLocal).toISOString() : undefined;
+    const linkedQuestionIds = parseLinkedIds(linkedIdsText);
+    return {
+      partId: editingPartId || `preview_part_${Date.now().toString(36)}`,
+      assignId: `preview_assign_${Date.now().toString(36)}`,
+      teacherId: 'preview_teacher',
+      ...(activeBook?.id ? { bookId: activeBook.id } : {}),
+      grade: grade.trim() || '12',
+      semester: semester.trim() || 'HK2',
+      chapter: chapter.trim() || 'Chương 3 · Từ trường',
+      title: title.trim() || 'Bản xem thử Phần Vở Bài Tập',
+      sourceFileType,
+      pdfUrl: pdfUrl.trim() || 'docx://extracted',
+      totalPages,
+      mode,
+      attemptMode,
+      ...(docxPins.length > 0 ? { pins: docxPins } : {}),
+      ...(Object.keys(docxAnswerKey).length > 0 ? { answerKey: docxAnswerKey } : {}),
+      ...(Object.keys(docxQuestionImagesMap).length > 0
+        ? { questionImagesMap: docxQuestionImagesMap }
+        : {}),
+      ...(docxExtractedQuestions.length > 0
+        ? { extractedQuestions: docxExtractedQuestions }
+        : {}),
+      ...(linkedQuestionIds.length > 0 ? { linkedQuestionIds } : {}),
+      ...(targetClass
+        ? {
+            classId: targetClass.id,
+            className: targetClass.name,
+            classJoinCode: targetClass.joinCode,
+          }
+        : {}),
+      ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
+      ...(note.trim() ? { note: note.trim() } : {}),
+      isPublished: true,
+    };
+  };
+
   const handleSavePart = async () => {
     const cleanTitle = title.trim();
-    const cleanPdfUrl = pdfUrl.trim();
+    const cleanPdfUrl = pdfUrl.trim() || (sourceFileType === 'docx' ? 'docx://extracted' : '');
     if (!cleanTitle) {
-      onNotice({ type: 'error', text: 'Vui lòng nhập tiêu đề Phần PDF (VD: Phần 1 · Bài 14).' });
+      onNotice({ type: 'error', text: 'Vui lòng nhập tiêu đề Phần bài tập (VD: Phần 1 · Bài 14).' });
       return;
     }
-    if (!cleanPdfUrl || (!isRemoteHttpUrl(cleanPdfUrl) && !cleanPdfUrl.startsWith('/'))) {
+    if (
+      !cleanPdfUrl ||
+      (cleanPdfUrl !== 'docx://extracted' &&
+        !isRemoteHttpUrl(cleanPdfUrl) &&
+        !cleanPdfUrl.startsWith('/'))
+    ) {
       onNotice({
         type: 'error',
-        text: 'Vui lòng nhập URL file PDF hợp lệ (link Google Drive, https://... hoặc /assets/...).',
+        text: 'Vui lòng nạp DOCX hoặc nhập URL file PDF hợp lệ (link Google Drive, https://... hoặc /assets/...).',
       });
       return;
     }
@@ -155,22 +264,34 @@ export function TeacherWorkbookPdfPartsPanel({
     try {
       const partId =
         editingPartId || `part_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const nextAssignId = `assign_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
       const targetClass = classes.find((c) => c.id === selectedClassId);
       const totalPages = Math.max(1, Math.min(1000, Math.floor(Number(totalPagesInput) || 1)));
       const linkedQuestionIds = parseLinkedIds(linkedIdsText);
+      const dueIso = deadlineLocal ? new Date(deadlineLocal).toISOString() : undefined;
 
       const partPayload: WorkbookPdfPart = {
         partId,
+        assignId: nextAssignId,
         teacherId,
         ...(activeBook?.id ? { bookId: activeBook.id } : {}),
         grade: grade.trim() || '12',
         semester: semester.trim() || 'HK2',
         chapter: chapter.trim() || 'Chương 3 · Từ trường',
         title: cleanTitle,
+        sourceFileType,
         pdfUrl: cleanPdfUrl,
         totalPages,
         mode,
         attemptMode,
+        ...(docxPins.length > 0 ? { pins: docxPins } : {}),
+        ...(Object.keys(docxAnswerKey).length > 0 ? { answerKey: docxAnswerKey } : {}),
+        ...(Object.keys(docxQuestionImagesMap).length > 0
+          ? { questionImagesMap: docxQuestionImagesMap }
+          : {}),
+        ...(docxExtractedQuestions.length > 0
+          ? { extractedQuestions: docxExtractedQuestions.slice(0, 120) }
+          : {}),
         ...(linkedQuestionIds.length > 0 ? { linkedQuestionIds } : {}),
         ...(targetClass
           ? {
@@ -179,27 +300,27 @@ export function TeacherWorkbookPdfPartsPanel({
               classJoinCode: targetClass.joinCode,
             }
           : {}),
-        ...(deadlineLocal ? { deadlineAtIso: new Date(deadlineLocal).toISOString() } : {}),
+        ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
         isPublished: true,
       };
 
       const savedId = await saveWorkbookPdfPart(partPayload);
-      const link = buildWorkbookPdfPartDeepLink({ partId: savedId });
+      const link = buildWorkbookPdfPartDeepLink({ partId: savedId, assignId: nextAssignId });
       setLatestPartLink(link);
       onCopyLink(link, `part_${savedId}`);
       onNotice({
         type: 'success',
         text: editingPartId
-          ? `Đã cập nhật Phần PDF "${cleanTitle}" và sao chép link riêng!`
-          : `Đã tạo Phần PDF độc lập "${cleanTitle}" và sao chép link riêng!`,
+          ? `Đã cập nhật Phần "${cleanTitle}" (${nextAssignId}) và sao chép link riêng!`
+          : `Đã tạo Phần "${cleanTitle}" (${nextAssignId}) và sao chép link riêng!`,
       });
       resetForm();
       setLatestPartLink(link);
     } catch (err) {
       onNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Không thể lưu Phần PDF độc lập.',
+        text: err instanceof Error ? err.message : 'Không thể lưu Phần Vở Bài Tập.',
       });
     } finally {
       setSaving(false);
@@ -339,29 +460,61 @@ export function TeacherWorkbookPdfPartsPanel({
           </div>
         </div>
 
+        <input
+          ref={docxInputRef}
+          type="file"
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          className="hidden"
+          onChange={(e) => void handleUploadDocx(e)}
+        />
+
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="block text-xs font-bold text-slate-700">
-              URL file PDF (Google Drive / CDN / đường dẫn nội bộ)
+              Nguồn đề: URL PDF (Google Drive / HTTPS) hoặc Nạp file DOCX (tự tách câu &amp; ảnh)
             </label>
-            <button
-              type="button"
-              onClick={() => {
-                setPdfUrl(CHAPTER3_PDF_URL);
-                setTotalPagesInput(String(CHAPTER3_TOTAL_PAGES));
-              }}
-              className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
-            >
-              Dùng PDF Chương 3 (145 tr.)
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={parsingDocx}
+                onClick={() => docxInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-extrabold cursor-pointer disabled:opacity-60"
+              >
+                {parsingDocx ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <FileUp className="w-3 h-3" />
+                )}
+                <span>Nạp file DOCX (.docx)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceFileType('pdf');
+                  setPdfUrl(CHAPTER3_PDF_URL);
+                  setTotalPagesInput(String(CHAPTER3_TOTAL_PAGES));
+                }}
+                className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
+              >
+                Dùng PDF Chương 3 (145 tr.)
+              </button>
+            </div>
           </div>
           <input
             type="text"
             value={pdfUrl}
-            onChange={(e) => setPdfUrl(e.target.value)}
-            placeholder="https://drive.google.com/file/d/.../view hoặc https://..."
+            onChange={(e) => {
+              if (!e.target.value.startsWith('docx://')) setSourceFileType('pdf');
+              setPdfUrl(e.target.value);
+            }}
+            placeholder="https://drive.google.com/file/d/.../view hoặc bấm Nạp file DOCX ở trên"
             className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-900 font-mono"
           />
+          {sourceFileType === 'docx' && docxExtractedQuestions.length > 0 && (
+            <div className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+              Đã tách {docxExtractedQuestions.length} câu hỏi &amp; {Object.keys(docxQuestionImagesMap).length} ảnh map theo mã câu từ DOCX.
+            </div>
+          )}
         </div>
 
         {/* Mode & Attempt Mode */}
@@ -501,6 +654,14 @@ export function TeacherWorkbookPdfPartsPanel({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setPreviewPart(buildDraftPreviewPart())}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Xem thử góc nhìn HS</span>
+          </button>
           {editingPartId && (
             <button
               type="button"
@@ -517,7 +678,7 @@ export function TeacherWorkbookPdfPartsPanel({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-55 text-white text-xs sm:text-sm font-bold shadow-xs cursor-pointer transition-colors"
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            <span>{editingPartId ? 'Cập nhật Phần PDF' : 'Lưu Phần PDF & Tạo Link riêng'}</span>
+            <span>{editingPartId ? 'Cập nhật & Giao lại' : 'Lưu Phần & Tạo Link riêng'}</span>
           </button>
         </div>
 
@@ -648,6 +809,25 @@ export function TeacherWorkbookPdfPartsPanel({
                         <span>{copiedLinkId === copyKey ? 'Đã chép' : 'Link riêng'}</span>
                       </button>
 
+                      {onOpenPartInStudio && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPartInStudio(part.partId)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                        >
+                          Ghim ô &amp; Xuất .json
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setPreviewPart(part)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-bold cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Xem thử HS</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => onSelectPartForTracking(part.partId)}
@@ -681,6 +861,43 @@ export function TeacherWorkbookPdfPartsPanel({
           )}
         </div>
       </div>
+
+      {/* Read-only Student Preview Modal (Zero DB Writes) */}
+      {previewPart && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs overflow-y-auto p-2 sm:p-5"
+          onClick={() => setPreviewPart(null)}
+        >
+          <div
+            className="max-w-6xl mx-auto rounded-2xl bg-[#FFFDF7] border-2 border-[#E2BA64] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-[#7B110D] text-[#FFFDF5] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
+                <Eye className="w-4 h-4 text-[#FDE68A]" />
+                <span>Chế độ Xem thử góc nhìn Học sinh (Chỉ xem · Không ghi DB)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewPart(null)}
+                className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-extrabold cursor-pointer"
+              >
+                Đóng xem thử
+              </button>
+            </div>
+            <div className="p-3 sm:p-5">
+              <StudentWorkbookPdfPartRunner
+                part={previewPart}
+                linkedQuestions={previewPart.extractedQuestions || []}
+                studentKey={`preview_${teacherId}`}
+                studentName="Học sinh xem thử"
+                isTeacherPreview={true}
+                onBackToWorkbookBank={() => setPreviewPart(null)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
