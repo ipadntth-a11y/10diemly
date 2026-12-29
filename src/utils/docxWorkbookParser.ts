@@ -329,39 +329,44 @@ export async function parseDocxWorkbookFile(
         blk.explicitType = ansHint.kind;
         blk.explicitAnswer = ansHint.value;
       } else {
-        // Parse options A., B., C., D. or a), b), c), d) robustly
-        const optMatch = rawText.match(/^([A-Da-d])[.)]\s+(.+)$/);
-        if (optMatch) {
-          const letter = optMatch[1].toUpperCase();
-          const optContent = optMatch[2].trim();
-          if (['A', 'B', 'C', 'D'].includes(letter)) {
-            blk.options.push(optContent);
-          } else if (['A', 'B', 'C', 'D'].includes(letter.toLowerCase() === 'a' ? 'a' : '')) {
-            // sub statement
-          }
-        }
+        // Case-sensitive: lowercase a)/b)/c)/d) are Đúng/Sai sub-statements
+        const subMatch = rawText.match(/^([a-d])[.)]\s+(.+)$/);
+        // Case-sensitive: uppercase A./B./C./D. are MCQ options
+        const optMatch = rawText.match(/^([A-D])[.)]\s+(.+)$/);
 
-        // Sub-statements a), b), c), d) for Đúng/Sai
-        const subMatch = rawText.match(/^([a-d])[.)]\s+(.+)$/i);
-        if (subMatch && !['A', 'B', 'C', 'D'].includes(subMatch[1].toUpperCase())) {
-          blk.subStatements.push({
-            id: subMatch[1].toLowerCase() as 'a' | 'b' | 'c' | 'd',
-            text: subMatch[2].trim(),
+        // Inline multiple sub-statements on a single line: a) ... b) ... c) ... d) ...
+        const inlineSubMatches = Array.from(
+          rawText.matchAll(/(?:^|\s)([a-d])[.)]\s+([\s\S]+?)(?=\s+[a-d][.)]\s+|$)/g)
+        );
+        // Inline multiple MCQ options on a single line: A. ... B. ... C. ... D. ...
+        const inlineMcqMatches = Array.from(
+          rawText.matchAll(/(?:^|\s)([A-D])[.)]\s+([\s\S]+?)(?=\s+[A-D][.)]\s+|$)/g)
+        );
+
+        if (inlineSubMatches.length >= 2 && !optMatch) {
+          inlineSubMatches.forEach((m) => {
+            const id = m[1] as 'a' | 'b' | 'c' | 'd';
+            const text = m[2].trim();
+            if (text && !blk.subStatements.some((s) => s.id === id)) {
+              blk.subStatements.push({ id, text });
+            }
           });
-        }
-
-        // Multiple options in single line check
-        const multiMcq = rawText.match(/\b([A-D])\.\s*([^A-D]+?)(?=\s+[A-D]\.|$)/g);
-        if (multiMcq && multiMcq.length >= 2) {
-          multiMcq.forEach((m) => {
-            const cleanOpt = m.replace(/^[A-D]\.\s*/, '').trim();
+        } else if (inlineMcqMatches.length >= 2 && !subMatch) {
+          inlineMcqMatches.forEach((m) => {
+            const cleanOpt = m[2].trim();
             if (cleanOpt && !blk.options.includes(cleanOpt)) {
               blk.options.push(cleanOpt);
             }
           });
-        }
-
-        if (!optMatch && !subMatch && (!multiMcq || multiMcq.length < 2)) {
+        } else if (subMatch) {
+          const id = subMatch[1] as 'a' | 'b' | 'c' | 'd';
+          const text = subMatch[2].trim();
+          if (text && !blk.subStatements.some((s) => s.id === id)) {
+            blk.subStatements.push({ id, text });
+          }
+        } else if (optMatch) {
+          blk.options.push(optMatch[2].trim());
+        } else {
           blk.lines.push(rawText);
         }
       }
@@ -378,19 +383,58 @@ export async function parseDocxWorkbookFile(
 
   const questions: WorkbookQuestion[] = [];
   const answerKey: Record<string, string | boolean[]> = {};
-  const pins: WorkbookInteractivePin[] = []; // Default to empty pins (Preview mode without overlapping pins)
   const grade = defaults?.grade || detectedMeta.grade;
   const semester = defaults?.semester || detectedMeta.semester;
   const chapter = defaults?.chapter || 'Tài liệu DOCX tải lên';
 
   blocks.forEach((blk, idx) => {
-    const promptText = blk.lines.join('\n').trim();
-    if (!promptText && blk.imageRIds.length === 0) return;
+    const rawPromptText = blk.lines.join('\n').trim();
+    if (!rawPromptText && blk.imageRIds.length === 0) return;
+
+    const looksLikeDsPrompt =
+      /đúng\s*(?:hay|hoặc|\/)\s*sai|phát biểu[\s\S]{0,60}(?:đúng|sai)|mệnh đề[\s\S]{0,60}(?:đúng|sai)|chọn\s*đ\/s/i.test(
+        rawPromptText
+      );
+
+    let finalSubStatements = [...blk.subStatements];
+    let finalOptions = [...blk.options];
+    let promptText = rawPromptText;
+
+    // Fallback: extract embedded a) b) c) d) lines inside prompt text if parser kept them in lines
+    if (finalSubStatements.length < 2 && /(?:^|\n)\s*a[.)]\s+/m.test(rawPromptText)) {
+      const extracted: { id: 'a' | 'b' | 'c' | 'd'; text: string }[] = [];
+      const keptLines: string[] = [];
+      rawPromptText.split(/\r?\n/).forEach((line) => {
+        const m = line.trim().match(/^([a-d])[.)]\s+(.+)$/);
+        if (m) {
+          extracted.push({ id: m[1] as 'a' | 'b' | 'c' | 'd', text: m[2].trim() });
+        } else {
+          keptLines.push(line);
+        }
+      });
+      if (extracted.length >= 2) {
+        finalSubStatements = extracted;
+        promptText = keptLines.join('\n').trim() || rawPromptText;
+      }
+    }
+
+    // If prompt asks Đúng/Sai and has 4 options captured as A-D, map them into a-d statements
+    if (
+      finalSubStatements.length < 2 &&
+      finalOptions.length === 4 &&
+      (looksLikeDsPrompt || Array.isArray(blk.explicitAnswer))
+    ) {
+      finalSubStatements = finalOptions.slice(0, 4).map((text, sIdx) => ({
+        id: (['a', 'b', 'c', 'd'] as const)[sIdx],
+        text,
+      }));
+      finalOptions = [];
+    }
 
     let type: WorkbookQuestionType = blk.explicitType || 'TN';
-    if (blk.subStatements.length >= 2) {
+    if (finalSubStatements.length >= 2 || Array.isArray(blk.explicitAnswer)) {
       type = 'DS';
-    } else if (blk.options.length >= 2) {
+    } else if (finalOptions.length >= 2) {
       type = 'TN';
     } else if (blk.explicitType) {
       type = blk.explicitType;
@@ -438,13 +482,13 @@ export async function parseDocxWorkbookFile(
       prompt: promptText || `Câu ${idx + 1} (${blk.code})`,
       ...(imageDataUrls[0] ? { imageUrl: imageDataUrls[0] } : {}),
       ...(imageDataUrls.length > 0 ? { images: imageDataUrls } : {}),
-      ...(blk.options.length > 0
-        ? { options: blk.options.slice(0, 4) }
+      ...(type === 'TN' && finalOptions.length > 0
+        ? { options: finalOptions.slice(0, 4) }
         : type === 'TN'
           ? { options: ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'] }
           : {}),
-      ...(blk.subStatements.length > 0
-        ? { subQuestions: blk.subStatements.slice(0, 4) }
+      ...(finalSubStatements.length > 0
+        ? { subQuestions: finalSubStatements.slice(0, 4) }
         : {}),
       answerKey: resolvedAnswerKey,
       points: type === 'DS' ? 1 : type === 'TLN' ? 0.5 : 0.25,

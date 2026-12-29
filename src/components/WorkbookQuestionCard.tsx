@@ -53,17 +53,88 @@ interface WorkbookQuestionCardProps {
   onZoomImage: (url: string) => void;
   onAskTeacher?: (question: WorkbookQuestion) => void;
   hideScore?: boolean;
+  hideSingleGradeButton?: boolean;
+}
+
+export function resolveEffectiveWorkbookQuestion(question: WorkbookQuestion): {
+  effectiveType: WorkbookQuestion['type'];
+  displayPrompt: string;
+  options: string[];
+  subQuestions: { id: 'a' | 'b' | 'c' | 'd'; text: string }[];
+} {
+  const letters = ['a', 'b', 'c', 'd'] as const;
+  const rawPrompt = String(question.prompt || '');
+  const rawSubs = question.subQuestions || [];
+  const rawOpts = question.options || [];
+
+  const hasDsPromptClue =
+    /đúng\s*(?:hay|hoặc|\/)\s*sai|phát biểu[\s\S]{0,60}(?:đúng|sai)|mệnh đề[\s\S]{0,60}(?:đúng|sai)|chọn\s*đ\/s/i.test(
+      rawPrompt
+    );
+
+  // Extract inline/multiline a) b) c) d) statements from prompt when subQuestions are missing
+  let extractedSubs: { id: 'a' | 'b' | 'c' | 'd'; text: string }[] = [];
+  let cleanedPrompt = rawPrompt;
+  if (rawSubs.length < 2 && /(?:^|\n)\s*a[.)]\s+/m.test(rawPrompt)) {
+    const found: { id: 'a' | 'b' | 'c' | 'd'; text: string }[] = [];
+    const kept: string[] = [];
+    rawPrompt.split(/\r?\n/).forEach((line) => {
+      const m = line.trim().match(/^([a-d])[.)]\s+(.+)$/);
+      if (m) {
+        found.push({ id: m[1] as 'a' | 'b' | 'c' | 'd', text: m[2].trim() });
+      } else {
+        kept.push(line);
+      }
+    });
+    if (found.length >= 2) {
+      extractedSubs = found.slice(0, 4);
+      cleanedPrompt = kept.join('\n').trim() || rawPrompt;
+    }
+  }
+
+  const isDs =
+    question.type === 'DS' ||
+    Array.isArray(question.answerKey) ||
+    rawSubs.length >= 2 ||
+    extractedSubs.length >= 2 ||
+    (hasDsPromptClue && rawOpts.length >= 2);
+
+  if (isDs) {
+    const subQuestions =
+      rawSubs.length >= 2
+        ? rawSubs.slice(0, 4)
+        : extractedSubs.length >= 2
+          ? extractedSubs
+          : rawOpts.slice(0, 4).map((opt, idx) => ({
+              id: letters[idx],
+              text: opt.replace(/^[a-dA-D][.)]\s*/, '').trim(),
+            }));
+    return {
+      effectiveType: 'DS',
+      displayPrompt: cleanedPrompt,
+      options: [],
+      subQuestions,
+    };
+  }
+
+  return {
+    effectiveType: question.type,
+    displayPrompt: rawPrompt,
+    options: rawOpts,
+    subQuestions: rawSubs,
+  };
 }
 
 export function formatWorkbookCorrectAnswer(question: WorkbookQuestion): string {
-  if (question.type === 'TN') {
+  const { effectiveType } = resolveEffectiveWorkbookQuestion(question);
+  if (effectiveType === 'TN') {
     const raw = typeof question.answerKey === 'string' ? question.answerKey.trim() : '';
     if (!raw || raw.toUpperCase() === 'PENDING') {
       return 'Đang chờ GV công bố';
     }
     return raw.toUpperCase();
   }
-  if (question.type === 'DS') {
+  if (effectiveType === 'DS') {
     const arr = Array.isArray(question.answerKey) ? question.answerKey : [];
     if (arr.length === 0) return 'Đang chờ GV công bố';
     return arr
@@ -85,11 +156,12 @@ export function getWorkbookShortReason(question: WorkbookQuestion): string {
   if (cleanExp) {
     return cleanExp;
   }
+  const { effectiveType } = resolveEffectiveWorkbookQuestion(question);
   const topicText = question.topic?.trim() || question.lesson;
-  if (question.type === 'TN') {
-    return `Đối chiếu bảng đáp án chuẩn Chương 3 (mục ${topicText}).`;
+  if (effectiveType === 'TN') {
+    return `Đối chiếu bảng đáp án chuẩn (${topicText}).`;
   }
-  if (question.type === 'DS') {
+  if (effectiveType === 'DS') {
     return `Kiểm tra từng mệnh đề Đúng/Sai theo kiến thức ${topicText}.`;
   }
   return `Áp dụng công thức trọng tâm mục ${topicText} và làm tròn đúng yêu cầu đề.`;
@@ -118,8 +190,11 @@ export function WorkbookQuestionCard({
   onZoomImage,
   onAskTeacher,
   hideScore = false,
+  hideSingleGradeButton = false,
 }: WorkbookQuestionCardProps) {
   const [failedImageUrls, setFailedImageUrls] = useState<Record<string, boolean>>({});
+  const resolvedQ = resolveEffectiveWorkbookQuestion(question);
+  const effectiveType = resolvedQ.effectiveType;
 
   if (lessonLockReason) {
     return (
@@ -256,7 +331,7 @@ export function WorkbookQuestionCard({
 
       {/* Prompt */}
       <div className="text-[13px] sm:text-sm font-semibold text-[#162B4D] leading-snug">
-        <MathText text={question.prompt} />
+        <MathText text={resolvedQ.displayPrompt} />
       </div>
 
       {/* Standardized Question Image Rendering (imageUrl / image / images[]) + onError + PDF Fallback */}
@@ -331,10 +406,10 @@ export function WorkbookQuestionCard({
       })()}
 
       {/* TYPE: TN — Compact 2-column options + Bubble Row */}
-      {question.type === 'TN' && (
+      {effectiveType === 'TN' && (
         <div className="space-y-1.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {(question.options || []).map((opt, idx) => {
+            {resolvedQ.options.map((opt, idx) => {
               const letter =
                 ['A', 'B', 'C', 'D'][idx] || opt.trim()[0]?.toUpperCase() || 'A';
               const isSelected = (draft?.selectedOption || '') === letter;
@@ -429,7 +504,7 @@ export function WorkbookQuestionCard({
       )}
 
       {/* TYPE: DS — Compact 4-Column Interactive Table */}
-      {question.type === 'DS' && (
+      {effectiveType === 'DS' && (
         <div className="overflow-x-auto rounded-lg border border-[#D4C5AA] bg-white">
           <table className="w-full text-left border-collapse text-sm sm:text-xs">
             <thead>
@@ -441,7 +516,7 @@ export function WorkbookQuestionCard({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EDE2CD]">
-              {(question.subQuestions || []).map((sub, idx) => {
+              {resolvedQ.subQuestions.map((sub, idx) => {
                 const tfArr = draft?.tfAnswers || [null, null, null, null];
                 const val = tfArr[idx];
                 const expectedArr = Array.isArray(question.answerKey)
@@ -478,7 +553,7 @@ export function WorkbookQuestionCard({
                         disabled={isLocked}
                         aria-label={`${question.id} ý ${sub.id} Đúng`}
                         onClick={() => setSubChoice(true)}
-                        className={`min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-6 sm:h-6 rounded border inline-flex items-center justify-center font-black text-xs sm:text-[11px] transition-colors ${
+                        className={`min-h-[44px] min-w-[44px] sm:min-h-[28px] sm:min-w-[28px] px-1.5 rounded border inline-flex items-center justify-center font-black text-xs sm:text-[11px] transition-colors ${
                           isLocked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'
                         } ${
                           val === true
@@ -487,10 +562,10 @@ export function WorkbookQuestionCard({
                               : 'bg-[#1D4ED8] border-[#1D4ED8] text-white'
                             : showResultBadge && expectedVal === true
                               ? 'bg-emerald-50 border-emerald-500 text-emerald-700'
-                              : 'bg-[#FAF6EC] border-[#BFA988] text-transparent hover:border-[#1D4ED8]'
+                              : 'bg-[#FAF6EC] border-[#BFA988] text-[#5B4B3A] hover:border-[#1D4ED8] hover:text-[#1D4ED8]'
                         }`}
                       >
-                        ✓
+                        Đ
                       </button>
                     </td>
                     <td className="px-1 py-1 text-center align-middle">
@@ -499,7 +574,7 @@ export function WorkbookQuestionCard({
                         disabled={isLocked}
                         aria-label={`${question.id} ý ${sub.id} Sai`}
                         onClick={() => setSubChoice(false)}
-                        className={`min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-6 sm:h-6 rounded border inline-flex items-center justify-center font-black text-xs sm:text-[11px] transition-colors ${
+                        className={`min-h-[44px] min-w-[44px] sm:min-h-[28px] sm:min-w-[28px] px-1.5 rounded border inline-flex items-center justify-center font-black text-xs sm:text-[11px] transition-colors ${
                           isLocked ? 'cursor-not-allowed opacity-90' : 'cursor-pointer'
                         } ${
                           val === false
@@ -508,10 +583,10 @@ export function WorkbookQuestionCard({
                               : 'bg-rose-600 border-rose-600 text-white'
                             : showResultBadge && expectedVal === false
                               ? 'bg-emerald-50 border-emerald-500 text-emerald-700'
-                              : 'bg-[#FAF6EC] border-[#BFA988] text-transparent hover:border-rose-500'
+                              : 'bg-[#FAF6EC] border-[#BFA988] text-[#5B4B3A] hover:border-rose-500 hover:text-rose-600'
                         }`}
                       >
-                        ✕
+                        S
                       </button>
                     </td>
                   </tr>
@@ -523,7 +598,7 @@ export function WorkbookQuestionCard({
       )}
 
       {/* TYPE: TLN — Compact Scratchpad + ĐÁP SỐ Box + Drive Upload */}
-      {question.type === 'TLN' && (
+      {effectiveType === 'TLN' && (
         <div className="rounded-lg border border-[#D4C5AA] bg-[#FFFDF9] p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-black uppercase tracking-wider text-[#19325A]">
@@ -613,7 +688,9 @@ export function WorkbookQuestionCard({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-extrabold">
             <span>
               Đáp án đúng:{' '}
-              <span className="text-[#19325A] tabular-nums">{formattedCorrect}</span>
+              <span className="text-[#19325A] tabular-nums">
+                <MathText text={formattedCorrect} inline />
+              </span>
             </span>
           </div>
           <div className="text-[11px] font-medium opacity-90 truncate" title={shortReason}>
@@ -623,7 +700,7 @@ export function WorkbookQuestionCard({
       )}
 
       {/* Inline Quick Save + Hỏi GV Footer */}
-      {(!isLocked || onAskTeacher) && (
+      {((!isLocked && !hideSingleGradeButton) || onAskTeacher) && (
         <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
           {onAskTeacher && (
             <button
@@ -635,7 +712,7 @@ export function WorkbookQuestionCard({
               <span>Hỏi GV</span>
             </button>
           )}
-          {!isLocked && (
+          {!isLocked && !hideSingleGradeButton && (
             <button
               type="button"
               disabled={isSaving}

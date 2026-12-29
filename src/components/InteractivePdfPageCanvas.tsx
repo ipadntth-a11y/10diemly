@@ -26,6 +26,7 @@ import {
 } from '../utils/interactiveWorkbookPackage';
 import type { LoadedPdfHandle } from '../utils/pdfPageRenderer';
 import { MathText } from './MathText';
+import { resolveEffectiveWorkbookQuestion } from './WorkbookQuestionCard';
 
 interface InteractivePdfPageCanvasProps {
   pageNumber: number;
@@ -138,6 +139,15 @@ export function InteractivePdfPageCanvas({
     (q, idx) => (q.page || Math.floor(idx / 4) + 1) === pageNumber
   );
   const isVirtualDocxPage = !renderedPage && !renderError && pageExtractedQuestions.length > 0;
+  const resolveEffectivePinType = (pin: WorkbookInteractivePin): WorkbookInteractivePinType => {
+    const matched = (extractedQuestions || []).find(
+      (q) => q.id.trim().toLowerCase() === pin.questionCode.trim().toLowerCase()
+    );
+    if (matched && resolveEffectiveWorkbookQuestion(matched).effectiveType === 'DS') {
+      return 'box_tf';
+    }
+    return pin.type;
+  };
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (role !== 'teacher') return;
@@ -298,6 +308,7 @@ export function InteractivePdfPageCanvas({
           >
             {pageExtractedQuestions.map((q, qIdx) => {
               const imgSrc = questionImagesMap?.[q.id] || q.imageUrl;
+              const resolvedQ = resolveEffectiveWorkbookQuestion(q);
               return (
                 <div
                   key={`${q.id}_${qIdx}`}
@@ -318,11 +329,15 @@ export function InteractivePdfPageCanvas({
                       {q.id}
                     </span>
                     <span className="text-[10px] font-bold text-[#6B5439] uppercase">
-                      {q.type === 'DS' ? 'Đúng / Sai' : q.type === 'TLN' ? 'Tự luận' : 'Trắc nghiệm'}
+                      {resolvedQ.effectiveType === 'DS'
+                        ? 'Đúng / Sai'
+                        : resolvedQ.effectiveType === 'TLN'
+                          ? 'Tự luận'
+                          : 'Trắc nghiệm'}
                     </span>
                   </div>
                   <div className="text-xs sm:text-[13px] leading-relaxed text-[#162B4D] font-medium">
-                    <MathText text={q.prompt} />
+                    <MathText text={resolvedQ.displayPrompt} />
                   </div>
                   {imgSrc && (
                     <div className="relative inline-block max-w-full">
@@ -346,22 +361,31 @@ export function InteractivePdfPageCanvas({
                       )}
                     </div>
                   )}
-                  {q.options && q.options.length > 0 && (
+                  {resolvedQ.effectiveType === 'TN' && resolvedQ.options.length > 0 && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-[#3B2F23]">
-                      {q.options.slice(0, 4).map((opt, optIdx) => (
+                      {resolvedQ.options.slice(0, 4).map((opt, optIdx) => (
                         <div key={optIdx} className="rounded bg-[#FAF5EA] px-2 py-1">
                           <strong className="mr-1">{String.fromCharCode(65 + optIdx)}.</strong>
-                          <MathText text={opt} />
+                          <MathText text={opt.replace(/^[A-D][.)]\s*/, '')} inline />
                         </div>
                       ))}
                     </div>
                   )}
-                  {q.subQuestions && q.subQuestions.length > 0 && (
+                  {resolvedQ.effectiveType === 'DS' && resolvedQ.subQuestions.length > 0 && (
                     <div className="space-y-1 text-[11px] text-[#3B2F23]">
-                      {q.subQuestions.map((sq) => (
-                        <div key={sq.id} className="rounded bg-[#FAF5EA] px-2 py-1">
-                          <strong className="mr-1">{sq.id})</strong>
-                          <MathText text={sq.text} />
+                      {resolvedQ.subQuestions.map((sq) => (
+                        <div
+                          key={sq.id}
+                          className="rounded bg-[#FAF5EA] px-2 py-1 flex items-start justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <strong className="mr-1">{sq.id})</strong>
+                            <MathText text={sq.text} inline />
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0 text-[10px] font-black text-[#6B5439]">
+                            <span className="px-1.5 py-0.5 rounded border border-[#D8C5A2] bg-white">Đ</span>
+                            <span className="px-1.5 py-0.5 rounded border border-[#D8C5A2] bg-white">S</span>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -393,15 +417,24 @@ export function InteractivePdfPageCanvas({
           }`}
         >
           {pagePins.map((pin) => {
+            const effectivePinType = resolveEffectivePinType(pin);
+            const normalizedPin =
+              effectivePinType === pin.type ? pin : { ...pin, type: effectivePinType };
             const isSelected = selectedPinId === pin.pinId;
             const rec = studentAnswers[pin.pinId] || studentAnswers[pin.questionCode];
             const grade =
-              role === 'student' ? gradeInteractivePin(pin, rec, partAnswerKey) : null;
+              role === 'student'
+                ? gradeInteractivePin(normalizedPin, rec, partAnswerKey)
+                : null;
 
             if (role === 'teacher') {
               const typeBadge =
-                pin.type === 'circle_abcd' ? 'TN' : pin.type === 'box_tf' ? 'Đ/S' : 'Tự luận';
-              const keyLabel = formatPinAnswerKey(pin.type, pin.answerKey);
+                effectivePinType === 'circle_abcd'
+                  ? 'TN'
+                  : effectivePinType === 'box_tf'
+                    ? 'Đ/S'
+                    : 'Tự luận';
+              const keyLabel = formatPinAnswerKey(effectivePinType, pin.answerKey);
 
               return (
                 <div
@@ -523,7 +556,7 @@ export function InteractivePdfPageCanvas({
                   </div>
                 </div>
 
-                {pin.type === 'circle_abcd' && (
+                {effectivePinType === 'circle_abcd' && (
                   <div className="grid grid-cols-4 gap-1">
                     {(['A', 'B', 'C', 'D'] as const).map((letter) => {
                       const sel = (rec?.selectedOption || '').toUpperCase() === letter;
@@ -539,7 +572,7 @@ export function InteractivePdfPageCanvas({
                           type="button"
                           disabled={isLocked}
                           onClick={() =>
-                            onStudentUpdatePin?.(pin, { selectedOption: letter })
+                            onStudentUpdatePin?.(normalizedPin, { selectedOption: letter })
                           }
                           className={`h-6 rounded-full border text-[11px] font-black transition-colors ${
                             isLocked ? 'cursor-not-allowed' : 'cursor-pointer'
@@ -560,8 +593,8 @@ export function InteractivePdfPageCanvas({
                   </div>
                 )}
 
-                {pin.type === 'box_tf' && (
-                  <div className="grid grid-cols-2 gap-1 text-[10px]">
+                {effectivePinType === 'box_tf' && (
+                  <div className="grid grid-cols-1 gap-0.5 text-[10px]">
                     {(['a', 'b', 'c', 'd'] as const).map((lbl, idx) => {
                       const tfArr = rec?.tfAnswers || [null, null, null, null];
                       const val = tfArr[idx];
@@ -610,7 +643,7 @@ export function InteractivePdfPageCanvas({
                   </div>
                 )}
 
-                {pin.type === 'work_photo' && (
+                {effectivePinType === 'work_photo' && (
                   <div className="flex flex-wrap items-center gap-1">
                     {!isLocked && onTriggerWorkPhoto && (
                       <button
@@ -654,7 +687,7 @@ export function InteractivePdfPageCanvas({
 
                 {showComparison && grade && !grade.isCorrect && (
                   <div className="text-[9px] font-extrabold text-emerald-900 bg-emerald-100/90 px-1 rounded truncate">
-                    ĐA: {grade.formattedCorrect}
+                    ĐA: <MathText text={grade.formattedCorrect} inline />
                   </div>
                 )}
               </div>
@@ -667,8 +700,11 @@ export function InteractivePdfPageCanvas({
       {role === 'student' && pagePins.length > 0 && (
         <div className="space-y-2.5 pt-1 md:hidden">
           {pagePins.map((pin) => {
+            const effectivePinType = resolveEffectivePinType(pin);
+            const normalizedPin =
+              effectivePinType === pin.type ? pin : { ...pin, type: effectivePinType };
             const rec = studentAnswers[pin.pinId] || studentAnswers[pin.questionCode];
-            const grade = gradeInteractivePin(pin, rec, partAnswerKey);
+            const grade = gradeInteractivePin(normalizedPin, rec, partAnswerKey);
             return (
               <div
                 key={`mob-${pin.pinId}`}
@@ -735,7 +771,7 @@ export function InteractivePdfPageCanvas({
                   </div>
                 </div>
 
-                {pin.type === 'circle_abcd' && (
+                {effectivePinType === 'circle_abcd' && (
                   <div className="grid grid-cols-4 gap-2">
                     {(['A', 'B', 'C', 'D'] as const).map((letter) => {
                       const sel = (rec?.selectedOption || '').toUpperCase() === letter;
@@ -745,7 +781,7 @@ export function InteractivePdfPageCanvas({
                           type="button"
                           disabled={isLocked}
                           onClick={() =>
-                            onStudentUpdatePin?.(pin, { selectedOption: letter })
+                            onStudentUpdatePin?.(normalizedPin, { selectedOption: letter })
                           }
                           className={`min-h-[44px] rounded-xl border text-base font-black transition-colors ${
                             sel
@@ -762,7 +798,7 @@ export function InteractivePdfPageCanvas({
                   </div>
                 )}
 
-                {pin.type === 'box_tf' && (
+                {effectivePinType === 'box_tf' && (
                   <div className="grid grid-cols-1 gap-2">
                     {(['a', 'b', 'c', 'd'] as const).map((lbl, idx) => {
                       const tfArr = rec?.tfAnswers || [null, null, null, null];
@@ -772,7 +808,7 @@ export function InteractivePdfPageCanvas({
                         const next = [...tfArr];
                         while (next.length < 4) next.push(null);
                         next[idx] = choice;
-                        onStudentUpdatePin?.(pin, { tfAnswers: next });
+                        onStudentUpdatePin?.(normalizedPin, { tfAnswers: next });
                       };
                       return (
                         <div
@@ -812,14 +848,14 @@ export function InteractivePdfPageCanvas({
                   </div>
                 )}
 
-                {pin.type === 'work_photo' && (
+                {effectivePinType === 'work_photo' && (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                       {!isLocked && onTriggerWorkPhoto && (
                         <button
                           type="button"
                           disabled={uploadingPinId === pin.pinId}
-                          onClick={() => onTriggerWorkPhoto(pin)}
+                          onClick={() => onTriggerWorkPhoto(normalizedPin)}
                           className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
                         >
                           {uploadingPinId === pin.pinId ? (
@@ -848,7 +884,7 @@ export function InteractivePdfPageCanvas({
                       disabled={isLocked}
                       value={rec?.textAnswer || ''}
                       onChange={(e) =>
-                        onStudentUpdatePin?.(pin, { textAnswer: e.target.value })
+                        onStudentUpdatePin?.(normalizedPin, { textAnswer: e.target.value })
                       }
                       placeholder="Nhập đáp số phụ (tùy chọn)..."
                       className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[#C7B89E] bg-white text-sm font-bold text-[#162B4D] tabular-nums"
@@ -858,7 +894,10 @@ export function InteractivePdfPageCanvas({
 
                 {showComparison && (
                   <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-extrabold text-emerald-950">
-                    Đáp án đúng: <span className="tabular-nums">{grade.formattedCorrect}</span>
+                    Đáp án đúng:{' '}
+                    <span className="tabular-nums">
+                      <MathText text={grade.formattedCorrect} inline />
+                    </span>
                   </div>
                 )}
               </div>

@@ -200,21 +200,71 @@ function splitPlainTextWithBareLatex(text: string): Segment[] {
       }
     }
 
-    // 3. Inline braced superscript/subscript tokens like x^{2}, 10^{-6}, U_{AB}, x^2 (avoid URLs)
+    // 3. Inline superscript/subscript tokens like x^{2}, 10^{-6}, U_{AB}, x^2, F_A, F_B, P_1, d_2 (avoid URLs & IDs)
     if (
-      /[A-Za-z0-9)\]]/.test(text[i]) &&
+      /[A-Za-z0-9Δωλφαβγμρστθ)\]]/.test(text[i]) &&
       (i === 0 || !/[A-Za-z0-9_/:.-]/.test(text[i - 1]) || text[i - 1] === ' ' || text[i - 1] === '(')
     ) {
       const m = text
         .slice(i)
-        .match(/^([A-Za-z0-9]+(?:\^\{[^{}]+\}|\^[A-Za-z0-9-]+|_\{[^{}]+\}|_[0-9]+)+)/);
-      if (m && (m[0].includes('^{') || m[0].includes('_{') || m[0].includes('^'))) {
-        // Skip false positives inside URLs
-        const preceding = text.slice(Math.max(0, i - 16), i);
-        if (!/https?:\/\//i.test(preceding)) {
+        .match(/^([A-Za-z0-9Δωλφαβγμρστθ]+(?:\^\{[^{}]+\}|\^[A-Za-z0-9-]+|_\{[^{}]+\}|_[A-Za-z0-9đĐ]+)+)/);
+      if (m) {
+        const token = m[0];
+        const nextChar = text[i + token.length] || '';
+        const afterTail = text.slice(i + token.length, i + token.length + 8);
+        const preceding = text.slice(Math.max(0, i - 20), i);
+        const isInUrl = /https?:\/\//i.test(preceding);
+        const looksLikeFileName = /^\.[a-z]{2,5}\b/i.test(afterTail);
+        const hasChainedUnderscore = nextChar === '_';
+        const hasExplicitLatexMarker =
+          token.includes('^{') || token.includes('_{') || token.includes('^');
+
+        let isPhysicsPlainSub = false;
+        if (!hasExplicitLatexMarker) {
+          const parts = token.split('_');
+          if (parts.length === 2) {
+            const [base, sub] = parts;
+            const excludedBases = /^(?:id|no|to|of|in|on|at|is|as|by|or|up|ok|qa|tv|hk|ds|tn|tl|cau|bai|pin|box|img|pdf|url|key|app)$/i;
+            const validBase =
+              (/^[A-Za-z]{1,2}$/.test(base) && !excludedBases.test(base)) ||
+              /^[Δωλφαβγμρστθ]$/.test(base);
+            const validSub =
+              /^(?:[A-Z0-9]{1,3}|[a-z]{1,2}|[0-9]{1,2}[a-z]?|max|min|eff|net|tot|avg|ms|tb|cb|ht|bd|hl|kk|đ|t|đh|hd|cd|dc|ac)$/i.test(
+                sub
+              ) && sub.length <= 4;
+            isPhysicsPlainSub = validBase && validSub;
+          }
+        }
+
+        if (
+          !isInUrl &&
+          !looksLikeFileName &&
+          !hasChainedUnderscore &&
+          (hasExplicitLatexMarker || isPhysicsPlainSub)
+        ) {
+          const normalizedTex = token
+            .replace(/([_^])([A-Za-z0-9đĐ-]+)/g, (_, op: string, body: string) => {
+              if (body.startsWith('{')) return `${op}${body}`;
+              if (op === '_' && /^[a-zđĐ]{2,}$/.test(body) && !/^[a-z]$/.test(body)) {
+                return `_{\\text{${body}}}`;
+              }
+              return `${op}{${body}}`;
+            })
+            .replace(/Δ/g, '\\Delta ')
+            .replace(/ω/g, '\\omega ')
+            .replace(/λ/g, '\\lambda ')
+            .replace(/φ/g, '\\varphi ')
+            .replace(/α/g, '\\alpha ')
+            .replace(/β/g, '\\beta ')
+            .replace(/γ/g, '\\gamma ')
+            .replace(/μ/g, '\\mu ')
+            .replace(/ρ/g, '\\rho ')
+            .replace(/σ/g, '\\sigma ')
+            .replace(/τ/g, '\\tau ')
+            .replace(/θ/g, '\\theta ');
           flushPlain();
-          out.push({ kind: 'inline', content: m[0] });
-          i += m[0].length;
+          out.push({ kind: 'inline', content: normalizedTex });
+          i += token.length;
           continue;
         }
       }

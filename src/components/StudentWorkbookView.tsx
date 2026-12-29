@@ -811,19 +811,21 @@ export function StudentWorkbookView({
     answersMap,
   ]);
 
+  const effectiveRightPaneMode = rightPaneMode === 'pdf' && !activePdfUrl ? 'spread' : rightPaneMode;
+
   const leftPageQuestions = useMemo(() => {
-    if (rightPaneMode === 'spread' && displayedPageQuestions.length > 1) {
+    if (effectiveRightPaneMode === 'spread' && displayedPageQuestions.length > 1) {
       return displayedPageQuestions.slice(0, Math.ceil(displayedPageQuestions.length / 2));
     }
     return displayedPageQuestions;
-  }, [rightPaneMode, displayedPageQuestions]);
+  }, [effectiveRightPaneMode, displayedPageQuestions]);
 
   const rightPageQuestions = useMemo(() => {
-    if (rightPaneMode === 'spread' && displayedPageQuestions.length > 1) {
+    if (effectiveRightPaneMode === 'spread' && displayedPageQuestions.length > 1) {
       return displayedPageQuestions.slice(Math.ceil(displayedPageQuestions.length / 2));
     }
     return [];
-  }, [rightPaneMode, displayedPageQuestions]);
+  }, [effectiveRightPaneMode, displayedPageQuestions]);
 
   const handleChangeAttemptMode = useCallback(
     (nextMode: WorkbookAttemptMode) => {
@@ -1764,7 +1766,7 @@ export function StudentWorkbookView({
 
   return (
     <div
-      className={`relative min-h-[calc(100vh-4.5rem)] rounded-3xl overflow-x-clip p-3 sm:p-5 lg:p-6 space-y-4 ${
+      className={`relative w-full max-w-full min-w-0 box-border min-h-[calc(100vh-4.5rem)] rounded-3xl overflow-x-clip p-2.5 sm:p-4 lg:p-5 space-y-4 ${
         isTet
           ? 'tet-workbook-desk border border-[#DFB963]'
           : 'border border-[#D4BD98]'
@@ -2596,7 +2598,7 @@ export function StudentWorkbookView({
         ) : (
           /* Crimson Tết or Deep Navy Hardcover Notebook Bezel */
           <div
-            className={`relative rounded-[22px] p-2 sm:p-3 lg:p-3.5 ${
+            className={`relative w-full max-w-full min-w-0 box-border overflow-hidden rounded-[22px] p-2 sm:p-3 lg:p-3.5 ${
               isTet
                 ? 'tet-workbook-bezel'
                 : 'bg-[#19325A] shadow-[0_24px_56px_-18px_rgba(32,20,8,0.55)] border-2 border-[#C7A14A]/55'
@@ -2612,7 +2614,7 @@ export function StudentWorkbookView({
             />
 
             <div
-              className={`relative z-10 grid grid-cols-1 ${
+              className={`relative z-10 w-full max-w-full min-w-0 grid grid-cols-1 ${
                 isTet
                   ? 'lg:grid-cols-[minmax(0,1fr)_32px_minmax(0,1fr)] border-[#E6C987] bg-[#FDF6E2]'
                   : 'lg:grid-cols-[minmax(0,1fr)_30px_minmax(0,1fr)] border-[#C7B390] bg-[#FAF3E4]'
@@ -2640,7 +2642,8 @@ export function StudentWorkbookView({
                   {/* Top Running Header + Compact Type Filter & Attempt Mode Switch */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
                     <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.07em] text-[#6B5439]">
-                      VỞ BÀI TẬP VẬT LÍ 12 · {rightPaneMode === 'spread' ? 'TRANG TRÁI' : '5 CÂU / TRANG'}
+                      VỞ BÀI TẬP VẬT LÍ {activeBook?.grade || '12'} ·{' '}
+                      {effectiveRightPaneMode === 'spread' ? 'TRANG TRÁI' : '5 CÂU / TRANG'}
                     </span>
 
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -2939,6 +2942,9 @@ export function StudentWorkbookView({
                             canRevealCorrectness={canRevealCorrectness}
                             showComparisonFeedback={isCurrentPageOnceSubmitted}
                             hideScore
+                            hideSingleGradeButton={
+                              effectiveAttemptMode === 'once' || effectiveMode === 'assessment'
+                            }
                             effectiveMode={effectiveMode}
                             requireWorkImageForTLN={effectivePolicy.requireWorkImageForTLN}
                             isSaving={savingQuestionId === q.id}
@@ -3096,13 +3102,13 @@ export function StudentWorkbookView({
                   {/* Right Running Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
                     <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.07em] text-[#6B5439]">
-                      {rightPaneMode === 'pdf'
+                      {effectiveRightPaneMode === 'pdf'
                         ? `PHIẾU BÀI TẬP GỐC PDF · TRANG ${currentPdfPage}/${totalBookPages}`
                         : 'TRANG PHẢI · TIẾP TỤC BÀI TẬP'}
                     </span>
 
                     <div className="flex items-center gap-1.5">
-                      {rightPaneMode === 'pdf' && activePdfUrl && (
+                      {effectiveRightPaneMode === 'pdf' && activePdfUrl && (
                         <>
                           <button
                             type="button"
@@ -3137,7 +3143,7 @@ export function StudentWorkbookView({
                   </div>
 
                   {/* Main Right Viewport: Embedded Printed 145-page Booklet OR Next Question Spread */}
-                  {rightPaneMode === 'pdf' && activePdfUrl ? (
+                  {effectiveRightPaneMode === 'pdf' && activePdfUrl ? (
                     <div className="rounded-xl border border-[#C7B89E] bg-white overflow-hidden shadow-xs">
                       <div className="px-3 py-1.5 bg-[#FAF3E4] border-b border-[#DFD2BA] flex items-center justify-between text-[11px] font-bold text-[#5B4B3A]">
                         <span className="truncate">{activeTocLesson.lessonKey}</span>
@@ -3172,6 +3178,9 @@ export function StudentWorkbookView({
                             canRevealCorrectness={canRevealCorrectness}
                             showComparisonFeedback={isCurrentPageOnceSubmitted}
                             hideScore
+                            hideSingleGradeButton={
+                              effectiveAttemptMode === 'once' || effectiveMode === 'assessment'
+                            }
                             effectiveMode={effectiveMode}
                             requireWorkImageForTLN={effectivePolicy.requireWorkImageForTLN}
                             isSaving={savingQuestionId === q.id}

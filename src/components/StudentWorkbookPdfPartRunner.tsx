@@ -183,6 +183,30 @@ export function StudentWorkbookPdfPartRunner({
   const pins = useMemo(() => part.pins || [], [part.pins]);
   const hasInteractivePins = pins.length > 0;
   const hasExtractedDocx = Boolean(part.extractedQuestions && part.extractedQuestions.length > 0);
+  const hasRealPdfUrl = Boolean(
+    (part.pdfUrl || part.pdfMeta?.pdfUrl || '').trim() &&
+      !String(part.pdfUrl || '').startsWith('docx://')
+  );
+  const hasAnyPdfSource = Boolean(pdfHandle || hasRealPdfUrl);
+  const useBalancedCardSpread = !hasAnyPdfSource && !hasInteractivePins;
+  const balancedQuestions = useMemo(() => {
+    if (linkedQuestions.length > 0) return linkedQuestions;
+    if (useBalancedCardSpread && part.extractedQuestions && part.extractedQuestions.length > 0) {
+      return part.extractedQuestions;
+    }
+    return [];
+  }, [linkedQuestions, useBalancedCardSpread, part.extractedQuestions]);
+  const leftBalancedQuestions = useMemo(() => {
+    if (!useBalancedCardSpread || balancedQuestions.length === 0) return [];
+    const splitAt = Math.ceil(balancedQuestions.length / 2);
+    return balancedQuestions.slice(0, splitAt);
+  }, [useBalancedCardSpread, balancedQuestions]);
+  const rightBalancedQuestions = useMemo(() => {
+    if (!useBalancedCardSpread || balancedQuestions.length <= 1) return [];
+    const splitAt = Math.ceil(balancedQuestions.length / 2);
+    return balancedQuestions.slice(splitAt);
+  }, [useBalancedCardSpread, balancedQuestions]);
+  const hideSingleGradeButton = part.attemptMode === 'once' || part.mode === 'assessment';
   const totalPages = Math.max(1, detectedTotalPages || part.totalPages || 1);
 
   const isLocked =
@@ -358,7 +382,14 @@ export function StudentWorkbookPdfPartRunner({
       const sourceDrafts = overrideDrafts || draftInputs;
       const nextAnswers: Record<string, WorkbookAnswerRecord> = { ...answersMap };
 
-      linkedQuestions.forEach((q) => {
+      const gradedCardList =
+        linkedQuestions.length > 0
+          ? linkedQuestions
+          : useBalancedCardSpread && part.extractedQuestions
+            ? part.extractedQuestions
+            : [];
+
+      gradedCardList.forEach((q) => {
         const draft = sourceDrafts[q.id];
         if (!draft) return;
         const check = gradeWorkbookQuestion(q, draft);
@@ -413,14 +444,14 @@ export function StudentWorkbookPdfPartRunner({
         });
       }
 
-      if (linkedQuestions.length > 0) {
-        const summary = computeWorkbookSummary(linkedQuestions, nextAnswers);
+      if (gradedCardList.length > 0) {
+        const summary = computeWorkbookSummary(gradedCardList, nextAnswers);
         totalQuestions += summary.totalQuestions;
         possible += summary.totalPossiblePoints;
         earned += summary.totalEarnedPoints;
         correctCount += summary.totalCorrect;
         answeredCount += summary.totalAnswered;
-        linkedQuestions.forEach((q) => {
+        gradedCardList.forEach((q) => {
           const rec = nextAnswers[q.id];
           if (!rec) {
             unansweredQuestionIds.push(q.id);
@@ -458,6 +489,8 @@ export function StudentWorkbookPdfPartRunner({
       draftInputs,
       answersMap,
       linkedQuestions,
+      useBalancedCardSpread,
+      part.extractedQuestions,
       pins,
       part.assignId,
       part.partId,
@@ -979,8 +1012,8 @@ export function StudentWorkbookPdfPartRunner({
 
   return (
     <div
-      className={`relative space-y-4 pb-20 sm:pb-4 ${
-        isTet ? 'tet-workbook-desk rounded-3xl p-2.5 sm:p-4' : ''
+      className={`relative w-full max-w-full min-w-0 box-border overflow-x-clip space-y-4 pb-20 sm:pb-4 ${
+        isTet ? 'tet-workbook-desk rounded-3xl p-2 sm:p-3.5' : ''
       }`}
     >
       {isTet && !isTeacherPreview && (
@@ -1336,14 +1369,14 @@ export function StudentWorkbookPdfPartRunner({
 
       {/* ============ 2-PAGE SPIRAL NOTEBOOK SPREAD (Desktop >= 1024px) / 1-COLUMN VERTICAL (Mobile < 1024px) ============ */}
       <div
-        className={`relative p-2 sm:p-3 lg:p-3.5 ${
+        className={`relative w-full max-w-full min-w-0 box-border overflow-hidden p-2 sm:p-3 lg:p-3.5 ${
           isTet
-            ? 'tet-workbook-bezel'
+            ? 'tet-workbook-bezel rounded-[22px]'
             : 'rounded-[22px] bg-[#19325A] shadow-[0_24px_56px_-18px_rgba(32,20,8,0.55)] border-2 border-[#C7A14A]/55'
         }`}
       >
         <div
-          className={`grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_30px_minmax(0,1fr)] items-stretch rounded-[14px] overflow-hidden border ${
+          className={`w-full max-w-full min-w-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_30px_minmax(0,1fr)] items-stretch rounded-[14px] overflow-hidden border ${
             isTet ? 'border-[#E6C987] bg-[#FDF6E2]' : 'border-[#C7B390] bg-[#FAF3E4]'
           }`}
         >
@@ -1384,7 +1417,48 @@ export function StudentWorkbookPdfPartRunner({
               </div>
             </div>
 
-            {pdfHandle || hasInteractivePins || hasExtractedDocx ? (
+            {useBalancedCardSpread && leftBalancedQuestions.length > 0 ? (
+              <div className="space-y-3">
+                <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#19325A]">
+                  Phần câu hỏi (Trang trái · {leftBalancedQuestions.length}/{balancedQuestions.length} câu)
+                </div>
+                {leftBalancedQuestions.map((q, idx) => (
+                  <WorkbookQuestionCard
+                    key={q.id}
+                    question={q}
+                    displayIndex={idx + 1}
+                    totalScopedCount={balancedQuestions.length}
+                    draft={draftInputs[q.id]}
+                    savedRecord={answersMap[q.id]}
+                    isLocked={isLocked}
+                    isSubmittedLocked={isLocked}
+                    canRevealCorrectness={canRevealCorrectness}
+                    showComparisonFeedback={submission?.status === 'submitted'}
+                    effectiveMode={part.mode}
+                    requireWorkImageForTLN={false}
+                    isSaving={false}
+                    isUploadingPhoto={uploadingPhoto}
+                    onJumpToPdfPage={(p) =>
+                      setPairStartPage(
+                        Math.min(totalPages, Math.max(1, p % 2 === 0 ? p - 1 : p))
+                      )
+                    }
+                    onUpdateDraft={updateDraft}
+                    onSaveSingle={() => void handleSavePart('draft')}
+                    onTriggerPhotoUpload={(item) => {
+                      if (isLocked) return;
+                      questionPhotoTargetRef.current = item.id;
+                      pinPhotoTargetRef.current = null;
+                      fileInputRef.current?.click();
+                    }}
+                    onZoomImage={(url) => setZoomMedia({ src: url, title: `Hình minh họa ${q.id}` })}
+                    onAskTeacher={handleAskTeacherLinkedQuestion}
+                    hideScore
+                    hideSingleGradeButton={hideSingleGradeButton}
+                  />
+                ))}
+              </div>
+            ) : pdfHandle || hasInteractivePins || hasExtractedDocx ? (
               <InteractivePdfPageCanvas
                 pageNumber={leftPage}
                 totalPages={totalPages}
@@ -1465,7 +1539,50 @@ export function StudentWorkbookPdfPartRunner({
               </span>
             </div>
 
-            {(hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages ? (
+            {useBalancedCardSpread ? (
+              rightBalancedQuestions.length > 0 ? (
+                <div className="space-y-3">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#19325A]">
+                    Tiếp theo (Trang phải · {rightBalancedQuestions.length}/{balancedQuestions.length} câu)
+                  </div>
+                  {rightBalancedQuestions.map((q, idx) => (
+                    <WorkbookQuestionCard
+                      key={q.id}
+                      question={q}
+                      displayIndex={leftBalancedQuestions.length + idx + 1}
+                      totalScopedCount={balancedQuestions.length}
+                      draft={draftInputs[q.id]}
+                      savedRecord={answersMap[q.id]}
+                      isLocked={isLocked}
+                      isSubmittedLocked={isLocked}
+                      canRevealCorrectness={canRevealCorrectness}
+                      showComparisonFeedback={submission?.status === 'submitted'}
+                      effectiveMode={part.mode}
+                      requireWorkImageForTLN={false}
+                      isSaving={false}
+                      isUploadingPhoto={uploadingPhoto}
+                      onJumpToPdfPage={(p) =>
+                        setPairStartPage(
+                          Math.min(totalPages, Math.max(1, p % 2 === 0 ? p - 1 : p))
+                        )
+                      }
+                      onUpdateDraft={updateDraft}
+                      onSaveSingle={() => void handleSavePart('draft')}
+                      onTriggerPhotoUpload={(item) => {
+                        if (isLocked) return;
+                        questionPhotoTargetRef.current = item.id;
+                        pinPhotoTargetRef.current = null;
+                        fileInputRef.current?.click();
+                      }}
+                      onZoomImage={(url) => setZoomMedia({ src: url, title: `Hình minh họa ${q.id}` })}
+                      onAskTeacher={handleAskTeacherLinkedQuestion}
+                      hideScore
+                      hideSingleGradeButton={hideSingleGradeButton}
+                    />
+                  ))}
+                </div>
+              ) : null
+            ) : (hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages ? (
               <InteractivePdfPageCanvas
                 pageNumber={rightPage}
                 totalPages={totalPages}
@@ -1586,8 +1703,8 @@ export function StudentWorkbookPdfPartRunner({
               </div>
             </div>
 
-            {/* Optional Linked 491-Question Bank Cards */}
-            {linkedQuestions.length > 0 && (
+            {/* Optional Linked 491-Question Bank Cards (only when NOT already split across spread) */}
+            {!useBalancedCardSpread && linkedQuestions.length > 0 && (
               <div className="space-y-3">
                 <div className="text-xs font-extrabold uppercase tracking-wide text-[#19325A]">
                   Câu hỏi đối chiếu kho 491 câu ({linkedQuestions.length} câu)
@@ -1624,6 +1741,7 @@ export function StudentWorkbookPdfPartRunner({
                     onZoomImage={(url) => setZoomMedia({ src: url, title: `Hình minh họa ${q.id}` })}
                     onAskTeacher={handleAskTeacherLinkedQuestion}
                     hideScore
+                    hideSingleGradeButton={hideSingleGradeButton}
                   />
                 ))}
               </div>
