@@ -56,22 +56,13 @@ export async function testConnection(): Promise<void> {
   if (testConnectionInFlight) return testConnectionInFlight;
 
   testConnectionInFlight = (async () => {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-        return;
-      } catch (error) {
-        const isOffline =
-          error instanceof Error &&
-          (error.message.includes('the client is offline') ||
-            error.message.includes('client is offline'));
-        if (!isOffline) {
-          return;
-        }
-        if (attempt === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          continue;
-        }
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+      if (msg.includes('resource-exhausted') || msg.includes('quota')) {
+        console.error('Firestore Quota exceeded on diem10-ly (429 RESOURCE_EXHAUSTED).');
+      } else if (msg.includes('client is offline')) {
         console.error('Please check your Firebase configuration (client is offline).');
       }
     }

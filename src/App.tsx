@@ -1061,6 +1061,8 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
               feedbacks={examFeedbacks}
               messages={studentChatMessages}
               submissions={submissions}
+              exams={exams}
+              onOpenSubmission={handleOpenSubmission}
             />
           ) : activeTab === 'themes' ? (
             <TeacherThemeView teacherId={user.uid} />

@@ -182,14 +182,23 @@ async function syncSingleClassRoster(
   const attendanceBonusScore = normalizeAttendanceBonusScore(cls.attendanceBonusScore);
   try {
     const existingSnap = await getDoc(rosterRef);
-    const existingEntries = existingSnap.exists()
-      ? (existingSnap.data() as ClassRoster).studentEntries
-      : [];
+    const existingData = existingSnap.exists() ? (existingSnap.data() as ClassRoster) : null;
+    const existingEntries = existingData ? existingData.studentEntries : [];
     const studentEntries = mergeRosterEntriesPreservingLinks(students, existingEntries);
-    if (existingSnap.exists()) {
+    const nextClassName = clampStr(cls.name, 100) || 'Lớp';
+    const nextSubject = clampStr(cls.subject, 80) || 'Vật lí';
+    if (existingSnap.exists() && existingData) {
+      const unchanged =
+        existingData.className === nextClassName &&
+        existingData.subject === nextSubject &&
+        normalizeClassWeeklyTarget(existingData.weeklyXpTarget) === weeklyXpTarget &&
+        normalizeAttendanceBonusScore(existingData.attendanceBonusScore) === attendanceBonusScore &&
+        JSON.stringify(existingEntries || []) === JSON.stringify(studentEntries);
+      if (unchanged) return;
+
       await updateDoc(rosterRef, {
-        className: clampStr(cls.name, 100) || 'Lớp',
-        subject: clampStr(cls.subject, 80) || 'Vật lí',
+        className: nextClassName,
+        subject: nextSubject,
         weeklyXpTarget,
         attendanceBonusScore,
         studentEntries,
@@ -438,6 +447,15 @@ export async function ensureTeacherProfileAndSeed(user: User): Promise<UserProfi
 }
 
 export async function ensureStudentCodesSynced(teacherId: string): Promise<void> {
+  const sessionKey = `student_codes_synced_${teacherId}`;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage?.getItem(sessionKey) === '1') {
+      return;
+    }
+  } catch {
+    // Ignore storage read error
+  }
+
   try {
     const existingCodesSnap = await getDocs(
       query(collection(db, 'studentCodes'), where('teacherId', '==', teacherId))
@@ -482,6 +500,14 @@ export async function ensureStudentCodesSynced(teacherId: string): Promise<void>
 
     if (writes > 0) {
       await batch.commit();
+    }
+
+    try {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage?.setItem(sessionKey, '1');
+      }
+    } catch {
+      // Ignore storage write error
     }
   } catch (err) {
     console.warn('Could not sync studentCodes index:', err);

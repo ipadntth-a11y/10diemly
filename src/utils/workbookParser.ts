@@ -562,8 +562,44 @@ export function buildWorkbookDeepLink(params: WorkbookDeepLinkParams & { origin?
   }
   if (params.lesson) query.set('lesson', params.lesson);
   if (params.assignId) query.set('assignId', params.assignId);
+  if (params.partId) {
+    return buildWorkbookPdfPartDeepLink({
+      partId: params.partId,
+      assignId: params.assignId,
+      origin,
+    });
+  }
   const qs = query.toString();
   return `${origin}/vo-bai-tap${qs ? `?${qs}` : ''}`;
+}
+
+export function buildWorkbookPdfPartDeepLink(params: {
+  partId: string;
+  assignId?: string;
+  origin?: string;
+}): string {
+  const origin =
+    params.origin ||
+    (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '');
+  const query = new URLSearchParams();
+  if (params.assignId) query.set('assignId', params.assignId);
+  const qs = query.toString();
+  return `${origin}/vo-bai-tap/pdf/${encodeURIComponent(params.partId)}${qs ? `?${qs}` : ''}`;
+}
+
+export function resolveEmbeddablePdfUrl(rawUrl: string, page: number = 1): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  const driveFileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (driveFileMatch) {
+    return `https://drive.google.com/file/d/${driveFileMatch[1]}/preview`;
+  }
+  const driveOpenMatch = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i);
+  if (driveOpenMatch) {
+    return `https://drive.google.com/file/d/${driveOpenMatch[1]}/preview`;
+  }
+  const baseUrl = trimmed.split('#')[0];
+  return `${baseUrl}#page=${Math.max(1, Math.floor(page || 1))}&toolbar=0&navpanes=0&view=FitH`;
 }
 
 export function parseWorkbookDeepLinkFromLocation(
@@ -571,14 +607,19 @@ export function parseWorkbookDeepLinkFromLocation(
   search: string
 ): WorkbookDeepLinkParams | null {
   try {
-    const normalizedPath = pathname.replace(/\/+$/, '').toLowerCase();
+    const cleanPath = pathname.replace(/\/+$/, '');
+    const normalizedPath = cleanPath.toLowerCase();
     const params = new URLSearchParams(search);
-    const isWorkbookPath = normalizedPath === '/vo-bai-tap';
+    const pdfPartMatch = cleanPath.match(/^\/vo-bai-tap\/pdf\/([^/]+)$/i);
+    const pdfPartFromPath = pdfPartMatch ? decodeURIComponent(pdfPartMatch[1]).trim() : undefined;
+    const partId = pdfPartFromPath || params.get('partId')?.trim() || undefined;
+    const isWorkbookPath = normalizedPath === '/vo-bai-tap' || Boolean(pdfPartFromPath);
     const hasWorkbookParams =
       params.has('assignId') ||
       params.has('book') ||
       params.has('fromPage') ||
-      params.has('toPage');
+      params.has('toPage') ||
+      params.has('partId');
 
     if (!isWorkbookPath && !(hasWorkbookParams && params.get('tab') === 'workbook')) {
       return null;
@@ -592,6 +633,7 @@ export function parseWorkbookDeepLinkFromLocation(
       toPage: Number.isFinite(toRaw) && toRaw > 0 ? Math.floor(toRaw) : undefined,
       assignId: params.get('assignId')?.trim() || undefined,
       lesson: params.get('lesson')?.trim() || undefined,
+      partId,
     };
   } catch {
     return null;

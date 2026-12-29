@@ -1002,8 +1002,16 @@
         "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
         "examId": { "type": "string", "maxLength": 128 },
         "examTitle": { "type": "string", "maxLength": 200 },
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 128 },
         "questionIndex": { "type": "integer" },
         "questionSnippet": { "type": "string", "maxLength": 300 },
+        "questionPrompt": { "type": "string", "maxLength": 2000 },
+        "questionImageUrl": { "type": "string", "maxLength": 1500 },
+        "studentAnswer": { "type": "string", "maxLength": 1000 },
+        "correctAnswer": { "type": "string", "maxLength": 1000 },
+        "workImageUrl": { "type": "string", "maxLength": 1500 },
+        "askReason": { "type": "string", "maxLength": 100 },
         "readByTeacher": { "type": "boolean" },
         "readByStudent": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -1235,6 +1243,100 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "teacherId", "studentUid", "studentName", "grade", "xpProfile", "competencyTrack", "updatedAtIso", "createdAt", "updatedAt"]
+    },
+    "WorkbookPdfPart": {
+      "title": "WorkbookPdfPart",
+      "description": "Independent Tier-2 workbook PDF part with dedicated link, mode, attemptMode, and optional linkedQuestionIds",
+      "type": "object",
+      "properties": {
+        "partId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "maxLength": 128 },
+        "assignId": { "type": "string", "maxLength": 128 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "semester": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "chapter": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "pdfUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "totalPages": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["practice", "assessment"] },
+        "attemptMode": { "type": "string", "enum": ["unlimited", "once"] },
+        "linkedQuestionIds": { "type": "array", "items": { "type": "string", "maxLength": 80 } },
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 120 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "deadlineAtIso": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 600 },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["partId", "teacherId", "grade", "semester", "chapter", "title", "pdfUrl", "totalPages", "mode", "attemptMode", "isPublished", "createdAt", "updatedAt"]
+    },
+    "WorkbookPdfSubmission": {
+      "title": "WorkbookPdfSubmission",
+      "description": "Per-student independent submission for a single WorkbookPdfPart stored at users/{studentId}/pdfSubmissions/{partId}",
+      "type": "object",
+      "properties": {
+        "partId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "partTitle": { "type": "string", "maxLength": 220 },
+        "mode": { "type": "string", "enum": ["practice", "assessment"] },
+        "attemptMode": { "type": "string", "enum": ["unlimited", "once"] },
+        "status": { "type": "string", "enum": ["draft", "submitted"] },
+        "score": { "type": "number" },
+        "possiblePoints": { "type": "number" },
+        "accuracyPct": { "type": "number" },
+        "correctCount": { "type": "integer" },
+        "answeredCount": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "answers": { "type": "object" },
+        "textNote": { "type": "string", "maxLength": 4000 },
+        "workImageUrls": { "type": "array", "items": { "type": "string", "maxLength": 1000 } },
+        "teacherScore": { "type": "number" },
+        "teacherFeedback": { "type": "string", "maxLength": 2000 },
+        "submittedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["partId", "teacherId", "studentId", "studentName", "mode", "attemptMode", "status", "createdAt", "updatedAt"]
+    },
+    "WorkbookPdfProgress": {
+      "title": "WorkbookPdfProgress",
+      "description": "Teacher-indexed per-part PDF submission summary grouped by partId on Teacher Dashboard",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "classJoinCode": { "type": "string", "maxLength": 30 },
+        "partTitle": { "type": "string", "maxLength": 220 },
+        "mode": { "type": "string", "enum": ["practice", "assessment"] },
+        "attemptMode": { "type": "string", "enum": ["unlimited", "once"] },
+        "status": { "type": "string", "enum": ["draft", "submitted"] },
+        "score": { "type": "number" },
+        "possiblePoints": { "type": "number" },
+        "accuracyPct": { "type": "number" },
+        "correctCount": { "type": "integer" },
+        "answeredCount": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "workImageCount": { "type": "integer" },
+        "workImageUrls": { "type": "array", "items": { "type": "string", "maxLength": 1000 } },
+        "textNote": { "type": "string", "maxLength": 4000 },
+        "teacherScore": { "type": "number" },
+        "teacherFeedback": { "type": "string", "maxLength": 2000 },
+        "submittedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "partId", "teacherId", "studentUid", "studentName", "mode", "attemptMode", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1333,6 +1435,18 @@
     "/competencySnapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/CompetencySnapshot" },
       "description": "Non-PII teacher-queryable student competency tracks, XP tiers, and alert flags"
+    },
+    "/workbookPdfParts/{partId}": {
+      "schema": { "$ref": "#/entities/WorkbookPdfPart" },
+      "description": "Independent Tier-2 workbook PDF parts with dedicated links and optional 491-bank links"
+    },
+    "/users/{userId}/pdfSubmissions/{partId}": {
+      "schema": { "$ref": "#/entities/WorkbookPdfSubmission" },
+      "description": "Independent per-part student PDF submission status, score, answers, and work images"
+    },
+    "/workbookPdfProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/WorkbookPdfProgress" },
+      "description": "Teacher-indexed per-part PDF submission progress grouped by partId"
     }
   }
 }

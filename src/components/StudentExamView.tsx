@@ -9336,7 +9336,75 @@ export function StudentExamView({
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const pickSafeUrl = (urls?: string[]) =>
+                        urls?.find(
+                          (u) =>
+                            typeof u === 'string' &&
+                            u.trim().length > 0 &&
+                            u.trim().length <= 1500 &&
+                            (/^https?:\/\/\S+$/i.test(u.trim()) ||
+                              /^\/assets\/\S+$/i.test(u.trim()))
+                        )?.trim();
+
+                      const formatStudentAnswer = (): string => {
+                        if (q.type === 'mcq') {
+                          if (typeof ans?.selectedOption === 'number' && ans.selectedOption >= 0) {
+                            const letter = 'ABCD'[ans.selectedOption] ?? String(ans.selectedOption + 1);
+                            const optText = q.options?.[ans.selectedOption]?.trim() || '';
+                            return optText ? `${letter}. ${optText}` : letter;
+                          }
+                          return 'Chưa chọn';
+                        }
+                        if (q.type === 'true_false') {
+                          const stmts = q.statements || [];
+                          if (stmts.length === 0) return 'Chưa chọn';
+                          return stmts
+                            .map((st, si) => {
+                              const label = 'abcdefgh'[si] || String(si + 1);
+                              const v = ans?.statementAnswers?.[si];
+                              return `${label}) ${v === true ? 'Đúng' : v === false ? 'Sai' : '—'}`;
+                            })
+                            .join(' · ');
+                        }
+                        if (q.type === 'short_answer') {
+                          return ans?.textAnswer?.trim() || 'Bỏ trống';
+                        }
+                        const essayText = ans?.textAnswer?.trim() || '';
+                        const hasPhoto = Boolean(
+                          ans?.imageDataUrl || (ans?.imageUrls && ans.imageUrls.length > 0)
+                        );
+                        if (essayText) return essayText.slice(0, 950);
+                        if (hasPhoto) return '[HS đã tải ảnh bài làm tự luận]';
+                        return 'Bỏ trống';
+                      };
+
+                      const formatCorrectAnswer = (): string => {
+                        if (q.type === 'mcq' && typeof q.correctOption === 'number' && q.correctOption >= 0) {
+                          const letter = 'ABCD'[q.correctOption] ?? String(q.correctOption + 1);
+                          const optText = q.options?.[q.correctOption]?.trim() || '';
+                          return optText ? `${letter}. ${optText}` : letter;
+                        }
+                        if (q.type === 'true_false') {
+                          const stmts = q.statements || [];
+                          if (stmts.length === 0) return '';
+                          return stmts
+                            .map((st, si) => {
+                              const label = 'abcdefgh'[si] || String(si + 1);
+                              return `${label}) ${st.isTrue ? 'Đúng' : 'Sai'}`;
+                            })
+                            .join(' · ');
+                        }
+                        return (q.correctAnswer || '').trim().slice(0, 950);
+                      };
+
+                      const safeQuestionImg = pickSafeUrl(q.imageUrls);
+                      const safeWorkImg =
+                        pickSafeUrl(ans?.imageUrls) ||
+                        (q.type === 'essay'
+                          ? pickSafeUrl(submittedResult.submissionImageUrls)
+                          : undefined);
+
                       setChatDrawerState({
                         open: true,
                         initialTab: 'teacher',
@@ -9344,15 +9412,22 @@ export function StudentExamView({
                           examId: selectedExam.id,
                           examTitle: selectedExam.title,
                           subject: selectedExam.subject || 'Vật lí',
+                          submissionId: submittedResult.id,
+                          questionId: q.id,
                           questionIndex: q.index,
                           questionSnippet: q.prompt.slice(0, 140),
+                          questionPrompt: q.prompt.slice(0, 2000),
+                          questionImageUrl: safeQuestionImg,
+                          studentAnswer: formatStudentAnswer().slice(0, 1000),
+                          correctAnswer: formatCorrectAnswer().slice(0, 1000) || undefined,
+                          workImageUrl: safeWorkImg,
                         },
-                      })
-                    }
+                      });
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EEF2FF] hover:bg-indigo-100 border border-indigo-200 text-[11px] font-bold text-[#4338CA] cursor-pointer transition-colors"
                   >
                     <MessageSquare className="w-3.5 h-3.5 text-[#4F46E5]" />
-                    <span>Nhắn cô/thầy câu này</span>
+                    <span>Hỏi GV câu này</span>
                   </button>
                 </div>
               </div>

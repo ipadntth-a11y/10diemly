@@ -346,8 +346,16 @@ export interface DirectChatMessage {
   content: string;
   examId?: string;
   examTitle?: string;
+  submissionId?: string;
+  questionId?: string;
   questionIndex?: number;
   questionSnippet?: string;
+  questionPrompt?: string;
+  questionImageUrl?: string;
+  studentAnswer?: string;
+  correctAnswer?: string;
+  workImageUrl?: string;
+  askReason?: string;
   readByTeacher: boolean;
   readByStudent: boolean;
   createdAt?: unknown;
@@ -772,6 +780,89 @@ export interface WorkbookDeepLinkParams {
   toPage?: number;
   assignId?: string;
   lesson?: string;
+  partId?: string;
+}
+
+export type WorkbookPdfPartAttemptMode = 'unlimited' | 'once';
+export type WorkbookPdfSubmissionStatus = 'draft' | 'submitted';
+
+export interface WorkbookPdfPart {
+  partId: string;
+  teacherId: string;
+  bookId?: string;
+  assignId?: string;
+  grade: string;
+  semester: string;
+  chapter: string;
+  title: string;
+  pdfUrl: string;
+  totalPages: number;
+  mode: WorkbookAssignmentMode;
+  attemptMode: WorkbookPdfPartAttemptMode;
+  linkedQuestionIds?: string[];
+  classId?: string;
+  className?: string;
+  classJoinCode?: string;
+  deadlineAtIso?: string;
+  note?: string;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WorkbookPdfSubmission {
+  partId: string;
+  teacherId: string;
+  studentId: string;
+  studentName: string;
+  studentCode?: string;
+  classJoinCode?: string;
+  partTitle?: string;
+  mode: WorkbookAssignmentMode;
+  attemptMode: WorkbookPdfPartAttemptMode;
+  status: WorkbookPdfSubmissionStatus;
+  score?: number;
+  possiblePoints?: number;
+  accuracyPct?: number;
+  correctCount?: number;
+  answeredCount?: number;
+  totalQuestions?: number;
+  answers?: Record<string, WorkbookAnswerRecord>;
+  textNote?: string;
+  workImageUrls?: string[];
+  teacherScore?: number;
+  teacherFeedback?: string;
+  submittedAtIso?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WorkbookPdfProgressSummary {
+  id: string;
+  partId: string;
+  teacherId: string;
+  studentUid: string;
+  studentName: string;
+  studentCode?: string;
+  classJoinCode?: string;
+  partTitle?: string;
+  mode: WorkbookAssignmentMode;
+  attemptMode: WorkbookPdfPartAttemptMode;
+  status: WorkbookPdfSubmissionStatus;
+  score?: number;
+  possiblePoints?: number;
+  accuracyPct?: number;
+  correctCount?: number;
+  answeredCount?: number;
+  totalQuestions?: number;
+  workImageCount?: number;
+  workImageUrls?: string[];
+  textNote?: string;
+  teacherScore?: number;
+  teacherFeedback?: string;
+  submittedAtIso?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 // =========================================================================

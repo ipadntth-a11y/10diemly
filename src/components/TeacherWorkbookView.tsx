@@ -45,6 +45,8 @@ import {
   saveWorkbookBook,
   subscribeTeacherWorkbookAssignments,
   subscribeTeacherWorkbookBooks,
+  subscribeTeacherWorkbookPdfParts,
+  subscribeTeacherWorkbookPdfProgress,
   subscribeTeacherWorkbookProgress,
   syncDefaultChapter3BookWithOfficialKeys,
   upgradeCanonicalChapter3Book,
@@ -57,6 +59,8 @@ import type {
   WorkbookAssignmentMode,
   WorkbookBook,
   WorkbookGapAlertFlag,
+  WorkbookPdfPart,
+  WorkbookPdfProgressSummary,
   WorkbookProgressSummary,
   WorkbookQuestion,
   WorkbookQuestionType,
@@ -86,6 +90,8 @@ import {
 import { MathText } from './MathText';
 import { TeacherCompetencyPanel } from './TeacherCompetencyPanel';
 import { TeacherWorkbookBookJsonTab } from './TeacherWorkbookBookJsonTab';
+import { TeacherWorkbookPdfPartsPanel } from './TeacherWorkbookPdfPartsPanel';
+import { TeacherWorkbookPdfTrackingSection } from './TeacherWorkbookPdfTrackingSection';
 
 interface TeacherWorkbookViewProps {
   teacherId: string;
@@ -124,10 +130,14 @@ export function TeacherWorkbookView({
   rosters,
 }: TeacherWorkbookViewProps) {
   const [subTab, setSubTab] = useState<TeacherWorkbookSubTab>('assign');
+  const [trackingTier, setTrackingTier] = useState<'bank_491' | 'pdf_parts'>('bank_491');
+  const [selectedPdfPartIdForTracking, setSelectedPdfPartIdForTracking] = useState<string>('');
   const [onlyMissingImagePreview, setOnlyMissingImagePreview] = useState(false);
   const [books, setBooks] = useState<WorkbookBook[]>([]);
   const [assignments, setAssignments] = useState<WorkbookAssignment[]>([]);
   const [progressRows, setProgressRows] = useState<WorkbookProgressSummary[]>([]);
+  const [pdfParts, setPdfParts] = useState<WorkbookPdfPart[]>([]);
+  const [pdfProgressRows, setPdfProgressRows] = useState<WorkbookPdfProgressSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -211,11 +221,23 @@ export function TeacherWorkbookView({
       setProgressRows(rows);
     });
 
+    const unsubPdfParts = subscribeTeacherWorkbookPdfParts(teacherId, (rows) => {
+      if (!active) return;
+      setPdfParts(rows);
+    });
+
+    const unsubPdfProgress = subscribeTeacherWorkbookPdfProgress(teacherId, (rows) => {
+      if (!active) return;
+      setPdfProgressRows(rows);
+    });
+
     return () => {
       active = false;
       unsubBooks();
       unsubAssigns();
       unsubProgress();
+      unsubPdfParts();
+      unsubPdfProgress();
     };
   }, [teacherId]);
 
@@ -1010,7 +1032,7 @@ export function TeacherWorkbookView({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Theo dõi &amp; Chữa bài ({assignments.length})
+              Theo dõi &amp; Chữa bài ({assignments.length + pdfParts.length})
             </button>
             <button
               type="button"
@@ -1052,14 +1074,20 @@ export function TeacherWorkbookView({
           <span>Đang tải kho Vở bài tập điện tử...</span>
         </div>
       ) : subTab === 'assign' ? (
-        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-5 items-start">
-          {/* Left: Quick Assign Form */}
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] gap-5 items-start">
+          {/* Left Column (Tier 1 Default: 491-Question Bank + AI Auto-Grading + Missing Image Diagnostics) */}
+          <div className="space-y-5">
           <div className="rounded-2xl bg-white border border-slate-200/90 p-5 sm:p-6 space-y-5 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <h2 className="text-base sm:text-lg font-extrabold text-[#1E1B4B] flex items-center gap-2">
-                <Link2 className="w-5 h-5 text-[#2563EB]" />
-                <span>Cấu hình phạm vi giao bài nhanh</span>
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <div className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#2563EB]">
+                  Tầng 1 (Mặc định · Dữ liệu chuẩn cho AI &amp; Chấm nhanh)
+                </div>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#1E1B4B] flex items-center gap-2 mt-0.5">
+                  <Link2 className="w-5 h-5 text-[#2563EB]" />
+                  <span>Cấu hình phạm vi giao bài nhanh (Kho 491 câu)</span>
+                </h2>
+              </div>
               <span className="text-xs font-bold text-slate-600 tabular-nums text-right">
                 {activeBook?.questionCount || 0} câu · Đã có đáp án:{' '}
                 <span className={activeBookAnsweredStats.pendingCount > 0 ? 'text-amber-700' : 'text-emerald-700'}>
@@ -1389,7 +1417,7 @@ export function TeacherWorkbookView({
             )}
           </div>
 
-          {/* Right: Live Matched Question Preview & Existing Links */}
+          {/* Live Matched Question Preview & Existing 491-Bank Links */}
           <div className="space-y-5">
             <div className="rounded-2xl bg-white border border-slate-200/90 p-5 space-y-3 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
@@ -1571,6 +1599,24 @@ export function TeacherWorkbookView({
               </div>
             </div>
           </div>
+          </div>
+
+          {/* Right Column (Tier 2 Independent: Tải PDF từng phần & Nộp riêng từng phần) */}
+          <TeacherWorkbookPdfPartsPanel
+            teacherId={teacherId}
+            activeBook={activeBook}
+            matchedPreviewQuestions={matchedPreviewQuestions}
+            classes={classes}
+            pdfParts={pdfParts}
+            copiedLinkId={copiedLinkId}
+            onCopyLink={handleCopyLink}
+            onSelectPartForTracking={(partId) => {
+              setSelectedPdfPartIdForTracking(partId);
+              setTrackingTier('pdf_parts');
+              setSubTab('tracking');
+            }}
+            onNotice={setNotice}
+          />
         </div>
       ) : subTab === 'book_json' ? (
         <TeacherWorkbookBookJsonTab
@@ -1583,7 +1629,48 @@ export function TeacherWorkbookView({
       ) : (
         /* Tracking & Classroom Remediation Tab */
         <div className="space-y-5">
-          {assignments.length === 0 ? (
+          {/* 2-Tier Tracking Switcher */}
+          <div className="rounded-2xl bg-white border border-slate-200/90 p-3.5 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.12)] flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs font-bold text-slate-600">
+              Chọn luồng theo dõi kết quả:
+            </div>
+            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setTrackingTier('bank_491')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  trackingTier === 'bank_491'
+                    ? 'bg-[#2563EB] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tầng 1 · Kho 491 câu theo assignId ({assignments.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTrackingTier('pdf_parts')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  trackingTier === 'pdf_parts'
+                    ? 'bg-indigo-700 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tầng 2 · PDF từng phần theo partId ({pdfParts.length})
+              </button>
+            </div>
+          </div>
+
+          {trackingTier === 'pdf_parts' ? (
+            <TeacherWorkbookPdfTrackingSection
+              pdfParts={pdfParts}
+              pdfProgressRows={pdfProgressRows}
+              rosters={rosters}
+              initialPartId={selectedPdfPartIdForTracking}
+              copiedLinkId={copiedLinkId}
+              onCopyLink={handleCopyLink}
+              onNotice={setNotice}
+            />
+          ) : assignments.length === 0 ? (
             <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center space-y-3">
               <ClipboardCheck className="w-9 h-9 text-slate-400 mx-auto" />
               <div className="text-base font-bold text-slate-800">

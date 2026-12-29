@@ -215,6 +215,15 @@ export async function markAllExamFeedbacksRead(items: ExamFeedback[]): Promise<v
   }
 }
 
+function sanitizeSafeMediaUrl(raw?: string): string | undefined {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 1500) return undefined;
+  if (/^https?:\/\/\S+$/i.test(trimmed) || /^\/assets\/\S+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 export async function sendDirectMessage(input: {
   teacherId: string;
   studentId: string;
@@ -228,8 +237,16 @@ export async function sendDirectMessage(input: {
   content: string;
   examId?: string;
   examTitle?: string;
+  submissionId?: string;
+  questionId?: string;
   questionIndex?: number;
   questionSnippet?: string;
+  questionPrompt?: string;
+  questionImageUrl?: string;
+  studentAnswer?: string;
+  correctAnswer?: string;
+  workImageUrl?: string;
+  askReason?: string;
 }): Promise<string> {
   const trimmed = String(input.content || '').trim().slice(0, 2000);
   if (!trimmed) {
@@ -276,11 +293,37 @@ export async function sendDirectMessage(input: {
   if (input.examTitle?.trim()) {
     payload.examTitle = input.examTitle.trim().slice(0, 200);
   }
+  if (input.submissionId?.trim()) {
+    payload.submissionId = input.submissionId.trim().slice(0, 128);
+  }
+  if (input.questionId?.trim()) {
+    payload.questionId = input.questionId.trim().slice(0, 128);
+  }
   if (typeof input.questionIndex === 'number' && Number.isInteger(input.questionIndex) && input.questionIndex >= 1) {
     payload.questionIndex = Math.min(300, input.questionIndex);
   }
   if (input.questionSnippet?.trim()) {
     payload.questionSnippet = input.questionSnippet.trim().slice(0, 300);
+  }
+  if (input.questionPrompt?.trim()) {
+    payload.questionPrompt = input.questionPrompt.trim().slice(0, 2000);
+  }
+  const safeQuestionImg = sanitizeSafeMediaUrl(input.questionImageUrl);
+  if (safeQuestionImg) {
+    payload.questionImageUrl = safeQuestionImg;
+  }
+  if (input.studentAnswer?.trim()) {
+    payload.studentAnswer = input.studentAnswer.trim().slice(0, 1000);
+  }
+  if (input.correctAnswer?.trim()) {
+    payload.correctAnswer = input.correctAnswer.trim().slice(0, 1000);
+  }
+  const safeWorkImg = sanitizeSafeMediaUrl(input.workImageUrl);
+  if (safeWorkImg) {
+    payload.workImageUrl = safeWorkImg;
+  }
+  if (input.askReason?.trim()) {
+    payload.askReason = input.askReason.trim().slice(0, 100);
   }
 
   const path = `messages/${id}`;

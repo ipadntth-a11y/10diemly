@@ -37,6 +37,7 @@ import {
   CHAPTER3_TOTAL_PAGES,
   DEFAULT_WORKBOOK_BOOK_ID,
   resolveChapter3LessonForPage,
+  VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS,
 } from '../data/vatLi12Chuong3WorkbookSample';
 import {
   buildDriveBatchName,
@@ -47,8 +48,11 @@ import {
 import {
   getWorkbookAssignmentById,
   getWorkbookBookById,
+  getWorkbookPdfPartById,
   listPublishedWorkbookAssignments,
   listPublishedWorkbookBooks,
+  listPublishedWorkbookPdfParts,
+  listStudentPdfSubmissions,
   loadStudentWorkbook,
   saveStudentWorkbookProgress,
   upgradeCanonicalChapter3Book,
@@ -62,6 +66,8 @@ import type {
   WorkbookBook,
   WorkbookDeepLinkParams,
   WorkbookModeHistoryEntry,
+  WorkbookPdfPart,
+  WorkbookPdfSubmission,
   WorkbookQuestion,
 } from '../types';
 import { compressPhotoForDrive } from '../utils/imageUtils';
@@ -108,6 +114,7 @@ import { CompetencyDualBadges } from './CompetencyDualBadges';
 import { CompetencyTrackPanel } from './CompetencyTrackPanel';
 import { DiagnosticGatePanel } from './DiagnosticGatePanel';
 import { MathText } from './MathText';
+import { StudentWorkbookPdfPartRunner } from './StudentWorkbookPdfPartRunner';
 import { WorkbookQuestionCard } from './WorkbookQuestionCard';
 
 interface StudentWorkbookViewProps {
@@ -222,6 +229,13 @@ export function StudentWorkbookView({
     buildDefaultVatLi12Chuong3WorkbookBook('system_sample'),
   ]);
   const [assignments, setAssignments] = useState<WorkbookAssignment[]>([]);
+  const [pdfParts, setPdfParts] = useState<WorkbookPdfPart[]>([]);
+  const [activePdfPartId, setActivePdfPartId] = useState<string | null>(
+    deepLinkParams?.partId || null
+  );
+  const [pdfSubByPartId, setPdfSubByPartId] = useState<
+    Record<string, WorkbookPdfSubmission>
+  >({});
   const [activeBookId, setActiveBookId] = useState<string>(
     deepLinkParams?.book || DEFAULT_WORKBOOK_BOOK_ID
   );
@@ -276,6 +290,14 @@ export function StudentWorkbookView({
   const photoTargetQuestionRef = useRef<WorkbookQuestion | null>(null);
   const autoSubmittedAssignRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    if (deepLinkParams?.partId) {
+      setActivePdfPartId(deepLinkParams.partId);
+    } else {
+      setActivePdfPartId(null);
+    }
+  }, [deepLinkParams?.partId]);
+
   // Sync deep-link parameters when arriving or changing URL
   useEffect(() => {
     if (!deepLinkParams) return;
@@ -301,16 +323,24 @@ export function StudentWorkbookView({
     }
   }, [deepLinkParams]);
 
-  // Load books, target assignment & published assignments
+  // Load books, target assignment, published assignments & Tier 2 PDF parts
   useEffect(() => {
     let active = true;
     async function bootstrapCatalog() {
       setLoadingInitial(true);
       try {
-        const [publishedBooks, publishedAssigns] = await Promise.all([
-          listPublishedWorkbookBooks(),
-          listPublishedWorkbookAssignments(classJoinCode || activeClassRoster?.joinCode),
-        ]);
+        const joinCodeForScope = classJoinCode || activeClassRoster?.joinCode;
+        const [publishedBooks, publishedAssigns, publishedPdfParts, cloudPdfSubs] =
+          await Promise.all([
+            listPublishedWorkbookBooks(),
+            listPublishedWorkbookAssignments(joinCodeForScope),
+            listPublishedWorkbookPdfParts(joinCodeForScope).catch(() => [] as WorkbookPdfPart[]),
+            studentUid && !isGuestMode && !isTeacherPreview
+              ? listStudentPdfSubmissions(studentUid).catch(
+                  () => [] as WorkbookPdfSubmission[]
+                )
+              : Promise.resolve([] as WorkbookPdfSubmission[]),
+          ]);
 
         const isCanonicalCh3 = (id?: string) =>
           Boolean(id && (id === DEFAULT_WORKBOOK_BOOK_ID || id.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)));
@@ -329,6 +359,36 @@ export function StudentWorkbookView({
           mergedBooks.unshift(fallbackSample);
         }
 
+        const mergedPdfParts = [...publishedPdfParts];
+        if (
+          deepLinkParams?.partId &&
+          !mergedPdfParts.some((p) => p.partId === deepLinkParams.partId)
+        ) {
+          const targetPart = await getWorkbookPdfPartById(deepLinkParams.partId).catch(
+            () => null
+          );
+          if (targetPart) {
+            mergedPdfParts.unshift(targetPart);
+          }
+        }
+
+        const subMap: Record<string, WorkbookPdfSubmission> = {};
+        mergedPdfParts.forEach((p) => {
+          try {
+            const rawLocal = localStorage.getItem(
+              `diem10_pdf_sub_v1_${studentKey}_${p.partId}`
+            );
+            if (rawLocal) {
+              subMap[p.partId] = JSON.parse(rawLocal) as WorkbookPdfSubmission;
+            }
+          } catch {
+            // ignore local parse errors
+          }
+        });
+        cloudPdfSubs.forEach((sub) => {
+          subMap[sub.partId] = sub;
+        });
+
         let targetAssign: WorkbookAssignment | null = null;
         if (deepLinkParams?.assignId) {
           targetAssign =
@@ -346,6 +406,8 @@ export function StudentWorkbookView({
         if (!active) return;
         setBooks(mergedBooks);
         setAssignments(publishedAssigns);
+        setPdfParts(mergedPdfParts);
+        setPdfSubByPartId(subMap);
 
         if (targetAssign) {
           setActiveAssignment(targetAssign);
@@ -367,12 +429,35 @@ export function StudentWorkbookView({
     return () => {
       active = false;
     };
-  }, [deepLinkParams, classJoinCode, activeClassRoster?.joinCode]);
+  }, [
+    deepLinkParams,
+    classJoinCode,
+    activeClassRoster?.joinCode,
+    studentUid,
+    studentKey,
+    isGuestMode,
+    isTeacherPreview,
+  ]);
 
   const activeBook = useMemo(
     () => books.find((b) => b.id === activeBookId) || books[0],
     [books, activeBookId]
   );
+
+  const activePdfPart = useMemo(
+    () => pdfParts.find((p) => p.partId === activePdfPartId) || null,
+    [pdfParts, activePdfPartId]
+  );
+
+  const activePdfLinkedQuestions = useMemo(() => {
+    if (!activePdfPart?.linkedQuestionIds?.length) return [];
+    const byId = new Map<string, WorkbookQuestion>();
+    VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS.forEach((q) => byId.set(q.id, q));
+    books.forEach((b) => b.questions.forEach((q) => byId.set(q.id, q)));
+    return activePdfPart.linkedQuestionIds
+      .map((id) => byId.get(id))
+      .filter((q): q is WorkbookQuestion => Boolean(q));
+  }, [activePdfPart, books]);
 
   const activePdfUrl = useMemo(() => {
     if (activeBook?.pdfUrl) return activeBook.pdfUrl;
@@ -1604,8 +1689,71 @@ export function StudentWorkbookView({
           </div>
         </div>
 
+        {/* Tier 2 PDF Parts Strip (independent parts submitted separately per partId) */}
+        {pdfParts.length > 0 && (
+          <div className="mt-2.5 rounded-2xl bg-[#FFFDF7]/95 border border-[#DFCFAF] px-3.5 py-2.5 flex flex-wrap items-center gap-2 shadow-xs">
+            <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#9A5B13] mr-1">
+              Luồng làm bài:
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActivePdfPartId(null);
+                if (deepLinkParams?.partId) onClearDeepLink?.();
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                !activePdfPart
+                  ? 'bg-[#19325A] text-white border-[#19325A]'
+                  : 'bg-white text-[#162B4D] border-[#D6C7AC] hover:bg-[#FAF3E4]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Kho 491 câu chuẩn</span>
+            </button>
+
+            {pdfParts.map((part) => {
+              const sub = pdfSubByPartId[part.partId];
+              const isSelected = activePdfPart?.partId === part.partId;
+              const statusTag =
+                sub?.status === 'submitted'
+                  ? 'Đã nộp'
+                  : sub?.status === 'draft'
+                    ? 'Nháp'
+                    : 'Chưa nộp';
+              return (
+                <button
+                  key={part.partId}
+                  type="button"
+                  onClick={() => setActivePdfPartId(part.partId)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                    isSelected
+                      ? 'bg-indigo-700 text-white border-indigo-700'
+                      : 'bg-white text-[#162B4D] border-[#C7D7F5] hover:bg-indigo-50'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span className="max-w-[200px] truncate">{part.title}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                      isSelected
+                        ? 'bg-white/20 text-white'
+                        : sub?.status === 'submitted'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : sub?.status === 'draft'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {statusTag}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Assignment Deep-Link Banner (only shown when scoped by teacher link / page filter) */}
-        {(activeAssignment || deepLinkParams?.fromPage || deepLinkParams?.toPage) && (
+        {!activePdfPart && (activeAssignment || deepLinkParams?.fromPage || deepLinkParams?.toPage) && (
           <div className="mt-2.5 rounded-2xl bg-[#FFFDF7]/95 border border-[#C7D7F5] px-4 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 shadow-xs">
             <div className="flex items-start gap-2.5 text-xs">
               {effectiveMode === 'assessment' ? (
@@ -1707,6 +1855,7 @@ export function StudentWorkbookView({
       </header>
 
       {/* Dual Axis Badges: XP (Effort) vs Competency Position (NEVER unlocks via XP) */}
+      {!activePdfPart && (
       <div className={`relative z-20 mx-auto ${isWideMode ? 'max-w-[1440px]' : 'max-w-7xl'} space-y-3`}>
         <CompetencyDualBadges
           track={curriculumTrack}
@@ -1741,6 +1890,7 @@ export function StudentWorkbookView({
           </div>
         )}
       </div>
+      )}
 
       {/* Notice Feedback */}
       {notice && (
@@ -1767,10 +1917,37 @@ export function StudentWorkbookView({
         ref={questionCardRef}
         className={`relative z-10 mx-auto ${isWideMode ? 'max-w-[1440px]' : 'max-w-7xl'}`}
       >
-        {loadingInitial || loadingCompetency ? (
+        {loadingInitial ? (
           <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-12 flex items-center justify-center gap-3 text-sm font-bold text-[#5B4B3A] shadow-lg">
             <Loader2 className="w-5 h-5 animate-spin text-[#19325A]" />
             <span>Đang mở vở bài tập in số hóa...</span>
+          </div>
+        ) : activePdfPart ? (
+          <StudentWorkbookPdfPartRunner
+            part={activePdfPart}
+            linkedQuestions={activePdfLinkedQuestions}
+            studentUid={studentUid}
+            studentKey={studentKey}
+            studentName={studentName}
+            studentCode={studentCode}
+            classJoinCode={classJoinCode}
+            activeClassRoster={activeClassRoster}
+            isGuestMode={isGuestMode}
+            isTeacherPreview={isTeacherPreview}
+            onSubmissionSaved={(saved) =>
+              setPdfSubByPartId((prev) => ({ ...prev, [saved.partId]: saved }))
+            }
+            onBackToWorkbookBank={() => {
+              setActivePdfPartId(null);
+              if (deepLinkParams?.partId) {
+                onClearDeepLink?.();
+              }
+            }}
+          />
+        ) : loadingCompetency ? (
+          <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-12 flex items-center justify-center gap-3 text-sm font-bold text-[#5B4B3A] shadow-lg">
+            <Loader2 className="w-5 h-5 animate-spin text-[#19325A]" />
+            <span>Đang kiểm tra lộ trình năng lực...</span>
           </div>
         ) : !isDiagnosticCompleted ? (
           <DiagnosticGatePanel
@@ -2475,7 +2652,7 @@ export function StudentWorkbookView({
       </main>
 
       {/* ============ BOTTOM FLOATING NAVIGATION BAR (MATCHING REFERENCE MOCKUP) ============ */}
-      {isDiagnosticCompleted && (
+      {isDiagnosticCompleted && !activePdfPart && (
       <footer
         className={`relative z-20 mx-auto ${isWideMode ? 'max-w-[1440px]' : 'max-w-4xl'} pt-1`}
       >
@@ -2638,6 +2815,7 @@ export function StudentWorkbookView({
                         value={activeAssignment?.id || ''}
                         onChange={(e) => {
                           const id = e.target.value;
+                          setActivePdfPartId(null);
                           if (!id) {
                             setActiveAssignment(null);
                             setScopeMode('all');
@@ -2662,6 +2840,44 @@ export function StudentWorkbookView({
                       </select>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Tier 2 Independent PDF Parts in Drawer */}
+              {pdfParts.length > 0 && (
+                <div className="space-y-2 p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
+                  <div className="text-xs font-black uppercase tracking-wide text-indigo-900">
+                    Tầng 2 · Phần PDF độc lập ({pdfParts.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {pdfParts.map((part) => {
+                      const sub = pdfSubByPartId[part.partId];
+                      return (
+                        <button
+                          key={part.partId}
+                          type="button"
+                          onClick={() => {
+                            setActivePdfPartId(part.partId);
+                            setIsTocDrawerOpen(false);
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-lg border text-xs font-bold flex items-center justify-between gap-2 cursor-pointer ${
+                            activePdfPart?.partId === part.partId
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-white text-[#162B4D] border-indigo-200 hover:bg-indigo-50'
+                          }`}
+                        >
+                          <span className="truncate">{part.title}</span>
+                          <span className="text-[10px] font-extrabold shrink-0">
+                            {sub?.status === 'submitted'
+                              ? 'Đã nộp'
+                              : sub?.status === 'draft'
+                                ? 'Nháp'
+                                : 'Chưa nộp'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 

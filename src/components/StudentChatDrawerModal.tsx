@@ -24,8 +24,15 @@ export interface StudentChatContext {
   examId?: string;
   examTitle?: string;
   subject?: string;
+  submissionId?: string;
+  questionId?: string;
   questionIndex?: number;
   questionSnippet?: string;
+  questionPrompt?: string;
+  questionImageUrl?: string;
+  studentAnswer?: string;
+  correctAnswer?: string;
+  workImageUrl?: string;
   questionContext?: string;
   wrongQuestionsSummary?: string;
 }
@@ -45,11 +52,12 @@ interface StudentChatDrawerModalProps {
   onClose?: () => void;
 }
 
-const TEACHER_QUICK_PROMPTS = [
-  'Cô/thầy ơi, em chưa hiểu câu này, cô/thầy hướng dẫn thêm giúp em ạ.',
-  'Đề thi vừa rồi có chỗ em thấy hơi khó, em muốn hỏi thêm cách giải nhanh ạ.',
-  'Cô/thầy kiểm tra giúp em phần tự luận bài vừa nộp ạ.',
-];
+const TEACHER_ASK_REASONS = [
+  'Chưa hiểu đề',
+  'Chưa biết chọn công thức',
+  'Tính sai đáp án',
+  'Nhờ kiểm tra tự luận',
+] as const;
 
 const AI_QUICK_PROMPTS = [
   'Giải thích câu này từng bước thật dễ hiểu giúp em',
@@ -77,6 +85,7 @@ export function StudentChatDrawerModal({
   const [messages, setMessages] = useState<DirectChatMessage[]>([]);
   const [loadingMsgs, setLoadingMsgs] = useState(true);
   const [teacherDraft, setTeacherDraft] = useState('');
+  const [selectedReason, setSelectedReason] = useState<string>('');
   const [sendingTeacher, setSendingTeacher] = useState(false);
   const [teacherError, setTeacherError] = useState<string | null>(null);
   const [attachContext, setAttachContext] = useState(Boolean(context?.examTitle || context?.questionIndex));
@@ -96,7 +105,8 @@ export function StudentChatDrawerModal({
 
   useEffect(() => {
     setAttachContext(Boolean(context?.examTitle || context?.questionIndex));
-  }, [context?.examId, context?.examTitle, context?.questionIndex]);
+    setSelectedReason('');
+  }, [context?.examId, context?.examTitle, context?.questionId, context?.questionIndex]);
 
   useEffect(() => {
     if (!threadId) {
@@ -129,8 +139,10 @@ export function StudentChatDrawerModal({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, aiTurns.length, aiLoading, activeTab]);
 
-  const handleSendTeacher = async (customText?: string) => {
-    const content = (customText ?? teacherDraft).trim();
+  const handleSendTeacher = async (customText?: string, explicitReason?: string) => {
+    const note = (customText ?? teacherDraft).trim();
+    const reason = (explicitReason ?? selectedReason).trim();
+    const content = reason && note ? `${reason}: ${note}` : reason || note;
     if (!content || sendingTeacher) return;
     if (!teacherId) {
       setTeacherError('Em cần vào lớp học hoặc mở 1 đề thi để xác định cô/thầy phụ trách trước khi nhắn.');
@@ -150,12 +162,21 @@ export function StudentChatDrawerModal({
         senderRole: 'student',
         senderName: studentName,
         content,
+        ...(reason ? { askReason: reason } : {}),
         ...(attachContext && context?.examId ? { examId: context.examId } : {}),
         ...(attachContext && context?.examTitle ? { examTitle: context.examTitle } : {}),
+        ...(attachContext && context?.submissionId ? { submissionId: context.submissionId } : {}),
+        ...(attachContext && context?.questionId ? { questionId: context.questionId } : {}),
         ...(attachContext && context?.questionIndex ? { questionIndex: context.questionIndex } : {}),
         ...(attachContext && context?.questionSnippet ? { questionSnippet: context.questionSnippet } : {}),
+        ...(attachContext && context?.questionPrompt ? { questionPrompt: context.questionPrompt } : {}),
+        ...(attachContext && context?.questionImageUrl ? { questionImageUrl: context.questionImageUrl } : {}),
+        ...(attachContext && context?.studentAnswer ? { studentAnswer: context.studentAnswer } : {}),
+        ...(attachContext && context?.correctAnswer ? { correctAnswer: context.correctAnswer } : {}),
+        ...(attachContext && context?.workImageUrl ? { workImageUrl: context.workImageUrl } : {}),
       });
       if (!customText) setTeacherDraft('');
+      setSelectedReason('');
       setAttachContext(false);
     } catch (err) {
       setTeacherError(err instanceof Error ? err.message : 'Không gửi được tin nhắn lúc này.');
@@ -256,12 +277,20 @@ export function StudentChatDrawerModal({
         </button>
       </div>
 
-      {/* Optional attached context pill */}
-      {(context?.questionSnippet || context?.examTitle) && (
+      {/* Optional attached context pill (never displays correctAnswer to student) */}
+      {(context?.questionSnippet || context?.questionPrompt || context?.examTitle) && (
         <div className="px-4 py-2 bg-[#FAFBFD] border-b border-indigo-50 flex items-center justify-between gap-2 text-[11px] shrink-0">
-          <div className="min-w-0 truncate text-[#4338CA] font-semibold">
-            {context?.questionIndex ? `Câu ${context.questionIndex}: ` : ''}
-            {context?.questionSnippet || context?.examTitle}
+          <div className="min-w-0 space-y-0.5">
+            <div className="truncate text-[#4338CA] font-bold">
+              {context?.questionIndex ? `Câu ${context.questionIndex}` : ''}
+              {context?.questionIndex && context?.examTitle ? ' · ' : ''}
+              {context?.examTitle || context?.questionSnippet}
+            </div>
+            {activeTab === 'teacher' && (context?.questionSnippet || context?.studentAnswer) && (
+              <div className="truncate text-[10.5px] text-slate-500">
+                {context?.studentAnswer ? `Bài em làm: ${context.studentAnswer}` : context?.questionSnippet}
+              </div>
+            )}
           </div>
           {activeTab === 'teacher' && (
             <label className="inline-flex items-center gap-1.5 shrink-0 text-[#475569] font-semibold cursor-pointer">
@@ -271,7 +300,7 @@ export function StudentChatDrawerModal({
                 onChange={(e) => setAttachContext(e.target.checked)}
                 className="accent-[#4F46E5]"
               />
-              <span>Đính kèm</span>
+              <span>Gửi kèm câu hỏi</span>
             </label>
           )}
         </div>
@@ -295,25 +324,15 @@ export function StudentChatDrawerModal({
             </div>
           ) : messages.length === 0 ? (
             <div className="space-y-3 pt-4">
-              <div className="text-center space-y-1">
+              <div className="space-y-1.5 pt-4 text-center">
                 <div className="text-sm font-bold text-[#1E1B4B]">
-                  Gửi lời nhắn đầu tiên cho {teacherLabel}
+                  Gửi câu hỏi cho {teacherLabel}
                 </div>
-                <p className="text-xs text-slate-500">
-                  Cô/thầy sẽ nhận được thông báo ngay và phản hồi tại hộp thư này.
+                <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                  {context?.questionIndex
+                    ? `Chọn nhanh lý do em đang kẹt ở Câu ${context.questionIndex} phía dưới, có thể thêm ghi chú ngắn rồi bấm Gửi.`
+                    : 'Chọn nhanh lý do phía dưới hoặc nhập câu hỏi gửi cô/thầy nhé.'}
                 </p>
-              </div>
-              <div className="space-y-2">
-                {TEACHER_QUICK_PROMPTS.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => void handleSendTeacher(q)}
-                    className="w-full text-left px-3.5 py-2.5 rounded-xl bg-white border border-indigo-100 hover:border-indigo-300 text-xs font-medium text-[#334155] cursor-pointer"
-                  >
-                    {q}
-                  </button>
-                ))}
               </div>
             </div>
           ) : (
@@ -333,15 +352,28 @@ export function StudentChatDrawerModal({
                         {m.senderName || teacherLabel}
                       </div>
                     )}
-                    {(m.examTitle || m.questionIndex) && (
-                      <div
-                        className={`text-[10px] px-2 py-0.5 rounded-md inline-block font-semibold ${
-                          isStudent ? 'bg-white/15 text-indigo-50' : 'bg-indigo-50 text-[#4338CA]'
-                        }`}
-                      >
-                        {m.questionIndex ? `Câu ${m.questionIndex}` : ''}
-                        {m.questionIndex && m.examTitle ? ' · ' : ''}
-                        {m.examTitle || ''}
+                    {(m.examTitle || m.questionIndex || m.askReason) && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(m.examTitle || m.questionIndex) && (
+                          <div
+                            className={`text-[10px] px-2 py-0.5 rounded-md inline-block font-semibold ${
+                              isStudent ? 'bg-white/15 text-indigo-50' : 'bg-indigo-50 text-[#4338CA]'
+                            }`}
+                          >
+                            {m.questionIndex ? `Câu ${m.questionIndex}` : ''}
+                            {m.questionIndex && m.examTitle ? ' · ' : ''}
+                            {m.examTitle || ''}
+                          </div>
+                        )}
+                        {m.askReason && (
+                          <div
+                            className={`text-[10px] px-2 py-0.5 rounded-md inline-block font-semibold ${
+                              isStudent ? 'bg-amber-300/25 text-amber-50' : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {m.askReason}
+                          </div>
+                        )}
                       </div>
                     )}
                     <div className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed">
@@ -443,6 +475,34 @@ export function StudentChatDrawerModal({
         </div>
       )}
 
+      {/* Quick reason chips when teacher tab is active */}
+      {activeTab === 'teacher' && teacherId && (
+        <div className="px-3 pt-2.5 pb-1 bg-white border-t border-indigo-100 space-y-1 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10.5px] font-bold text-slate-500 mr-0.5">
+              Lý do kẹt:
+            </span>
+            {TEACHER_ASK_REASONS.map((reason) => {
+              const active = selectedReason === reason;
+              return (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => setSelectedReason((prev) => (prev === reason ? '' : reason))}
+                  className={`px-2.5 py-1 rounded-full border text-[11px] font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#4F46E5] border-[#4F46E5] text-white'
+                      : 'bg-[#F8FAFF] border-indigo-200 text-[#4338CA] hover:bg-indigo-100/70'
+                  }`}
+                >
+                  {reason}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Input Footer */}
       <form
         onSubmit={(e) => {
@@ -453,7 +513,9 @@ export function StudentChatDrawerModal({
             void handleSendAi();
           }
         }}
-        className="p-3 bg-white border-t border-indigo-100 flex items-end gap-2 shrink-0"
+        className={`px-3 pb-3 pt-2 bg-white flex items-end gap-2 shrink-0 ${
+          activeTab === 'teacher' && teacherId ? '' : 'border-t border-indigo-100 pt-3'
+        }`}
       >
         <textarea
           rows={1}
@@ -474,7 +536,9 @@ export function StudentChatDrawerModal({
           }}
           placeholder={
             activeTab === 'teacher'
-              ? 'Nhập lời nhắn gửi cô/thầy...'
+              ? selectedReason
+                ? `Ghi chú ngắn thêm cho "${selectedReason}" (không bắt buộc)...`
+                : 'Ghi chú ngắn cho cô/thầy (không bắt buộc nếu đã chọn chip)...'
               : 'Hỏi AI về câu này hoặc kiến thức liên quan...'
           }
           className="flex-1 max-h-28 px-3.5 py-2.5 rounded-xl border border-indigo-200 bg-[#FAFBFD] text-xs sm:text-sm text-[#1E1B4B] focus:outline-none focus:border-[#4F46E5] focus:bg-white resize-none"
@@ -483,7 +547,7 @@ export function StudentChatDrawerModal({
           type="submit"
           disabled={
             activeTab === 'teacher'
-              ? sendingTeacher || !teacherDraft.trim() || !teacherId
+              ? sendingTeacher || (!teacherDraft.trim() && !selectedReason.trim()) || !teacherId
               : aiLoading || !aiDraft.trim()
           }
           className={`inline-flex items-center justify-center p-2.5 rounded-xl text-white cursor-pointer disabled:opacity-50 shrink-0 ${

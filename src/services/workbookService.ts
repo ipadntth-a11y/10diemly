@@ -27,6 +27,11 @@ import type {
   WorkbookAssignmentMode,
   WorkbookBook,
   WorkbookModeHistoryEntry,
+  WorkbookPdfPart,
+  WorkbookPdfPartAttemptMode,
+  WorkbookPdfProgressSummary,
+  WorkbookPdfSubmission,
+  WorkbookPdfSubmissionStatus,
   WorkbookProgressSummary,
   WorkbookQuestion,
   WorkbookQuestionOutcomeSummary,
@@ -40,6 +45,8 @@ import {
 const BOOKS_COLLECTION = 'workbookBooks';
 const ASSIGNMENTS_COLLECTION = 'workbookAssignments';
 const PROGRESS_COLLECTION = 'workbookProgress';
+const PDF_PARTS_COLLECTION = 'workbookPdfParts';
+const PDF_PROGRESS_COLLECTION = 'workbookPdfProgress';
 
 function sanitizeId(raw: string, fallback: string = 'item'): string {
   const cleaned = String(raw || '')
@@ -653,4 +660,400 @@ export async function getStudentWorkbookForTeacher(
   bookId: string
 ): Promise<StudentWorkbookDoc | null> {
   return loadStudentWorkbook(studentUid, bookId);
+}
+
+// =========================================================================
+// TIER 2: INDEPENDENT PDF PARTS & PER-PART SUBMISSIONS
+// =========================================================================
+
+export function subscribeTeacherWorkbookPdfParts(
+  teacherId: string,
+  callback: (parts: WorkbookPdfPart[]) => void
+): () => void {
+  const q = query(
+    collection(db, PDF_PARTS_COLLECTION),
+    where('teacherId', '==', teacherId),
+    limit(120)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({
+        ...(d.data() as WorkbookPdfPart),
+        partId: (d.data() as WorkbookPdfPart).partId || d.id,
+      }));
+      rows.sort((a, b) => {
+        const aSec = (a.updatedAt as { seconds?: number } | undefined)?.seconds || 0;
+        const bSec = (b.updatedAt as { seconds?: number } | undefined)?.seconds || 0;
+        return bSec - aSec;
+      });
+      callback(rows);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, PDF_PARTS_COLLECTION);
+    }
+  );
+}
+
+export async function saveWorkbookPdfPart(part: WorkbookPdfPart): Promise<string> {
+  const partId = sanitizeId(part.partId, `part_${Date.now().toString(36)}`);
+  const path = `${PDF_PARTS_COLLECTION}/${partId}`;
+  const mode: WorkbookAssignmentMode = part.mode === 'assessment' ? 'assessment' : 'practice';
+  const attemptMode: WorkbookPdfPartAttemptMode =
+    part.attemptMode === 'once' ? 'once' : 'unlimited';
+  try {
+    const ref = doc(db, PDF_PARTS_COLLECTION, partId);
+    const snap = await getDoc(ref);
+    const payload = stripUndefined({
+      partId,
+      teacherId: part.teacherId,
+      ...(part.bookId ? { bookId: sanitizeId(part.bookId, DEFAULT_WORKBOOK_BOOK_ID) } : {}),
+      ...(part.assignId ? { assignId: sanitizeId(part.assignId, '') } : {}),
+      grade: (part.grade || '12').trim().slice(0, 20) || '12',
+      semester: (part.semester || 'HK2').trim().slice(0, 20) || 'HK2',
+      chapter: (part.chapter || 'Chương 3 · Từ trường').trim().slice(0, 120),
+      title: part.title.trim().slice(0, 220),
+      pdfUrl: part.pdfUrl.trim().slice(0, 1000),
+      totalPages: Math.max(1, Math.min(1000, Math.floor(Number(part.totalPages) || 1))),
+      mode,
+      attemptMode,
+      ...(part.linkedQuestionIds && part.linkedQuestionIds.length > 0
+        ? {
+            linkedQuestionIds: Array.from(
+              new Set(part.linkedQuestionIds.map((id) => id.trim()).filter(Boolean))
+            ).slice(0, 500),
+          }
+        : {}),
+      ...(part.classId ? { classId: part.classId.slice(0, 128) } : {}),
+      ...(part.className ? { className: part.className.slice(0, 120) } : {}),
+      ...(part.classJoinCode ? { classJoinCode: part.classJoinCode.slice(0, 30) } : {}),
+      ...(part.deadlineAtIso ? { deadlineAtIso: part.deadlineAtIso.slice(0, 64) } : {}),
+      ...(part.note ? { note: part.note.slice(0, 600) } : {}),
+      isPublished: Boolean(part.isPublished),
+      createdAt: snap.exists() ? snap.data().createdAt || serverTimestamp() : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(ref, payload);
+    return partId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteWorkbookPdfPart(partId: string): Promise<void> {
+  const id = sanitizeId(partId, '');
+  if (!id) return;
+  try {
+    await deleteDoc(doc(db, PDF_PARTS_COLLECTION, id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `${PDF_PARTS_COLLECTION}/${id}`);
+  }
+}
+
+export async function getWorkbookPdfPartById(partId: string): Promise<WorkbookPdfPart | null> {
+  const id = sanitizeId(partId, '');
+  if (!id) return null;
+  try {
+    const snap = await getDoc(doc(db, PDF_PARTS_COLLECTION, id));
+    if (!snap.exists()) return null;
+    const data = snap.data() as WorkbookPdfPart;
+    return { ...data, partId: data.partId || snap.id };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `${PDF_PARTS_COLLECTION}/${id}`);
+  }
+}
+
+export async function listPublishedWorkbookPdfParts(
+  classJoinCode?: string
+): Promise<WorkbookPdfPart[]> {
+  try {
+    const q = query(
+      collection(db, PDF_PARTS_COLLECTION),
+      where('isPublished', '==', true),
+      limit(120)
+    );
+    const snap = await getDocs(q);
+    const rows = snap.docs.map((d) => {
+      const data = d.data() as WorkbookPdfPart;
+      return { ...data, partId: data.partId || d.id };
+    });
+    const normalizedJoin = (classJoinCode || '').trim().toUpperCase();
+    return rows.filter(
+      (p) =>
+        !p.classJoinCode ||
+        !normalizedJoin ||
+        p.classJoinCode.trim().toUpperCase() === normalizedJoin
+    );
+  } catch (err) {
+    console.warn('Could not load published workbook PDF parts:', err);
+    return [];
+  }
+}
+
+export async function loadStudentPdfSubmission(
+  studentId: string,
+  partId: string
+): Promise<WorkbookPdfSubmission | null> {
+  const uid = sanitizeId(studentId, '');
+  const pId = sanitizeId(partId, '');
+  if (!uid || !pId) return null;
+  const path = `users/${uid}/pdfSubmissions/${pId}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'pdfSubmissions', pId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as WorkbookPdfSubmission;
+    return { ...data, partId: data.partId || snap.id };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function listStudentPdfSubmissions(
+  studentId: string
+): Promise<WorkbookPdfSubmission[]> {
+  const uid = sanitizeId(studentId, '');
+  if (!uid) return [];
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users', uid, 'pdfSubmissions'), limit(120))
+    );
+    return snap.docs.map((d) => {
+      const data = d.data() as WorkbookPdfSubmission;
+      return { ...data, partId: data.partId || d.id };
+    });
+  } catch (err) {
+    console.warn('Could not list student PDF submissions:', err);
+    return [];
+  }
+}
+
+export async function saveStudentPdfSubmission(params: {
+  studentId: string;
+  part: WorkbookPdfPart;
+  studentName: string;
+  studentCode?: string;
+  classJoinCode?: string;
+  status: WorkbookPdfSubmissionStatus;
+  score?: number;
+  possiblePoints?: number;
+  accuracyPct?: number;
+  correctCount?: number;
+  answeredCount?: number;
+  totalQuestions?: number;
+  answers?: Record<string, WorkbookAnswerRecord>;
+  textNote?: string;
+  workImageUrls?: string[];
+  submittedAtIso?: string;
+}): Promise<WorkbookPdfSubmission> {
+  const uid = sanitizeId(params.studentId, '');
+  const pId = sanitizeId(params.part.partId, '');
+  const teacherId = sanitizeId(params.part.teacherId, '');
+  const path = `users/${uid}/pdfSubmissions/${pId}`;
+
+  try {
+    const subRef = doc(db, 'users', uid, 'pdfSubmissions', pId);
+    const existingSnap = await getDoc(subRef);
+    const existingDoc = existingSnap.exists()
+      ? (existingSnap.data() as WorkbookPdfSubmission)
+      : null;
+
+    if (
+      existingDoc &&
+      existingDoc.attemptMode === 'once' &&
+      existingDoc.status === 'submitted'
+    ) {
+      throw new Error('Phần bài này đã nộp ở chế độ 1 lượt nên đã khóa chỉnh sửa.');
+    }
+
+    const workImages = (params.workImageUrls || []).filter(Boolean).slice(0, 20);
+    const submittedAtIso =
+      params.status === 'submitted'
+        ? params.submittedAtIso || existingDoc?.submittedAtIso || new Date().toISOString()
+        : existingDoc?.submittedAtIso;
+
+    const payload = stripUndefined({
+      partId: pId,
+      teacherId,
+      studentId: uid,
+      studentName: (params.studentName || 'Học sinh').trim().slice(0, 120),
+      ...(params.studentCode ? { studentCode: params.studentCode.trim().slice(0, 40) } : {}),
+      ...(params.classJoinCode ? { classJoinCode: params.classJoinCode.trim().slice(0, 30) } : {}),
+      partTitle: params.part.title.trim().slice(0, 220),
+      mode: params.part.mode,
+      attemptMode: params.part.attemptMode,
+      status: params.status,
+      ...(typeof params.score === 'number' && Number.isFinite(params.score)
+        ? { score: Math.max(0, Math.round(params.score * 100) / 100) }
+        : {}),
+      ...(typeof params.possiblePoints === 'number' && Number.isFinite(params.possiblePoints)
+        ? { possiblePoints: Math.max(0, Math.round(params.possiblePoints * 100) / 100) }
+        : {}),
+      ...(typeof params.accuracyPct === 'number' && Number.isFinite(params.accuracyPct)
+        ? { accuracyPct: Math.max(0, Math.min(100, Math.round(params.accuracyPct * 10) / 10)) }
+        : {}),
+      ...(typeof params.correctCount === 'number' && Number.isFinite(params.correctCount)
+        ? { correctCount: Math.max(0, Math.floor(params.correctCount)) }
+        : {}),
+      ...(typeof params.answeredCount === 'number' && Number.isFinite(params.answeredCount)
+        ? { answeredCount: Math.max(0, Math.floor(params.answeredCount)) }
+        : {}),
+      ...(typeof params.totalQuestions === 'number' && Number.isFinite(params.totalQuestions)
+        ? { totalQuestions: Math.max(0, Math.floor(params.totalQuestions)) }
+        : {}),
+      ...(params.answers ? { answers: params.answers } : {}),
+      ...(params.textNote && params.textNote.trim()
+        ? { textNote: params.textNote.trim().slice(0, 4000) }
+        : {}),
+      ...(workImages.length > 0 ? { workImageUrls: workImages } : {}),
+      ...(typeof existingDoc?.teacherScore === 'number'
+        ? { teacherScore: existingDoc.teacherScore }
+        : {}),
+      ...(existingDoc?.teacherFeedback ? { teacherFeedback: existingDoc.teacherFeedback } : {}),
+      ...(submittedAtIso ? { submittedAtIso } : {}),
+      createdAt: existingDoc?.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(subRef, payload);
+
+    // Mirror compact summary into workbookPdfProgress for teacher dashboard grouping by partId
+    if (teacherId) {
+      const progressId = sanitizeId(`${uid}__${pId}`, `${uid}_${pId}`);
+      const progRef = doc(db, PDF_PROGRESS_COLLECTION, progressId);
+      const progSnap = await getDoc(progRef);
+      const progPayload = stripUndefined({
+        id: progressId,
+        partId: pId,
+        teacherId,
+        studentUid: uid,
+        studentName: (params.studentName || 'Học sinh').trim().slice(0, 120),
+        ...(params.studentCode ? { studentCode: params.studentCode.trim().slice(0, 40) } : {}),
+        ...(params.classJoinCode ? { classJoinCode: params.classJoinCode.trim().slice(0, 30) } : {}),
+        partTitle: params.part.title.trim().slice(0, 220),
+        mode: params.part.mode,
+        attemptMode: params.part.attemptMode,
+        status: params.status,
+        ...(typeof params.score === 'number' && Number.isFinite(params.score)
+          ? { score: Math.max(0, Math.round(params.score * 100) / 100) }
+          : {}),
+        ...(typeof params.possiblePoints === 'number' && Number.isFinite(params.possiblePoints)
+          ? { possiblePoints: Math.max(0, Math.round(params.possiblePoints * 100) / 100) }
+          : {}),
+        ...(typeof params.accuracyPct === 'number' && Number.isFinite(params.accuracyPct)
+          ? { accuracyPct: Math.max(0, Math.min(100, Math.round(params.accuracyPct * 10) / 10)) }
+          : {}),
+        ...(typeof params.correctCount === 'number' && Number.isFinite(params.correctCount)
+          ? { correctCount: Math.max(0, Math.floor(params.correctCount)) }
+          : {}),
+        ...(typeof params.answeredCount === 'number' && Number.isFinite(params.answeredCount)
+          ? { answeredCount: Math.max(0, Math.floor(params.answeredCount)) }
+          : {}),
+        ...(typeof params.totalQuestions === 'number' && Number.isFinite(params.totalQuestions)
+          ? { totalQuestions: Math.max(0, Math.floor(params.totalQuestions)) }
+          : {}),
+        workImageCount: workImages.length,
+        ...(workImages.length > 0 ? { workImageUrls: workImages } : {}),
+        ...(params.textNote && params.textNote.trim()
+          ? { textNote: params.textNote.trim().slice(0, 4000) }
+          : {}),
+        ...(typeof existingDoc?.teacherScore === 'number'
+          ? { teacherScore: existingDoc.teacherScore }
+          : {}),
+        ...(existingDoc?.teacherFeedback ? { teacherFeedback: existingDoc.teacherFeedback } : {}),
+        ...(submittedAtIso ? { submittedAtIso } : {}),
+        createdAt: progSnap.exists()
+          ? progSnap.data().createdAt || serverTimestamp()
+          : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(progRef, progPayload);
+    }
+
+    return {
+      partId: pId,
+      teacherId,
+      studentId: uid,
+      studentName: params.studentName,
+      studentCode: params.studentCode,
+      classJoinCode: params.classJoinCode,
+      partTitle: params.part.title,
+      mode: params.part.mode,
+      attemptMode: params.part.attemptMode,
+      status: params.status,
+      score: params.score,
+      possiblePoints: params.possiblePoints,
+      accuracyPct: params.accuracyPct,
+      correctCount: params.correctCount,
+      answeredCount: params.answeredCount,
+      totalQuestions: params.totalQuestions,
+      answers: params.answers,
+      textNote: params.textNote,
+      workImageUrls: workImages,
+      teacherScore: existingDoc?.teacherScore,
+      teacherFeedback: existingDoc?.teacherFeedback,
+      submittedAtIso,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeTeacherWorkbookPdfProgress(
+  teacherId: string,
+  callback: (rows: WorkbookPdfProgressSummary[]) => void
+): () => void {
+  const q = query(
+    collection(db, PDF_PROGRESS_COLLECTION),
+    where('teacherId', '==', teacherId),
+    limit(400)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({
+        ...(d.data() as WorkbookPdfProgressSummary),
+        id: d.id,
+      }));
+      callback(rows);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, PDF_PROGRESS_COLLECTION);
+    }
+  );
+}
+
+export async function gradeStudentPdfSubmission(params: {
+  studentUid: string;
+  partId: string;
+  teacherScore?: number;
+  teacherFeedback?: string;
+}): Promise<void> {
+  const uid = sanitizeId(params.studentUid, '');
+  const pId = sanitizeId(params.partId, '');
+  if (!uid || !pId) return;
+  const subPath = `users/${uid}/pdfSubmissions/${pId}`;
+  try {
+    const subRef = doc(db, 'users', uid, 'pdfSubmissions', pId);
+    const subSnap = await getDoc(subRef);
+    const patch = stripUndefined({
+      ...(typeof params.teacherScore === 'number' && Number.isFinite(params.teacherScore)
+        ? { teacherScore: Math.max(0, Math.min(100, Math.round(params.teacherScore * 100) / 100)) }
+        : {}),
+      ...(typeof params.teacherFeedback === 'string'
+        ? { teacherFeedback: params.teacherFeedback.trim().slice(0, 2000) }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+    if (subSnap.exists()) {
+      await setDoc(subRef, patch, { merge: true });
+    }
+    const progressId = sanitizeId(`${uid}__${pId}`, `${uid}_${pId}`);
+    const progRef = doc(db, PDF_PROGRESS_COLLECTION, progressId);
+    const progSnap = await getDoc(progRef);
+    if (progSnap.exists()) {
+      await setDoc(progRef, patch, { merge: true });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, subPath);
+  }
 }

@@ -1,11 +1,16 @@
 import {
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
+  FileText,
+  Image as ImageIcon,
   Loader2,
   MessageSquare,
   MessageSquareHeart,
   Send,
   Star,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -17,8 +22,15 @@ import {
   sendDirectMessage,
 } from '../services/feedbackChatService';
 import { isRemoteHttpUrl } from '../services/driveUploadService';
-import type { DirectChatMessage, ExamFeedback, Submission } from '../types';
+import type {
+  DirectChatMessage,
+  Exam,
+  ExamFeedback,
+  ExamQuestion,
+  Submission,
+} from '../types';
 import { DIFFICULTY_OPTIONS } from './ExamFeedbackCard';
+import { MathText } from './MathText';
 
 interface TeacherFeedbackMessagesViewProps {
   teacherId: string;
@@ -26,6 +38,8 @@ interface TeacherFeedbackMessagesViewProps {
   feedbacks: ExamFeedback[];
   messages: DirectChatMessage[];
   submissions?: Submission[];
+  exams?: Exam[];
+  onOpenSubmission?: (submissionId: string) => void;
 }
 
 interface ThreadSummary {
@@ -47,6 +61,8 @@ export function TeacherFeedbackMessagesView({
   feedbacks,
   messages,
   submissions = [],
+  exams = [],
+  onOpenSubmission,
 }: TeacherFeedbackMessagesViewProps) {
   const [subTab, setSubTab] = useState<'feedback' | 'chat'>('feedback');
   const [selectedExamFilter, setSelectedExamFilter] = useState<string>('all');
@@ -54,7 +70,145 @@ export function TeacherFeedbackMessagesView({
   const [replyDraft, setReplyDraft] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  const [expandedContextIds, setExpandedContextIds] = useState<Set<string>>(() => new Set());
+  const [zoomImgUrl, setZoomImgUrl] = useState<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
+
+  const toggleExpandContext = (msgId: string) => {
+    setExpandedContextIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(msgId)) next.delete(msgId);
+      else next.add(msgId);
+      return next;
+    });
+  };
+
+  const resolveMessageContext = (m: DirectChatMessage) => {
+    const hasAnyContext = Boolean(
+      m.examId ||
+        m.examTitle ||
+        m.questionIndex ||
+        m.questionSnippet ||
+        m.questionPrompt ||
+        m.questionImageUrl ||
+        m.studentAnswer ||
+        m.correctAnswer ||
+        m.workImageUrl
+    );
+    if (!hasAnyContext) return null;
+
+    const matchedExam =
+      (m.examId ? exams.find((ex) => ex.id === m.examId) : undefined) ||
+      (m.examTitle ? exams.find((ex) => ex.title === m.examTitle) : undefined);
+
+    const matchedQuestion: ExamQuestion | undefined = matchedExam
+      ? matchedExam.questions.find(
+          (q) =>
+            (m.questionId && q.id === m.questionId) ||
+            (typeof m.questionIndex === 'number' && q.index === m.questionIndex)
+        )
+      : undefined;
+
+    const targetName = (m.studentName || '').trim().toLowerCase();
+    const targetCode = (m.studentCode || '').trim().toUpperCase();
+    const matchedSubmission =
+      (m.submissionId ? submissions.find((s) => s.id === m.submissionId) : undefined) ||
+      (matchedExam || m.examId
+        ? submissions.find((s) => {
+            if (m.examId && s.examId !== m.examId) return false;
+            if (!m.examId && matchedExam && s.examId !== matchedExam.id) return false;
+            if (targetCode && (s.studentCode || '').trim().toUpperCase() === targetCode) return true;
+            return Boolean(targetName && (s.studentName || '').trim().toLowerCase() === targetName);
+          })
+        : undefined);
+
+    const matchedSubAnswer = matchedSubmission
+      ? matchedSubmission.answers?.find(
+          (a) =>
+            (m.questionId && a.questionId === m.questionId) ||
+            (matchedQuestion && a.questionId === matchedQuestion.id)
+        )
+      : undefined;
+
+    const promptText =
+      m.questionPrompt?.trim() ||
+      matchedQuestion?.prompt?.trim() ||
+      m.questionSnippet?.trim() ||
+      '';
+
+    const questionImg =
+      m.questionImageUrl?.trim() ||
+      matchedQuestion?.imageUrls?.find((u) => typeof u === 'string' && u.trim().length > 0) ||
+      '';
+
+    const workImg =
+      m.workImageUrl?.trim() ||
+      matchedSubAnswer?.imageUrls?.find((u) => typeof u === 'string' && u.trim().length > 0) ||
+      matchedSubAnswer?.imageDataUrl ||
+      (matchedQuestion?.type === 'essay'
+        ? matchedSubmission?.submissionImageUrls?.find(
+            (u) => typeof u === 'string' && u.trim().length > 0
+          )
+        : '') ||
+      '';
+
+    let studentAnswerText = m.studentAnswer?.trim() || '';
+    if (!studentAnswerText && matchedSubAnswer && matchedQuestion) {
+      if (
+        matchedQuestion.type === 'mcq' &&
+        typeof matchedSubAnswer.selectedOption === 'number' &&
+        matchedSubAnswer.selectedOption >= 0
+      ) {
+        const l = 'ABCD'[matchedSubAnswer.selectedOption] ?? String(matchedSubAnswer.selectedOption + 1);
+        const opt = matchedQuestion.options?.[matchedSubAnswer.selectedOption]?.trim() || '';
+        studentAnswerText = opt ? `${l}. ${opt}` : l;
+      } else if (matchedQuestion.type === 'true_false' && matchedQuestion.statements?.length) {
+        studentAnswerText = matchedQuestion.statements
+          .map((st, si) => {
+            const label = 'abcdefgh'[si] || String(si + 1);
+            const v = matchedSubAnswer.statementAnswers?.[si];
+            return `${label}) ${v === true ? 'Đúng' : v === false ? 'Sai' : '—'}`;
+          })
+          .join(' · ');
+      } else if (matchedSubAnswer.textAnswer?.trim()) {
+        studentAnswerText = matchedSubAnswer.textAnswer.trim();
+      }
+    }
+
+    let correctAnswerText = m.correctAnswer?.trim() || '';
+    if (!correctAnswerText && matchedQuestion) {
+      if (
+        matchedQuestion.type === 'mcq' &&
+        typeof matchedQuestion.correctOption === 'number' &&
+        matchedQuestion.correctOption >= 0
+      ) {
+        const l = 'ABCD'[matchedQuestion.correctOption] ?? String(matchedQuestion.correctOption + 1);
+        const opt = matchedQuestion.options?.[matchedQuestion.correctOption]?.trim() || '';
+        correctAnswerText = opt ? `${l}. ${opt}` : l;
+      } else if (matchedQuestion.type === 'true_false' && matchedQuestion.statements?.length) {
+        correctAnswerText = matchedQuestion.statements
+          .map((st, si) => {
+            const label = 'abcdefgh'[si] || String(si + 1);
+            return `${label}) ${st.isTrue ? 'Đúng' : 'Sai'}`;
+          })
+          .join(' · ');
+      } else if (matchedQuestion.correctAnswer?.trim()) {
+        correctAnswerText = matchedQuestion.correctAnswer.trim();
+      }
+    }
+
+    return {
+      examTitle: m.examTitle || matchedExam?.title || '',
+      questionIndex: m.questionIndex ?? matchedQuestion?.index,
+      promptText,
+      questionImg,
+      workImg,
+      studentAnswerText,
+      correctAnswerText,
+      submissionId: matchedSubmission?.id || m.submissionId || '',
+      askReason: m.askReason || '',
+    };
+  };
 
   const unreadFeedbackCount = useMemo(
     () => feedbacks.filter((f) => !f.readByTeacher).length,
@@ -526,6 +680,20 @@ export function TeacherFeedbackMessagesView({
                       {t.className || 'Tự do'}
                       {t.studentCode ? ` · ${t.studentCode}` : ''}
                     </div>
+                    {(t.lastMessage.questionIndex || t.lastMessage.askReason) && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {t.lastMessage.questionIndex && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-[#4338CA]">
+                            Câu {t.lastMessage.questionIndex}
+                          </span>
+                        )}
+                        {t.lastMessage.askReason && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800">
+                            {t.lastMessage.askReason}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <div className="text-xs text-slate-500 truncate">
                       {t.lastMessage.senderRole === 'teacher' ? 'Bạn: ' : ''}
                       {t.lastMessage.content}
@@ -580,8 +748,155 @@ export function TeacherFeedbackMessagesView({
                 <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#F8FAFC]">
                   {activeThread.messages.map((m) => {
                     const isTeacher = m.senderRole === 'teacher';
+                    const ctx = !isTeacher ? resolveMessageContext(m) : null;
+                    const isExpanded = expandedContextIds.has(m.id);
+                    const hasExpandableDetail = Boolean(
+                      ctx && (ctx.promptText.length > 140 || ctx.questionImg || ctx.workImg)
+                    );
                     return (
-                      <div key={m.id} className={`flex ${isTeacher ? 'justify-end' : 'justify-start'}`}>
+                      <div
+                        key={m.id}
+                        className={`flex flex-col ${
+                          isTeacher ? 'items-end' : 'items-start'
+                        } gap-1.5`}
+                      >
+                        {/* Question Context Card shown directly above student's message bubble */}
+                        {ctx && (
+                          <div className="w-full max-w-[92%] rounded-2xl border border-indigo-200 bg-[#F5F7FF] p-3 space-y-2 shadow-2xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#4F46E5] text-white text-[10.5px] font-bold">
+                                  {ctx.questionIndex ? `Câu ${ctx.questionIndex}` : 'Ngữ cảnh đề'}
+                                  {ctx.examTitle ? ` · ${ctx.examTitle}` : ''}
+                                </span>
+                                {ctx.askReason && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-amber-900 text-[10.5px] font-bold">
+                                    {ctx.askReason}
+                                  </span>
+                                )}
+                              </div>
+                              {ctx.submissionId && onOpenSubmission && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenSubmission(ctx.submissionId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-indigo-200 hover:border-indigo-400 hover:bg-indigo-50 text-[11px] font-bold text-[#4338CA] cursor-pointer shrink-0 transition-colors"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Mở bài nộp của HS</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {ctx.promptText && (
+                              <div className="rounded-xl bg-white border border-indigo-100 px-3 py-2 space-y-1.5">
+                                <div
+                                  className={`text-xs text-[#1E1B4B] leading-relaxed whitespace-pre-line ${
+                                    isExpanded ? '' : 'line-clamp-2'
+                                  }`}
+                                >
+                                  <MathText text={ctx.promptText} inline />
+                                </div>
+                                {isExpanded && ctx.questionImg && (
+                                  <div className="pt-1">
+                                    <img
+                                      src={ctx.questionImg}
+                                      alt={`Hình câu ${ctx.questionIndex || ''}`}
+                                      onClick={() => setZoomImgUrl(ctx.questionImg)}
+                                      className="max-h-48 rounded-lg border border-indigo-100 bg-white object-contain cursor-zoom-in"
+                                    />
+                                  </div>
+                                )}
+                                {hasExpandableDetail && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleExpandContext(m.id)}
+                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#4F46E5] hover:underline cursor-pointer"
+                                  >
+                                    {isExpanded ? (
+                                      <>
+                                        <ChevronUp className="w-3.5 h-3.5" />
+                                        <span>Thu gọn</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronDown className="w-3.5 h-3.5" />
+                                        <span>
+                                          {ctx.questionImg
+                                            ? 'Xem đầy đủ & ảnh đề'
+                                            : 'Xem đầy đủ đề bài'}
+                                        </span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {/* If no prompt text but question image exists, allow direct preview */}
+                            {!ctx.promptText && ctx.questionImg && (
+                              <button
+                                type="button"
+                                onClick={() => setZoomImgUrl(ctx.questionImg)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 text-[11px] font-bold text-[#4338CA] hover:bg-indigo-50 cursor-pointer"
+                              >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                                <span>Xem ảnh câu hỏi</span>
+                              </button>
+                            )}
+
+                            {/* Student Answer vs. Correct Answer (teacher-only comparison) */}
+                            {(ctx.studentAnswerText || ctx.correctAnswerText) && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11.5px]">
+                                <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5">
+                                  <span className="font-bold text-slate-500">HS chọn/làm: </span>
+                                  <span className="font-semibold text-[#1E1B4B] break-words">
+                                    {ctx.studentAnswerText ? (
+                                      <MathText text={ctx.studentAnswerText} inline />
+                                    ) : (
+                                      '—'
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5">
+                                  <span className="font-bold text-emerald-700">Đáp án đúng: </span>
+                                  <span className="font-semibold text-emerald-900 break-words">
+                                    {ctx.correctAnswerText ? (
+                                      <MathText text={ctx.correctAnswerText} inline />
+                                    ) : (
+                                      'Chưa có đáp án mẫu'
+                                    )}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Essay Work Photo */}
+                            {ctx.workImg && (
+                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setZoomImgUrl(ctx.workImg)}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                                >
+                                  <ImageIcon className="w-3.5 h-3.5" />
+                                  <span>Xem ảnh bài làm tự luận</span>
+                                </button>
+                                {isRemoteHttpUrl(ctx.workImg) && (
+                                  <a
+                                    href={ctx.workImg}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4F46E5] hover:underline"
+                                  >
+                                    <span>Mở tab mới</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         <div
                           className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 space-y-1 shadow-2xs ${
                             isTeacher
@@ -589,14 +904,8 @@ export function TeacherFeedbackMessagesView({
                               : 'bg-white border border-indigo-100 text-[#1E1B4B] rounded-bl-md'
                           }`}
                         >
-                          {(m.examTitle || m.questionIndex) && (
-                            <div
-                              className={`text-[10px] px-2 py-0.5 rounded-md inline-block font-semibold ${
-                                isTeacher
-                                  ? 'bg-white/15 text-indigo-50'
-                                  : 'bg-indigo-50 text-[#4338CA]'
-                              }`}
-                            >
+                          {isTeacher && (m.examTitle || m.questionIndex) && (
+                            <div className="text-[10px] px-2 py-0.5 rounded-md inline-block font-semibold bg-white/15 text-indigo-50">
                               {m.questionIndex ? `Câu ${m.questionIndex}` : ''}
                               {m.questionIndex && m.examTitle ? ' · ' : ''}
                               {m.examTitle || ''}
@@ -662,6 +971,28 @@ export function TeacherFeedbackMessagesView({
               </>
             )}
           </section>
+        </div>
+      )}
+
+      {zoomImgUrl && (
+        <div
+          onClick={() => setZoomImgUrl(null)}
+          className="fixed inset-0 z-50 bg-[#1E1B4B]/80 backdrop-blur-xs flex items-center justify-center p-4 cursor-zoom-out"
+        >
+          <button
+            type="button"
+            onClick={() => setZoomImgUrl(null)}
+            aria-label="Đóng ảnh"
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/90 text-[#1E1B4B] hover:bg-white cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={zoomImgUrl}
+            alt="Ảnh phóng to"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[90vh] rounded-xl bg-white object-contain shadow-2xl cursor-default"
+          />
         </div>
       )}
     </div>
