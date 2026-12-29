@@ -641,3 +641,47 @@
   animation: gameSparkFloat 0.95s ease-out forwards;
 }
 
+.book-spread-stage {
+  perspective: 1600px;
+}
+
+@keyframes bookFlipNext {
+  0% {
+    opacity: 0.62;
+    transform: translateX(22px) rotateY(-6deg) scale(0.99);
+    transform-origin: left center;
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) rotateY(0deg) scale(1);
+    transform-origin: left center;
+  }
+}
+
+@keyframes bookFlipPrev {
+  0% {
+    opacity: 0.62;
+    transform: translateX(-22px) rotateY(6deg) scale(0.99);
+    transform-origin: right center;
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) rotateY(0deg) scale(1);
+    transform-origin: right center;
+  }
+}
+
+.book-flip-next {
+  animation: bookFlipNext 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.book-flip-prev {
+  animation: bookFlipPrev 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-flip-next,
+  .book-flip-prev {
+    animation: none;
+  }
+}

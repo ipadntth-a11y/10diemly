@@ -42,17 +42,7 @@ import type {
   ReferenceDifficulty,
   ReferenceMaterial,
   ReferenceQuestionItem,
-  WorkbookBook,
-  WorkbookPdfPart,
 } from '../types';
-import { useEffect } from 'react';
-import {
-  subscribeTeacherWorkbookBooks,
-  subscribeTeacherWorkbookPdfParts,
-} from '../services/workbookService';
-import { TeacherWorkbookPdfPartsPanel } from './TeacherWorkbookPdfPartsPanel';
-import { TeacherInteractiveWorkbookStudio } from './TeacherInteractiveWorkbookStudio';
-import { buildDefaultVatLi12Chuong3WorkbookBook } from '../data/vatLi12Chuong3WorkbookSample';
 import { MathText } from './MathText';
 import {
   VAT_LI_12_TAP_1_PACKS,
@@ -107,28 +97,7 @@ export function ReferenceBankView({
   teacherId,
   materials,
   exams,
-  classes = [],
 }: ReferenceBankViewProps) {
-  type RefBankSubTab = 'reference_bank' | 'workbook_studio';
-  const [refBankSubTab, setRefBankSubTab] = useState<RefBankSubTab>('reference_bank');
-  const [workbookBooks, setWorkbookBooks] = useState<WorkbookBook[]>([]);
-  const [workbookPdfParts, setWorkbookPdfParts] = useState<WorkbookPdfPart[]>([]);
-  const [copiedPdfLinkKey, setCopiedPdfLinkKey] = useState<string | null>(null);
-  const [selectedStudioPartId, setSelectedStudioPartId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!teacherId) return;
-    const unsubBooks = subscribeTeacherWorkbookBooks(teacherId, (rows) => {
-      setWorkbookBooks(rows);
-    });
-    const unsubParts = subscribeTeacherWorkbookPdfParts(teacherId, (rows) => {
-      setWorkbookPdfParts(rows);
-    });
-    return () => {
-      unsubBooks();
-      unsubParts();
-    };
-  }, [teacherId]);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
@@ -757,90 +726,29 @@ export function ReferenceBankView({
 
   return (
     <div className="space-y-6">
-      {/* Header & Sub-tab switcher */}
+      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">
           <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8A630D]">
-            Dữ liệu tham chiếu &amp; Vở bài tập tương tác trên Cloud Firestore
+            Dữ liệu tham chiếu chuẩn trên Cloud Firestore
           </div>
           <h1 className="font-serif text-3xl font-semibold text-[#0D221D]">
-            {refBankSubTab === 'reference_bank' ? 'Kho dữ liệu chuẩn cho AI' : 'Vở Bài Tập Tương Tác &amp; Ghim PDF'}
+            Kho dữ liệu chuẩn cho AI
           </h1>
           <p className="text-sm text-[#4A615A] max-w-2xl leading-relaxed">
-            {refBankSubTab === 'reference_bank'
-              ? 'Nạp ngân hàng câu hỏi, công thức và lời giải mẫu từ file Word (.docx) hoặc sách/tài liệu PDF (.pdf). AI sẽ tự động lấy dữ liệu chuẩn tại đây làm căn cứ.'
-              : 'Quản lý các phần PDF độc lập, ghim ô tương tác trên sổ lò xo 2 trang và giao bài riêng biệt cho học sinh.'}
+            Nạp ngân hàng câu hỏi, công thức và lời giải mẫu từ file Word (.docx) hoặc sách/tài liệu PDF (.pdf). AI sẽ tự động lấy dữ liệu chuẩn tại đây làm căn cứ.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div className="inline-flex p-1 rounded-xl bg-[#E6EEEA] border border-[#CEDCD6] text-xs">
-            <button
-              type="button"
-              onClick={() => setRefBankSubTab('reference_bank')}
-              className={`px-3.5 py-2 rounded-lg font-bold transition-colors cursor-pointer ${
-                refBankSubTab === 'reference_bank'
-                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
-                  : 'text-[#4A615A] hover:text-[#0D221D]'
-              }`}
-            >
-              1. Kho chuẩn AI ({materials.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setRefBankSubTab('workbook_studio')}
-              className={`px-3.5 py-2 rounded-lg font-bold transition-colors cursor-pointer ${
-                refBankSubTab === 'workbook_studio'
-                  ? 'bg-[#0F4C3F] text-white shadow-2xs'
-                  : 'text-[#4A615A] hover:text-[#0D221D]'
-              }`}
-            >
-              2. Vở bài tập tương tác ({workbookPdfParts.length})
-            </button>
-          </div>
-
-          {refBankSubTab === 'reference_bank' && (
-            <button
-              type="button"
-              onClick={handleOpenImportModal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] transition-colors whitespace-nowrap cursor-pointer shadow-xs"
-            >
-              <Plus className="w-4 h-4 text-[#E5C665]" />
-              <span>Nạp dữ liệu chuẩn</span>
-            </button>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={handleOpenImportModal}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F4C3F] text-white text-sm font-semibold hover:bg-[#0A362C] transition-colors whitespace-nowrap cursor-pointer shadow-xs shrink-0"
+        >
+          <Plus className="w-4 h-4 text-[#E5C665]" />
+          <span>Nạp dữ liệu chuẩn</span>
+        </button>
       </div>
-
-      {refBankSubTab === 'workbook_studio' ? (
-        selectedStudioPartId ? (
-          <TeacherInteractiveWorkbookStudio
-            teacherId={teacherId}
-            classes={classes}
-            pdfParts={workbookPdfParts}
-            initialPart={workbookPdfParts.find((p) => p.partId === selectedStudioPartId)}
-            onPartSaved={(id) => setSelectedStudioPartId(id)}
-          />
-        ) : (
-          <TeacherWorkbookPdfPartsPanel
-            teacherId={teacherId}
-            activeBook={workbookBooks[0]}
-            matchedPreviewQuestions={[]}
-            classes={classes}
-            pdfParts={workbookPdfParts}
-            copiedLinkId={copiedPdfLinkKey}
-            onCopyLink={(url, key) => {
-              void navigator.clipboard?.writeText(url);
-              setCopiedPdfLinkKey(key);
-              setTimeout(() => setCopiedPdfLinkKey(null), 2000);
-            }}
-            onSelectPartForTracking={() => {}}
-            onOpenPartInStudio={(partId) => setSelectedStudioPartId(partId)}
-            onNotice={(n) => setEditNotice(n.text)}
-          />
-        )
-      ) : (
-        <>
 
       {/* 3 KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -2400,8 +2308,6 @@ export function ReferenceBankView({
             </div>
           </div>
         </div>
-      )}
-        </>
       )}
     </div>
   );

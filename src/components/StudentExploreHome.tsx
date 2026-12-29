@@ -326,19 +326,6 @@ export function StudentExploreHome({
       onOpen: () => onGoToLab('sim'),
     },
     {
-      id: 'workbook_vl12_ch3',
-      domain: 'em',
-      mode: 'practice',
-      tag: 'Vở bài tập 12 · Chương 3 (145 trang)',
-      title: 'Vở bài tập Chương 3: Từ trường (Bài 14–19)',
-      description:
-        'Vở bài tập số hóa gáy xoắn kèm phiếu PDF 145 trang, chấm tự động Trắc nghiệm, Đúng/Sai & Trả lời ngắn.',
-      xpText: '+10 XP/câu',
-      ctaLabel: 'Mở vở bài tập',
-      imgKey: 'simFlux3d',
-      onOpen: () => (onGoToWorkbook ? onGoToWorkbook({ book: 'VL12_C3' }) : onGoToPracticeRoom?.()),
-    },
-    {
       id: 'specific_heat_3d',
       domain: 'thermal',
       mode: 'sim',

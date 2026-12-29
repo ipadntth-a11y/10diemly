@@ -69,7 +69,7 @@ export function TeacherWorkbookPdfPartsPanel({
   const [grade, setGrade] = useState<string>(activeBook?.grade || '12');
   const [semester, setSemester] = useState<string>(activeBook?.semester || 'HK2');
   const [chapter, setChapter] = useState<string>(
-    activeBook?.chapter || 'Chương 3 · Từ trường'
+    activeBook?.chapter || 'Chuyên đề Vật lí'
   );
   const [title, setTitle] = useState<string>('');
   const [pdfUrl, setPdfUrl] = useState<string>('');
@@ -95,7 +95,7 @@ export function TeacherWorkbookPdfPartsPanel({
     setEditingPartId(null);
     setGrade(activeBook?.grade || '12');
     setSemester(activeBook?.semester || 'HK2');
-    setChapter(activeBook?.chapter || 'Chương 3 · Từ trường');
+    setChapter(activeBook?.chapter || 'Chuyên đề Vật lí');
     setTitle('');
     setSourceFileType('pdf');
     setPdfUrl('');
@@ -116,7 +116,7 @@ export function TeacherWorkbookPdfPartsPanel({
     setEditingPartId(part.partId);
     setGrade(part.grade || '12');
     setSemester(part.semester || 'HK2');
-    setChapter(part.chapter || 'Chương 3 · Từ trường');
+    setChapter(part.chapter || 'Chuyên đề Vật lí');
     setTitle(part.title);
     setSourceFileType(part.sourceFileType === 'docx' ? 'docx' : 'pdf');
     setPdfUrl(part.pdfUrl);

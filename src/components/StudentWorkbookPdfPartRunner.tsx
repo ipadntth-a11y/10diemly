@@ -148,7 +148,8 @@ export function StudentWorkbookPdfPartRunner({
   const { effectiveTheme } = useAppTheme();
   const isTet = effectiveTheme === 'tet';
 
-  const [pairStartPage, setPairStartPage] = useState<number>(1);
+  const [spreadIndex, setSpreadIndex] = useState<number>(0);
+  const [flipDirection, setFlipDirection] = useState<'next' | 'prev' | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [submission, setSubmission] = useState<WorkbookPdfSubmission | null>(null);
   const [textNote, setTextNote] = useState<string>('');
@@ -196,18 +197,47 @@ export function StudentWorkbookPdfPartRunner({
     }
     return [];
   }, [linkedQuestions, useBalancedCardSpread, part.extractedQuestions]);
+
+  const QUESTIONS_PER_PAGE = 2;
+  const totalPages = useMemo(() => {
+    if (useBalancedCardSpread && balancedQuestions.length > 0) {
+      return Math.max(1, Math.ceil(balancedQuestions.length / QUESTIONS_PER_PAGE));
+    }
+    return Math.max(1, detectedTotalPages || part.totalPages || 1);
+  }, [useBalancedCardSpread, balancedQuestions.length, detectedTotalPages, part.totalPages]);
+  const totalSpreads = Math.max(1, Math.ceil(totalPages / 2));
+  const safeSpreadIndex = Math.max(0, Math.min(totalSpreads - 1, spreadIndex));
+  const leftPage = safeSpreadIndex * 2 + 1;
+  const rightPage = safeSpreadIndex * 2 + 2;
+
   const leftBalancedQuestions = useMemo(() => {
     if (!useBalancedCardSpread || balancedQuestions.length === 0) return [];
-    const splitAt = Math.ceil(balancedQuestions.length / 2);
-    return balancedQuestions.slice(0, splitAt);
-  }, [useBalancedCardSpread, balancedQuestions]);
+    const start = (leftPage - 1) * QUESTIONS_PER_PAGE;
+    return balancedQuestions.slice(start, start + QUESTIONS_PER_PAGE);
+  }, [useBalancedCardSpread, balancedQuestions, leftPage]);
+
   const rightBalancedQuestions = useMemo(() => {
-    if (!useBalancedCardSpread || balancedQuestions.length <= 1) return [];
-    const splitAt = Math.ceil(balancedQuestions.length / 2);
-    return balancedQuestions.slice(splitAt);
-  }, [useBalancedCardSpread, balancedQuestions]);
+    if (!useBalancedCardSpread || balancedQuestions.length === 0 || rightPage > totalPages) {
+      return [];
+    }
+    const start = (rightPage - 1) * QUESTIONS_PER_PAGE;
+    return balancedQuestions.slice(start, start + QUESTIONS_PER_PAGE);
+  }, [useBalancedCardSpread, balancedQuestions, rightPage, totalPages]);
+
+  const setPairStartPage = useCallback(
+    (target: number | ((prev: number) => number)) => {
+      const currentLeft = safeSpreadIndex * 2 + 1;
+      const resolvedPage = typeof target === 'function' ? target(currentLeft) : target;
+      const nextSpread = Math.max(
+        0,
+        Math.min(totalSpreads - 1, Math.floor((Math.max(1, resolvedPage) - 1) / 2))
+      );
+      setFlipDirection(nextSpread >= safeSpreadIndex ? 'next' : 'prev');
+      setSpreadIndex(nextSpread);
+    },
+    [safeSpreadIndex, totalSpreads]
+  );
   const hideSingleGradeButton = part.attemptMode === 'once' || part.mode === 'assessment';
-  const totalPages = Math.max(1, detectedTotalPages || part.totalPages || 1);
 
   const isLocked =
     part.attemptMode === 'once' && submission?.status === 'submitted';
@@ -215,7 +245,8 @@ export function StudentWorkbookPdfPartRunner({
     part.mode === 'practice' || submission?.status === 'submitted';
 
   useEffect(() => {
-    setPairStartPage(1);
+    setSpreadIndex(0);
+    setFlipDirection(null);
     setNotice(null);
     setOverridePdfDataUrl('');
     setDetectedTotalPages(part.totalPages || 1);
@@ -327,8 +358,8 @@ export function StudentWorkbookPdfPartRunner({
   }, [isTeacherPreview, isLocked]);
 
   const embedUrl = useMemo(
-    () => resolveEmbeddablePdfUrl(part.pdfUrl || part.pdfMeta?.pdfUrl || '', pairStartPage),
-    [part.pdfUrl, part.pdfMeta?.pdfUrl, pairStartPage]
+    () => resolveEmbeddablePdfUrl(part.pdfUrl || part.pdfMeta?.pdfUrl || '', leftPage),
+    [part.pdfUrl, part.pdfMeta?.pdfUrl, leftPage]
   );
 
   const updateDraft = useCallback(
@@ -937,10 +968,17 @@ export function StudentWorkbookPdfPartRunner({
     }
   }, [conductEvaluation.conductLevel]);
 
-  const leftPage = pairStartPage;
-  const rightPage = pairStartPage + 1;
-  const canGoPrev = pairStartPage > 1;
-  const canGoNext = pairStartPage + 2 <= totalPages || pairStartPage + 1 <= totalPages;
+  const canGoPrev = safeSpreadIndex > 0;
+  const canGoNext = safeSpreadIndex < totalSpreads - 1;
+  const handleFlipSpread = useCallback(
+    (delta: -1 | 1) => {
+      const next = Math.max(0, Math.min(totalSpreads - 1, safeSpreadIndex + delta));
+      if (next === safeSpreadIndex) return;
+      setFlipDirection(delta > 0 ? 'next' : 'prev');
+      setSpreadIndex(next);
+    },
+    [safeSpreadIndex, totalSpreads]
+  );
   const resolvedChatTeacherId =
     (part.teacherId && part.teacherId !== 'local_json' ? part.teacherId : '') ||
     boundTeacherId ||
@@ -1367,131 +1405,135 @@ export function StudentWorkbookPdfPartRunner({
         </div>
       )}
 
-      {/* ============ 2-PAGE SPIRAL NOTEBOOK SPREAD (Desktop >= 1024px) / 1-COLUMN VERTICAL (Mobile < 1024px) ============ */}
+      {/* ============ 2-PAGE SPIRAL NOTEBOOK SPREAD (spreadIndex: odd left / even right) ============ */}
       <div
-        className={`relative w-full max-w-full min-w-0 box-border overflow-hidden p-2 sm:p-3 lg:p-3.5 ${
+        className={`book-spread-stage relative w-full max-w-full min-w-0 box-border overflow-hidden p-2 sm:p-3 lg:p-3.5 ${
           isTet
             ? 'tet-workbook-bezel rounded-[22px]'
             : 'rounded-[22px] bg-[#19325A] shadow-[0_24px_56px_-18px_rgba(32,20,8,0.55)] border-2 border-[#C7A14A]/55'
         }`}
       >
         <div
+          key={`pdf-spread-${safeSpreadIndex}`}
           className={`w-full max-w-full min-w-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_30px_minmax(0,1fr)] items-stretch rounded-[14px] overflow-hidden border ${
+            flipDirection === 'next'
+              ? 'book-flip-next'
+              : flipDirection === 'prev'
+                ? 'book-flip-prev'
+                : ''
+          } ${
             isTet ? 'border-[#E6C987] bg-[#FDF6E2]' : 'border-[#C7B390] bg-[#FAF3E4]'
           }`}
         >
-          {/* LEFT NOTEBOOK PAGE */}
+          {/* LEFT NOTEBOOK PAGE (ALWAYS ODD: 1, 3, 5...) */}
           <section
-            className={`flex flex-col justify-between p-3 sm:p-5 min-w-0 space-y-3 ${
+            className={`flex flex-col justify-start min-w-0 ${
               isTet ? 'tet-workbook-page' : 'bg-[#FFFDF7]'
             }`}
           >
-            {isTet && (
+            {isTet ? (
               <TetWorkbookPageHeader
-                leftText={`TRANG TRÁI · TRANG ${leftPage}/${totalPages}`}
-                rightText="TẾT SUM VẦY · 10ĐIỂMLY"
-              />
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
-              <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#6B5439]">
-                TRANG TRÁI · TRANG {leftPage}/{totalPages}
-              </span>
-              <div className="flex items-center gap-2">
-                {loadingPdf && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D4ED8]">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    Đang dựng PDF...
-                  </span>
-                )}
-                {(part.pdfUrl || part.pdfMeta?.pdfUrl) && !String(part.pdfUrl).startsWith('docx://') && (
-                  <a
-                    href={part.pdfUrl || part.pdfMeta?.pdfUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#EEF2F9] hover:bg-[#DCE7F8] text-[#1D4ED8] text-[11px] font-bold"
-                  >
-                    <span>Mở PDF gốc</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-            </div>
-
-            {useBalancedCardSpread && leftBalancedQuestions.length > 0 ? (
-              <div className="space-y-3">
-                <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#19325A]">
-                  Phần câu hỏi (Trang trái · {leftBalancedQuestions.length}/{balancedQuestions.length} câu)
-                </div>
-                {leftBalancedQuestions.map((q, idx) => (
-                  <WorkbookQuestionCard
-                    key={q.id}
-                    question={q}
-                    displayIndex={idx + 1}
-                    totalScopedCount={balancedQuestions.length}
-                    draft={draftInputs[q.id]}
-                    savedRecord={answersMap[q.id]}
-                    isLocked={isLocked}
-                    isSubmittedLocked={isLocked}
-                    canRevealCorrectness={canRevealCorrectness}
-                    showComparisonFeedback={submission?.status === 'submitted'}
-                    effectiveMode={part.mode}
-                    requireWorkImageForTLN={false}
-                    isSaving={false}
-                    isUploadingPhoto={uploadingPhoto}
-                    onJumpToPdfPage={(p) =>
-                      setPairStartPage(
-                        Math.min(totalPages, Math.max(1, p % 2 === 0 ? p - 1 : p))
-                      )
-                    }
-                    onUpdateDraft={updateDraft}
-                    onSaveSingle={() => void handleSavePart('draft')}
-                    onTriggerPhotoUpload={(item) => {
-                      if (isLocked) return;
-                      questionPhotoTargetRef.current = item.id;
-                      pinPhotoTargetRef.current = null;
-                      fileInputRef.current?.click();
-                    }}
-                    onZoomImage={(url) => setZoomMedia({ src: url, title: `Hình minh họa ${q.id}` })}
-                    onAskTeacher={handleAskTeacherLinkedQuestion}
-                    hideScore
-                    hideSingleGradeButton={hideSingleGradeButton}
-                  />
-                ))}
-              </div>
-            ) : pdfHandle || hasInteractivePins || hasExtractedDocx ? (
-              <InteractivePdfPageCanvas
-                pageNumber={leftPage}
-                totalPages={totalPages}
-                pdfHandle={pdfHandle}
-                fallbackPdfUrl={embedUrl}
-                pins={pins}
-                role="student"
-                studentAnswers={answersMap}
-                partAnswerKey={part.answerKey}
-                isLocked={isLocked}
-                showComparison={canRevealCorrectness && (submission?.status === 'submitted' || part.mode === 'practice')}
-                uploadingPinId={uploadingPinId}
-                extractedQuestions={part.extractedQuestions}
-                questionImagesMap={part.questionImagesMap}
-                isTetTheme={isTet}
-                onStudentUpdatePin={handleStudentUpdatePin}
-                onTriggerWorkPhoto={(pin) => {
-                  pinPhotoTargetRef.current = pin;
-                  fileInputRef.current?.click();
-                }}
-                onAskTeacher={handleAskTeacherPin}
-                onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
+                leftText={`Vật Lí ${part.grade} · ${part.semester}`}
+                rightText={`Trang ${leftPage}/${totalPages}`}
               />
             ) : (
-              <div className="rounded-xl border border-[#C7B89E] bg-white overflow-hidden shadow-xs">
-                <iframe
-                  key={`${embedUrl}-${leftPage}`}
-                  src={embedUrl}
-                  title={part.title}
-                  className="w-full h-[460px] sm:h-[580px] bg-white"
-                />
+              <div className="px-4 py-2 border-b border-[#D8CBB2] bg-[#FAF3E4]/65 flex flex-wrap items-center justify-between gap-2 text-[11px] font-extrabold text-[#6B5439]">
+                <span className="truncate uppercase">Vật Lí {part.grade} · {part.semester}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="tabular-nums">Trang {leftPage}/{totalPages}</span>
+                  {(part.pdfUrl || part.pdfMeta?.pdfUrl) && !String(part.pdfUrl).startsWith('docx://') && (
+                    <a
+                      href={part.pdfUrl || part.pdfMeta?.pdfUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EEF2F9] hover:bg-[#DCE7F8] text-[#1D4ED8] text-[10px] font-bold"
+                    >
+                      <span>Mở PDF</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
             )}
+
+            <div className="p-3 sm:p-4 space-y-3 flex-1">
+              {loadingPdf && (
+                <div className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D4ED8]">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Đang dựng PDF...
+                </div>
+              )}
+
+              {useBalancedCardSpread && leftBalancedQuestions.length > 0 ? (
+                <div className="space-y-3">
+                  {leftBalancedQuestions.map((q, idx) => (
+                    <WorkbookQuestionCard
+                      key={q.id}
+                      question={q}
+                      displayIndex={(leftPage - 1) * QUESTIONS_PER_PAGE + idx + 1}
+                      totalScopedCount={balancedQuestions.length}
+                      draft={draftInputs[q.id]}
+                      savedRecord={answersMap[q.id]}
+                      isLocked={isLocked}
+                      isSubmittedLocked={isLocked}
+                      canRevealCorrectness={canRevealCorrectness}
+                      showComparisonFeedback={submission?.status === 'submitted'}
+                      effectiveMode={part.mode}
+                      requireWorkImageForTLN={false}
+                      isSaving={false}
+                      isUploadingPhoto={uploadingPhoto}
+                      onJumpToPdfPage={(p) => setPairStartPage(p)}
+                      onUpdateDraft={updateDraft}
+                      onSaveSingle={() => void handleSavePart('draft')}
+                      onTriggerPhotoUpload={(item) => {
+                        if (isLocked) return;
+                        questionPhotoTargetRef.current = item.id;
+                        pinPhotoTargetRef.current = null;
+                        fileInputRef.current?.click();
+                      }}
+                      onZoomImage={(url) => setZoomMedia({ src: url, title: `Hình minh họa ${q.id}` })}
+                      onAskTeacher={handleAskTeacherLinkedQuestion}
+                      hideScore
+                      hideSingleGradeButton={hideSingleGradeButton}
+                    />
+                  ))}
+                </div>
+              ) : pdfHandle || hasInteractivePins || hasExtractedDocx ? (
+                <InteractivePdfPageCanvas
+                  pageNumber={leftPage}
+                  totalPages={totalPages}
+                  pdfHandle={pdfHandle}
+                  fallbackPdfUrl={embedUrl}
+                  pins={pins}
+                  role="student"
+                  studentAnswers={answersMap}
+                  partAnswerKey={part.answerKey}
+                  isLocked={isLocked}
+                  showComparison={canRevealCorrectness && (submission?.status === 'submitted' || part.mode === 'practice')}
+                  uploadingPinId={uploadingPinId}
+                  extractedQuestions={part.extractedQuestions}
+                  questionImagesMap={part.questionImagesMap}
+                  isTetTheme={isTet}
+                  hidePageLabel
+                  onStudentUpdatePin={handleStudentUpdatePin}
+                  onTriggerWorkPhoto={(pin) => {
+                    pinPhotoTargetRef.current = pin;
+                    fileInputRef.current?.click();
+                  }}
+                  onAskTeacher={handleAskTeacherPin}
+                  onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
+                />
+              ) : (
+                <div className="rounded-xl border border-[#C7B89E] bg-white overflow-hidden shadow-xs">
+                  <iframe
+                    key={`${embedUrl}-${leftPage}`}
+                    src={embedUrl}
+                    title={part.title}
+                    className="w-full h-[460px] sm:h-[580px] bg-white"
+                  />
+                </div>
+              )}
+            </div>
           </section>
 
           {/* CENTER SPIRAL WIRE SPINE (hidden on mobile < 1024px) */}
@@ -1512,101 +1554,91 @@ export function StudentWorkbookPdfPartRunner({
             </div>
           )}
 
-          {/* RIGHT NOTEBOOK PAGE */}
+          {/* RIGHT NOTEBOOK PAGE (ALWAYS EVEN: 2, 4, 6...) */}
           <section
-            className={`flex flex-col justify-between p-3 sm:p-5 min-w-0 border-t lg:border-t-0 border-[#D8CBB2] space-y-4 ${
+            className={`flex flex-col justify-start min-w-0 border-t lg:border-t-0 border-[#D8CBB2] ${
               isTet ? 'tet-workbook-page' : 'bg-[#FFFDF7]'
             }`}
           >
-            {isTet && (
+            {isTet ? (
               <TetWorkbookPageHeader
-                leftText={
-                  (hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages
-                    ? `TRANG PHẢI · TRANG ${rightPage}/${totalPages}`
-                    : 'TRANG PHẢI · BÀI LÀM & NỘP BÀI'
+                leftText={part.chapter || 'Vở bài tập Vật lí'}
+                rightText={
+                  rightPage <= totalPages ? `Trang ${rightPage}/${totalPages}` : 'Bài làm & Nộp bài'
                 }
-                rightText={`CẶP TRANG ${leftPage}–${Math.min(rightPage, totalPages)}/${totalPages}`}
               />
+            ) : (
+              <div className="px-4 py-2 border-b border-[#D8CBB2] bg-[#FAF3E4]/65 flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#6B5439]">
+                <span className="truncate uppercase">{part.chapter || 'Vở bài tập Vật lí'}</span>
+                <span className="tabular-nums shrink-0">
+                  {rightPage <= totalPages ? `Trang ${rightPage}/${totalPages}` : 'Bài làm & Nộp bài'}
+                </span>
+              </div>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
-              <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#6B5439]">
-                {(hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages
-                  ? `TRANG PHẢI · TRANG ${rightPage}/${totalPages}`
-                  : 'TRANG PHẢI · NỘP BÀI LÀM & ĐÁP ÁN'}
-              </span>
-              <span className="text-[11px] font-bold text-[#19325A] tabular-nums">
-                Cặp trang {leftPage}–{Math.min(rightPage, totalPages)}/{totalPages}
-              </span>
-            </div>
 
-            {useBalancedCardSpread ? (
-              rightBalancedQuestions.length > 0 ? (
-                <div className="space-y-3">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#19325A]">
-                    Tiếp theo (Trang phải · {rightBalancedQuestions.length}/{balancedQuestions.length} câu)
+            <div className="p-3 sm:p-4 space-y-3 flex-1">
+              {useBalancedCardSpread ? (
+                rightBalancedQuestions.length > 0 ? (
+                  <div className="space-y-3">
+                    {rightBalancedQuestions.map((q, idx) => (
+                      <WorkbookQuestionCard
+                        key={q.id}
+                        question={q}
+                        displayIndex={(rightPage - 1) * QUESTIONS_PER_PAGE + idx + 1}
+                        totalScopedCount={balancedQuestions.length}
+                        draft={draftInputs[q.id]}
+                        savedRecord={answersMap[q.id]}
+                        isLocked={isLocked}
+                        isSubmittedLocked={isLocked}
+                        canRevealCorrectness={canRevealCorrectness}
+                        showComparisonFeedback={submission?.status === 'submitted'}
+                        effectiveMode={part.mode}
+                        requireWorkImageForTLN={false}
+                        isSaving={false}
+                        isUploadingPhoto={uploadingPhoto}
+                        onJumpToPdfPage={(p) => setPairStartPage(p)}
+                        onUpdateDraft={updateDraft}
+                        onSaveSingle={() => void handleSavePart('draft')}
+                        onTriggerPhotoUpload={(item) => {
+                          if (isLocked) return;
+                          questionPhotoTargetRef.current = item.id;
+                          pinPhotoTargetRef.current = null;
+                          fileInputRef.current?.click();
+                        }}
+                        onZoomImage={(url) => setZoomMedia({ src: url, title: `Hình minh họa ${q.id}` })}
+                        onAskTeacher={handleAskTeacherLinkedQuestion}
+                        hideScore
+                        hideSingleGradeButton={hideSingleGradeButton}
+                      />
+                    ))}
                   </div>
-                  {rightBalancedQuestions.map((q, idx) => (
-                    <WorkbookQuestionCard
-                      key={q.id}
-                      question={q}
-                      displayIndex={leftBalancedQuestions.length + idx + 1}
-                      totalScopedCount={balancedQuestions.length}
-                      draft={draftInputs[q.id]}
-                      savedRecord={answersMap[q.id]}
-                      isLocked={isLocked}
-                      isSubmittedLocked={isLocked}
-                      canRevealCorrectness={canRevealCorrectness}
-                      showComparisonFeedback={submission?.status === 'submitted'}
-                      effectiveMode={part.mode}
-                      requireWorkImageForTLN={false}
-                      isSaving={false}
-                      isUploadingPhoto={uploadingPhoto}
-                      onJumpToPdfPage={(p) =>
-                        setPairStartPage(
-                          Math.min(totalPages, Math.max(1, p % 2 === 0 ? p - 1 : p))
-                        )
-                      }
-                      onUpdateDraft={updateDraft}
-                      onSaveSingle={() => void handleSavePart('draft')}
-                      onTriggerPhotoUpload={(item) => {
-                        if (isLocked) return;
-                        questionPhotoTargetRef.current = item.id;
-                        pinPhotoTargetRef.current = null;
-                        fileInputRef.current?.click();
-                      }}
-                      onZoomImage={(url) => setZoomMedia({ src: url, title: `Hình minh họa ${q.id}` })}
-                      onAskTeacher={handleAskTeacherLinkedQuestion}
-                      hideScore
-                      hideSingleGradeButton={hideSingleGradeButton}
-                    />
-                  ))}
-                </div>
-              ) : null
-            ) : (hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages ? (
-              <InteractivePdfPageCanvas
-                pageNumber={rightPage}
-                totalPages={totalPages}
-                pdfHandle={pdfHandle}
-                fallbackPdfUrl={embedUrl}
-                pins={pins}
-                role="student"
-                studentAnswers={answersMap}
-                partAnswerKey={part.answerKey}
-                isLocked={isLocked}
-                showComparison={canRevealCorrectness && (submission?.status === 'submitted' || part.mode === 'practice')}
-                uploadingPinId={uploadingPinId}
-                extractedQuestions={part.extractedQuestions}
-                questionImagesMap={part.questionImagesMap}
-                isTetTheme={isTet}
-                onStudentUpdatePin={handleStudentUpdatePin}
-                onTriggerWorkPhoto={(pin) => {
-                  pinPhotoTargetRef.current = pin;
-                  fileInputRef.current?.click();
-                }}
-                onAskTeacher={handleAskTeacherPin}
-                onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
-              />
-            ) : null}
+                ) : null
+              ) : (hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages ? (
+                <InteractivePdfPageCanvas
+                  pageNumber={rightPage}
+                  totalPages={totalPages}
+                  pdfHandle={pdfHandle}
+                  fallbackPdfUrl={embedUrl}
+                  pins={pins}
+                  role="student"
+                  studentAnswers={answersMap}
+                  partAnswerKey={part.answerKey}
+                  isLocked={isLocked}
+                  showComparison={canRevealCorrectness && (submission?.status === 'submitted' || part.mode === 'practice')}
+                  uploadingPinId={uploadingPinId}
+                  extractedQuestions={part.extractedQuestions}
+                  questionImagesMap={part.questionImagesMap}
+                  isTetTheme={isTet}
+                  hidePageLabel
+                  onStudentUpdatePin={handleStudentUpdatePin}
+                  onTriggerWorkPhoto={(pin) => {
+                    pinPhotoTargetRef.current = pin;
+                    fileInputRef.current?.click();
+                  }}
+                  onAskTeacher={handleAskTeacherPin}
+                  onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
+                />
+              ) : null}
 
             {/* Essay Photo Upload & Quick Answer Box (always available for standalone PDF work) */}
             <div className="rounded-2xl bg-white border border-[#DFCFAF] p-4 space-y-3 shadow-xs">
@@ -1746,40 +1778,39 @@ export function StudentWorkbookPdfPartRunner({
                 ))}
               </div>
             )}
+            </div>
           </section>
         </div>
       </div>
 
-      {/* Bottom Sticky Navigation + Submit Bar (Mobile: Page Nav + Submit ONLY, <= 15% height) */}
+      {/* Bottom Sticky Navigation + Submit Bar (Lật trước / Lật sau + Nộp bài) */}
       <div className="fixed bottom-0 left-0 right-0 z-30 sm:static bg-[#FFFDF7]/95 backdrop-blur-md sm:bg-transparent border-t border-[#DFCFAF] sm:border-0 px-3 py-2 sm:p-0">
         <div className="max-w-5xl mx-auto sm:rounded-full sm:bg-[#FFFDF7]/95 sm:border sm:border-[#DFCFAF] sm:shadow-md sm:px-4 sm:py-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={!canGoPrev}
-              onClick={() => setPairStartPage((p) => Math.max(1, p - 2))}
-              aria-label="Trang trước"
-              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#DFCFAF] bg-[#FAF3E4] hover:bg-[#EFE1C6] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer"
+              onClick={() => handleFlipSpread(-1)}
+              aria-label="Lật trước"
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1 px-3 sm:px-4 py-1.5 rounded-full border border-[#DFCFAF] bg-[#FAF3E4] hover:bg-[#EFE1C6] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer transition-colors"
             >
               <ChevronLeft className="w-4 h-4" />
-              <span className="hidden sm:inline">Trang trước</span>
+              <span>Lật trước</span>
             </button>
 
-            <span className="px-2.5 py-1 text-xs font-black text-[#19325A] tabular-nums whitespace-nowrap">
+            <span className="px-2 sm:px-3 py-1 text-xs font-black text-[#19325A] tabular-nums whitespace-nowrap">
               Tr. {leftPage}
-              {(hasInteractivePins || hasExtractedDocx) && rightPage <= totalPages ? `–${rightPage}` : ''}/{totalPages}
+              {rightPage <= totalPages ? `–${rightPage}` : ''}/{totalPages}
             </span>
 
             <button
               type="button"
               disabled={!canGoNext}
-              onClick={() =>
-                setPairStartPage((p) => (p + 2 <= totalPages ? p + 2 : Math.min(totalPages, p + 1)))
-              }
-              aria-label="Trang tiếp"
-              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[#DFCFAF] bg-[#FAF3E4] hover:bg-[#EFE1C6] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer"
+              onClick={() => handleFlipSpread(1)}
+              aria-label="Lật sau"
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1 px-3 sm:px-4 py-1.5 rounded-full border border-[#DFCFAF] bg-[#FAF3E4] hover:bg-[#EFE1C6] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer transition-colors"
             >
-              <span className="hidden sm:inline">Trang sau</span>
+              <span>Lật sau</span>
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>

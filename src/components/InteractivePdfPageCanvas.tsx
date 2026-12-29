@@ -56,6 +56,7 @@ interface InteractivePdfPageCanvasProps {
   extractedQuestions?: WorkbookQuestion[];
   questionImagesMap?: Record<string, string>;
   isTetTheme?: boolean;
+  hidePageLabel?: boolean;
 }
 
 type DragState = {
@@ -96,6 +97,7 @@ export function InteractivePdfPageCanvas({
   extractedQuestions,
   questionImagesMap,
   isTetTheme = false,
+  hidePageLabel = false,
 }: InteractivePdfPageCanvasProps) {
   const [renderedPage, setRenderedPage] = useState<{
     dataUrl: string;
@@ -246,22 +248,26 @@ export function InteractivePdfPageCanvas({
 
   return (
     <div className="space-y-2">
-      {/* Zoom bar for PDF page */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-bold text-[#6B5439] tabular-nums">
-          Trang {pageNumber}/{totalPages} · {pagePins.length} ô ghim
-        </span>
-        {renderedPage && onZoomPageImage && (
-          <button
-            type="button"
-            onClick={() => onZoomPageImage(renderedPage.dataUrl, `Trang PDF ${pageNumber}/${totalPages}`)}
-            className="min-h-[36px] md:min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EEF2F9] hover:bg-[#DCE7F8] border border-[#C7D7F5] text-[#1D4ED8] text-xs font-extrabold cursor-pointer transition-colors"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-            <span>Phóng to hình / PDF</span>
-          </button>
-        )}
-      </div>
+      {/* Zoom bar for PDF page (omit redundant page label when parent already shows it) */}
+      {(!hidePageLabel || (renderedPage && onZoomPageImage)) && (
+        <div className={`flex flex-wrap items-center gap-2 ${hidePageLabel ? 'justify-end' : 'justify-between'}`}>
+          {!hidePageLabel && (
+            <span className="text-[11px] font-bold text-[#6B5439] tabular-nums">
+              Trang {pageNumber}/{totalPages} · {pagePins.length} ô ghim
+            </span>
+          )}
+          {renderedPage && onZoomPageImage && (
+            <button
+              type="button"
+              onClick={() => onZoomPageImage(renderedPage.dataUrl, `Trang PDF ${pageNumber}/${totalPages}`)}
+              className="min-h-[36px] md:min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#EEF2F9] hover:bg-[#DCE7F8] border border-[#C7D7F5] text-[#1D4ED8] text-xs font-extrabold cursor-pointer transition-colors"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+              <span>Phóng to hình / PDF</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Interactive PDF / DOCX Stage (100% proportional % overlay) */}
       <div

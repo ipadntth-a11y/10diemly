@@ -36,10 +36,7 @@ import type { ChangeEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppTheme } from '../contexts/AppThemeContext';
 import {
-  buildDefaultVatLi12Chuong3WorkbookBook,
-  CHAPTER3_PDF_URL,
   CHAPTER3_TOC_LESSONS,
-  CHAPTER3_TOTAL_PAGES,
   DEFAULT_WORKBOOK_BOOK_ID,
   resolveChapter3LessonForPage,
   VAT_LI_12_CHUONG_3_SAMPLE_QUESTIONS,
@@ -61,7 +58,6 @@ import {
   listStudentPdfSubmissions,
   loadStudentWorkbook,
   saveStudentWorkbookProgress,
-  upgradeCanonicalChapter3Book,
 } from '../services/workbookService';
 import type {
   ClassRoster,
@@ -247,9 +243,7 @@ export function StudentWorkbookView({
 }: StudentWorkbookViewProps) {
   const { effectiveTheme } = useAppTheme();
   const isTet = effectiveTheme === 'tet';
-  const [books, setBooks] = useState<WorkbookBook[]>(() => [
-    buildDefaultVatLi12Chuong3WorkbookBook('system_sample'),
-  ]);
+  const [books, setBooks] = useState<WorkbookBook[]>([]);
   const [assignments, setAssignments] = useState<WorkbookAssignment[]>([]);
   const [pdfParts, setPdfParts] = useState<WorkbookPdfPart[]>([]);
   const [activePdfPartId, setActivePdfPartId] = useState<string | null>(
@@ -259,7 +253,7 @@ export function StudentWorkbookView({
     Record<string, WorkbookPdfSubmission>
   >({});
   const [activeBookId, setActiveBookId] = useState<string>(
-    deepLinkParams?.book || DEFAULT_WORKBOOK_BOOK_ID
+    deepLinkParams?.book || ''
   );
   const [activeAssignment, setActiveAssignment] = useState<WorkbookAssignment | null>(null);
   const [scopeMode, setScopeMode] = useState<'assigned' | 'all'>(
@@ -375,22 +369,19 @@ export function StudentWorkbookView({
               : Promise.resolve([] as WorkbookPdfSubmission[]),
           ]);
 
-        const isCanonicalCh3 = (id?: string) =>
-          Boolean(id && (id === DEFAULT_WORKBOOK_BOOK_ID || id.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)));
-        const fallbackSample = buildDefaultVatLi12Chuong3WorkbookBook('system_sample');
-        const mergedBooks = publishedBooks.map((rawBook) => {
-          const b = upgradeCanonicalChapter3Book(rawBook);
-          return isCanonicalCh3(b.id)
-            ? {
-                ...b,
-                pdfUrl: b.pdfUrl || CHAPTER3_PDF_URL,
-                totalPages: Math.max(b.totalPages || 0, CHAPTER3_TOTAL_PAGES),
-              }
-            : b;
-        });
-        if (!mergedBooks.some((b) => isCanonicalCh3(b.id))) {
-          mergedBooks.unshift(fallbackSample);
-        }
+        const isRemovedCh3Book = (b: WorkbookBook) => {
+          const id = b.id || '';
+          const title = (b.title || '').toLowerCase();
+          const chapter = (b.chapter || '').toLowerCase();
+          return (
+            id === DEFAULT_WORKBOOK_BOOK_ID ||
+            id.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`) ||
+            title.includes('chương 3: từ trường') ||
+            chapter.includes('chương 3: từ trường') ||
+            chapter.includes('chương 3 · từ trường')
+          );
+        };
+        const mergedBooks = publishedBooks.filter((b) => !isRemovedCh3Book(b));
 
         const mergedPdfParts = [...publishedPdfParts];
         if (
@@ -451,6 +442,12 @@ export function StudentWorkbookView({
           }
         } else if (deepLinkParams?.book) {
           setActiveBookId(deepLinkParams.book);
+        } else if (
+          !deepLinkParams?.partId &&
+          mergedBooks.length === 0 &&
+          mergedPdfParts.length > 0
+        ) {
+          setActivePdfPartId((prev) => prev || mergedPdfParts[0].partId);
         }
       } catch (err) {
         console.warn('Workbook catalog load warning:', err);
@@ -494,24 +491,11 @@ export function StudentWorkbookView({
   }, [activePdfPart, books]);
 
   const activePdfUrl = useMemo(() => {
-    if (activeBook?.pdfUrl) return activeBook.pdfUrl;
-    if (
-      activeBook?.id === DEFAULT_WORKBOOK_BOOK_ID ||
-      activeBook?.id?.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)
-    ) {
-      return CHAPTER3_PDF_URL;
-    }
-    return null;
+    return activeBook?.pdfUrl || null;
   }, [activeBook]);
 
   const totalBookPages = useMemo(() => {
     if (activeBook?.totalPages && activeBook.totalPages > 0) return activeBook.totalPages;
-    if (
-      activeBook?.id === DEFAULT_WORKBOOK_BOOK_ID ||
-      activeBook?.id?.startsWith(`${DEFAULT_WORKBOOK_BOOK_ID}_`)
-    ) {
-      return CHAPTER3_TOTAL_PAGES;
-    }
     const maxQPage = Math.max(1, ...(activeBook?.questions.map((q) => q.page || 1) || [1]));
     return maxQPage;
   }, [activeBook]);
@@ -1592,7 +1576,7 @@ export function StudentWorkbookView({
       const compressed = await compressPhotoForDrive(file);
       const uploaded = await uploadEssayPhotoToDrive({
         className: activeClassRoster?.className || classJoinCode || 'VoBaiTap',
-        batchName: buildDriveBatchName(activeBook?.id || 'VL12_C3', 'VoBaiTap'),
+        batchName: buildDriveBatchName(activeBook?.id || 'VBT', 'VoBaiTap'),
         fileName: buildEssayDriveFileName({
           className: activeClassRoster?.className || classJoinCode || 'Lop',
           studentCode: studentCode || 'HS',
@@ -1915,18 +1899,20 @@ export function StudentWorkbookView({
               >
                 <span>{isTet ? '10ĐIỂMLY · VỞ BÀI TẬP TẾT' : 'VỞ BÀI TẬP IN SỐ HÓA'}</span>
                 <span aria-hidden="true">·</span>
-                <span>LỚP {activeBook?.grade || '12'}</span>
+                <span>LỚP {activePdfPart?.grade || activeBook?.grade || studentGrade || '12'}</span>
                 <span aria-hidden="true">·</span>
-                <span>{activeBook?.chapter || 'CHƯƠNG 3 · TỪ TRƯỜNG'}</span>
+                <span>{activePdfPart?.chapter || activeBook?.chapter || 'VỞ BÀI TẬP TƯƠNG TÁC'}</span>
               </div>
               <h1
                 className={`text-sm sm:text-base font-extrabold truncate leading-snug ${
                   isTet ? 'text-[#FFFDF5]' : 'text-[#162B4D]'
                 }`}
               >
-                {lessonFilter !== 'all'
-                  ? lessonFilter
-                  : activeTocLesson?.lessonKey || activeBook?.title}
+                {activePdfPart
+                  ? activePdfPart.title
+                  : lessonFilter !== 'all'
+                    ? lessonFilter
+                    : activeTocLesson?.lessonKey || activeBook?.title || 'Vở bài tập tương tác'}
               </h1>
             </div>
           </div>
@@ -2088,21 +2074,23 @@ export function StudentWorkbookView({
           <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#9A5B13] mr-1">
             Luồng làm bài:
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              setActivePdfPartId(null);
-              if (deepLinkParams?.partId) onClearDeepLink?.();
-            }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
-              !activePdfPart
-                ? 'bg-[#19325A] text-white border-[#19325A]'
-                : 'bg-white text-[#162B4D] border-[#D6C7AC] hover:bg-[#FAF3E4]'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Kho 491 câu chuẩn</span>
-          </button>
+          {books.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setActivePdfPartId(null);
+                if (deepLinkParams?.partId) onClearDeepLink?.();
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-xl text-xs font-extrabold border cursor-pointer transition-colors ${
+                !activePdfPart
+                  ? 'bg-[#19325A] text-white border-[#19325A]'
+                  : 'bg-white text-[#162B4D] border-[#D6C7AC] hover:bg-[#FAF3E4]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>{activeBook?.title || 'Vở bài tập tùy chỉnh'}</span>
+            </button>
+          )}
 
           {pdfParts.map((part) => {
             const sub = pdfSubByPartId[part.partId];
@@ -2577,6 +2565,47 @@ export function StudentWorkbookView({
               }
             }}
           />
+        ) : books.length === 0 ? (
+          <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-6 sm:p-10 shadow-lg space-y-5 text-center">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-[#FAF3E4] border border-[#E6C987] flex items-center justify-center text-[#9A5B13]">
+              <BookOpen className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5 max-w-xl mx-auto">
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#162B4D]">
+                Vở bài tập tương tác Vật lí
+              </h2>
+              <p className="text-xs sm:text-sm text-[#5B4B3A]">
+                {pdfParts.length > 0
+                  ? 'Chọn một phần bài tập bên dưới hoặc mở gói bài tập (.json) do giáo viên gửi để bắt đầu làm bài theo sổ lật 2 trang.'
+                  : 'Hiện chưa có phần vở bài tập nào được giao. Bạn có thể mở trực tiếp gói bài tập (.json) từ giáo viên.'}
+              </p>
+            </div>
+            {pdfParts.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                {pdfParts.map((part) => (
+                  <button
+                    key={part.partId}
+                    type="button"
+                    onClick={() => setActivePdfPartId(part.partId)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#19325A] hover:bg-[#1E40AF] text-white text-xs sm:text-sm font-extrabold cursor-pointer transition-colors"
+                  >
+                    <FileText className="w-4 h-4" />
+                    <span>{part.title}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div>
+              <button
+                type="button"
+                onClick={() => studentJsonInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-emerald-600/35 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs sm:text-sm font-extrabold cursor-pointer transition-colors"
+              >
+                <FileJson className="w-4 h-4" />
+                <span>Mở gói bài tập (.json) cho HS</span>
+              </button>
+            </div>
+          </div>
         ) : loadingCompetency ? (
           <div className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-12 flex items-center justify-center gap-3 text-sm font-bold text-[#5B4B3A] shadow-lg">
             <Loader2 className="w-5 h-5 animate-spin text-[#19325A]" />
@@ -2971,7 +3000,7 @@ export function StudentWorkbookView({
                               setWorkbookChatState({
                                 open: true,
                                 context: {
-                                  examId: activeBook?.id || DEFAULT_WORKBOOK_BOOK_ID,
+                                  examId: activeBook?.id || 'workbook',
                                   examTitle: activeBook?.title || 'Vở bài tập Vật lí 12',
                                   subject: 'Vật lí',
                                   questionId: item.id,
@@ -3104,7 +3133,7 @@ export function StudentWorkbookView({
                     <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.07em] text-[#6B5439]">
                       {effectiveRightPaneMode === 'pdf'
                         ? `PHIẾU BÀI TẬP GỐC PDF · TRANG ${currentPdfPage}/${totalBookPages}`
-                        : 'TRANG PHẢI · TIẾP TỤC BÀI TẬP'}
+                        : 'TIẾP TỤC BÀI TẬP'}
                     </span>
 
                     <div className="flex items-center gap-1.5">
@@ -3207,7 +3236,7 @@ export function StudentWorkbookView({
                               setWorkbookChatState({
                                 open: true,
                                 context: {
-                                  examId: activeBook?.id || DEFAULT_WORKBOOK_BOOK_ID,
+                                  examId: activeBook?.id || 'workbook',
                                   examTitle: activeBook?.title || 'Vở bài tập Vật lí 12',
                                   subject: 'Vật lí',
                                   questionId: item.id,

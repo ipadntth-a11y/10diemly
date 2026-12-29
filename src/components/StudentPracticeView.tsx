@@ -522,48 +522,28 @@ export function StudentPracticeView({
         )}
       </div>
 
-      {/* Featured Grade 12 Chapter 3 Spiral Workbook Card */}
+      {/* Featured Interactive Workbook Card */}
       {effectiveGrade === '12' && onOpenChapter3Workbook && (
         <section className="rounded-2xl bg-[#FFFDF7] border border-[#DFCFAF] p-4 sm:p-5 shadow-[0_10px_26px_-14px_rgba(92,54,18,0.22)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-[#9A5B13]">
               <BookOpen className="w-4 h-4 text-[#19325A]" />
-              <span>Vở bài tập Chương 3 · Vật lí 12 HK2 (145 trang PDF)</span>
+              <span>Vở bài tập tương tác · Sổ 2 trang lật</span>
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-[#162B4D]">
-              Chương 3: Từ trường — Vở bài tập số hóa (Bài 14 – Bài 19)
+              Vở bài tập Vật lí số hóa (PDF / DOCX)
             </h2>
             <p className="text-xs sm:text-sm text-[#5B4B3A] max-w-2xl">
-              Làm bài trực tiếp trên vở gáy xoắn hai trang, xem song song 145 trang phiếu gốc PDF, tự chấm Trắc nghiệm · Đúng/Sai · Trả lời ngắn và nhận XP giữ chuỗi.
+              Mở các phần vở bài tập giáo viên đã giao, lật cặp trang trực quan, làm Trắc nghiệm · Đúng/Sai · Tự luận và nhận XP giữ chuỗi.
             </p>
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {[
-                { label: 'Bài 14 · Từ trường', key: 'Bài 14 · Từ trường' },
-                { label: 'Bài 15 · Lực từ & B', key: 'Bài 15 · Lực từ tác dụng lên dây dẫn mang dòng điện. Cảm ứng từ' },
-                { label: 'Bài 16 · Cảm ứng điện từ', key: 'Bài 16 · Từ thông. Hiện tượng cảm ứng điện từ' },
-                { label: 'Bài 17 · Máy phát XC', key: 'Bài 17 · Máy phát điện xoay chiều' },
-                { label: 'Bài 18 · Ứng dụng CƯĐT', key: 'Bài 18 · Ứng dụng hiện tượng cảm ứng điện từ' },
-                { label: 'Bài 19 · Sóng điện từ', key: 'Bài 19 · Điện từ trường. Mô hình sóng điện từ' },
-              ].map((b) => (
-                <button
-                  key={b.key}
-                  type="button"
-                  onClick={() => onOpenChapter3Workbook(b.key)}
-                  className="px-2.5 py-1 rounded-lg bg-[#FAF3E4] hover:bg-[#EFE1C6] border border-[#E0CFAF] text-[11px] font-bold text-[#4A2611] cursor-pointer transition-colors"
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
           </div>
-
           <button
             type="button"
-            onClick={() => onOpenChapter3Workbook()}
-            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#19325A] hover:bg-[#1E40AF] text-white text-xs sm:text-sm font-extrabold whitespace-nowrap shadow-xs cursor-pointer shrink-0 transition-colors"
+            onClick={() => onOpenChapter3Workbook('all')}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#19325A] hover:bg-[#1E40AF] text-white text-xs font-extrabold shrink-0 cursor-pointer transition-colors"
           >
-            <FileText className="w-4 h-4" />
-            <span>Mở Vở bài tập Chương 3</span>
+            <BookOpen className="w-4 h-4" />
+            <span>Mở Vở bài tập</span>
           </button>
         </section>
       )}

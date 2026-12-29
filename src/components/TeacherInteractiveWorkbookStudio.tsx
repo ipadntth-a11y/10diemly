@@ -97,7 +97,7 @@ export function TeacherInteractiveWorkbookStudio({
   const [grade, setGrade] = useState<string>(initialPart?.grade || '12');
   const [semester, setSemester] = useState<string>(initialPart?.semester || 'HK2');
   const [chapter, setChapter] = useState<string>(
-    initialPart?.chapter || 'Chương 3 · Từ trường'
+    initialPart?.chapter || 'Chuyên đề Vật lí'
   );
   const [selectedClassId, setSelectedClassId] = useState<string>(initialPart?.classId || '');
   const [dueAtLocal, setDueAtLocal] = useState<string>(() => {
@@ -144,6 +144,7 @@ export function TeacherInteractiveWorkbookStudio({
   const [loadingPdf, setLoadingPdf] = useState(false);
   const [parsingDocx, setParsingDocx] = useState(false);
   const [pairStartPage, setPairStartPage] = useState<number>(1);
+  const [flipDirection, setFlipDirection] = useState<'next' | 'prev' | null>(null);
   const [activeTool, setActiveTool] = useState<'select' | WorkbookInteractivePinType>('circle_abcd');
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
 
@@ -177,7 +178,7 @@ export function TeacherInteractiveWorkbookStudio({
     setTitle(initialPart.title);
     setGrade(initialPart.grade || '12');
     setSemester(initialPart.semester || 'HK2');
-    setChapter(initialPart.chapter || 'Chương 3 · Từ trường');
+    setChapter(initialPart.chapter || 'Chuyên đề Vật lí');
     setSelectedClassId(initialPart.classId || '');
     const rawDue = initialPart.dueAt || initialPart.deadlineAtIso;
     setDueAtLocal(rawDue ? new Date(rawDue).toISOString().slice(0, 16) : '');
@@ -1344,42 +1345,52 @@ export function TeacherInteractiveWorkbookStudio({
         </div>
       )}
 
-      {/* 2-Page Spiral Notebook Spread (Desktop >=1024px) / 1-Column Vertical (Mobile <1024px) */}
+      {/* 2-Page Spiral Notebook Spread (Desktop >=1024px) / 1-Column (Mobile <1024px) */}
       <div
-        className={`relative rounded-[22px] p-2 sm:p-3 lg:p-3.5 ${
+        className={`book-spread-stage relative rounded-[22px] p-2 sm:p-3 lg:p-3.5 ${
           isTetTheme
             ? 'tet-workbook-bezel'
             : 'bg-[#19325A] shadow-[0_24px_56px_-18px_rgba(32,20,8,0.5)] border-2 border-[#C7A14A]/55'
         }`}
       >
         <div
+          key={`studio-spread-${leftPage}`}
           className={`grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_32px_minmax(0,1fr)] items-stretch rounded-[14px] overflow-hidden border ${
+            flipDirection === 'next'
+              ? 'book-flip-next'
+              : flipDirection === 'prev'
+                ? 'book-flip-prev'
+                : ''
+          } ${
             isTetTheme
               ? 'border-[#E6C577] bg-[#8E140F]'
               : 'border-[#C7B390] bg-[#FAF3E4]'
           }`}
         >
-          {/* Left Page */}
+          {/* Left Page (always odd page) */}
           <section
-            className={`min-w-0 space-y-3 ${
-              isTetTheme ? 'tet-workbook-page' : 'bg-[#FFFDF7] p-3 sm:p-5'
+            className={`min-w-0 ${
+              isTetTheme ? 'tet-workbook-page' : 'bg-[#FFFDF7]'
             }`}
           >
-            {isTetTheme && (
-              <TetWorkbookPageHeader leftText={`Tài liệu Vật Lí ${grade} · ${semester}`} />
-            )}
-            <div className="p-3 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
-                <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#6B5439]">
-                  TRANG TRÁI · TRANG {leftPage}/{totalPages}
-                </span>
-                {loadingPdf && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D4ED8]">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    Đang tải PDF...
-                  </span>
-                )}
+            {isTetTheme ? (
+              <TetWorkbookPageHeader
+                leftText={`Vật Lí ${grade} · ${semester}`}
+                rightText={`Trang ${leftPage}/${totalPages}`}
+              />
+            ) : (
+              <div className="px-4 py-2 border-b border-[#D8CBB2] bg-[#FAF3E4]/65 flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#6B5439]">
+                <span className="truncate uppercase">Vật Lí {grade} · {semester}</span>
+                <span className="tabular-nums shrink-0">Trang {leftPage}/{totalPages}</span>
               </div>
+            )}
+            <div className="p-3 sm:p-4 space-y-2.5">
+              {loadingPdf && (
+                <div className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D4ED8]">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Đang tải PDF...
+                </div>
+              )}
 
               <InteractivePdfPageCanvas
                 pageNumber={leftPage}
@@ -1398,6 +1409,7 @@ export function TeacherInteractiveWorkbookStudio({
                 extractedQuestions={extractedQuestions}
                 questionImagesMap={questionImagesMap}
                 isTetTheme={isTetTheme}
+                hidePageLabel
               />
             </div>
           </section>
@@ -1420,28 +1432,28 @@ export function TeacherInteractiveWorkbookStudio({
             </div>
           )}
 
-          {/* Right Page */}
+          {/* Right Page (always even page) */}
           <section
-            className={`min-w-0 border-t lg:border-t-0 space-y-3 ${
+            className={`min-w-0 border-t lg:border-t-0 ${
               isTetTheme
                 ? 'tet-workbook-page border-[#E7CFA0]'
-                : 'bg-[#FFFDF7] border-[#D8CBB2] p-3 sm:p-5'
+                : 'bg-[#FFFDF7] border-[#D8CBB2]'
             }`}
           >
-            {isTetTheme && (
-              <TetWorkbookPageHeader leftText={`Tài liệu Vật Lí ${grade} · ${semester}`} />
-            )}
-            <div className="p-3 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#D8CBB2]">
-                <span className="text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#6B5439]">
-                  TRANG PHẢI ·{' '}
-                  {rightPage <= totalPages ? `TRANG ${rightPage}/${totalPages}` : 'KẾT THÚC PHẦN'}
-                </span>
-                <span className="text-[11px] font-bold text-[#19325A] tabular-nums">
-                  Cặp trang {leftPage}–{Math.min(rightPage, totalPages)}
+            {isTetTheme ? (
+              <TetWorkbookPageHeader
+                leftText={chapter || 'Vở bài tập Vật lí'}
+                rightText={rightPage <= totalPages ? `Trang ${rightPage}/${totalPages}` : 'Hết phần'}
+              />
+            ) : (
+              <div className="px-4 py-2 border-b border-[#D8CBB2] bg-[#FAF3E4]/65 flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#6B5439]">
+                <span className="truncate uppercase">{chapter || 'Vở bài tập Vật lí'}</span>
+                <span className="tabular-nums shrink-0">
+                  {rightPage <= totalPages ? `Trang ${rightPage}/${totalPages}` : 'Hết phần'}
                 </span>
               </div>
-
+            )}
+            <div className="p-3 sm:p-4 space-y-2.5">
               <InteractivePdfPageCanvas
                 pageNumber={rightPage}
                 totalPages={totalPages}
@@ -1459,6 +1471,7 @@ export function TeacherInteractiveWorkbookStudio({
                 extractedQuestions={extractedQuestions}
                 questionImagesMap={questionImagesMap}
                 isTetTheme={isTetTheme}
+                hidePageLabel
               />
             </div>
           </section>
@@ -1470,14 +1483,20 @@ export function TeacherInteractiveWorkbookStudio({
         <button
           type="button"
           disabled={!canGoPrev}
-          onClick={() => setPairStartPage((p) => Math.max(1, p - 2))}
-          className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#DFCFAF] bg-[#FFFDF7] hover:bg-[#FAF3E4] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer"
+          onClick={() => {
+            setFlipDirection('prev');
+            setPairStartPage((p) => {
+              const oddBase = p % 2 === 0 ? p - 1 : p;
+              return Math.max(1, oddBase - 2);
+            });
+          }}
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#DFCFAF] bg-[#FFFDF7] hover:bg-[#FAF3E4] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer transition-colors"
         >
           <ChevronLeft className="w-4 h-4" />
-          <span>Cặp trang trước</span>
+          <span>Lật trước</span>
         </button>
 
-        <span className="px-3 py-1.5 rounded-full bg-[#FFFDF7] border border-[#DFCFAF] text-xs font-black text-[#19325A] tabular-nums">
+        <span className="px-3.5 py-1.5 rounded-full bg-[#FFFDF7] border border-[#DFCFAF] text-xs font-black text-[#19325A] tabular-nums">
           Trang {leftPage}
           {rightPage <= totalPages ? `–${rightPage}` : ''} / {totalPages}
         </span>
@@ -1485,12 +1504,16 @@ export function TeacherInteractiveWorkbookStudio({
         <button
           type="button"
           disabled={!canGoNextDesktop && !canGoNextMobile}
-          onClick={() =>
-            setPairStartPage((p) => (p + 2 <= totalPages ? p + 2 : Math.min(totalPages, p + 1)))
-          }
-          className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#DFCFAF] bg-[#FFFDF7] hover:bg-[#FAF3E4] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer"
+          onClick={() => {
+            setFlipDirection('next');
+            setPairStartPage((p) => {
+              const oddBase = p % 2 === 0 ? p - 1 : p;
+              return oddBase + 2 <= totalPages ? oddBase + 2 : oddBase;
+            });
+          }}
+          className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#DFCFAF] bg-[#FFFDF7] hover:bg-[#FAF3E4] disabled:opacity-45 text-xs font-extrabold text-[#4A2611] cursor-pointer transition-colors"
         >
-          <span>Cặp trang sau</span>
+          <span>Lật sau</span>
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
