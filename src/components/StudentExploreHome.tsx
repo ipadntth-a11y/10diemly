@@ -866,6 +866,46 @@ export function StudentExploreHome({
             )}
           </div>
 
+          {!loadingTasks && (classPdfParts.length > 0 || classWorkbookAssignments.length > 0) && (() => {
+            const nowMs = Date.now();
+            let goodCount = 0;
+            let improvingCount = 0;
+            let alertCount = 0;
+            classPdfParts.forEach((p) => {
+              const sub = pdfSubMap[p.partId];
+              const dueMs = (p.dueAt || p.deadlineAtIso) ? new Date(p.dueAt || p.deadlineAtIso || '').getTime() : NaN;
+              const isOverdue = sub?.status !== 'submitted' && Number.isFinite(dueMs) && dueMs > 0 && nowMs > dueMs;
+              if (isOverdue || sub?.conductLevel === 'poor_conduct') alertCount += 1;
+              else if (sub?.status === 'submitted' && (sub.conductLevel === 'good' || (sub.accuracyPct ?? 100) >= 65)) goodCount += 1;
+              else improvingCount += 1;
+            });
+            classWorkbookAssignments.forEach((a) => {
+              const wb = workbookDocMap[a.bookId];
+              const done = Boolean(wb?.submittedAssignIds?.includes(a.id));
+              const dueMs = (a.dueAt || a.deadlineAtIso) ? new Date(a.dueAt || a.deadlineAtIso || '').getTime() : NaN;
+              const isOverdue = !done && Number.isFinite(dueMs) && dueMs > 0 && nowMs > dueMs;
+              if (isOverdue) alertCount += 1;
+              else if (done) goodCount += 1;
+              else improvingCount += 1;
+            });
+            return (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                <span className="text-[#475569] uppercase tracking-wide text-[10px] font-extrabold">
+                  Phản hồi 3 mức:
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">
+                  Mức 1 · Tốt/Đã nộp: <strong className="tabular-nums">{goodCount}</strong>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                  Mức 2 · Đang rèn/Chưa nộp: <strong className="tabular-nums">{improvingCount}</strong>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800">
+                  Mức 3 · Quá hạn/Cần chú ý: <strong className="tabular-nums">{alertCount}</strong>
+                </span>
+              </div>
+            );
+          })()}
+
           {loadingTasks ? (
             <div className="flex items-center gap-2 py-4 text-xs font-bold text-[#6B5439]">
               <Loader2 className="w-4 h-4 animate-spin" />

@@ -119,6 +119,7 @@ function readInitialUrlHints(): {
       window.location.pathname,
       window.location.search
     );
+    const isStudentHomePath = /^\/student\/home\/?$/i.test(window.location.pathname);
     return {
       examCode: examCode?.trim() || undefined,
       studentCode: studentCode?.trim() || undefined,
@@ -126,7 +127,11 @@ function readInitialUrlHints(): {
       workbookDeepLink,
       isGuestMode,
       hasStudentEntryParams: Boolean(
-        workbookDeepLink || classCode?.trim() || examCode?.trim() || studentCode?.trim()
+        isStudentHomePath ||
+          workbookDeepLink ||
+          classCode?.trim() ||
+          examCode?.trim() ||
+          studentCode?.trim()
       ),
     };
   } catch {
@@ -180,9 +185,7 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
       ? 'workbook'
       : initialHints.isGuestMode
         ? 'practice'
-        : initialHints.hasStudentEntryParams
-          ? 'exam'
-          : 'home'
+        : 'home'
   );
   const [studentInitialTheoryGrade, setStudentInitialTheoryGrade] = useState<
     '10' | '11' | '12'
@@ -462,7 +465,15 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
       if (examCode) {
         setStudentExamCode(examCode);
       }
+      setStudentInitialPage('home');
       setRoute('student');
+      try {
+        if (!workbookDeepLink) {
+          window.history.replaceState({}, '', '/student/home');
+        }
+      } catch {
+        // ignore history errors in sandboxed iframes
+      }
     } catch (err) {
       pendingRoleRef.current = null;
       const msg = err instanceof Error ? err.message : String(err);
@@ -688,13 +699,19 @@ function AppShell({ onResolveThemeTeacherId }: AppShellProps) {
           setStudentExamCode(code);
           setStudentCodeHint(stuCode);
           setStudentClassCodeHint(clsCode);
-          setStudentInitialPage(
-            initialPage || (code || stuCode || clsCode ? 'exam' : 'home')
-          );
+          const nextPage = !initialPage || initialPage === 'exam' ? 'home' : initialPage;
+          setStudentInitialPage(nextPage);
           if (initialTheoryGrade) {
             setStudentInitialTheoryGrade(initialTheoryGrade);
           }
           setRoute('student');
+          try {
+            if (nextPage === 'home' && !workbookDeepLink) {
+              window.history.replaceState({}, '', '/student/home');
+            }
+          } catch {
+            // ignore history errors in sandboxed iframes
+          }
         }}
         onEnterGuestMode={() => {
           setIsGuestMode(true);

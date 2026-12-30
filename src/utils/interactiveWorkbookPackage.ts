@@ -8,6 +8,7 @@ import type {
   WorkbookInteractivePinType,
   WorkbookPdfPartAttemptMode,
   WorkbookQuestion,
+  WorkbookQuestionExplanation,
   WorkbookQuestionType,
 } from '../types';
 import { pinTypeToQuestionType, resolveQuestionXpConfig } from './questionXp';
@@ -344,14 +345,20 @@ export function buildInteractiveWorkbookPackageJson(params: {
   pins: WorkbookInteractivePin[];
   mode: WorkbookAssignmentMode;
   attemptMode: WorkbookPdfPartAttemptMode;
+  revision?: number;
+  explanations?: Record<string, WorkbookQuestionExplanation>;
 }): WorkbookInteractivePackageJson {
   return {
     schemaVersion: 1,
     partId: params.partId,
+    ...(typeof params.revision === 'number' && Number.isFinite(params.revision)
+      ? { revision: Math.max(1, Math.floor(params.revision)) }
+      : {}),
     title: params.title,
     ...(params.grade ? { grade: params.grade } : {}),
     ...(params.semester ? { semester: params.semester } : {}),
     ...(params.chapter ? { chapter: params.chapter } : {}),
+    ...(params.explanations ? { explanations: params.explanations } : {}),
     pdfMeta: params.pdfMeta,
     pins: params.pins,
     answerKey: buildInteractiveAnswerKeyMap(params.pins),
@@ -359,6 +366,34 @@ export function buildInteractiveWorkbookPackageJson(params: {
     attemptMode: params.attemptMode,
     updatedAtIso: new Date().toISOString(),
   };
+}
+
+export function clearWorkbookPartLocalCache(partId: string): number {
+  const cleanId = String(partId || '').trim();
+  if (!cleanId || typeof window === 'undefined' || !window.localStorage) return 0;
+  let removed = 0;
+  try {
+    const keysToDelete: string[] = [];
+    const suffix = `_${cleanId}`;
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (!k) continue;
+      if (
+        (k.startsWith('diem10_pdf_sub_v1_') && k.endsWith(suffix)) ||
+        (k.startsWith('diem10_wb_draft_') && k.includes(cleanId)) ||
+        (k.startsWith('diem10_wb_part_') && k.includes(cleanId))
+      ) {
+        keysToDelete.push(k);
+      }
+    }
+    keysToDelete.forEach((k) => {
+      window.localStorage.removeItem(k);
+      removed += 1;
+    });
+  } catch {
+    // Ignore storage access errors in restricted iframes
+  }
+  return removed;
 }
 
 export function parseInteractiveWorkbookPackageJson(
@@ -402,6 +437,14 @@ export function parseInteractiveWorkbookPackageJson(
         ...(typeof rec.answerVerified === 'boolean' ? { answerVerified: rec.answerVerified } : {}),
         ...(rec.answerDraft ? { answerDraft: String(rec.answerDraft) } : {}),
         ...(rec.unit ? { unit: String(rec.unit) } : {}),
+        ...(typeof rec.explanation === 'string' && rec.explanation.trim()
+          ? { explanation: rec.explanation.trim() }
+          : {}),
+        ...(rec.explanationDetail &&
+        typeof rec.explanationDetail === 'object' &&
+        typeof rec.explanationDetail.shortExplanation === 'string'
+          ? { explanationDetail: rec.explanationDetail }
+          : {}),
         ...(rec.xpConfig && typeof rec.xpConfig === 'object'
           ? { xpConfig: resolveQuestionXpConfig(pinTypeToQuestionType(type), rec.xpConfig) }
           : {}),
@@ -412,10 +455,22 @@ export function parseInteractiveWorkbookPackageJson(
   return {
     schemaVersion: 1,
     partId: String(parsed.partId || `part_${Date.now().toString(36)}`).trim(),
+    ...(typeof parsed.revision === 'number' && Number.isFinite(parsed.revision)
+      ? { revision: Math.max(1, Math.floor(parsed.revision)) }
+      : {}),
     title: String(parsed.title || 'Phiếu bài tập tương tác').trim(),
     ...(parsed.grade ? { grade: String(parsed.grade) } : {}),
     ...(parsed.semester ? { semester: String(parsed.semester) } : {}),
     ...(parsed.chapter ? { chapter: String(parsed.chapter) } : {}),
+    ...(parsed.explanations && typeof parsed.explanations === 'object'
+      ? { explanations: parsed.explanations }
+      : {}),
+    ...(Array.isArray(parsed.extractedQuestions)
+      ? { extractedQuestions: parsed.extractedQuestions }
+      : {}),
+    ...(parsed.questionImagesMap && typeof parsed.questionImagesMap === 'object'
+      ? { questionImagesMap: parsed.questionImagesMap }
+      : {}),
     pdfMeta: {
       ...(parsed.pdfMeta?.fileName ? { fileName: String(parsed.pdfMeta.fileName) } : {}),
       ...(parsed.pdfMeta?.pdfUrl ? { pdfUrl: String(parsed.pdfMeta.pdfUrl) } : {}),

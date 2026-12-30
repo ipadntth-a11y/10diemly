@@ -49,6 +49,7 @@ import {
   buildAnswerCsvFromQuestions,
   buildInteractiveAnswerKeyMap,
   buildInteractiveWorkbookPackageJson,
+  clearWorkbookPartLocalCache,
   formatPinAnswerKey,
   parseInteractiveAnswerCsv,
   parseInteractiveWorkbookPackageJson,
@@ -67,6 +68,10 @@ import {
 } from '../utils/workbookTargets';
 import { MultiClassTargetSelector } from './MultiClassTargetSelector';
 import { downloadTextFile } from '../utils/workbookImages';
+import {
+  buildWorkbookExplanationsMap,
+  toWorkbookExplanationInput,
+} from '../utils/workbookExplanation';
 import { buildWorkbookPdfPartDeepLink } from '../utils/workbookParser';
 import { InteractivePdfPageCanvas } from './InteractivePdfPageCanvas';
 import { StudentWorkbookPdfPartRunner } from './StudentWorkbookPdfPartRunner';
@@ -262,6 +267,21 @@ export function TeacherInteractiveWorkbookStudio({
   );
   const [assignId, setAssignId] = useState<string>(
     () => initialPart?.assignId || `assign_${Date.now().toString(36)}`
+  );
+  const [draftRevision, setDraftRevision] = useState<number>(
+    () => Number(initialPart?.revision || initialPart?.publishedSnapshot?.revision || 0)
+  );
+  const [publishedSnapshot, setPublishedSnapshot] = useState<WorkbookPdfPart['publishedSnapshot']>(
+    () =>
+      initialPart?.publishedSnapshot ||
+      (initialPart?.revision
+        ? {
+            revision: initialPart.revision,
+            publishedAtIso: new Date().toISOString(),
+            assignId: initialPart.assignId,
+            title: initialPart.title,
+          }
+        : undefined)
   );
   const [title, setTitle] = useState<string>(
     () => initialPart?.title || 'Vở Bài Tập Tương Tác Vật Lí · Phần 1'
@@ -770,12 +790,37 @@ export function TeacherInteractiveWorkbookStudio({
   };
 
   const handleExportPackageJson = () => {
+    const explanations = buildWorkbookExplanationsMap(
+      extractedQuestions
+        .filter((q) => !q.isNoteBlock)
+        .map((q) => toWorkbookExplanationInput(q))
+    );
+    pins.forEach((p) => {
+      if (!explanations[p.questionCode]) {
+        const pinType = pinTypeToQuestionType(p.type);
+        const mapped = buildWorkbookExplanationsMap([
+          {
+            id: p.questionCode,
+            type: pinType,
+            stem: '',
+            correctAnswer: p.answerKey ?? '',
+            unit: p.unit,
+          },
+        ]);
+        if (mapped[p.questionCode]) {
+          explanations[p.questionCode] = mapped[p.questionCode];
+        }
+      }
+    });
+    const nextExportRev = Math.max(draftRevision, publishedSnapshot?.revision || 0) + 1;
     const pkg = buildInteractiveWorkbookPackageJson({
       partId,
+      revision: nextExportRev,
       title: title.trim() || 'Vở Bài Tập Tương Tác Vật Lí',
       grade,
       semester,
       chapter,
+      explanations,
       pdfMeta: {
         ...(pdfFileName ? { fileName: pdfFileName } : {}),
         ...(pdfUrlInput.trim() ? { pdfUrl: pdfUrlInput.trim() } : {}),
@@ -789,12 +834,14 @@ export function TeacherInteractiveWorkbookStudio({
       mode,
       attemptMode,
     });
+    const clearedCount = clearWorkbookPartLocalCache(partId);
+    setDraftRevision(nextExportRev);
     const safeName = (partId || 'vo-tuong-tac').replace(/[^a-zA-Z0-9_-]/g, '_');
-    downloadTextFile(`${safeName}.json`, JSON.stringify(pkg, null, 2), 'application/json;charset=utf-8');
+    downloadTextFile(`${safeName}-r${nextExportRev}.json`, JSON.stringify(pkg, null, 2), 'application/json;charset=utf-8');
     setMobileMenuOpen(false);
     setNotice({
       type: 'success',
-      text: `Đã xuất gói JSON hoàn chỉnh (${pins.length} ô ghim, ${Object.keys(pkg.answerKey).length} đáp án).`,
+      text: `Đã xuất gói JSON bản r${nextExportRev} (${pins.length} ô ghim, ${Object.keys(pkg.answerKey).length} đáp án, ${Object.keys(explanations).length} giải thích${clearedCount > 0 ? `, đã xóa ${clearedCount} cache cũ` : ''}). Bản nháp vẫn mở để tiếp tục sửa!`,
     });
   };
 
@@ -806,7 +853,21 @@ export function TeacherInteractiveWorkbookStudio({
     try {
       const text = await file.text();
       const pkg = parseInteractiveWorkbookPackageJson(text);
+      clearWorkbookPartLocalCache(pkg.partId);
       setPartId(pkg.partId);
+      const importedRev = Number(pkg.revision || 0);
+      setDraftRevision(importedRev);
+      setPublishedSnapshot(
+        importedRev > 0
+          ? {
+              revision: importedRev,
+              publishedAtIso: pkg.updatedAtIso || new Date().toISOString(),
+              title: pkg.title,
+              questionCount: pkg.extractedQuestions?.length || 0,
+              pinCount: pkg.pins.length,
+            }
+          : undefined
+      );
       setTitle(pkg.title);
       if (pkg.grade) setGrade(pkg.grade);
       if (pkg.semester) setSemester(pkg.semester);
@@ -819,11 +880,24 @@ export function TeacherInteractiveWorkbookStudio({
       setPdfUrlInput(pkg.pdfMeta.pdfUrl || '');
       setLocalPdfDataUrl(pkg.pdfMeta.pdfDataUrl || '');
       setPins(pkg.pins);
+      if (Array.isArray(pkg.extractedQuestions) && pkg.extractedQuestions.length > 0) {
+        const paddedQs = ensureQuestionsOriginIds(pkg.extractedQuestions).map((q) =>
+          !q.isNoteBlock && q.type === 'TN'
+            ? { ...q, options: [0, 1, 2, 3].map((i) => q.options?.[i] ?? '') }
+            : q
+        );
+        const imgs = buildDocxImagesFromPart(paddedQs, pkg.questionImagesMap || {});
+        const synced = syncQuestionsAndImageMap(paddedQs, imgs);
+        setExtractedQuestions(synced.questions);
+        setDocxImages(synced.images);
+        setQuestionImagesMap(synced.imageMap);
+        setShowDocxImageMapper(synced.images.length > 0);
+      }
       setPairStartPage(1);
       setSelectedPinId(null);
       setNotice({
         type: 'success',
-        text: `Đã nhập gói "${pkg.title}" (${pkg.pins.length} ô ghim · ${pkg.pdfMeta.totalPages} trang).`,
+        text: `Đã nhập gói "${pkg.title}"${importedRev > 0 ? ` (bản r${importedRev})` : ''} (${pkg.pins.length} ô ghim · ${pkg.pdfMeta.totalPages} trang). Bản nháp mở để chỉnh sửa trực tiếp!`,
       });
     } catch (err) {
       setNotice({
@@ -847,14 +921,22 @@ export function TeacherInteractiveWorkbookStudio({
     try {
       const targetFields = buildTargetClassFields(selectedClassIds, classes);
       const nextAssignId = `assign_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      const nextRevision = Math.max(draftRevision, publishedSnapshot?.revision || 0) + 1;
       const dueIso = dueAtLocal ? new Date(dueAtLocal).toISOString() : undefined;
       const trimmedQuestionImagesMap = Object.keys(questionImagesMap).length > 0 ? questionImagesMap : undefined;
       const trimmedExtractedQuestions =
-        extractedQuestions.length > 0 ? extractedQuestions.slice(0, 120) : undefined;
+        extractedQuestions.length > 0
+          ? extractedQuestions.slice(0, 120).map((q) =>
+              !q.isNoteBlock && q.type === 'TN'
+                ? { ...q, options: [0, 1, 2, 3].map((i) => q.options?.[i] ?? '') }
+                : q
+            )
+          : undefined;
 
       const savedId = await saveWorkbookPdfPart({
         partId,
         assignId: nextAssignId,
+        revision: nextRevision,
         teacherId,
         grade: grade.trim() || '12',
         semester: semester.trim() || 'HK2',
@@ -880,18 +962,30 @@ export function TeacherInteractiveWorkbookStudio({
         ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
         isPublished: true,
       });
+      const clearedOld = clearWorkbookPartLocalCache(partId);
+      const clearedSaved = savedId !== partId ? clearWorkbookPartLocalCache(savedId) : 0;
       const link = buildWorkbookPdfPartDeepLink({ partId: savedId, assignId: nextAssignId });
       setPartId(savedId);
       setAssignId(nextAssignId);
+      setDraftRevision(nextRevision);
+      setPublishedSnapshot({
+        revision: nextRevision,
+        publishedAtIso: new Date().toISOString(),
+        assignId: nextAssignId,
+        title: title.trim() || 'Vở Bài Tập Tương Tác Vật Lí',
+        questionCount: trimmedExtractedQuestions?.length || 0,
+        pinCount: pins.length,
+      });
       setSavedShareLink(link);
       onPartSaved?.(savedId);
       const targetLabel =
         targetFields.targetClassNames && targetFields.targetClassNames.length > 0
           ? `lớp ${targetFields.targetClassNames.join(', ')}`
           : 'tất cả HS có link';
+      const totalCleared = clearedOld + clearedSaved;
       setNotice({
         type: 'success',
-        text: `Đã lưu & phát hành bài (${pins.length} ô ghim · mã giao ${nextAssignId}) cho ${targetLabel}!`,
+        text: `Đã xuất bản r${nextRevision} (${pins.length} ô ghim · mã giao ${nextAssignId}) cho ${targetLabel}${totalCleared > 0 ? ` · đã xóa ${totalCleared} cache cũ` : ''}. Bản nháp vẫn chỉnh sửa tự do!`,
       });
     } catch (err) {
       setNotice({
@@ -908,15 +1002,27 @@ export function TeacherInteractiveWorkbookStudio({
     [extractedQuestions, docxImages]
   );
 
-  const previewQuestions = liveSyncedPreview.questions;
+  // Always preserve 4 TN option slots in live draftState so empty options remain editable/visible
+  const previewQuestions = useMemo(
+    () =>
+      liveSyncedPreview.questions.map((q) =>
+        !q.isNoteBlock && q.type === 'TN'
+          ? { ...q, options: [0, 1, 2, 3].map((i) => q.options?.[i] ?? '') }
+          : q
+      ),
+    [liveSyncedPreview.questions]
+  );
 
-  const previewPart = useMemo<WorkbookPdfPart>(() => {
+  // Live draftState snapshot (never locked by publishedSnapshot)
+  const draftStatePart = useMemo<WorkbookPdfPart>(() => {
     const targetFields = buildTargetClassFields(selectedClassIds, classes);
     const dueIso = dueAtLocal ? new Date(dueAtLocal).toISOString() : undefined;
     const liveImageMap = { ...questionImagesMap, ...liveSyncedPreview.imageMap };
     return {
       partId,
       assignId,
+      revision: Math.max(1, draftRevision),
+      ...(publishedSnapshot ? { publishedSnapshot } : {}),
       teacherId: 'preview_teacher',
       grade: grade.trim() || '12',
       semester: semester.trim() || 'HK2',
@@ -946,6 +1052,8 @@ export function TeacherInteractiveWorkbookStudio({
   }, [
     partId,
     assignId,
+    draftRevision,
+    publishedSnapshot,
     grade,
     semester,
     chapter,
@@ -1342,6 +1450,15 @@ export function TeacherInteractiveWorkbookStudio({
                 {mode === 'assessment' ? 'Kiểm tra' : 'Luyện tập'} /{' '}
                 {attemptMode === 'once' ? '1 lượt khóa' : 'Nhiều lần'}
               </span>
+              <span aria-hidden="true">·</span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-extrabold text-[10px]">
+                Nháp r{Math.max(1, draftRevision + (publishedSnapshot ? 1 : 0))} (luôn sửa được)
+              </span>
+              {publishedSnapshot && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-300 text-emerald-800 font-extrabold text-[10px]">
+                  Đã xuất r{publishedSnapshot.revision}
+                </span>
+              )}
             </div>
           </div>
 
@@ -1372,6 +1489,8 @@ export function TeacherInteractiveWorkbookStudio({
                 if (val === '__new__') {
                   setPartId(`part_${Date.now().toString(36)}`);
                   setAssignId(`assign_${Date.now().toString(36)}`);
+                  setDraftRevision(0);
+                  setPublishedSnapshot(undefined);
                   setTitle('Vở Bài Tập Tương Tác Vật Lí · Phần mới');
                   setPins([]);
                   setExtractedQuestions([]);
@@ -1390,6 +1509,19 @@ export function TeacherInteractiveWorkbookStudio({
                 if (found) {
                   setPartId(found.partId);
                   setAssignId(found.assignId || `assign_${Date.now().toString(36)}`);
+                  const rev = Number(found.revision || found.publishedSnapshot?.revision || 0);
+                  setDraftRevision(rev);
+                  setPublishedSnapshot(
+                    found.publishedSnapshot ||
+                      (rev > 0
+                        ? {
+                            revision: rev,
+                            publishedAtIso: new Date().toISOString(),
+                            assignId: found.assignId,
+                            title: found.title,
+                          }
+                        : undefined)
+                  );
                   setTitle(found.title);
                   setGrade(found.grade || '12');
                   setSemester(found.semester || 'HK2');
@@ -2246,25 +2378,27 @@ export function TeacherInteractiveWorkbookStudio({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3 bg-[#7B110D] text-[#FFFDF5] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
-                <Eye className="w-4 h-4 text-[#FDE68A]" />
-                <span>Chế độ Xem thử góc nhìn Học sinh (Chỉ xem · Không ghi DB)</span>
+              <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-extrabold">
+                <Eye className="w-4 h-4 text-[#FDE68A] shrink-0" />
+                <span>Xem thử góc nhìn Học sinh · Đọc trực tiếp bản nháp (Có thể sửa · Không khóa · Không ghi DB)</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowStudentPreview(false)}
-                className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-extrabold cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-extrabold cursor-pointer whitespace-nowrap"
               >
                 Đóng xem thử
               </button>
             </div>
             <div className="p-3 sm:p-5">
               <StudentWorkbookPdfPartRunner
-                part={previewPart}
+                part={draftStatePart}
                 linkedQuestions={previewQuestions}
-                studentKey={`preview_${teacherId}`}
+                studentKey={`preview_${teacherId}_${draftStatePart.partId}`}
                 studentName="Học sinh xem thử"
                 isTeacherPreview={true}
+                isPreviewEditable={true}
+                onUpdateDraftQuestion={handleUpdateExtractedQuestion}
                 onBackToWorkbookBank={() => setShowStudentPreview(false)}
               />
             </div>

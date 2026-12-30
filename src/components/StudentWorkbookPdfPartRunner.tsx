@@ -101,6 +101,8 @@ interface StudentWorkbookPdfPartRunnerProps {
   boundTeacherId?: string | null;
   isGuestMode?: boolean;
   isTeacherPreview?: boolean;
+  isPreviewEditable?: boolean;
+  onUpdateDraftQuestion?: (globalIndex: number, patch: Partial<WorkbookQuestion>) => void;
   rewardState?: StudentRewardState;
   onWorkbookXpAwarded?: (nextState: StudentRewardState) => void;
   onWrongQuestionsEnqueued?: (questionCodes: string[]) => void;
@@ -147,6 +149,8 @@ export function StudentWorkbookPdfPartRunner({
   boundTeacherId,
   isGuestMode = false,
   isTeacherPreview = false,
+  isPreviewEditable = false,
+  onUpdateDraftQuestion,
   rewardState,
   onWorkbookXpAwarded,
   onWrongQuestionsEnqueued,
@@ -249,7 +253,10 @@ export function StudentWorkbookPdfPartRunner({
   const hideSingleGradeButton = part.attemptMode === 'once' || part.mode === 'assessment';
 
   const isLocked =
-    part.attemptMode === 'once' && submission?.status === 'submitted';
+    !isPreviewEditable &&
+    !isTeacherPreview &&
+    part.attemptMode === 'once' &&
+    submission?.status === 'submitted';
   const canRevealCorrectness =
     part.mode === 'practice' || submission?.status === 'submitted';
 
@@ -306,13 +313,26 @@ export function StudentWorkbookPdfPartRunner({
     let active = true;
     async function load() {
       setLoading(true);
-      const localSub = isTeacherPreview ? null : loadLocalPdfSubmission(studentKey, part.partId);
+      const currentPartRev = Number(part.revision || 0);
+      let localSub =
+        isTeacherPreview || isPreviewEditable
+          ? null
+          : loadLocalPdfSubmission(studentKey, part.partId);
+      if (localSub && currentPartRev > 0 && Number(localSub.partRevision || 0) < currentPartRev) {
+        try {
+          localStorage.removeItem(`${LOCAL_PDF_SUB_PREFIX}${studentKey}_${part.partId}`);
+        } catch {
+          // ignore
+        }
+        localSub = null;
+      }
       let resolved: WorkbookPdfSubmission | null = localSub;
 
       if (
         studentUid &&
         !isGuestMode &&
         !isTeacherPreview &&
+        !isPreviewEditable &&
         part.teacherId &&
         part.teacherId !== 'local_json'
       ) {
@@ -320,7 +340,10 @@ export function StudentWorkbookPdfPartRunner({
           const cloudSub = await loadStudentPdfSubmission(studentUid, part.partId);
           if (cloudSub) {
             resolved = cloudSub;
-            saveLocalPdfSubmission(studentKey, part.partId, cloudSub);
+            saveLocalPdfSubmission(studentKey, part.partId, {
+              ...cloudSub,
+              ...(currentPartRev > 0 ? { partRevision: currentPartRev } : {}),
+            });
           }
         } catch (err) {
           console.warn('Could not load cloud PDF part submission:', err);
@@ -352,7 +375,16 @@ export function StudentWorkbookPdfPartRunner({
     return () => {
       active = false;
     };
-  }, [part.partId, part.teacherId, studentUid, studentKey, isGuestMode, isTeacherPreview]);
+  }, [
+    part.partId,
+    part.revision,
+    part.teacherId,
+    studentUid,
+    studentKey,
+    isGuestMode,
+    isTeacherPreview,
+    isPreviewEditable,
+  ]);
 
   // Track visibility transitions for conduct monitoring (strictly skipped in Teacher Preview or after locked)
   useEffect(() => {
@@ -778,6 +810,7 @@ export function StudentWorkbookPdfPartRunner({
           ...(submittedAtIso ? { submittedAtIso } : {}),
           ...(nextAttempts.length > 0 ? { attempts: nextAttempts } : {}),
           attemptCount: nextAttempts.length,
+          ...(part.revision ? { partRevision: part.revision } : {}),
           ...(typeof firstAttemptAccuracyPct === 'number' ? { firstAttemptAccuracyPct } : {}),
           ...(typeof latestAttemptAccuracyPct === 'number' ? { latestAttemptAccuracyPct } : {}),
         };
@@ -814,7 +847,10 @@ export function StudentWorkbookPdfPartRunner({
             workImageUrls,
             submittedAtIso,
           });
-          saveLocalPdfSubmission(studentKey, part.partId, savedResult);
+          saveLocalPdfSubmission(studentKey, part.partId, {
+            ...savedResult,
+            ...(part.revision ? { partRevision: part.revision } : {}),
+          });
         }
 
         setAnswersMap(nextAnswers);
@@ -1255,7 +1291,7 @@ export function StudentWorkbookPdfPartRunner({
 
       {/* Part Header Bar (Tết or Default, clean flex-wrap gap-2 min-w-0, no right overflow) */}
       <div
-        className={`rounded-2xl px-4 py-3.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+        className={`rounded-2xl px-4 py-3.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3 overflow-x-clip ${
           isTet
             ? 'tet-workbook-header text-[#FFF9E8]'
             : 'bg-[#FFFDF7]/95 border border-[#C7D7F5]'
@@ -1270,22 +1306,22 @@ export function StudentWorkbookPdfPartRunner({
             <button
               type="button"
               onClick={onBackToWorkbookBank}
-              className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg normal-case cursor-pointer ${
+              className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg normal-case cursor-pointer whitespace-nowrap shrink-0 ${
                 isTet
                   ? 'bg-[#FFF7DF]/15 hover:bg-[#FFF7DF]/25 text-[#FFF9E8] border border-[#F5C560]/40'
                   : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
               }`}
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               <span>Về Vở 491 câu</span>
             </button>
-            <span aria-hidden="true">·</span>
-            <span className="truncate">
+            <span aria-hidden="true" className="shrink-0">·</span>
+            <span className="truncate min-w-0">
               Lớp {part.grade} · {part.semester} · {part.chapter}
             </span>
           </div>
           <h2
-            className={`text-base sm:text-lg font-extrabold leading-snug ${
+            className={`text-base sm:text-lg font-extrabold leading-snug break-words ${
               isTet ? 'text-[#FFFDF5]' : 'text-[#162B4D]'
             }`}
           >
@@ -1636,7 +1672,9 @@ export function StudentWorkbookPdfPartRunner({
                   pdfHandle={pdfHandle}
                   fallbackPdfUrl={embedUrl}
                   pins={pins}
-                  role="student"
+                  role={isPreviewEditable && onUpdateDraftQuestion ? 'teacher' : 'student'}
+                  showInlineQuestionEditor={Boolean(isPreviewEditable && onUpdateDraftQuestion)}
+                  onUpdateExtractedQuestion={isPreviewEditable ? onUpdateDraftQuestion : undefined}
                   studentAnswers={answersMap}
                   partAnswerKey={part.answerKey}
                   isLocked={isLocked}
@@ -1765,7 +1803,9 @@ export function StudentWorkbookPdfPartRunner({
                   pdfHandle={pdfHandle}
                   fallbackPdfUrl={embedUrl}
                   pins={pins}
-                  role="student"
+                  role={isPreviewEditable && onUpdateDraftQuestion ? 'teacher' : 'student'}
+                  showInlineQuestionEditor={Boolean(isPreviewEditable && onUpdateDraftQuestion)}
+                  onUpdateExtractedQuestion={isPreviewEditable ? onUpdateDraftQuestion : undefined}
                   studentAnswers={answersMap}
                   partAnswerKey={part.answerKey}
                   isLocked={isLocked}

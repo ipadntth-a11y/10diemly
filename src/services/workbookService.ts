@@ -794,11 +794,29 @@ export async function saveWorkbookPdfPart(part: WorkbookPdfPart): Promise<string
   try {
     const ref = doc(db, PDF_PARTS_COLLECTION, partId);
     const snap = await getDoc(ref);
+    const existingRevision = snap.exists() ? Number(snap.data().revision || 0) : 0;
+    const requestedRevision = Number(part.revision || 0);
+    const nextRevision =
+      requestedRevision > existingRevision
+        ? Math.floor(requestedRevision)
+        : Math.max(0, Math.floor(existingRevision)) + 1;
+    const publishedAtIso = new Date().toISOString();
+    const publishedSnapshot = {
+      revision: nextRevision,
+      publishedAtIso,
+      assignId: resolvedAssignId,
+      title: part.title.trim().slice(0, 220),
+      questionCount: compactExtractedQuestions.length,
+      pinCount: part.pins ? part.pins.length : 0,
+    };
+
     const payload = stripUndefined({
       partId,
       teacherId: part.teacherId,
       ...(part.bookId ? { bookId: sanitizeId(part.bookId, DEFAULT_WORKBOOK_BOOK_ID) } : {}),
       assignId: resolvedAssignId,
+      revision: nextRevision,
+      publishedSnapshot,
       grade: (part.grade || '12').trim().slice(0, 20) || '12',
       semester: (part.semester || 'HK2').trim().slice(0, 20) || 'HK2',
       chapter: (part.chapter || 'Chương 3 · Từ trường').trim().slice(0, 120),

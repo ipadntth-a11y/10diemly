@@ -25,6 +25,10 @@ import {
   type WorkbookResponseInput,
 } from '../utils/workbookGrading';
 import {
+  formatExplanationSummary,
+  resolveQuestionExplanation,
+} from '../utils/workbookExplanation';
+import {
   questionReferencesFigure,
   resolveWorkbookQuestionImages,
 } from '../utils/workbookImages';
@@ -153,19 +157,8 @@ export function formatWorkbookCorrectAnswer(question: WorkbookQuestion): string 
 }
 
 export function getWorkbookShortReason(question: WorkbookQuestion): string {
-  const cleanExp = question.explanation?.replace(/\s+/g, ' ').trim();
-  if (cleanExp) {
-    return cleanExp;
-  }
-  const { effectiveType } = resolveEffectiveWorkbookQuestion(question);
-  const topicText = question.topic?.trim() || question.lesson;
-  if (effectiveType === 'TN') {
-    return `Đối chiếu bảng đáp án chuẩn (${topicText}).`;
-  }
-  if (effectiveType === 'DS') {
-    return `Kiểm tra từng mệnh đề Đúng/Sai theo kiến thức ${topicText}.`;
-  }
-  return `Áp dụng công thức trọng tâm mục ${topicText} và làm tròn đúng yêu cầu đề.`;
+  const detail = resolveQuestionExplanation(question);
+  return formatExplanationSummary(detail);
 }
 
 export function WorkbookQuestionCard({
@@ -235,7 +228,8 @@ export function WorkbookQuestionCard({
   const isUnansweredAtSubmit = showComparisonFeedback && !savedRecord;
 
   const formattedCorrect = formatWorkbookCorrectAnswer(question);
-  const shortReason = getWorkbookShortReason(question);
+  const structuredExplanation = resolveQuestionExplanation(question);
+  const shortReason = structuredExplanation.shortExplanation;
 
   const cardBorderCls = showResultBadge
     ? isCorrect
@@ -411,15 +405,17 @@ export function WorkbookQuestionCard({
       {effectiveType === 'TN' && (
         <div className="space-y-1.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {resolvedQ.options.map((opt, idx) => {
-              const letter =
-                ['A', 'B', 'C', 'D'][idx] || opt.trim()[0]?.toUpperCase() || 'A';
+            {(['A', 'B', 'C', 'D'] as const).map((letter, idx) => {
+              const rawOpt = resolvedQ.options[idx] ?? '';
+              const cleanOptText = rawOpt.replace(/^[A-D][.)]\s*/i, '');
+              const isEmptyOpt = !cleanOptText.trim();
               const isSelected = (draft?.selectedOption || '') === letter;
               const isKeyOption =
                 correctKeySet !== 'PENDING' && correctKeySet.includes(letter);
 
-              let optCls =
-                'border-[#DFD2BA] bg-[#FFFDF9] hover:border-[#1D4ED8] text-[#162B4D]';
+              let optCls = isEmptyOpt
+                ? 'border-dashed border-[#D6C7AC] bg-[#FFFDF9] hover:border-[#1D4ED8] text-[#162B4D]'
+                : 'border-[#DFD2BA] bg-[#FFFDF9] hover:border-[#1D4ED8] text-[#162B4D]';
               if (showResultBadge && isSelected) {
                 optCls = isCorrect
                   ? 'border-emerald-600 bg-emerald-50 text-emerald-950 font-semibold'
@@ -455,8 +451,14 @@ export function WorkbookQuestionCard({
                   >
                     {letter}
                   </span>
-                  <span className="flex-1">
-                    <MathText text={opt.replace(/^[A-D]\.\s*/i, '')} />
+                  <span className="flex-1 min-w-0 break-words">
+                    {isEmptyOpt ? (
+                      <span className="italic text-[#8A7557]">
+                        (Xem phương án {letter} trên phiếu đề)
+                      </span>
+                    ) : (
+                      <MathText text={cleanOptText} />
+                    )}
                   </span>
                 </button>
               );
@@ -674,10 +676,10 @@ export function WorkbookQuestionCard({
         </div>
       )}
 
-      {/* Inline Single-Attempt Comparison Feedback: Badge + Correct Answer + 1-Line Reason */}
+      {/* Inline Single-Attempt Comparison Feedback: Badge + Correct Answer + Structured Lý do (strictly after grading/submission) */}
       {showResultBadge && (
         <div
-          className={`rounded-lg px-2.5 py-2 border text-[11px] sm:text-xs space-y-0.5 ${
+          className={`rounded-lg px-2.5 py-2 border text-[11px] sm:text-xs space-y-1 ${
             isCorrect
               ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
               : isPartial
@@ -694,10 +696,22 @@ export function WorkbookQuestionCard({
                 <MathText text={formattedCorrect} inline />
               </span>
             </span>
+            {structuredExplanation.formulaOrRule && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-white/80 border border-current/15 text-[10px] font-bold text-[#19325A]">
+                <MathText text={structuredExplanation.formulaOrRule} inline />
+              </span>
+            )}
           </div>
-          <div className="text-[11px] font-medium opacity-90 truncate" title={shortReason}>
-            Lý do: <MathText text={shortReason} />
+          <div className="text-[11px] font-medium leading-relaxed break-words">
+            <span className="font-bold">Lý do: </span>
+            <MathText text={shortReason} />
           </div>
+          {structuredExplanation.commonTrap && (
+            <div className="text-[11px] leading-relaxed text-[#7C2D12] bg-white/60 rounded px-2 py-1 border border-amber-200/70 break-words">
+              <span className="font-bold">Bẫy hay sai: </span>
+              <MathText text={structuredExplanation.commonTrap} />
+            </div>
+          )}
         </div>
       )}
 

@@ -605,6 +605,12 @@ export interface QuestionXpConfig {
   awardOnPartialDs?: boolean;
 }
 
+export interface WorkbookQuestionExplanation {
+  formulaOrRule: string;
+  shortExplanation: string;
+  commonTrap: string;
+}
+
 export interface WorkbookQuestion {
   id: string;
   originId?: string;
@@ -628,6 +634,7 @@ export interface WorkbookQuestion {
   tolerance?: number;
   unit?: string;
   explanation?: string;
+  explanationDetail?: WorkbookQuestionExplanation;
   points: number;
   xpConfig?: Partial<QuestionXpConfig>;
   isNoteBlock?: boolean;
@@ -844,6 +851,8 @@ export interface WorkbookInteractivePin {
   answerVerified?: boolean;
   answerDraft?: string;
   unit?: string;
+  explanation?: string;
+  explanationDetail?: WorkbookQuestionExplanation;
 }
 
 export interface WorkbookInteractivePdfMeta {
@@ -854,10 +863,20 @@ export interface WorkbookInteractivePdfMeta {
   pageAspectRatio?: number;
 }
 
+export interface WorkbookPublishedSnapshot {
+  revision: number;
+  publishedAtIso: string;
+  assignId?: string;
+  title?: string;
+  questionCount?: number;
+  pinCount?: number;
+}
+
 export interface WorkbookInteractivePackageJson {
   schemaVersion: 1;
   partId: string;
   assignId?: string;
+  revision?: number;
   title: string;
   grade?: string;
   semester?: string;
@@ -866,6 +885,7 @@ export interface WorkbookInteractivePackageJson {
   sourceFileType?: 'pdf' | 'docx';
   questionImagesMap?: Record<string, string>;
   extractedQuestions?: WorkbookQuestion[];
+  explanations?: Record<string, WorkbookQuestionExplanation>;
   pdfMeta: WorkbookInteractivePdfMeta;
   pins: WorkbookInteractivePin[];
   answerKey: Record<string, string | boolean[]>;
@@ -879,6 +899,8 @@ export interface WorkbookPdfPart {
   teacherId: string;
   bookId?: string;
   assignId?: string;
+  revision?: number;
+  publishedSnapshot?: WorkbookPublishedSnapshot;
   grade: string;
   semester: string;
   chapter: string;
@@ -918,6 +940,7 @@ export interface WorkbookPdfSubmission {
   classJoinCode?: string;
   partTitle?: string;
   assignmentId?: string;
+  partRevision?: number;
   mode: WorkbookAssignmentMode;
   attemptMode: WorkbookPdfPartAttemptMode;
   status: WorkbookPdfSubmissionStatus;

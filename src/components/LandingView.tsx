@@ -63,7 +63,6 @@ export function LandingView({
   const { effectiveTheme, themeMeta, examCountdown } = useAppTheme();
   const [teacherEmailInput, setTeacherEmailInput] = useState('');
   const [classCodeInput, setClassCodeInput] = useState('');
-  const [examCodeInput, setExamCodeInput] = useState('');
   const [studentCodeInput, setStudentCodeInput] = useState('');
   const [guestCodeError, setGuestCodeError] = useState<string | null>(null);
   const [activeGrade, setActiveGrade] = useState<(typeof GRADE_TABS)[number]['id']>('12');
@@ -90,19 +89,20 @@ export function LandingView({
     setGuestCodeError(null);
     if (user && userRole === 'student') {
       onEnterStudentMode(
-        examCodeInput.trim() || undefined,
+        undefined,
         studentCodeInput.trim() || undefined,
-        classCodeInput.trim() || undefined
+        classCodeInput.trim() || undefined,
+        'home'
       );
       return;
     }
-    await onStudentSignIn(examCodeInput.trim() || undefined);
+    await onStudentSignIn();
   };
 
   const handleGuestExamEntry = () => {
     if (user && userRole === 'teacher') {
       onEnterStudentMode(
-        examCodeInput.trim() || undefined,
+        undefined,
         undefined,
         classCodeInput.trim() || undefined,
         'home'
@@ -119,10 +119,10 @@ export function LandingView({
     }
     setGuestCodeError(null);
     onEnterStudentMode(
-      examCodeInput.trim() || undefined,
+      undefined,
       cleanStuCode || undefined,
       cleanClassCode || undefined,
-      'exam'
+      'home'
     );
   };
 
@@ -299,7 +299,7 @@ export function LandingView({
               type="button"
               onClick={() =>
                 onEnterStudentMode(
-                  examCodeInput.trim() || undefined,
+                  undefined,
                   studentCodeInput.trim() || undefined,
                   classCodeInput.trim() || undefined,
                   'theory',
@@ -315,7 +315,7 @@ export function LandingView({
               type="button"
               onClick={() =>
                 onEnterStudentMode(
-                  examCodeInput.trim() || undefined,
+                  undefined,
                   studentCodeInput.trim() || undefined,
                   classCodeInput.trim() || undefined,
                   'lab'
@@ -330,7 +330,7 @@ export function LandingView({
               type="button"
               onClick={() =>
                 onEnterStudentMode(
-                  examCodeInput.trim() || undefined,
+                  undefined,
                   studentCodeInput.trim() || undefined,
                   classCodeInput.trim() || undefined,
                   'home'
@@ -399,7 +399,7 @@ export function LandingView({
                 type="button"
                 onClick={() =>
                   onEnterStudentMode(
-                    examCodeInput.trim() || undefined,
+                    undefined,
                     studentCodeInput.trim() || undefined,
                     classCodeInput.trim() || undefined,
                     'home'
@@ -415,7 +415,7 @@ export function LandingView({
                 type="button"
                 onClick={() =>
                   onEnterStudentMode(
-                    examCodeInput.trim() || undefined,
+                    undefined,
                     studentCodeInput.trim() || undefined,
                     classCodeInput.trim() || undefined,
                     'lab'
@@ -494,7 +494,7 @@ export function LandingView({
               type="button"
               onClick={() =>
                 onEnterStudentMode(
-                  examCodeInput.trim() || undefined,
+                  undefined,
                   studentCodeInput.trim() || undefined,
                   classCodeInput.trim() || undefined,
                   'theory',
@@ -523,7 +523,7 @@ export function LandingView({
                 type="button"
                 onClick={() =>
                   onEnterStudentMode(
-                    examCodeInput.trim() || undefined,
+                    undefined,
                     studentCodeInput.trim() || undefined,
                     classCodeInput.trim() || undefined,
                     topic.targetPage,
@@ -577,7 +577,7 @@ export function LandingView({
                     type="button"
                     onClick={() =>
                       onEnterStudentMode(
-                        examCodeInput.trim() || undefined,
+                        undefined,
                         studentCodeInput.trim() || undefined,
                         classCodeInput.trim() || undefined,
                         'lab'
@@ -637,7 +637,7 @@ export function LandingView({
                     type="button"
                     onClick={() =>
                       onEnterStudentMode(
-                        examCodeInput.trim() || undefined,
+                        undefined,
                         studentCodeInput.trim() || undefined,
                         classCodeInput.trim() || undefined,
                         'home'
@@ -789,7 +789,7 @@ export function LandingView({
                       Học sinh
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Vào lớp làm bài kiểm tra, ôn lí thuyết &amp; tích lũy XP
+                      Vào trang chủ tài khoản, xem bài tập được giao, hạn nộp &amp; XP
                     </p>
                   </div>
                 </div>
@@ -830,49 +830,30 @@ export function LandingView({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(!user || userRole !== 'teacher') && (
                     <div>
                       <label
-                        htmlFor="exam-code-entry"
+                        htmlFor="student-code-entry"
                         className="block text-xs font-medium text-slate-700 mb-1.5"
                       >
-                        Mã đề kiểm tra (tuỳ chọn)
+                        Hoặc Mã học sinh
                       </label>
-                      <input
-                        id="exam-code-entry"
-                        type="text"
-                        value={examCodeInput}
-                        onChange={(e) => setExamCodeInput(e.target.value)}
-                        placeholder="Ví dụ: VL12HK1"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
-                      />
-                    </div>
-
-                    {(!user || userRole !== 'teacher') && (
-                      <div>
-                        <label
-                          htmlFor="student-code-entry"
-                          className="block text-xs font-medium text-slate-700 mb-1.5"
-                        >
-                          Hoặc Mã học sinh
-                        </label>
-                        <div className="relative">
-                          <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            id="student-code-entry"
-                            type="text"
-                            value={studentCodeInput}
-                            onChange={(e) => {
-                              setStudentCodeInput(e.target.value);
-                              if (guestCodeError) setGuestCodeError(null);
-                            }}
-                            placeholder="VD: HS1201"
-                            className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
-                          />
-                        </div>
+                      <div className="relative">
+                        <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          id="student-code-entry"
+                          type="text"
+                          value={studentCodeInput}
+                          onChange={(e) => {
+                            setStudentCodeInput(e.target.value);
+                            if (guestCodeError) setGuestCodeError(null);
+                          }}
+                          placeholder="VD: HS1201"
+                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
+                        />
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
 
                   {guestCodeError && (
                     <p className="text-xs text-[#B91C1C] font-medium">{guestCodeError}</p>
@@ -892,14 +873,14 @@ export function LandingView({
                       form="student-login-form"
                       className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#FF8A00] to-[#FF5500] text-white text-sm font-bold hover:brightness-105 transition-all cursor-pointer shadow-sm"
                     >
-                      <span>Vào lớp &amp; không gian học tập</span>
+                      <span>Vào trang chủ tài khoản</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
                     <div className="flex items-center justify-between gap-2 pt-1">
                       <button
                         type="button"
                         disabled={authLoading}
-                        onClick={() => onStudentSignIn(examCodeInput.trim() || undefined)}
+                        onClick={() => onStudentSignIn()}
                         className="text-xs font-semibold text-[#5B21B6] hover:underline cursor-pointer"
                       >
                         Đổi tài khoản học sinh
@@ -924,7 +905,7 @@ export function LandingView({
                       <span>
                         {user && userRole === 'teacher'
                           ? 'Xem thử không gian Học sinh'
-                          : 'Vào lớp & chọn tên để làm bài'}
+                          : 'Vào trang chủ tài khoản'}
                       </span>
                       <ArrowRight className="w-4 h-4" />
                     </button>

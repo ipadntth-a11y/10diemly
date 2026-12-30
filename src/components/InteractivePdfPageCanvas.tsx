@@ -497,27 +497,35 @@ export function InteractivePdfPageCanvas({
                               typeof q.answerKey === 'string' && /^[A-D]$/i.test(q.answerKey.trim())
                                 ? q.answerKey.trim().toUpperCase()
                                 : 'A';
-                            if (!q.options || q.options.length === 0) {
-                              nextPatch.options =
-                                q.subQuestions && q.subQuestions.length > 0
-                                  ? q.subQuestions.map((sq) => sq.text)
-                                  : ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'];
+                            if (!q.options || q.options.length < 4) {
+                              const baseOpts =
+                                q.options && q.options.length > 0
+                                  ? q.options
+                                  : q.subQuestions && q.subQuestions.length > 0
+                                    ? q.subQuestions.map((sq) => sq.text)
+                                    : [];
+                              nextPatch.options = [0, 1, 2, 3].map((i) => baseOpts[i] ?? '');
                             }
                           } else if (val === 'DS') {
                             nextPatch.answerKey = Array.isArray(q.answerKey)
                               ? q.answerKey
                               : [true, false, true, false];
-                            if (!q.subQuestions || q.subQuestions.length === 0) {
-                              nextPatch.subQuestions =
-                                q.options && q.options.length >= 2
-                                  ? q.options.slice(0, 4).map((txt, sIdx) => ({
-                                      id: (['a', 'b', 'c', 'd'] as const)[sIdx],
-                                      text: txt.replace(/^[A-D][.)]\s*/, ''),
-                                    }))
-                                  : (['a', 'b', 'c', 'd'] as const).map((id) => ({
-                                      id,
-                                      text: `Mệnh đề ${id}`,
-                                    }));
+                            if (!q.subQuestions || q.subQuestions.length < 4) {
+                              const baseSubs =
+                                q.subQuestions && q.subQuestions.length > 0
+                                  ? q.subQuestions
+                                  : q.options && q.options.length > 0
+                                    ? q.options.slice(0, 4).map((txt, sIdx) => ({
+                                        id: (['a', 'b', 'c', 'd'] as const)[sIdx],
+                                        text: txt.replace(/^[A-D][.)]\s*/, ''),
+                                      }))
+                                    : [];
+                              nextPatch.subQuestions = (['a', 'b', 'c', 'd'] as const).map(
+                                (id, sIdx) => ({
+                                  id,
+                                  text: baseSubs[sIdx]?.text ?? '',
+                                })
+                              );
                             }
                           } else {
                             nextPatch.answerKey =
@@ -778,10 +786,22 @@ export function InteractivePdfPageCanvas({
                     </div>
                   )}
 
-                  {/* Question Prompt */}
-                  <div className="text-xs sm:text-[13px] leading-relaxed text-[#162B4D] font-medium">
-                    <MathText text={isNote ? q.prompt : resolvedQ.displayPrompt} />
-                  </div>
+                  {/* Question Prompt (editable directly in Teacher Draft/Preview) */}
+                  {isInlineEditable ? (
+                    <textarea
+                      rows={isNote ? 2 : 2}
+                      value={q.prompt}
+                      onChange={(e) =>
+                        onUpdateExtractedQuestion?.(globalIndex, { prompt: e.target.value })
+                      }
+                      placeholder={isNote ? 'Nhập nội dung ghi chú / dẫn đề...' : `Nhập đề bài cho ${q.id}...`}
+                      className="w-full rounded-lg border border-[#D8C5A2] bg-white/95 px-2.5 py-1.5 text-xs sm:text-[13px] leading-relaxed text-[#162B4D] font-medium focus:outline-none focus:ring-2 focus:ring-indigo-300 resize-y"
+                    />
+                  ) : (
+                    <div className="text-xs sm:text-[13px] leading-relaxed text-[#162B4D] font-medium">
+                      <MathText text={isNote ? q.prompt : resolvedQ.displayPrompt} />
+                    </div>
+                  )}
 
                   {/* Illustration Image (compact max-h-44 object-contain) */}
                   {imgSrc && (
@@ -807,40 +827,83 @@ export function InteractivePdfPageCanvas({
                     </div>
                   )}
 
-                  {/* MCQ Options (click to set correct answer in Teacher Preview) */}
-                  {!isNote && effectiveType === 'TN' && resolvedQ.options.length > 0 && (
+                  {/* MCQ Options — always keep all 4 slots A/B/C/D visible even when empty */}
+                  {!isNote && effectiveType === 'TN' && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-[#3B2F23]">
-                      {resolvedQ.options.slice(0, 4).map((opt, optIdx) => {
-                        const letter = String.fromCharCode(65 + optIdx);
+                      {(['A', 'B', 'C', 'D'] as const).map((letter, optIdx) => {
+                        const rawOpt = resolvedQ.options[optIdx] ?? '';
+                        const cleanOptText = rawOpt.replace(/^[A-D][.)]\s*/i, '');
+                        const isEmptyOpt = !cleanOptText.trim();
                         const isCorrectOpt = isInlineEditable && tnAnswer === letter;
+                        if (isInlineEditable) {
+                          return (
+                            <div
+                              key={letter}
+                              className={`rounded-lg px-2 py-1.5 border flex items-center gap-1.5 transition-colors ${
+                                isCorrectOpt
+                                  ? isUnderlineDraft
+                                    ? 'bg-sky-50 border-dashed border-sky-500 text-sky-950'
+                                    : 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                                  : isEmptyOpt
+                                    ? 'bg-amber-50/70 border-dashed border-amber-400'
+                                    : 'bg-[#FAF5EA] border-[#E0D2B8]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateExtractedQuestion?.(globalIndex, {
+                                    answerKey: letter,
+                                    answerDraft: letter,
+                                    answerSource: 'manual',
+                                    answerVerified: true,
+                                  })
+                                }
+                                title={`Chọn ${letter} là đáp án đúng`}
+                                className={`w-6 h-6 rounded text-[10px] font-black shrink-0 cursor-pointer transition-colors ${
+                                  isCorrectOpt
+                                    ? isUnderlineDraft
+                                      ? 'bg-sky-500 text-white'
+                                      : 'bg-emerald-600 text-white'
+                                    : 'bg-white border border-[#D4C4A6] text-[#162B4D] hover:bg-emerald-50'
+                                }`}
+                              >
+                                {letter}
+                              </button>
+                              <input
+                                type="text"
+                                value={cleanOptText}
+                                onChange={(e) => {
+                                  const nextOpts = [0, 1, 2, 3].map((i) =>
+                                    (q.options?.[i] ?? '').replace(/^[A-D][.)]\s*/i, '')
+                                  );
+                                  nextOpts[optIdx] = e.target.value;
+                                  onUpdateExtractedQuestion?.(globalIndex, { options: nextOpts });
+                                }}
+                                placeholder={`Nhập phương án ${letter}...`}
+                                aria-label={`Nội dung phương án ${letter} của ${q.id}`}
+                                className="min-w-0 flex-1 bg-transparent text-[11px] font-medium text-[#162B4D] placeholder:text-amber-700/70 focus:outline-none focus:bg-white focus:px-1 rounded"
+                              />
+                              {isCorrectOpt && isUnderlineDraft && (
+                                <span className="text-[9px] font-black text-sky-700 uppercase shrink-0">
+                                  nháp
+                                </span>
+                              )}
+                            </div>
+                          );
+                        }
                         return (
                           <div
-                            key={optIdx}
-                            onClick={
-                              isInlineEditable
-                                ? () =>
-                                    onUpdateExtractedQuestion?.(globalIndex, {
-                                      answerKey: letter,
-                                      answerDraft: letter,
-                                      answerSource: 'manual',
-                                      answerVerified: true,
-                                    })
-                                : undefined
-                            }
-                            className={`rounded-lg px-2.5 py-1.5 border transition-colors ${
-                              isCorrectOpt
-                                ? isUnderlineDraft
-                                  ? 'bg-sky-50 border-dashed border-sky-500 text-sky-950 font-semibold'
-                                  : 'bg-emerald-100 border-emerald-500 text-emerald-950 font-bold'
-                                : 'bg-[#FAF5EA] border-transparent'
-                            } ${isInlineEditable ? 'cursor-pointer hover:border-emerald-400' : ''}`}
+                            key={letter}
+                            className="rounded-lg px-2.5 py-1.5 border bg-[#FAF5EA] border-[#E8DCC6]"
                           >
                             <strong className="mr-1">{letter}.</strong>
-                            <MathText text={opt.replace(/^[A-D][.)]\s*/, '')} inline />
-                            {isCorrectOpt && isUnderlineDraft && (
-                              <span className="ml-1.5 text-[9px] font-black text-sky-700 uppercase">
-                                (nháp)
+                            {isEmptyOpt ? (
+                              <span className="italic text-[#8A7557]">
+                                (Chưa có chữ — đối chiếu phiếu gốc)
                               </span>
+                            ) : (
+                              <MathText text={cleanOptText} inline />
                             )}
                           </div>
                         );
@@ -848,23 +911,58 @@ export function InteractivePdfPageCanvas({
                     </div>
                   )}
 
-                  {/* True/False Sub-Statements */}
-                  {!isNote && effectiveType === 'DS' && resolvedQ.subQuestions.length > 0 && (
+                  {/* True/False Sub-Statements (always keep a/b/c/d slots editable in draft mode) */}
+                  {!isNote && effectiveType === 'DS' && (
                     <div className="space-y-1 text-[11px] text-[#3B2F23]">
-                      {resolvedQ.subQuestions.map((sq, sIdx) => {
+                      {(['a', 'b', 'c', 'd'] as const).map((subId, sIdx) => {
+                        const existingSq =
+                          resolvedQ.subQuestions.find((sq) => sq.id === subId) ||
+                          resolvedQ.subQuestions[sIdx];
+                        const sqText = existingSq?.text ?? '';
                         const isTrue = dsAnswerArr[sIdx];
                         return (
                           <div
-                            key={sq.id}
+                            key={subId}
                             className={`rounded-lg px-2.5 py-1.5 flex items-start justify-between gap-2 border ${
                               hasDsKey && isTrue && isUnderlineDraft
                                 ? 'bg-sky-50/80 border-dashed border-sky-300'
-                                : 'bg-[#FAF5EA] border-transparent'
+                                : !sqText.trim() && isInlineEditable
+                                  ? 'bg-amber-50/70 border-dashed border-amber-400'
+                                  : 'bg-[#FAF5EA] border-transparent'
                             }`}
                           >
-                            <div className="min-w-0 flex-1">
-                              <strong className="mr-1">{sq.id})</strong>
-                              <MathText text={sq.text} inline />
+                            <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                              <strong className="shrink-0">{subId})</strong>
+                              {isInlineEditable ? (
+                                <input
+                                  type="text"
+                                  value={sqText}
+                                  onChange={(e) => {
+                                    const nextSubs = (['a', 'b', 'c', 'd'] as const).map(
+                                      (id, i) => ({
+                                        id,
+                                        text:
+                                          i === sIdx
+                                            ? e.target.value
+                                            : q.subQuestions?.find((x) => x.id === id)?.text ??
+                                              resolvedQ.subQuestions[i]?.text ??
+                                              '',
+                                      })
+                                    );
+                                    onUpdateExtractedQuestion?.(globalIndex, {
+                                      subQuestions: nextSubs,
+                                    });
+                                  }}
+                                  placeholder={`Nhập mệnh đề ${subId}...`}
+                                  className="min-w-0 flex-1 bg-transparent text-[11px] text-[#162B4D] placeholder:text-amber-700/70 focus:outline-none focus:bg-white focus:px-1 rounded"
+                                />
+                              ) : sqText.trim() ? (
+                                <MathText text={sqText} inline />
+                              ) : (
+                                <span className="italic text-[#8A7557]">
+                                  (Chưa có chữ — đối chiếu phiếu gốc)
+                                </span>
+                              )}
                             </div>
                             <div className="flex items-center gap-1 shrink-0 text-[10px] font-black">
                               <button

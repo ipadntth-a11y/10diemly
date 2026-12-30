@@ -474,24 +474,31 @@ export async function parseDocxWorkbookFile(
         blk.explicitAnswer = ansHint.value;
       } else {
         // Case-sensitive: lowercase a)/b)/c)/d) are Đúng/Sai sub-statements
-        const subMatch = rawText.match(/^([a-d])[.)]\s+(.+)$/);
-        // Case-sensitive: uppercase A./B./C./D. are MCQ options
-        const optMatch = rawText.match(/^([A-D])[.)]\s+(.+)$/);
+        const subMatch = rawText.match(/^([a-d])[.)]\s*(.*)$/);
+        // Case-sensitive: uppercase A./B./C./D. are MCQ options (keep empty slots too)
+        const optMatch = rawText.match(/^([A-D])[.)]\s*(.*)$/);
+
+        const setOptionSlot = (letter: string, text: string) => {
+          const slotIdx = ['A', 'B', 'C', 'D'].indexOf(letter.toUpperCase());
+          if (slotIdx < 0) return;
+          while (blk.options.length <= slotIdx) blk.options.push('');
+          blk.options[slotIdx] = text.trim();
+        };
 
         // Inline multiple sub-statements on a single line: a) ... b) ... c) ... d) ...
         const inlineSubMatches = Array.from(
           rawText.matchAll(/(?:^|\s)([a-d])[.)]\s+([\s\S]+?)(?=\s+[a-d][.)]\s+|$)/g)
         );
-        // Inline multiple MCQ options on a single line: A. ... B. ... C. ... D. ...
+        // Inline multiple MCQ options on a single line: A. ... B. ... C. ... D. ... (preserve empty options)
         const inlineMcqMatches = Array.from(
-          rawText.matchAll(/(?:^|\s)([A-D])[.)]\s+([\s\S]+?)(?=\s+[A-D][.)]\s+|$)/g)
+          rawText.matchAll(/(?:^|\s)([A-D])[.)](?:\s+([\s\S]*?))?(?=\s+[A-D][.)](?:\s|$)|$)/g)
         );
 
         if (inlineSubMatches.length >= 2 && !optMatch) {
           inlineSubMatches.forEach((m) => {
             const id = m[1] as 'a' | 'b' | 'c' | 'd';
-            const text = m[2].trim();
-            if (text && !blk.subStatements.some((s) => s.id === id)) {
+            const text = (m[2] || '').trim();
+            if (!blk.subStatements.some((s) => s.id === id)) {
               blk.subStatements.push({ id, text });
             }
             const mStart = (m.index ?? 0) + (m[0].startsWith(' ') ? 1 : 0);
@@ -503,10 +510,8 @@ export async function parseDocxWorkbookFile(
         } else if (inlineMcqMatches.length >= 2 && !subMatch) {
           inlineMcqMatches.forEach((m) => {
             const letter = m[1].toUpperCase();
-            const cleanOpt = m[2].trim();
-            if (cleanOpt && !blk.options.includes(cleanOpt)) {
-              blk.options.push(cleanOpt);
-            }
+            const cleanOpt = (m[2] || '').trim();
+            setOptionSlot(letter, cleanOpt);
             const mStart = (m.index ?? 0) + (m[0].startsWith(' ') ? 1 : 0);
             const mEnd = mStart + m[0].trimStart().length;
             if (
@@ -518,8 +523,8 @@ export async function parseDocxWorkbookFile(
           });
         } else if (subMatch) {
           const id = subMatch[1] as 'a' | 'b' | 'c' | 'd';
-          const text = subMatch[2].trim();
-          if (text && !blk.subStatements.some((s) => s.id === id)) {
+          const text = (subMatch[2] || '').trim();
+          if (!blk.subStatements.some((s) => s.id === id)) {
             blk.subStatements.push({ id, text });
           }
           if (hasAnyUnderline && !blk.underlinedSubIds.includes(id)) {
@@ -527,7 +532,7 @@ export async function parseDocxWorkbookFile(
           }
         } else if (optMatch) {
           const letter = optMatch[1].toUpperCase();
-          blk.options.push(optMatch[2].trim());
+          setOptionSlot(letter, optMatch[2] || '');
           if (hasAnyUnderline && !blk.underlinedOptionLetters.includes(letter)) {
             blk.underlinedOptionLetters.push(letter);
           }
@@ -701,11 +706,11 @@ export async function parseDocxWorkbookFile(
       prompt: promptText || `Câu ${idx + 1} (${blk.code})`,
       ...(imageDataUrls[0] ? { imageUrl: imageDataUrls[0] } : {}),
       ...(imageDataUrls.length > 0 ? { images: imageDataUrls } : {}),
-      ...(type === 'TN' && finalOptions.length > 0
-        ? { options: finalOptions.slice(0, 4) }
-        : type === 'TN'
-          ? { options: ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'] }
-          : {}),
+      ...(type === 'TN'
+        ? {
+            options: [0, 1, 2, 3].map((sIdx) => finalOptions[sIdx] ?? ''),
+          }
+        : {}),
       ...(finalSubStatements.length > 0
         ? { subQuestions: finalSubStatements.slice(0, 4) }
         : {}),

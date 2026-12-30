@@ -1930,58 +1930,63 @@ export function StudentWorkbookView({
         className={`relative z-20 mx-auto ${isWideMode ? 'max-w-[1440px]' : 'max-w-7xl'}`}
       >
         <div
-          className={`rounded-2xl px-3.5 sm:px-5 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3 ${
+          className={`rounded-2xl px-3.5 sm:px-5 py-3 flex flex-col gap-2.5 overflow-x-clip ${
             isTet
               ? 'tet-workbook-header text-[#FFF9E8] border border-[#DFB04C]'
               : 'bg-[#FFFDF7]/95 backdrop-blur-sm border border-[#DFCFAF] shadow-[0_12px_28px_-14px_rgba(74,42,16,0.34)]'
           }`}
         >
-          {/* Left Identity Strip */}
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
-                isTet
-                  ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-[#580608] border border-[#FEF08A]'
-                  : 'bg-gradient-to-br from-[#19325A] to-[#2563EB] text-white'
-              }`}
-            >
-              <BookOpen className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
+          {/* Row 1: Left Identity + Right Student Sync Status */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 min-w-0">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
               <div
-                className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-extrabold uppercase tracking-[0.06em] ${
-                  isTet ? 'text-[#FDE68A]' : 'text-[#9A5B13]'
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
+                  isTet
+                    ? 'bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-[#580608] border border-[#FEF08A]'
+                    : 'bg-gradient-to-br from-[#19325A] to-[#2563EB] text-white'
                 }`}
               >
-                <span>{isTet ? '10ĐIỂMLY · VỞ BÀI TẬP TẾT' : 'VỞ BÀI TẬP IN SỐ HÓA'}</span>
-                <span aria-hidden="true">·</span>
-                <span>LỚP {activePdfPart?.grade || activeBook?.grade || studentGrade || '12'}</span>
-                <span aria-hidden="true">·</span>
-                <span>{activePdfPart?.chapter || activeBook?.chapter || 'VỞ BÀI TẬP TƯƠNG TÁC'}</span>
+                <BookOpen className="w-5 h-5 shrink-0" />
               </div>
-              <h1
-                className={`text-sm sm:text-base font-extrabold truncate leading-snug ${
-                  isTet ? 'text-[#FFFDF5]' : 'text-[#162B4D]'
-                }`}
-              >
-                {activePdfPart
-                  ? activePdfPart.title
-                  : lessonFilter !== 'all'
-                    ? lessonFilter
-                    : activeTocLesson?.lessonKey || activeBook?.title || 'Vở bài tập tương tác'}
-              </h1>
+              <div className="min-w-0 flex-1">
+                <div
+                  className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-extrabold uppercase tracking-[0.06em] min-w-0 ${
+                    isTet ? 'text-[#FDE68A]' : 'text-[#9A5B13]'
+                  }`}
+                >
+                  <span className="whitespace-nowrap shrink-0">
+                    {isTet ? '10ĐIỂMLY · VỞ BÀI TẬP TẾT' : 'VỞ BÀI TẬP IN SỐ HÓA'}
+                  </span>
+                  <span aria-hidden="true" className="shrink-0">·</span>
+                  <span className="whitespace-nowrap shrink-0">
+                    LỚP {activePdfPart?.grade || activeBook?.grade || studentGrade || '12'}
+                  </span>
+                  <span aria-hidden="true" className="shrink-0">·</span>
+                  <span className="min-w-0 truncate">
+                    {activePdfPart?.chapter || activeBook?.chapter || 'VỞ BÀI TẬP TƯƠNG TÁC'}
+                  </span>
+                </div>
+                <h1
+                  className={`text-sm sm:text-base font-extrabold truncate leading-snug ${
+                    isTet ? 'text-[#FFFDF5]' : 'text-[#162B4D]'
+                  }`}
+                >
+                  {activePdfPart
+                    ? activePdfPart.title
+                    : lessonFilter !== 'all'
+                      ? lessonFilter
+                      : activeTocLesson?.lessonKey || activeBook?.title || 'Vở bài tập tương tác'}
+                </h1>
+              </div>
             </div>
-          </div>
 
-          {/* Right Student Sync Status + Quick Toolbar */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
             {/* Clean unboxed typographic status strip (Đúng/Sai + XP only, NO point scores) */}
             <div
-              className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold px-1 ${
+              className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold shrink-0 max-w-full ${
                 isTet ? 'text-[#FFF3D1]' : 'text-[#4A2611]'
               }`}
             >
-              <span>
+              <span className="whitespace-nowrap">
                 HS: <strong>{studentName}</strong>
                 {studentCode ? ` (${studentCode})` : ''}
                 {activeClassRoster?.className ? ` · ${activeClassRoster.className}` : ''}
@@ -1989,14 +1994,14 @@ export function StudentWorkbookView({
               <span className={isTet ? 'text-[#DFB04C]' : 'text-[#C7B390]'} aria-hidden="true">
                 |
               </span>
-              <span className={`font-bold ${isTet ? 'text-[#FDE68A]' : 'text-[#1D4ED8]'}`}>
+              <span className={`font-bold whitespace-nowrap ${isTet ? 'text-[#FDE68A]' : 'text-[#1D4ED8]'}`}>
                 {resolvedTeacherId ? 'Đồng bộ Giáo viên' : 'Vở cá nhân'}
               </span>
               <span className={isTet ? 'text-[#DFB04C]' : 'text-[#C7B390]'} aria-hidden="true">
                 |
               </span>
               <span
-                className={`font-extrabold tabular-nums ${
+                className={`font-extrabold tabular-nums whitespace-nowrap ${
                   isTet ? 'text-[#86EFAC]' : 'text-emerald-700'
                 }`}
               >
@@ -2007,68 +2012,75 @@ export function StudentWorkbookView({
                 <TetWorkbookLuckyEnvelopeBadge xpText={`+${effortXpProfile.totalXp} XP`} />
               )}
             </div>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+          {/* Row 2: Quick Action Toolbar (wraps cleanly so no button is ever clipped) */}
+          <div
+            className={`flex flex-wrap items-center justify-start lg:justify-end gap-2 pt-2 border-t min-w-0 ${
+              isTet ? 'border-[#F5C560]/25' : 'border-[#E7D8BE]'
+            }`}
+          >
+            <div className="shrink-0 whitespace-nowrap">
               <SaveToTetThemeButton teacherId={resolvedTeacherId} compact />
-
-              <button
-                type="button"
-                onClick={() => setIsTocDrawerOpen(true)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
-                  isTet
-                    ? 'bg-[#FFF5D4] hover:bg-white border border-[#E5B856] text-[#6B120C]'
-                    : 'bg-[#F5E7CE] hover:bg-[#ECD7B2] border border-[#D9BC8A] text-[#4A2611]'
-                }`}
-              >
-                <List className={`w-3.5 h-3.5 ${isTet ? 'text-[#B91C1C]' : 'text-[#9A5B13]'}`} />
-                <span>Mục lục bài tập</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setRightPaneMode((prev) => (prev === 'pdf' ? 'spread' : 'pdf'))
-                }
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                  isTet
-                    ? 'bg-[#FFF7DF]/15 hover:bg-[#FFF7DF]/25 border border-[#F5C560]/45 text-[#FFF9E8]'
-                    : 'bg-white hover:bg-[#F7F1E3] border border-[#DDD0B8] text-[#162B4D]'
-                }`}
-              >
-                <FileText className={`w-3.5 h-3.5 ${isTet ? 'text-[#FDE68A]' : 'text-[#2563EB]'}`} />
-                <span>
-                  {rightPaneMode === 'pdf' ? 'Đổi trang đôi câu hỏi' : 'Xem phiếu PDF gốc'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsWideMode((prev) => !prev)}
-                className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                  isTet
-                    ? 'bg-[#FFF7DF]/15 hover:bg-[#FFF7DF]/25 border border-[#F5C560]/45 text-[#FFF9E8]'
-                    : 'bg-white hover:bg-[#F7F1E3] border border-[#DDD0B8] text-[#162B4D]'
-                }`}
-              >
-                {isWideMode ? (
-                  <Minimize2 className={`w-3.5 h-3.5 ${isTet ? 'text-[#FDE68A]' : 'text-[#6E563B]'}`} />
-                ) : (
-                  <Maximize2 className={`w-3.5 h-3.5 ${isTet ? 'text-[#FDE68A]' : 'text-[#6E563B]'}`} />
-                )}
-                <span>{isWideMode ? 'Thu gọn' : 'Phóng to'}</span>
-              </button>
-
-              {!studentUid && onSignInRequest && (
-                <button
-                  type="button"
-                  onClick={() => void onSignInRequest()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold whitespace-nowrap cursor-pointer shadow-2xs transition-colors"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Lưu Google</span>
-                </button>
-              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setIsTocDrawerOpen(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isTet
+                  ? 'bg-[#FFF5D4] hover:bg-white border border-[#E5B856] text-[#6B120C]'
+                  : 'bg-[#F5E7CE] hover:bg-[#ECD7B2] border border-[#D9BC8A] text-[#4A2611]'
+              }`}
+            >
+              <List className={`w-3.5 h-3.5 shrink-0 ${isTet ? 'text-[#B91C1C]' : 'text-[#9A5B13]'}`} />
+              <span>Mục lục bài tập</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setRightPaneMode((prev) => (prev === 'pdf' ? 'spread' : 'pdf'))
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isTet
+                  ? 'bg-[#FFF7DF]/15 hover:bg-[#FFF7DF]/25 border border-[#F5C560]/45 text-[#FFF9E8]'
+                  : 'bg-white hover:bg-[#F7F1E3] border border-[#DDD0B8] text-[#162B4D]'
+              }`}
+            >
+              <FileText className={`w-3.5 h-3.5 shrink-0 ${isTet ? 'text-[#FDE68A]' : 'text-[#2563EB]'}`} />
+              <span>
+                {rightPaneMode === 'pdf' ? 'Đổi trang đôi câu hỏi' : 'Xem phiếu PDF gốc'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsWideMode((prev) => !prev)}
+              className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isTet
+                  ? 'bg-[#FFF7DF]/15 hover:bg-[#FFF7DF]/25 border border-[#F5C560]/45 text-[#FFF9E8]'
+                  : 'bg-white hover:bg-[#F7F1E3] border border-[#DDD0B8] text-[#162B4D]'
+              }`}
+            >
+              {isWideMode ? (
+                <Minimize2 className={`w-3.5 h-3.5 shrink-0 ${isTet ? 'text-[#FDE68A]' : 'text-[#6E563B]'}`} />
+              ) : (
+                <Maximize2 className={`w-3.5 h-3.5 shrink-0 ${isTet ? 'text-[#FDE68A]' : 'text-[#6E563B]'}`} />
+              )}
+              <span>{isWideMode ? 'Thu gọn' : 'Phóng to'}</span>
+            </button>
+
+            {!studentUid && onSignInRequest && (
+              <button
+                type="button"
+                onClick={() => void onSignInRequest()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer shadow-2xs transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5 shrink-0" />
+                <span>Lưu Google</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -2100,6 +2112,17 @@ export function StudentWorkbookView({
                     pins: parsed.pins,
                     answerKey: parsed.answerKey,
                     pdfMeta: parsed.pdfMeta,
+                    ...(parsed.questionImagesMap ? { questionImagesMap: parsed.questionImagesMap } : {}),
+                    ...(Array.isArray(parsed.extractedQuestions)
+                      ? {
+                          extractedQuestions: parsed.extractedQuestions.map((q) => {
+                            const detail = parsed.explanations?.[q.id];
+                            return detail && !q.explanationDetail
+                              ? { ...q, explanationDetail: detail }
+                              : q;
+                          }),
+                        }
+                      : {}),
                     teacherId: resolvedTeacherId || 'local_json_package',
                     isPublished: true,
                     createdAt: Date.now(),
@@ -2127,7 +2150,7 @@ export function StudentWorkbookView({
             }}
           />
 
-          <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#9A5B13] mr-1">
+          <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#5A2D0C] mr-1 whitespace-nowrap shrink-0">
             Luồng làm bài:
           </span>
           {books.length > 0 && (
@@ -2148,6 +2171,9 @@ export function StudentWorkbookView({
             </button>
           )}
 
+          <span className="text-[11px] font-semibold text-[#334155] mr-1 hidden sm:inline">
+            Chọn phiếu hoặc mở gói bài tập để bắt đầu làm:
+          </span>
           {pdfParts.map((part) => {
             const sub = pdfSubByPartId[part.partId];
             const isSelected = activePdfPart?.partId === part.partId;
@@ -2162,7 +2188,7 @@ export function StudentWorkbookView({
                 key={part.partId}
                 type="button"
                 onClick={() => setActivePdfPartId(part.partId)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-1 rounded-xl text-xs font-bold border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   isSelected
                     ? 'bg-indigo-700 text-white border-indigo-700'
                     : 'bg-white text-[#162B4D] border-[#C7D7F5] hover:bg-indigo-50'
@@ -2178,7 +2204,7 @@ export function StudentWorkbookView({
                         ? 'bg-emerald-100 text-emerald-800'
                         : sub?.status === 'draft'
                           ? 'bg-amber-100 text-amber-800'
-                          : 'bg-slate-100 text-slate-600'
+                          : 'bg-slate-100 text-slate-700'
                   }`}
                 >
                   {statusTag}
