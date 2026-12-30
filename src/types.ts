@@ -616,6 +616,7 @@ export interface WorkbookQuestion {
   unit?: string;
   explanation?: string;
   points: number;
+  isNoteBlock?: boolean;
 }
 
 export interface WorkbookBook {
@@ -866,6 +867,7 @@ export interface WorkbookPdfPart {
   dueAt?: string;
   deadlineAtIso?: string;
   note?: string;
+  knowledgeSummary?: string;
   isPublished: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;

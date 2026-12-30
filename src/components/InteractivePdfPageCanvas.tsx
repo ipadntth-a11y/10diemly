@@ -1,12 +1,16 @@
 import {
+  AlertTriangle,
+  ArrowUpToLine,
   Camera,
   CheckCircle2,
   FileText,
   Image as ImageIcon,
   Loader2,
   Lock,
+  Merge,
   MessageSquare,
   Move,
+  StickyNote,
   Trash2,
   XCircle,
   ZoomIn,
@@ -18,11 +22,13 @@ import type {
   WorkbookInteractivePin,
   WorkbookInteractivePinType,
   WorkbookQuestion,
+  WorkbookQuestionType,
 } from '../types';
 import {
   formatPinAnswerKey,
   getDefaultPinDimensions,
   gradeInteractivePin,
+  parseTfAnswerKey,
 } from '../utils/interactiveWorkbookPackage';
 import type { LoadedPdfHandle } from '../utils/pdfPageRenderer';
 import { MathText } from './MathText';
@@ -55,6 +61,14 @@ interface InteractivePdfPageCanvasProps {
   onZoomPageImage?: (dataUrl: string, title: string) => void;
   extractedQuestions?: WorkbookQuestion[];
   questionImagesMap?: Record<string, string>;
+  knowledgeSummary?: string;
+  duplicateQuestionCodes?: Set<string>;
+  showInlineQuestionEditor?: boolean;
+  onUpdateKnowledgeSummary?: (next: string) => void;
+  onUpdateExtractedQuestion?: (globalIndex: number, patch: Partial<WorkbookQuestion>) => void;
+  onDeleteExtractedQuestion?: (globalIndex: number) => void;
+  onMergeExtractedQuestionWithPrev?: (globalIndex: number) => void;
+  onPromoteQuestionToBanner?: (globalIndex: number) => void;
   isTetTheme?: boolean;
   hidePageLabel?: boolean;
 }
@@ -96,6 +110,14 @@ export function InteractivePdfPageCanvas({
   onZoomPageImage,
   extractedQuestions,
   questionImagesMap,
+  knowledgeSummary,
+  duplicateQuestionCodes,
+  showInlineQuestionEditor = false,
+  onUpdateKnowledgeSummary,
+  onUpdateExtractedQuestion,
+  onDeleteExtractedQuestion,
+  onMergeExtractedQuestionWithPrev,
+  onPromoteQuestionToBanner,
   isTetTheme = false,
   hidePageLabel = false,
 }: InteractivePdfPageCanvasProps) {
@@ -137,10 +159,16 @@ export function InteractivePdfPageCanvas({
   }, [pdfHandle, pageNumber, totalPages]);
 
   const pagePins = pins.filter((p) => p.page === pageNumber);
-  const pageExtractedQuestions = (extractedQuestions || []).filter(
-    (q, idx) => (q.page || Math.floor(idx / 4) + 1) === pageNumber
+  const pageQuestionEntries = (extractedQuestions || [])
+    .map((q, globalIndex) => ({ q, globalIndex }))
+    .filter(({ q, globalIndex }) => (q.page || Math.floor(globalIndex / 4) + 1) === pageNumber);
+  const showBannerOnThisPage = Boolean(
+    pageNumber === 1 && knowledgeSummary && knowledgeSummary.trim().length > 0
   );
-  const isVirtualDocxPage = !renderedPage && !renderError && pageExtractedQuestions.length > 0;
+  const isVirtualDocxPage =
+    !renderedPage && !renderError && (pageQuestionEntries.length > 0 || showBannerOnThisPage);
+  const isInlineEditable = Boolean(role === 'teacher' && showInlineQuestionEditor && onUpdateExtractedQuestion);
+  const [editingBanner, setEditingBanner] = useState(false);
   const resolveEffectivePinType = (pin: WorkbookInteractivePin): WorkbookInteractivePinType => {
     const matched = (extractedQuestions || []).find(
       (q) => q.id.trim().toLowerCase() === pin.questionCode.trim().toLowerCase()
@@ -273,12 +301,16 @@ export function InteractivePdfPageCanvas({
       <div
         ref={stageRef}
         onClick={handleStageClick}
-        className={`relative w-full rounded-xl border overflow-hidden shadow-xs select-none ${
+        className={`relative w-full rounded-xl border shadow-xs ${
           isTetTheme
             ? 'border-[#DFBA67] bg-[#FFFDF6]'
             : 'border-[#C7B89E] bg-white'
-        } ${isVirtualDocxPage ? 'min-h-[680px]' : ''} ${
-          role === 'teacher' && activeTool !== 'select' ? 'cursor-crosshair' : ''
+        } ${
+          isVirtualDocxPage
+            ? 'min-h-[540px] max-h-[76vh] lg:max-h-[720px] overflow-y-auto overscroll-contain'
+            : 'overflow-hidden select-none'
+        } ${
+          role === 'teacher' && activeTool !== 'select' && !isInlineEditable ? 'cursor-crosshair' : ''
         }`}
         style={
           isVirtualDocxPage
@@ -308,49 +340,323 @@ export function InteractivePdfPageCanvas({
           />
         ) : isVirtualDocxPage ? (
           <div
-            className={`w-full h-full p-3.5 sm:p-4 space-y-3 ${
+            className={`w-full p-3.5 sm:p-4 pb-6 space-y-3 ${
               isTetTheme ? 'bg-[#FFFDF5]' : 'bg-[#FFFDF8]'
             }`}
           >
-            {pageExtractedQuestions.map((q, qIdx) => {
+            {/* Opening Banner (Page 1) */}
+            {showBannerOnThisPage && knowledgeSummary && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`rounded-xl border px-3.5 py-2.5 space-y-1.5 ${
+                  isTetTheme
+                    ? 'border-[#E6C068] bg-gradient-to-r from-[#FFF6DC] to-[#FFFDF4] text-[#7B110D]'
+                    : 'border-amber-300 bg-gradient-to-r from-amber-50 to-[#FFFDF7] text-[#4A2611]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wide text-amber-800">
+                    <StickyNote className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Mở đầu / Banner đầu trang</span>
+                  </span>
+                  {isInlineEditable && onUpdateKnowledgeSummary && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingBanner((v) => !v)}
+                        className="px-2 py-0.5 rounded bg-white/90 hover:bg-white border border-amber-300 text-[10px] font-bold text-amber-900 cursor-pointer"
+                      >
+                        {editingBanner ? 'Xong' : 'Sửa'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateKnowledgeSummary('')}
+                        className="px-2 py-0.5 rounded bg-white/90 hover:bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-700 cursor-pointer"
+                      >
+                        Ẩn
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {editingBanner && isInlineEditable && onUpdateKnowledgeSummary ? (
+                  <textarea
+                    value={knowledgeSummary}
+                    onChange={(e) => onUpdateKnowledgeSummary(e.target.value)}
+                    rows={3}
+                    className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#162B4D] focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                ) : (
+                  <div className="text-xs font-bold leading-relaxed whitespace-pre-line">
+                    <MathText text={knowledgeSummary} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {pageQuestionEntries.map(({ q, globalIndex }) => {
               const imgSrc = questionImagesMap?.[q.id] || q.imageUrl;
+              const isNote = Boolean(q.isNoteBlock);
               const resolvedQ = resolveEffectiveWorkbookQuestion(q);
+              const effectiveType: WorkbookQuestionType = isNote ? 'TLN' : resolvedQ.effectiveType;
+              const normalizedCode = (q.id || '').trim().toUpperCase();
+              const isDuplicate =
+                !isNote && Boolean(normalizedCode && duplicateQuestionCodes?.has(normalizedCode));
+              const tnAnswer =
+                typeof q.answerKey === 'string' ? q.answerKey.trim().toUpperCase() : '';
+              const dsAnswerArr =
+                effectiveType === 'DS' ? parseTfAnswerKey(q.answerKey || '') : [true, false, true, false];
+
               return (
                 <div
-                  key={`${q.id}_${qIdx}`}
-                  className={`rounded-xl border p-3 space-y-2 ${
-                    isTetTheme
-                      ? 'border-[#EAD2A1] bg-white/95'
-                      : 'border-[#E3D5BA] bg-white'
+                  key={`${q.id}_${globalIndex}`}
+                  onClick={(e) => {
+                    if (isInlineEditable) e.stopPropagation();
+                  }}
+                  className={`rounded-xl border p-3 space-y-2 transition-colors ${
+                    isDuplicate
+                      ? 'border-rose-400 bg-rose-50/40 ring-1 ring-rose-300'
+                      : isNote
+                        ? 'border-dashed border-amber-400 bg-amber-50/65'
+                        : isTetTheme
+                          ? 'border-[#EAD2A1] bg-white/95'
+                          : 'border-[#E3D5BA] bg-white'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-black ${
-                        isTetTheme
-                          ? 'bg-[#B91C1C] text-[#FEF3C7]'
-                          : 'bg-[#19325A] text-white'
-                      }`}
-                    >
-                      {q.id}
-                    </span>
-                    <span className="text-[10px] font-bold text-[#6B5439] uppercase">
-                      {resolvedQ.effectiveType === 'DS'
-                        ? 'Đúng / Sai'
-                        : resolvedQ.effectiveType === 'TLN'
-                          ? 'Tự luận'
-                          : 'Trắc nghiệm'}
-                    </span>
-                  </div>
+                  {/* Teacher Inline Quick-Edit Toolbar */}
+                  {isInlineEditable ? (
+                    <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-dashed border-[#E6D8BC]">
+                      {/* Editable Question Code */}
+                      <div className="inline-flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={q.id}
+                          disabled={isNote}
+                          onChange={(e) =>
+                            onUpdateExtractedQuestion?.(globalIndex, { id: e.target.value })
+                          }
+                          aria-label="Mã câu hỏi"
+                          className={`w-[92px] px-2 py-1 rounded-md border text-[11px] font-black focus:outline-none focus:ring-2 ${
+                            isDuplicate
+                              ? 'border-rose-500 bg-rose-50 text-rose-800 focus:ring-rose-300'
+                              : isNote
+                                ? 'border-amber-300 bg-amber-100/70 text-amber-900'
+                                : isTetTheme
+                                  ? 'border-[#D9A74A] bg-[#FFF8E8] text-[#7B110D] focus:ring-amber-300'
+                                  : 'border-[#C7B89E] bg-[#F8FAFC] text-[#19325A] focus:ring-indigo-300'
+                          }`}
+                        />
+                        {isDuplicate && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold whitespace-nowrap"
+                            title="Mã câu bị trùng với thẻ khác"
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>Trùng</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Type Dropdown */}
+                      <select
+                        value={isNote ? 'NOTE' : effectiveType}
+                        onChange={(e) => {
+                          const val = e.target.value as 'NOTE' | WorkbookQuestionType;
+                          if (val === 'NOTE') {
+                            onUpdateExtractedQuestion?.(globalIndex, { isNoteBlock: true });
+                            return;
+                          }
+                          const nextPatch: Partial<WorkbookQuestion> = {
+                            isNoteBlock: false,
+                            type: val,
+                            points: val === 'DS' ? 1 : val === 'TLN' ? 0.5 : 0.25,
+                          };
+                          if (val === 'TN') {
+                            nextPatch.answerKey =
+                              typeof q.answerKey === 'string' && /^[A-D]$/i.test(q.answerKey.trim())
+                                ? q.answerKey.trim().toUpperCase()
+                                : 'A';
+                            if (!q.options || q.options.length === 0) {
+                              nextPatch.options =
+                                q.subQuestions && q.subQuestions.length > 0
+                                  ? q.subQuestions.map((sq) => sq.text)
+                                  : ['Phương án A', 'Phương án B', 'Phương án C', 'Phương án D'];
+                            }
+                          } else if (val === 'DS') {
+                            nextPatch.answerKey = Array.isArray(q.answerKey)
+                              ? q.answerKey
+                              : [true, false, true, false];
+                            if (!q.subQuestions || q.subQuestions.length === 0) {
+                              nextPatch.subQuestions =
+                                q.options && q.options.length >= 2
+                                  ? q.options.slice(0, 4).map((txt, sIdx) => ({
+                                      id: (['a', 'b', 'c', 'd'] as const)[sIdx],
+                                      text: txt.replace(/^[A-D][.)]\s*/, ''),
+                                    }))
+                                  : (['a', 'b', 'c', 'd'] as const).map((id) => ({
+                                      id,
+                                      text: `Mệnh đề ${id}`,
+                                    }));
+                            }
+                          } else {
+                            nextPatch.answerKey =
+                              typeof q.answerKey === 'string' && !/^[A-D]$/i.test(q.answerKey.trim())
+                                ? q.answerKey
+                                : '';
+                          }
+                          onUpdateExtractedQuestion?.(globalIndex, nextPatch);
+                        }}
+                        aria-label="Đổi loại thẻ"
+                        className="px-2 py-1 rounded-md border border-[#D4C4A6] bg-white text-[10px] font-extrabold text-[#4A2611] cursor-pointer"
+                      >
+                        <option value="NOTE">Ghi chú/Dẫn đề</option>
+                        <option value="TN">TN (A/B/C/D)</option>
+                        <option value="DS">DS (Đúng/Sai)</option>
+                        <option value="TLN">TLN (Đáp số)</option>
+                      </select>
+
+                      {/* Quick Answer Selector */}
+                      {!isNote && effectiveType === 'TN' && (
+                        <div className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5 border border-slate-200">
+                          {(['A', 'B', 'C', 'D'] as const).map((ltr) => {
+                            const active = tnAnswer === ltr;
+                            return (
+                              <button
+                                key={ltr}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateExtractedQuestion?.(globalIndex, { answerKey: ltr })
+                                }
+                                title={`Chọn đáp án đúng ${ltr}`}
+                                className={`w-6 h-6 rounded text-[10px] font-black transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-emerald-600 text-white shadow-2xs'
+                                    : 'bg-white text-[#162B4D] hover:bg-emerald-50'
+                                }`}
+                              >
+                                {ltr}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {!isNote && effectiveType === 'DS' && (
+                        <div className="flex flex-wrap items-center gap-0.5">
+                          {(['a', 'b', 'c', 'd'] as const).map((lbl, idx) => {
+                            const isTrue = dsAnswerArr[idx];
+                            return (
+                              <button
+                                key={lbl}
+                                type="button"
+                                onClick={() => {
+                                  const next = [...dsAnswerArr];
+                                  next[idx] = !isTrue;
+                                  onUpdateExtractedQuestion?.(globalIndex, { answerKey: next });
+                                }}
+                                className={`px-1.5 py-0.5 rounded border text-[10px] font-black cursor-pointer transition-colors ${
+                                  isTrue
+                                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                                    : 'bg-rose-50 border-rose-300 text-rose-800'
+                                }`}
+                                title={`Bấm đổi Đ/S ý ${lbl})`}
+                              >
+                                {lbl}:{isTrue ? 'Đ' : 'S'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {!isNote && effectiveType === 'TLN' && (
+                        <input
+                          type="text"
+                          value={typeof q.answerKey === 'string' ? q.answerKey : ''}
+                          onChange={(e) =>
+                            onUpdateExtractedQuestion?.(globalIndex, { answerKey: e.target.value })
+                          }
+                          placeholder="Đáp số..."
+                          className={`w-[88px] px-2 py-1 rounded-md border text-[10px] font-bold tabular-nums focus:outline-none ${
+                            typeof q.answerKey === 'string' && q.answerKey.trim()
+                              ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                              : 'border-[#D4C4A6] bg-white text-[#162B4D]'
+                          }`}
+                        />
+                      )}
+
+                      {/* Merge / Promote / Delete Actions */}
+                      <div className="ml-auto inline-flex items-center gap-1">
+                        {onPromoteQuestionToBanner && (isNote || globalIndex === 0) && (
+                          <button
+                            type="button"
+                            onClick={() => onPromoteQuestionToBanner(globalIndex)}
+                            title="Chuyển đoạn này lên banner đầu trang"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            <ArrowUpToLine className="w-3 h-3" />
+                            <span>Banner</span>
+                          </button>
+                        )}
+                        {onMergeExtractedQuestionWithPrev && globalIndex > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onMergeExtractedQuestionWithPrev(globalIndex)}
+                            title="Gộp thẻ này vào thẻ ngay phía trên"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            <Merge className="w-3 h-3" />
+                            <span>Gộp</span>
+                          </button>
+                        )}
+                        {onDeleteExtractedQuestion && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteExtractedQuestion(globalIndex)}
+                            title="Xóa thẻ này"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Xóa</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-black ${
+                          isNote
+                            ? 'bg-amber-200 text-amber-950'
+                            : isTetTheme
+                              ? 'bg-[#B91C1C] text-[#FEF3C7]'
+                              : 'bg-[#19325A] text-white'
+                        }`}
+                      >
+                        {isNote ? 'Ghi chú / Dẫn đề' : q.id}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#6B5439] uppercase">
+                        {isNote
+                          ? 'Chỉ xem'
+                          : effectiveType === 'DS'
+                            ? 'Đúng / Sai'
+                            : effectiveType === 'TLN'
+                              ? 'Tự luận'
+                              : 'Trắc nghiệm'}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Question Prompt */}
                   <div className="text-xs sm:text-[13px] leading-relaxed text-[#162B4D] font-medium">
-                    <MathText text={resolvedQ.displayPrompt} />
+                    <MathText text={isNote ? q.prompt : resolvedQ.displayPrompt} />
                   </div>
+
+                  {/* Illustration Image (compact max-h-44 object-contain) */}
                   {imgSrc && (
                     <div className="relative inline-block max-w-full">
                       <img
                         src={imgSrc}
                         alt={`Hình ${q.id}`}
-                        className="max-h-40 rounded-lg border border-[#E5D5B8] bg-white object-contain"
+                        className="max-h-44 w-auto max-w-full rounded-lg border border-[#E5D5B8] bg-white object-contain"
                       />
                       {onZoomPageImage && (
                         <button
@@ -367,37 +673,99 @@ export function InteractivePdfPageCanvas({
                       )}
                     </div>
                   )}
-                  {resolvedQ.effectiveType === 'TN' && resolvedQ.options.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-[#3B2F23]">
-                      {resolvedQ.options.slice(0, 4).map((opt, optIdx) => (
-                        <div key={optIdx} className="rounded bg-[#FAF5EA] px-2 py-1">
-                          <strong className="mr-1">{String.fromCharCode(65 + optIdx)}.</strong>
-                          <MathText text={opt.replace(/^[A-D][.)]\s*/, '')} inline />
-                        </div>
-                      ))}
+
+                  {/* MCQ Options (click to set correct answer in Teacher Preview) */}
+                  {!isNote && effectiveType === 'TN' && resolvedQ.options.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-[#3B2F23]">
+                      {resolvedQ.options.slice(0, 4).map((opt, optIdx) => {
+                        const letter = String.fromCharCode(65 + optIdx);
+                        const isCorrectOpt = isInlineEditable && tnAnswer === letter;
+                        return (
+                          <div
+                            key={optIdx}
+                            onClick={
+                              isInlineEditable
+                                ? () => onUpdateExtractedQuestion?.(globalIndex, { answerKey: letter })
+                                : undefined
+                            }
+                            className={`rounded-lg px-2.5 py-1.5 border transition-colors ${
+                              isCorrectOpt
+                                ? 'bg-emerald-100 border-emerald-500 text-emerald-950 font-bold'
+                                : 'bg-[#FAF5EA] border-transparent'
+                            } ${isInlineEditable ? 'cursor-pointer hover:border-emerald-400' : ''}`}
+                          >
+                            <strong className="mr-1">{letter}.</strong>
+                            <MathText text={opt.replace(/^[A-D][.)]\s*/, '')} inline />
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
-                  {resolvedQ.effectiveType === 'DS' && resolvedQ.subQuestions.length > 0 && (
+
+                  {/* True/False Sub-Statements */}
+                  {!isNote && effectiveType === 'DS' && resolvedQ.subQuestions.length > 0 && (
                     <div className="space-y-1 text-[11px] text-[#3B2F23]">
-                      {resolvedQ.subQuestions.map((sq) => (
-                        <div
-                          key={sq.id}
-                          className="rounded bg-[#FAF5EA] px-2 py-1 flex items-start justify-between gap-2"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <strong className="mr-1">{sq.id})</strong>
-                            <MathText text={sq.text} inline />
+                      {resolvedQ.subQuestions.map((sq, sIdx) => {
+                        const isTrue = dsAnswerArr[sIdx];
+                        return (
+                          <div
+                            key={sq.id}
+                            className="rounded-lg bg-[#FAF5EA] px-2.5 py-1.5 flex items-start justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <strong className="mr-1">{sq.id})</strong>
+                              <MathText text={sq.text} inline />
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0 text-[10px] font-black">
+                              <button
+                                type="button"
+                                disabled={!isInlineEditable}
+                                onClick={
+                                  isInlineEditable
+                                    ? () => {
+                                        const next = [...dsAnswerArr];
+                                        next[sIdx] = true;
+                                        onUpdateExtractedQuestion?.(globalIndex, { answerKey: next });
+                                      }
+                                    : undefined
+                                }
+                                className={`px-1.5 py-0.5 rounded border ${
+                                  isInlineEditable && isTrue
+                                    ? 'bg-emerald-600 border-emerald-600 text-white cursor-pointer'
+                                    : 'border-[#D8C5A2] bg-white text-[#6B5439]'
+                                } ${isInlineEditable ? 'cursor-pointer' : ''}`}
+                              >
+                                Đ
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!isInlineEditable}
+                                onClick={
+                                  isInlineEditable
+                                    ? () => {
+                                        const next = [...dsAnswerArr];
+                                        next[sIdx] = false;
+                                        onUpdateExtractedQuestion?.(globalIndex, { answerKey: next });
+                                      }
+                                    : undefined
+                                }
+                                className={`px-1.5 py-0.5 rounded border ${
+                                  isInlineEditable && !isTrue
+                                    ? 'bg-rose-600 border-rose-600 text-white cursor-pointer'
+                                    : 'border-[#D8C5A2] bg-white text-[#6B5439]'
+                                } ${isInlineEditable ? 'cursor-pointer' : ''}`}
+                              >
+                                S
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1 shrink-0 text-[10px] font-black text-[#6B5439]">
-                            <span className="px-1.5 py-0.5 rounded border border-[#D8C5A2] bg-white">Đ</span>
-                            <span className="px-1.5 py-0.5 rounded border border-[#D8C5A2] bg-white">S</span>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
-                  {/* Reserve subtle space for interactive pin overlay on desktop */}
-                  <div className="hidden md:block h-10" aria-hidden="true" />
+
+                  {/* Reserve subtle space only when interactive pins are overlaid */}
+                  {pagePins.length > 0 && <div className="hidden md:block h-10" aria-hidden="true" />}
                 </div>
               );
             })}

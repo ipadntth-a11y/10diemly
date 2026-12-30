@@ -83,7 +83,7 @@ function detectGradeAndSemester(fullText: string): { grade: string; semester: st
   let grade = '12';
   let semester = 'HK2';
 
-  const gMatch = fullText.match(/(?:lớp|khối)\s*(10|11|12)/i);
+  const gMatch = fullText.match(/(?:lớp|khối|vật\s*l[íý])\s*(10|11|12)/i);
   if (gMatch) {
     grade = gMatch[1];
   } else if (/\b10\b/.test(fullText)) {
@@ -287,21 +287,19 @@ export async function parseDocxWorkbookFile(
 
     if (rawText) {
       const lower = rawText.toLowerCase();
-      if (
+      const isTheoryOrHeaderKeyword =
         lower.includes('kiến thức cần nhớ') ||
         lower.includes('tóm tắt lý thuyết') ||
         lower.includes('họ và tên') ||
         lower.includes('trường:') ||
-        lower.includes('lớp:')
-      ) {
+        lower.includes('lớp:') ||
+        lower.includes('thời gian:') ||
+        /^(?:bài tập vật l[íý]|phiếu bài tập|đề cương|đề ôn tập|chuyên đề|chủ đề|mục tiêu|yêu cầu cần đạt|hướng dẫn chung)/i.test(
+          rawText
+        );
+
+      if (isTheoryOrHeaderKeyword) {
         inTheorySection = true;
-        summaryLines.push(rawText);
-        continue;
-      }
-      if (inTheorySection && (lower.includes('phần i') || lower.includes('trắc nghiệm') || lower.includes('bài 1'))) {
-        inTheorySection = false;
-      }
-      if (inTheorySection && !detectQuestionStart(rawText)) {
         summaryLines.push(rawText);
         continue;
       }
@@ -320,6 +318,26 @@ export async function parseDocxWorkbookFile(
         };
         blocks.push(current);
         rIds.forEach((rid) => current?.imageRIds.push(rid));
+        continue;
+      }
+
+      if (inTheorySection && (lower.includes('phần i') || lower.includes('trắc nghiệm'))) {
+        summaryLines.push(rawText);
+        inTheorySection = false;
+        continue;
+      }
+      if (inTheorySection) {
+        summaryLines.push(rawText);
+        continue;
+      }
+
+      // Any opening lead-in / title text before the first question marker belongs in the top banner
+      // unless it explicitly contains MCQ options (A./B.), Đ/S statements (a)/b)), or an answer hint.
+      const looksLikeOptionOrAns =
+        /^[A-Da-d][.)]\s+/.test(rawText) ||
+        /^(?:Đáp án|ĐA|ĐS|Key)\s*[:\-]\s*/i.test(rawText);
+      if (!current && !looksLikeOptionOrAns && rIds.length === 0) {
+        summaryLines.push(rawText);
         continue;
       }
 

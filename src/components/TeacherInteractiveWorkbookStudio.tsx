@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   BookOpen,
   CalendarClock,
   Camera,
@@ -126,6 +127,9 @@ export function TeacherInteractiveWorkbookStudio({
   const [extractedQuestions, setExtractedQuestions] = useState<WorkbookQuestion[]>(
     initialPart?.extractedQuestions || []
   );
+  const [knowledgeSummary, setKnowledgeSummary] = useState<string>(
+    initialPart?.knowledgeSummary || ''
+  );
   const [questionImagesMap, setQuestionImagesMap] = useState<Record<string, string>>(
     initialPart?.questionImagesMap || {}
   );
@@ -192,6 +196,7 @@ export function TeacherInteractiveWorkbookStudio({
     setPageAspectRatio(initialPart.pdfMeta?.pageAspectRatio);
     setPins(initialPart.pins || []);
     setExtractedQuestions(initialPart.extractedQuestions || []);
+    setKnowledgeSummary(initialPart.knowledgeSummary || '');
     const qImgMap = initialPart.questionImagesMap || {};
     setQuestionImagesMap(qImgMap);
     setDocxImages(
@@ -263,6 +268,20 @@ export function TeacherInteractiveWorkbookStudio({
   }, [localPdfDataUrl, pdfUrlInput]);
 
   const answerKeyMap = useMemo(() => buildInteractiveAnswerKeyMap(pins), [pins]);
+  const duplicateQuestionCodes = useMemo(() => {
+    const counts = new Map<string, number>();
+    extractedQuestions.forEach((q) => {
+      if (q.isNoteBlock) return;
+      const key = (q.id || '').trim().toUpperCase();
+      if (!key) return;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    const dupes = new Set<string>();
+    counts.forEach((count, key) => {
+      if (count > 1) dupes.add(key);
+    });
+    return dupes;
+  }, [extractedQuestions]);
   const selectedPin = useMemo(
     () => pins.find((p) => p.pinId === selectedPinId) || null,
     [pins, selectedPinId]
@@ -315,6 +334,7 @@ export function TeacherInteractiveWorkbookStudio({
       setTotalPages(parsed.totalPages);
       setPairStartPage(1);
       setExtractedQuestions(parsed.questions);
+      setKnowledgeSummary(parsed.knowledgeSummary || '');
       setQuestionImagesMap(parsed.questionImagesMap);
       setDocxImages(parsed.extractedImages);
       setShowDocxImageMapper(parsed.extractedImages.length > 0);
@@ -342,12 +362,13 @@ export function TeacherInteractiveWorkbookStudio({
   };
 
   const handleAutoArrangeNonOverlappingPins = () => {
-    if (extractedQuestions.length === 0) {
+    const gradableQuestions = extractedQuestions.filter((q) => !q.isNoteBlock);
+    if (gradableQuestions.length === 0) {
       setNotice({ type: 'error', text: 'Chưa có câu hỏi trích xuất từ DOCX để căn ô.' });
       return;
     }
     const newPins: WorkbookInteractivePin[] = [];
-    extractedQuestions.forEach((q, idx) => {
+    gradableQuestions.forEach((q, idx) => {
       const page = q.page || Math.floor(idx / 4) + 1;
       const slotInPage = idx % 4;
       const yPct = 14 + slotInPage * 22; // Non-overlapping vertical positions (14%, 36%, 58%, 80%)
@@ -543,6 +564,7 @@ export function TeacherInteractiveWorkbookStudio({
         answerKey: answerKeyMap,
         ...(trimmedQuestionImagesMap ? { questionImagesMap: trimmedQuestionImagesMap } : {}),
         ...(trimmedExtractedQuestions ? { extractedQuestions: trimmedExtractedQuestions } : {}),
+        ...(knowledgeSummary.trim() ? { knowledgeSummary: knowledgeSummary.trim() } : {}),
         pdfMeta: {
           ...(pdfFileName ? { fileName: pdfFileName } : {}),
           pdfUrl: cleanPdfUrl,
@@ -600,6 +622,7 @@ export function TeacherInteractiveWorkbookStudio({
       answerKey: answerKeyMap,
       ...(Object.keys(questionImagesMap).length > 0 ? { questionImagesMap } : {}),
       ...(extractedQuestions.length > 0 ? { extractedQuestions } : {}),
+      ...(knowledgeSummary.trim() ? { knowledgeSummary: knowledgeSummary.trim() } : {}),
       pdfMeta: {
         ...(pdfFileName ? { fileName: pdfFileName } : {}),
         ...(pdfUrlInput.trim() ? { pdfUrl: pdfUrlInput.trim() } : {}),
@@ -633,6 +656,7 @@ export function TeacherInteractiveWorkbookStudio({
     answerKeyMap,
     questionImagesMap,
     extractedQuestions,
+    knowledgeSummary,
     pdfFileName,
     localPdfDataUrl,
     pageAspectRatio,
@@ -654,6 +678,130 @@ export function TeacherInteractiveWorkbookStudio({
   const deletePin = (targetPinId: string) => {
     setPins((prev) => prev.filter((p) => p.pinId !== targetPinId));
     if (selectedPinId === targetPinId) setSelectedPinId(null);
+  };
+
+  const reindexExtractedPages = (list: WorkbookQuestion[]) => {
+    const nextPages = Math.max(1, Math.ceil(list.length / 4));
+    setTotalPages((prev) => (sourceFileType === 'docx' ? nextPages : Math.max(prev, nextPages)));
+    return list.map((q, idx) => ({
+      ...q,
+      page: sourceFileType === 'docx' ? Math.floor(idx / 4) + 1 : q.page || Math.floor(idx / 4) + 1,
+    }));
+  };
+
+  const handleUpdateExtractedQuestion = (globalIndex: number, patch: Partial<WorkbookQuestion>) => {
+    const target = extractedQuestions[globalIndex];
+    if (!target) return;
+    const oldId = target.id;
+    const nextId = patch.id !== undefined ? patch.id : oldId;
+
+    setExtractedQuestions((prev) =>
+      prev.map((q, idx) => (idx === globalIndex ? { ...q, ...patch } : q))
+    );
+
+    if (nextId !== oldId && oldId && nextId.trim()) {
+      setQuestionImagesMap((prev) => {
+        if (!prev[oldId]) return prev;
+        const copy = { ...prev };
+        copy[nextId.trim()] = copy[oldId];
+        delete copy[oldId];
+        return copy;
+      });
+      setDocxImages((prev) =>
+        prev.map((img) =>
+          img.mappedQuestionCode === oldId ? { ...img, mappedQuestionCode: nextId.trim() } : img
+        )
+      );
+      setPins((prev) =>
+        prev.map((p) =>
+          p.questionCode === oldId
+            ? {
+                ...p,
+                questionCode: nextId.trim(),
+                ...(patch.answerKey !== undefined ? { answerKey: patch.answerKey } : {}),
+              }
+            : p
+        )
+      );
+    } else if (patch.answerKey !== undefined) {
+      setPins((prev) =>
+        prev.map((p) =>
+          p.questionCode === oldId ? { ...p, answerKey: patch.answerKey } : p
+        )
+      );
+    }
+  };
+
+  const handleDeleteExtractedQuestion = (globalIndex: number) => {
+    const target = extractedQuestions[globalIndex];
+    if (!target) return;
+    setExtractedQuestions((prev) => {
+      const filtered = prev.filter((_, idx) => idx !== globalIndex);
+      return reindexExtractedPages(filtered);
+    });
+    setNotice({
+      type: 'success',
+      text: `Đã xóa thẻ "${target.id}".`,
+    });
+  };
+
+  const handleMergeExtractedQuestionWithPrev = (globalIndex: number) => {
+    if (globalIndex <= 0) return;
+    const prevQ = extractedQuestions[globalIndex - 1];
+    const currQ = extractedQuestions[globalIndex];
+    if (!prevQ || !currQ) return;
+
+    const mergedPrompt = [prevQ.prompt, currQ.prompt].filter(Boolean).join('\n');
+    const mergedOptions = [
+      ...(prevQ.options || []),
+      ...(currQ.options || []),
+    ].slice(0, 4);
+    const mergedSubQuestions = [
+      ...(prevQ.subQuestions || []),
+      ...(currQ.subQuestions || []),
+    ].slice(0, 4);
+    const mergedImages = [
+      ...(prevQ.images || (prevQ.imageUrl ? [prevQ.imageUrl] : [])),
+      ...(currQ.images || (currQ.imageUrl ? [currQ.imageUrl] : [])),
+    ];
+
+    const merged: WorkbookQuestion = {
+      ...prevQ,
+      prompt: mergedPrompt,
+      ...(mergedOptions.length > 0 ? { options: mergedOptions } : {}),
+      ...(mergedSubQuestions.length > 0 ? { subQuestions: mergedSubQuestions } : {}),
+      ...(mergedImages[0] ? { imageUrl: mergedImages[0], images: mergedImages } : {}),
+    };
+
+    setExtractedQuestions((prev) => {
+      const next = prev.flatMap((q, idx) => {
+        if (idx === globalIndex - 1) return [merged];
+        if (idx === globalIndex) return [];
+        return [q];
+      });
+      return reindexExtractedPages(next);
+    });
+    setNotice({
+      type: 'success',
+      text: `Đã gộp "${currQ.id}" vào thẻ "${prevQ.id}".`,
+    });
+  };
+
+  const handlePromoteQuestionToBanner = (globalIndex: number) => {
+    const target = extractedQuestions[globalIndex];
+    if (!target) return;
+    const text = (target.prompt || '').trim();
+    if (text) {
+      setKnowledgeSummary((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text));
+    }
+    setExtractedQuestions((prev) => {
+      const filtered = prev.filter((_, idx) => idx !== globalIndex);
+      return reindexExtractedPages(filtered);
+    });
+    setNotice({
+      type: 'success',
+      text: `Đã chuyển "${target.id}" lên banner đầu trang.`,
+    });
   };
 
   const renderAdminActionButtons = (inDrawer = false) => (
@@ -883,6 +1031,7 @@ export function TeacherInteractiveWorkbookStudio({
                   setTitle('Vở Bài Tập Tương Tác Vật Lí · Phần mới');
                   setPins([]);
                   setExtractedQuestions([]);
+                  setKnowledgeSummary('');
                   setQuestionImagesMap({});
                   setDocxImages([]);
                   setSourceFileType('pdf');
@@ -913,6 +1062,7 @@ export function TeacherInteractiveWorkbookStudio({
                   setTotalPages(found.totalPages || 2);
                   setPins(found.pins || []);
                   setExtractedQuestions(found.extractedQuestions || []);
+                  setKnowledgeSummary(found.knowledgeSummary || '');
                   const qMap = found.questionImagesMap || {};
                   setQuestionImagesMap(qMap);
                   setDocxImages(
@@ -1216,6 +1366,15 @@ export function TeacherInteractiveWorkbookStudio({
         </div>
       )}
 
+      {duplicateQuestionCodes.size > 0 && (
+        <div className="px-4 py-2.5 rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>
+            Cảnh báo trùng mã câu ({Array.from(duplicateQuestionCodes).join(', ')}). Hãy sửa mã câu trực tiếp trên thẻ Preview hoặc dùng nút Gộp / Xóa trước khi giao bài.
+          </span>
+        </div>
+      )}
+
       {/* Selected Pin Quick Inspector */}
       {selectedPin && (
         <div className="rounded-2xl bg-indigo-50/90 border border-indigo-200 p-3.5 flex flex-wrap items-end gap-3">
@@ -1408,6 +1567,14 @@ export function TeacherInteractiveWorkbookStudio({
                 onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
                 extractedQuestions={extractedQuestions}
                 questionImagesMap={questionImagesMap}
+                knowledgeSummary={knowledgeSummary}
+                duplicateQuestionCodes={duplicateQuestionCodes}
+                showInlineQuestionEditor
+                onUpdateKnowledgeSummary={setKnowledgeSummary}
+                onUpdateExtractedQuestion={handleUpdateExtractedQuestion}
+                onDeleteExtractedQuestion={handleDeleteExtractedQuestion}
+                onMergeExtractedQuestionWithPrev={handleMergeExtractedQuestionWithPrev}
+                onPromoteQuestionToBanner={handlePromoteQuestionToBanner}
                 isTetTheme={isTetTheme}
                 hidePageLabel
               />
@@ -1470,6 +1637,14 @@ export function TeacherInteractiveWorkbookStudio({
                 onZoomPageImage={(src, lbl) => setZoomMedia({ src, title: lbl })}
                 extractedQuestions={extractedQuestions}
                 questionImagesMap={questionImagesMap}
+                knowledgeSummary={knowledgeSummary}
+                duplicateQuestionCodes={duplicateQuestionCodes}
+                showInlineQuestionEditor
+                onUpdateKnowledgeSummary={setKnowledgeSummary}
+                onUpdateExtractedQuestion={handleUpdateExtractedQuestion}
+                onDeleteExtractedQuestion={handleDeleteExtractedQuestion}
+                onMergeExtractedQuestionWithPrev={handleMergeExtractedQuestionWithPrev}
+                onPromoteQuestionToBanner={handlePromoteQuestionToBanner}
                 isTetTheme={isTetTheme}
                 hidePageLabel
               />
