@@ -18,10 +18,6 @@ import {
 } from 'lucide-react';
 import type { ChangeEvent } from 'react';
 import { useRef, useState } from 'react';
-import {
-  CHAPTER3_PDF_URL,
-  CHAPTER3_TOTAL_PAGES,
-} from '../data/vatLi12Chuong3WorkbookSample';
 import { isRemoteHttpUrl } from '../services/driveUploadService';
 import {
   deleteWorkbookPdfPart,
@@ -217,7 +213,7 @@ export function TeacherWorkbookPdfPartsPanel({
       ...(activeBook?.id ? { bookId: activeBook.id } : {}),
       grade: grade.trim() || '12',
       semester: semester.trim() || 'HK2',
-      chapter: chapter.trim() || 'Chương 3 · Từ trường',
+      chapter: chapter.trim() || 'Chuyên đề Vật lí',
       title: title.trim() || 'Bản xem thử Phần Vở Bài Tập',
       sourceFileType,
       pdfUrl: pdfUrl.trim() || 'docx://extracted',
@@ -277,7 +273,7 @@ export function TeacherWorkbookPdfPartsPanel({
         ...(activeBook?.id ? { bookId: activeBook.id } : {}),
         grade: grade.trim() || '12',
         semester: semester.trim() || 'HK2',
-        chapter: chapter.trim() || 'Chương 3 · Từ trường',
+        chapter: chapter.trim() || 'Chuyên đề Vật lí',
         title: cleanTitle,
         sourceFileType,
         pdfUrl: cleanPdfUrl,
@@ -435,7 +431,7 @@ export function TeacherWorkbookPdfPartsPanel({
               type="text"
               value={chapter}
               onChange={(e) => setChapter(e.target.value)}
-              placeholder="VD: Chương 3 · Từ trường"
+              placeholder="VD: Tên chương hoặc chuyên đề"
               className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-900"
             />
           </div>
@@ -448,7 +444,7 @@ export function TeacherWorkbookPdfPartsPanel({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="VD: Phần 1 · Bài 14 Từ trường (Tr. 4–16)"
+              placeholder="VD: Tên phần bài tập (hoặc chủ đề)"
               className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-900"
             />
           </div>
@@ -480,17 +476,6 @@ export function TeacherWorkbookPdfPartsPanel({
                   <FileUp className="w-3 h-3" />
                 )}
                 <span>Nạp file DOCX (.docx)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceFileType('pdf');
-                  setPdfUrl(CHAPTER3_PDF_URL);
-                  setTotalPagesInput(String(CHAPTER3_TOTAL_PAGES));
-                }}
-                className="text-[11px] font-bold text-indigo-700 hover:underline cursor-pointer"
-              >
-                Dùng PDF Chương 3 (145 tr.)
               </button>
             </div>
           </div>

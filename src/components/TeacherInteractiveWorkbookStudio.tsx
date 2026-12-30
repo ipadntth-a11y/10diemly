@@ -32,7 +32,6 @@ import {
 import type { ChangeEvent } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppTheme } from '../contexts/AppThemeContext';
-import { CHAPTER3_PDF_URL, CHAPTER3_TOTAL_PAGES } from '../data/vatLi12Chuong3WorkbookSample';
 import { saveWorkbookPdfPart } from '../services/workbookService';
 import type {
   Classroom,
@@ -681,7 +680,7 @@ export function TeacherInteractiveWorkbookStudio({
         teacherId,
         grade: grade.trim() || '12',
         semester: semester.trim() || 'HK2',
-        chapter: chapter.trim() || 'Chương 3 · Từ trường',
+        chapter: chapter.trim() || 'Chuyên đề Vật lí',
         title: title.trim() || 'Vở Bài Tập Tương Tác Vật Lí',
         sourceFileType,
         pdfUrl: cleanPdfUrl,
@@ -735,7 +734,7 @@ export function TeacherInteractiveWorkbookStudio({
       teacherId: 'preview_teacher',
       grade: grade.trim() || '12',
       semester: semester.trim() || 'HK2',
-      chapter: chapter.trim() || 'Chương 3 · Từ trường',
+      chapter: chapter.trim() || 'Chuyên đề Vật lí',
       title: title.trim() || 'Vở Bài Tập Tương Tác Vật Lí',
       sourceFileType,
       pdfUrl: pdfUrlInput.trim() || 'docx://extracted',
@@ -1167,7 +1166,7 @@ export function TeacherInteractiveWorkbookStudio({
                   setTitle(found.title);
                   setGrade(found.grade || '12');
                   setSemester(found.semester || 'HK2');
-                  setChapter(found.chapter || 'Chương 3 · Từ trường');
+                  setChapter(found.chapter || 'Chuyên đề Vật lí');
                   setSelectedClassIds(resolveTargetClassIds(found, classes));
                   const rawDue = found.dueAt || found.deadlineAtIso;
                   setDueAtLocal(rawDue ? new Date(rawDue).toISOString().slice(0, 16) : '');
@@ -1227,33 +1226,17 @@ export function TeacherInteractiveWorkbookStudio({
             <label className="block text-[11px] font-bold text-[#5B4B3A] mb-1">
               URL PDF online (hoặc DOCX tự tách)
             </label>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={pdfUrlInput}
-                onChange={(e) => {
-                  setLocalPdfDataUrl('');
-                  if (!e.target.value.startsWith('docx://')) setSourceFileType('pdf');
-                  setPdfUrlInput(e.target.value);
-                }}
-                placeholder="https://... hoặc /assets/..."
-                className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-mono text-[#162B4D]"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setLocalPdfDataUrl('');
-                  setSourceFileType('pdf');
-                  setPdfUrlInput(CHAPTER3_PDF_URL);
-                  setTotalPages(CHAPTER3_TOTAL_PAGES);
-                  setPdfFileName('VatLi12_HK2_Chuong3_BaiTap_HS.pdf');
-                }}
-                className="px-2 py-2 rounded-xl bg-[#FAF3E4] hover:bg-[#EFE1C6] border border-[#D6C7AC] text-[10px] font-extrabold text-[#4A2611] whitespace-nowrap cursor-pointer"
-                title="Nạp nhanh PDF Chương 3 (145 trang)"
-              >
-                PDF C3
-              </button>
-            </div>
+            <input
+              type="text"
+              value={pdfUrlInput}
+              onChange={(e) => {
+                setLocalPdfDataUrl('');
+                if (!e.target.value.startsWith('docx://')) setSourceFileType('pdf');
+                setPdfUrlInput(e.target.value);
+              }}
+              placeholder="https://... hoặc /assets/..."
+              className="w-full px-2.5 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-mono text-[#162B4D]"
+            />
           </div>
 
           <MultiClassTargetSelector
