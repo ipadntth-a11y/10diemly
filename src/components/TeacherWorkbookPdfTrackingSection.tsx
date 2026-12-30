@@ -26,6 +26,8 @@ import {
 } from '../services/workbookService';
 import type {
   ClassRoster,
+  Classroom,
+  WorkbookAttemptRecord,
   WorkbookConductLevel,
   WorkbookPdfPart,
   WorkbookPdfProgressSummary,
@@ -33,11 +35,18 @@ import type {
 } from '../types';
 import { evaluateWorkbookConductAndAlerts } from '../utils/competencyTrack';
 import { buildWorkbookPdfPartDeepLink } from '../utils/workbookParser';
+import {
+  computeAttemptSummaryStats,
+  resolveNormalizedAttempts,
+  resolveTargetClassLabels,
+  resolveTargetRosters,
+} from '../utils/workbookTargets';
 
 interface TeacherWorkbookPdfTrackingSectionProps {
   pdfParts: WorkbookPdfPart[];
   pdfProgressRows: WorkbookPdfProgressSummary[];
   rosters: ClassRoster[];
+  classes?: Classroom[];
   initialPartId?: string;
   copiedLinkId: string | null;
   onCopyLink: (url: string, key: string) => void;
@@ -52,6 +61,7 @@ interface PartStudentRow {
   studentName: string;
   studentCode?: string;
   classJoinCode?: string;
+  className?: string;
   status: PartRowStatus;
   score?: number;
   possiblePoints?: number;
@@ -70,12 +80,17 @@ interface PartStudentRow {
   teacherScore?: number;
   teacherFeedback?: string;
   submittedAtIso?: string;
+  attempts: WorkbookAttemptRecord[];
+  attemptCount: number;
+  firstAttemptAccuracyPct?: number;
+  latestAttemptAccuracyPct?: number;
 }
 
 export function TeacherWorkbookPdfTrackingSection({
   pdfParts,
   pdfProgressRows,
   rosters,
+  classes = [],
   initialPartId,
   copiedLinkId,
   onCopyLink,
@@ -86,6 +101,7 @@ export function TeacherWorkbookPdfTrackingSection({
   );
   const [statusFilter, setStatusFilter] = useState<'all' | PartRowStatus>('all');
   const [conductFilter, setConductFilter] = useState<'all' | WorkbookConductLevel>('all');
+  const [rosterFilterJoinCode, setRosterFilterJoinCode] = useState<string>('all');
   const [searchStudent, setSearchStudent] = useState('');
 
   const [detailModal, setDetailModal] = useState<{
@@ -117,18 +133,16 @@ export function TeacherWorkbookPdfTrackingSection({
     [pdfParts, selectedPartId]
   );
 
+  useEffect(() => {
+    setRosterFilterJoinCode('all');
+  }, [selectedPartId]);
+
   // Per-part overview cards so teachers immediately see submitted vs owed across ALL parts
   const partSummaries = useMemo(() => {
     return pdfParts.map((part) => {
       const partRows = pdfProgressRows.filter((r) => r.partId === part.partId);
-      const roster = part.classJoinCode
-        ? rosters.find(
-            (r) =>
-              r.joinCode.trim().toUpperCase() === part.classJoinCode!.trim().toUpperCase()
-          )
-        : part.classId
-          ? rosters.find((r) => r.classId === part.classId)
-          : undefined;
+      const targetRosters = resolveTargetRosters(part, rosters);
+      const rosterTotal = targetRosters.reduce((sum, r) => sum + r.studentEntries.length, 0);
 
       const submittedUids = new Set(
         partRows.filter((r) => r.status === 'submitted').map((r) => r.studentUid)
@@ -136,20 +150,21 @@ export function TeacherWorkbookPdfTrackingSection({
       const draftUids = new Set(
         partRows.filter((r) => r.status === 'draft').map((r) => r.studentUid)
       );
-      const totalExpected = roster
-        ? Math.max(roster.studentEntries.length, partRows.length)
-        : partRows.length;
+      const totalExpected = rosterTotal > 0 ? Math.max(rosterTotal, partRows.length) : partRows.length;
       const owedCount = Math.max(0, totalExpected - submittedUids.size - draftUids.size);
+      const attemptStats = computeAttemptSummaryStats(partRows);
 
       return {
         part,
+        targetLabels: resolveTargetClassLabels(part, classes),
         submittedCount: submittedUids.size,
         draftCount: draftUids.size,
         owedCount,
         totalExpected,
+        totalAttempts: attemptStats.totalAttempts,
       };
     });
-  }, [pdfParts, pdfProgressRows, rosters]);
+  }, [pdfParts, pdfProgressRows, rosters, classes]);
 
   const activePartQuestionCodes = useMemo(() => {
     if (!activePart) return [];
@@ -159,26 +174,23 @@ export function TeacherWorkbookPdfTrackingSection({
     return Array.from(new Set([...fromPins, ...fromExtracted, ...fromLinked])).filter(Boolean);
   }, [activePart]);
 
-  // Student rows for selected partId
+  const activeTargetRosters = useMemo(
+    () => resolveTargetRosters(activePart, rosters),
+    [activePart, rosters]
+  );
+
+  // Student rows for selected partId (aggregating across ALL target classes)
   const studentRows = useMemo<PartStudentRow[]>(() => {
     if (!activePart) return [];
     const partProgress = pdfProgressRows.filter((r) => r.partId === activePart.partId);
-    const roster = activePart.classJoinCode
-      ? rosters.find(
-          (r) =>
-            r.joinCode.trim().toUpperCase() === activePart.classJoinCode!.trim().toUpperCase()
-        )
-      : activePart.classId
-        ? rosters.find((r) => r.classId === activePart.classId)
-        : undefined;
-
     const dueIso = activePart.dueAt || activePart.deadlineAtIso;
     const expectedTotal = Math.max(activePartQuestionCodes.length, 0);
     const map = new Map<string, PartStudentRow>();
 
-    if (roster) {
+    activeTargetRosters.forEach((roster) => {
       roster.studentEntries.forEach((entry) => {
         const key = entry.linkedUid || `code_${entry.studentCode || entry.id}`;
+        if (map.has(key)) return;
         const evalRes = evaluateWorkbookConductAndAlerts({
           totalQuestions: expectedTotal,
           answeredCount: 0,
@@ -192,6 +204,7 @@ export function TeacherWorkbookPdfTrackingSection({
           studentName: entry.fullName,
           studentCode: entry.studentCode,
           classJoinCode: roster.joinCode,
+          className: roster.className,
           status: 'owed',
           unansweredQuestionIds: [],
           wrongQuestionIds: [],
@@ -200,9 +213,15 @@ export function TeacherWorkbookPdfTrackingSection({
           awayCount: 0,
           workImageCount: 0,
           workImageUrls: [],
+          attempts: [],
+          attemptCount: 0,
         });
       });
-    }
+    });
+
+    const classNameByJoin = new Map(
+      rosters.map((r) => [r.joinCode.trim().toUpperCase(), r.className])
+    );
 
     partProgress.forEach((prog) => {
       let matchKey = prog.studentUid;
@@ -211,6 +230,7 @@ export function TeacherWorkbookPdfTrackingSection({
         if (map.has(codeKey)) matchKey = codeKey;
       }
 
+      const prevRow = map.get(matchKey);
       const status: PartRowStatus = prog.status === 'submitted' ? 'submitted' : 'draft';
       const unansweredIds = prog.unansweredQuestionIds || [];
       const wrongIds = prog.wrongQuestionIds || [];
@@ -227,12 +247,28 @@ export function TeacherWorkbookPdfTrackingSection({
         awayCount: prog.awayCount || 0,
       });
 
+      const normalizedAttempts = resolveNormalizedAttempts(prog);
+      const attemptCount =
+        normalizedAttempts.length > 0 ? normalizedAttempts.length : prog.attemptCount || 0;
+      const firstAttemptAccuracyPct =
+        normalizedAttempts.length > 0
+          ? normalizedAttempts[0].accuracyRate
+          : prog.firstAttemptAccuracyPct;
+      const latestAttemptAccuracyPct =
+        normalizedAttempts.length > 0
+          ? normalizedAttempts[normalizedAttempts.length - 1].accuracyRate
+          : prog.latestAttemptAccuracyPct;
+      const joinCode = prog.classJoinCode || prevRow?.classJoinCode;
+      const resolvedClassName =
+        prevRow?.className || (joinCode ? classNameByJoin.get(joinCode.trim().toUpperCase()) : undefined);
+
       map.set(matchKey, {
         key: matchKey,
         studentUid: prog.studentUid,
         studentName: prog.studentName,
         studentCode: prog.studentCode,
-        classJoinCode: prog.classJoinCode,
+        classJoinCode: joinCode,
+        className: resolvedClassName,
         status,
         score: prog.score,
         possiblePoints: prog.possiblePoints,
@@ -254,6 +290,10 @@ export function TeacherWorkbookPdfTrackingSection({
         teacherScore: prog.teacherScore,
         teacherFeedback: prog.teacherFeedback,
         submittedAtIso: prog.submittedAtIso,
+        attempts: normalizedAttempts,
+        attemptCount,
+        firstAttemptAccuracyPct,
+        latestAttemptAccuracyPct,
       });
     });
 
@@ -266,7 +306,13 @@ export function TeacherWorkbookPdfTrackingSection({
     return Array.from(map.values()).sort(
       (a, b) => rank[a.status] - rank[b.status] || a.studentName.localeCompare(b.studentName, 'vi')
     );
-  }, [activePart, activePartQuestionCodes, pdfProgressRows, rosters]);
+  }, [activePart, activePartQuestionCodes, activeTargetRosters, pdfProgressRows, rosters]);
+
+  const classFilteredStudentRows = useMemo(() => {
+    if (rosterFilterJoinCode === 'all') return studentRows;
+    const upper = rosterFilterJoinCode.trim().toUpperCase();
+    return studentRows.filter((r) => (r.classJoinCode || '').trim().toUpperCase() === upper);
+  }, [studentRows, rosterFilterJoinCode]);
 
   const counts = useMemo(() => {
     let submitted = 0;
@@ -275,25 +321,50 @@ export function TeacherWorkbookPdfTrackingSection({
     let good = 0;
     let slowWeak = 0;
     let poorConduct = 0;
-    studentRows.forEach((r) => {
+    let totalAttempts = 0;
+    let firstSum = 0;
+    let firstCnt = 0;
+    let latestSum = 0;
+    let latestCnt = 0;
+    classFilteredStudentRows.forEach((r) => {
       if (r.status === 'submitted') submitted += 1;
       else if (r.status === 'draft') draft += 1;
       else owed += 1;
       if (r.conductLevel === 'good') good += 1;
       else if (r.conductLevel === 'slow_weak') slowWeak += 1;
       else poorConduct += 1;
+      totalAttempts += r.attemptCount;
+      if (typeof r.firstAttemptAccuracyPct === 'number') {
+        firstSum += r.firstAttemptAccuracyPct;
+        firstCnt += 1;
+      }
+      if (typeof r.latestAttemptAccuracyPct === 'number') {
+        latestSum += r.latestAttemptAccuracyPct;
+        latestCnt += 1;
+      }
     });
-    return { submitted, draft, owed, total: studentRows.length, good, slowWeak, poorConduct };
-  }, [studentRows]);
+    return {
+      submitted,
+      draft,
+      owed,
+      total: classFilteredStudentRows.length,
+      good,
+      slowWeak,
+      poorConduct,
+      totalAttempts,
+      avgFirstPct: firstCnt > 0 ? Math.round((firstSum / firstCnt) * 10) / 10 : null,
+      avgLatestPct: latestCnt > 0 ? Math.round((latestSum / latestCnt) * 10) / 10 : null,
+    };
+  }, [classFilteredStudentRows]);
 
   const poorConductStudents = useMemo(
-    () => studentRows.filter((r) => r.conductLevel === 'poor_conduct'),
-    [studentRows]
+    () => classFilteredStudentRows.filter((r) => r.conductLevel === 'poor_conduct'),
+    [classFilteredStudentRows]
   );
 
   // Class-wide aggregation of blank & wrong questions to reteach in class
   const topClassGapQuestions = useMemo(() => {
-    const submittedOrDraft = studentRows.filter((r) => r.status !== 'owed');
+    const submittedOrDraft = classFilteredStudentRows.filter((r) => r.status !== 'owed');
     if (submittedOrDraft.length === 0) return [];
     const stats = new Map<string, { code: string; blankCount: number; wrongCount: number }>();
 
@@ -318,11 +389,11 @@ export function TeacherWorkbookPdfTrackingSection({
       }))
       .sort((a, b) => b.totalStudentsAffected - a.totalStudentsAffected || b.wrongCount - a.wrongCount)
       .slice(0, 10);
-  }, [studentRows]);
+  }, [classFilteredStudentRows]);
 
   const filteredRows = useMemo(() => {
     const q = searchStudent.trim().toLowerCase();
-    return studentRows.filter((r) => {
+    return classFilteredStudentRows.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (conductFilter !== 'all' && r.conductLevel !== conductFilter) return false;
       if (!q) return true;
@@ -331,7 +402,7 @@ export function TeacherWorkbookPdfTrackingSection({
         (r.studentCode || '').toLowerCase().includes(q)
       );
     });
-  }, [studentRows, statusFilter, conductFilter, searchStudent]);
+  }, [classFilteredStudentRows, statusFilter, conductFilter, searchStudent]);
 
   const handleOpenDetail = async (row: PartStudentRow) => {
     if (!activePart || !row.studentUid) {
@@ -423,6 +494,9 @@ export function TeacherWorkbookPdfTrackingSection({
       'Ma HS',
       'Lop',
       'Trang thai',
+      'So luot lam',
+      'Ti le lan 1 (%)',
+      'Ti le lan gan nhat (%)',
       'Diem tu dong',
       'Diem toi da',
       'Ti le dung (%)',
@@ -442,8 +516,11 @@ export function TeacherWorkbookPdfTrackingSection({
           activePart.title,
           r.studentName,
           r.studentCode || '',
-          r.classJoinCode || activePart.className || '',
+          r.className || r.classJoinCode || activePart.className || '',
           statusText,
+          r.attemptCount,
+          r.firstAttemptAccuracyPct !== undefined ? `${r.firstAttemptAccuracyPct}%` : '',
+          r.latestAttemptAccuracyPct !== undefined ? `${r.latestAttemptAccuracyPct}%` : '',
           r.score ?? '',
           r.possiblePoints ?? '',
           r.accuracyPct !== undefined ? `${r.accuracyPct}%` : '',
@@ -496,7 +573,7 @@ export function TeacherWorkbookPdfTrackingSection({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {partSummaries.map(({ part, submittedCount, draftCount, owedCount }) => {
+          {partSummaries.map(({ part, targetLabels, submittedCount, draftCount, owedCount, totalAttempts }) => {
             const isSelected = activePart?.partId === part.partId;
             return (
               <button
@@ -516,7 +593,7 @@ export function TeacherWorkbookPdfTrackingSection({
                     </div>
                     <div className="text-[11px] text-slate-500 truncate">
                       Lớp {part.grade} · {part.chapter} · {part.totalPages} tr.
-                      {part.className ? ` · ${part.className}` : ''}
+                      {targetLabels.length > 0 ? ` · ${targetLabels.join(', ')}` : ''}
                     </div>
                   </div>
                   <span
@@ -530,15 +607,18 @@ export function TeacherWorkbookPdfTrackingSection({
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold tabular-nums">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold tabular-nums">
                   <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
                     Đã nộp: {submittedCount}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                    Bản nháp: {draftCount}
+                    Nháp: {draftCount}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200">
                     Còn nợ: {owedCount}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200">
+                    {totalAttempts} lượt
                   </span>
                 </div>
               </button>
@@ -597,10 +677,52 @@ export function TeacherWorkbookPdfTrackingSection({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 pt-2 border-t border-slate-100 tabular-nums">
+            {activeTargetRosters.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                <span className="text-[11px] font-bold text-slate-500 mr-1">Lọc theo lớp:</span>
+                <button
+                  type="button"
+                  onClick={() => setRosterFilterJoinCode('all')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                    rosterFilterJoinCode === 'all'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Tất cả ({studentRows.length})
+                </button>
+                {activeTargetRosters.map((r) => (
+                  <button
+                    key={`rf-${r.joinCode}`}
+                    type="button"
+                    onClick={() => setRosterFilterJoinCode(r.joinCode)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      rosterFilterJoinCode === r.joinCode
+                        ? 'bg-[#2563EB] text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {r.className} ({r.studentEntries.length})
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 pt-2 border-t border-slate-100 tabular-nums">
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
-                <div className="text-xs font-semibold text-slate-500">Tổng theo dõi</div>
+                <div className="text-xs font-semibold text-slate-500">Tổng HS</div>
                 <div className="text-xl font-extrabold text-slate-900 mt-0.5">{counts.total}</div>
+              </div>
+              <div className="rounded-xl bg-blue-50/70 border border-blue-200 p-3">
+                <div className="text-xs font-semibold text-blue-800">Tổng lượt</div>
+                <div className="text-xl font-extrabold text-blue-900 mt-0.5">{counts.totalAttempts}</div>
+              </div>
+              <div className="rounded-xl bg-indigo-50/60 border border-indigo-200 p-3">
+                <div className="text-xs font-semibold text-indigo-800">TB Lần 1 → Cuối</div>
+                <div className="text-sm font-extrabold text-indigo-950 mt-1.5">
+                  {counts.avgFirstPct !== null ? `${counts.avgFirstPct}%` : '—'} →{' '}
+                  {counts.avgLatestPct !== null ? `${counts.avgLatestPct}%` : '—'}
+                </div>
               </div>
               <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3">
                 <div className="text-xs font-semibold text-emerald-800">Đã nộp</div>
@@ -609,16 +731,12 @@ export function TeacherWorkbookPdfTrackingSection({
                 </div>
               </div>
               <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-3">
-                <div className="text-xs font-semibold text-amber-800">Đang làm nháp</div>
+                <div className="text-xs font-semibold text-amber-800">Đang làm</div>
                 <div className="text-xl font-extrabold text-amber-900 mt-0.5">{counts.draft}</div>
               </div>
               <div className="rounded-xl bg-rose-50/70 border border-rose-200 p-3">
                 <div className="text-xs font-semibold text-rose-800">Chưa nộp</div>
                 <div className="text-xl font-extrabold text-rose-900 mt-0.5">{counts.owed}</div>
-              </div>
-              <div className="rounded-xl bg-emerald-50/40 border border-emerald-200 p-3">
-                <div className="text-xs font-semibold text-emerald-800">Ý thức Tốt</div>
-                <div className="text-xl font-extrabold text-emerald-900 mt-0.5">{counts.good}</div>
               </div>
               <div className="rounded-xl bg-amber-50/60 border border-amber-200 p-3">
                 <div className="text-xs font-semibold text-amber-800">Chậm / Yếu</div>
@@ -796,14 +914,28 @@ export function TeacherWorkbookPdfTrackingSection({
                           </td>
                           <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
                             {typeof row.accuracyPct === 'number' || typeof row.correctCount === 'number' ? (
-                              <div>
-                                <div className="text-sm font-extrabold text-[#1E1B4B]">
-                                  {typeof row.accuracyPct === 'number' ? `${row.accuracyPct}%` : '—'}
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-sm font-extrabold text-[#1E1B4B]">
+                                    {typeof row.accuracyPct === 'number' ? `${row.accuracyPct}%` : '—'}
+                                  </span>
+                                  {row.attemptCount > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-extrabold">
+                                      {row.attemptCount} lượt
+                                    </span>
+                                  )}
                                 </div>
                                 {typeof row.correctCount === 'number' &&
                                   typeof row.totalQuestions === 'number' && (
                                     <div className="text-[11px] text-slate-600 font-semibold">
                                       Đúng {row.correctCount}/{row.totalQuestions} câu
+                                    </div>
+                                  )}
+                                {row.attemptCount > 1 &&
+                                  typeof row.firstAttemptAccuracyPct === 'number' &&
+                                  typeof row.latestAttemptAccuracyPct === 'number' && (
+                                    <div className="text-[10px] font-bold text-emerald-700">
+                                      L1: {row.firstAttemptAccuracyPct}% → L{row.attemptCount}: {row.latestAttemptAccuracyPct}%
                                     </div>
                                   )}
                               </div>
@@ -994,6 +1126,78 @@ export function TeacherWorkbookPdfTrackingSection({
                     </>
                   )}
                 </div>
+
+                {/* Per-attempt history list (Lần 1, Lần 2, ...) */}
+                {(() => {
+                  const history = detailModal.submission
+                    ? resolveNormalizedAttempts(detailModal.submission)
+                    : detailModal.row.attempts;
+                  if (history.length === 0) return null;
+                  return (
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-extrabold uppercase tracking-wide text-blue-950">
+                          Lịch sử các lần làm ({history.length} lượt)
+                        </div>
+                        {history.length > 1 && (
+                          <div className="text-[11px] font-bold text-emerald-800 tabular-nums">
+                            Tiến bộ: {history[0].accuracyRate}% → {history[history.length - 1].accuracyRate}%
+                          </div>
+                        )}
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs tabular-nums">
+                          <thead>
+                            <tr className="border-b border-blue-200/80 text-[11px] font-bold text-blue-900/75">
+                              <th className="py-1.5 pr-2">Lần làm</th>
+                              <th className="py-1.5 px-2">Đúng / Tổng</th>
+                              <th className="py-1.5 px-2">Tỉ lệ đúng</th>
+                              <th className="py-1.5 px-2">Thời gian nộp</th>
+                              <th className="py-1.5 pl-2 text-right">Thoát MH</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-blue-100">
+                            {history.map((att) => (
+                              <tr key={`att-${att.attemptNumber}`} className="text-slate-800">
+                                <td className="py-1.5 pr-2 font-extrabold text-[#1E1B4B]">
+                                  Lần {att.attemptNumber}
+                                </td>
+                                <td className="py-1.5 px-2 font-semibold">
+                                  {att.correctCount}/{att.totalQuestions} câu
+                                </td>
+                                <td className="py-1.5 px-2">
+                                  <span
+                                    className={`inline-flex px-2 py-0.5 rounded font-extrabold text-[11px] ${
+                                      att.accuracyRate >= 80
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : att.accuracyRate >= 50
+                                          ? 'bg-amber-100 text-amber-900'
+                                          : 'bg-rose-100 text-rose-800'
+                                    }`}
+                                  >
+                                    {att.accuracyRate}%
+                                  </span>
+                                </td>
+                                <td className="py-1.5 px-2 text-slate-600">
+                                  {att.submittedAtIso
+                                    ? new Date(att.submittedAtIso).toLocaleString('vi-VN')
+                                    : '—'}
+                                </td>
+                                <td className="py-1.5 pl-2 text-right font-bold">
+                                  {typeof att.awayCount === 'number' && att.awayCount > 0 ? (
+                                    <span className="text-red-700">{att.awayCount} lần</span>
+                                  ) : (
+                                    <span className="text-slate-400">0</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {(detailModal.submission?.textNote || detailModal.row.textNote) && (
                   <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1">

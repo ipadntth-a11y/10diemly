@@ -27,7 +27,6 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
-  Users,
   X,
 } from 'lucide-react';
 import type { ChangeEvent } from 'react';
@@ -47,6 +46,8 @@ import type {
 import { parseDocxWorkbookFile, type DocxExtractedImage } from '../utils/docxWorkbookParser';
 import {
   applyAnswerCsvToPins,
+  applyAnswerCsvToQuestions,
+  buildAnswerCsvFromQuestions,
   buildInteractiveAnswerKeyMap,
   buildInteractiveWorkbookPackageJson,
   formatPinAnswerKey,
@@ -56,6 +57,11 @@ import {
   SAMPLE_INTERACTIVE_ANSWERS_CSV,
 } from '../utils/interactiveWorkbookPackage';
 import { fileToDataUrl, loadPdfFromSource, type LoadedPdfHandle } from '../utils/pdfPageRenderer';
+import {
+  buildTargetClassFields,
+  resolveTargetClassIds,
+} from '../utils/workbookTargets';
+import { MultiClassTargetSelector } from './MultiClassTargetSelector';
 import { downloadTextFile } from '../utils/workbookImages';
 import { buildWorkbookPdfPartDeepLink } from '../utils/workbookParser';
 import { InteractivePdfPageCanvas } from './InteractivePdfPageCanvas';
@@ -100,7 +106,9 @@ export function TeacherInteractiveWorkbookStudio({
   const [chapter, setChapter] = useState<string>(
     initialPart?.chapter || 'Chuyên đề Vật lí'
   );
-  const [selectedClassId, setSelectedClassId] = useState<string>(initialPart?.classId || '');
+  const [selectedClassIds, setSelectedClassIds] = useState<string[]>(() =>
+    resolveTargetClassIds(initialPart, classes)
+  );
   const [dueAtLocal, setDueAtLocal] = useState<string>(() => {
     const raw = initialPart?.dueAt || initialPart?.deadlineAtIso;
     return raw ? new Date(raw).toISOString().slice(0, 16) : '';
@@ -183,7 +191,7 @@ export function TeacherInteractiveWorkbookStudio({
     setGrade(initialPart.grade || '12');
     setSemester(initialPart.semester || 'HK2');
     setChapter(initialPart.chapter || 'Chuyên đề Vật lí');
-    setSelectedClassId(initialPart.classId || '');
+    setSelectedClassIds(resolveTargetClassIds(initialPart, classes));
     const rawDue = initialPart.dueAt || initialPart.deadlineAtIso;
     setDueAtLocal(rawDue ? new Date(rawDue).toISOString().slice(0, 16) : '');
     setMode(initialPart.mode || 'practice');
@@ -282,6 +290,39 @@ export function TeacherInteractiveWorkbookStudio({
     });
     return dupes;
   }, [extractedQuestions]);
+  const answerAuditStats = useMemo(() => {
+    let totalGradable = 0;
+    let underlineDraftCount = 0;
+    let verifiedCount = 0;
+    let missingCount = 0;
+    extractedQuestions.forEach((q) => {
+      if (q.isNoteBlock) return;
+      totalGradable += 1;
+      const hasAns =
+        q.type === 'DS'
+          ? Array.isArray(q.answerKey) && q.answerKey.length > 0
+          : q.type === 'TN'
+            ? typeof q.answerKey === 'string' && /^[A-D]$/i.test(q.answerKey.trim())
+            : Boolean(
+                (typeof q.answerKey === 'string' && q.answerKey.trim()) ||
+                  (q.answerDraft && q.answerDraft.trim())
+              );
+      if (!hasAns || q.answerSource === 'none') {
+        missingCount += 1;
+      } else if (q.answerVerified) {
+        verifiedCount += 1;
+      } else {
+        underlineDraftCount += 1;
+      }
+    });
+    return {
+      totalGradable,
+      underlineDraftCount,
+      verifiedCount,
+      missingCount,
+      duplicateCount: duplicateQuestionCodes.size,
+    };
+  }, [extractedQuestions, duplicateQuestionCodes]);
   const selectedPin = useMemo(
     () => pins.find((p) => p.pinId === selectedPinId) || null,
     [pins, selectedPinId]
@@ -302,7 +343,7 @@ export function TeacherInteractiveWorkbookStudio({
       setPairStartPage(1);
       setNotice({
         type: 'success',
-        text: `Đã nạp PDF đề "${file.name}". Chọn loại ô ở thanh công cụ rồi bấm lên trang để ghim.`,
+        text: `Đã nạp PDF đề "${file.name}". Nếu PDF dạng ảnh scan không có text layer, hãy nạp file đáp án (.csv) hoặc gói (.json) khớp theo mã câu (Cau) để đối chiếu chính xác.`,
       });
     } catch (err) {
       setNotice({
@@ -344,11 +385,16 @@ export function TeacherInteractiveWorkbookStudio({
       if (!title.trim() || title.includes('Phần 1') || title.includes('Phần mới')) {
         setTitle(file.name.replace(/\.docx$/i, ''));
       }
+      const st = parsed.underlineStats;
       setNotice({
         type: parsed.questions.length > 0 ? 'success' : 'error',
         text:
           parsed.questions.length > 0
-            ? `Đã nạp DOCX "${parsed.fileName}": tách ${parsed.questions.length} câu hỏi (Khối ${parsed.detectedGrade || '12'} · ${parsed.detectedSemester || 'HK2'}). Đang ở chế độ Preview. Bấm "Tự căn ô không chồng lấn" bên dưới nếu muốn tạo khung ghim tự động.`
+            ? st.underlineDetectedCount > 0 || st.explicitAnswerCount > 0
+              ? `Đã nạp DOCX "${parsed.fileName}": ${st.totalGradable} câu · ${st.underlineDetectedCount} gạch chân (nháp) · ${st.missingAnswerCount} thiếu ĐA${
+                  st.duplicateCodeCount > 0 ? ` · ${st.duplicateCodeCount} trùng mã` : ''
+                }. Vui lòng kiểm tra bảng đối chiếu trước khi xác nhận.`
+              : `Đã nạp DOCX "${parsed.fileName}" (${st.totalGradable} câu) nhưng chưa phát hiện đáp án gạch chân. Hãy dùng "Nạp CSV đối chiếu" hoặc chọn trực tiếp trên thẻ Preview.`
             : parsed.warnings[0] || 'Không tách được câu hỏi từ DOCX.',
       });
     } catch (err) {
@@ -384,6 +430,9 @@ export function TeacherInteractiveWorkbookStudio({
         hPct: pinType === 'box_tf' ? 19 : pinType === 'work_photo' ? 16 : 12,
         points: q.points || (pinType === 'box_tf' ? 1 : pinType === 'work_photo' ? 0.5 : 0.25),
         answerKey: q.answerKey,
+        ...(q.answerSource ? { answerSource: q.answerSource } : {}),
+        ...(typeof q.answerVerified === 'boolean' ? { answerVerified: q.answerVerified } : {}),
+        ...(q.answerDraft ? { answerDraft: q.answerDraft } : {}),
       });
     });
     setPins(newPins);
@@ -450,9 +499,19 @@ export function TeacherInteractiveWorkbookStudio({
       }
       const applied = applyAnswerCsvToPins(pins, rows, totalPages);
       setPins(applied.pins);
+      let matchedQuestionCount = 0;
+      if (extractedQuestions.length > 0) {
+        const appliedQ = applyAnswerCsvToQuestions(extractedQuestions, rows);
+        setExtractedQuestions(appliedQ.questions);
+        matchedQuestionCount = appliedQ.matchedCount;
+      }
       setNotice({
         type: 'success',
-        text: `Đã nạp ${rows.length} đáp án từ CSV (cập nhật ${applied.updatedCount} ô, tạo mới ${applied.createdCount} ô).${
+        text: `Đã nạp ${rows.length} đáp án từ CSV (${
+          extractedQuestions.length > 0
+            ? `khớp ${matchedQuestionCount} thẻ Preview, `
+            : ''
+        }cập nhật ${applied.updatedCount} ô, tạo mới ${applied.createdCount} ô).${
           warnings.length > 0 ? ` Lưu ý: ${warnings[0]}` : ''
         }`,
       });
@@ -462,6 +521,75 @@ export function TeacherInteractiveWorkbookStudio({
         text: err instanceof Error ? err.message : 'Không thể đọc file CSV đáp án.',
       });
     }
+  };
+
+  const handleConfirmAllAnswers = () => {
+    let confirmedCount = 0;
+    const nextQuestions = extractedQuestions.map((q) => {
+      if (q.isNoteBlock) return q;
+      const hasAns =
+        q.type === 'DS'
+          ? Array.isArray(q.answerKey) && q.answerKey.length > 0
+          : q.type === 'TN'
+            ? typeof q.answerKey === 'string' && /^[A-D]$/i.test(q.answerKey.trim())
+            : Boolean(
+                (typeof q.answerKey === 'string' && q.answerKey.trim()) ||
+                  (q.answerDraft && q.answerDraft.trim())
+              );
+      if (!hasAns) return q;
+      confirmedCount += 1;
+      return {
+        ...q,
+        ...(q.type === 'TLN' && !q.answerKey && q.answerDraft ? { answerKey: q.answerDraft } : {}),
+        answerVerified: true,
+      };
+    });
+    setExtractedQuestions(nextQuestions);
+    setPins((prev) =>
+      prev.map((p) => {
+        const matched = nextQuestions.find((q) => q.id === p.questionCode);
+        if (!matched || !matched.answerVerified) return p;
+        return {
+          ...p,
+          answerKey: matched.answerKey,
+          answerVerified: true,
+        };
+      })
+    );
+    const extras: string[] = [];
+    if (answerAuditStats.missingCount > 0) extras.push(`${answerAuditStats.missingCount} câu thiếu ĐA`);
+    if (answerAuditStats.duplicateCount > 0) extras.push(`${answerAuditStats.duplicateCount} mã bị trùng`);
+    setNotice({
+      type: extras.length > 0 ? 'error' : 'success',
+      text: `Đã xác nhận ${confirmedCount} đáp án.${
+        extras.length > 0 ? ` Lưu ý còn: ${extras.join(', ')}.` : ' Sẵn sàng xuất gói JSON hoặc giao bài!'
+      }`,
+    });
+  };
+
+  const handleExportExtractedCsv = () => {
+    const csv =
+      extractedQuestions.length > 0
+        ? buildAnswerCsvFromQuestions(extractedQuestions)
+        : [
+            'Cau,Loai,DapAn,Trang',
+            ...pins.map((p) =>
+              [
+                p.questionCode,
+                p.type === 'box_tf' ? 'DS' : p.type === 'work_photo' ? 'TLN' : 'TN',
+                formatPinAnswerKey(p.type, p.answerKey),
+                String(p.page),
+              ].join(',')
+            ),
+          ].join('\n');
+    const safeName = (partId || 'dap-an').replace(/[^a-zA-Z0-9_-]/g, '_');
+    downloadTextFile(`dap-an-${safeName}.csv`, csv, 'text/csv;charset=utf-8');
+    setNotice({
+      type: 'success',
+      text: `Đã xuất file CSV chuẩn (${
+        extractedQuestions.filter((q) => !q.isNoteBlock).length || pins.length
+      } câu).`,
+    });
   };
 
   const handleExportPackageJson = () => {
@@ -540,7 +668,7 @@ export function TeacherInteractiveWorkbookStudio({
     setSavingCloud(true);
     setNotice(null);
     try {
-      const targetClass = classes.find((c) => c.id === selectedClassId);
+      const targetFields = buildTargetClassFields(selectedClassIds, classes);
       const nextAssignId = `assign_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
       const dueIso = dueAtLocal ? new Date(dueAtLocal).toISOString() : undefined;
       const trimmedQuestionImagesMap = Object.keys(questionImagesMap).length > 0 ? questionImagesMap : undefined;
@@ -571,13 +699,7 @@ export function TeacherInteractiveWorkbookStudio({
           totalPages,
           ...(pageAspectRatio ? { pageAspectRatio } : {}),
         },
-        ...(targetClass
-          ? {
-              classId: targetClass.id,
-              className: targetClass.name,
-              classJoinCode: targetClass.joinCode,
-            }
-          : {}),
+        ...targetFields,
         ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
         isPublished: true,
       });
@@ -586,11 +708,13 @@ export function TeacherInteractiveWorkbookStudio({
       setAssignId(nextAssignId);
       setSavedShareLink(link);
       onPartSaved?.(savedId);
+      const targetLabel =
+        targetFields.targetClassNames && targetFields.targetClassNames.length > 0
+          ? `lớp ${targetFields.targetClassNames.join(', ')}`
+          : 'tất cả HS có link';
       setNotice({
         type: 'success',
-        text: `Đã lưu & phát hành bài (${pins.length} ô ghim · mã giao ${nextAssignId}) cho ${
-          targetClass ? `lớp ${targetClass.name}` : 'tất cả HS có link'
-        }!`,
+        text: `Đã lưu & phát hành bài (${pins.length} ô ghim · mã giao ${nextAssignId}) cho ${targetLabel}!`,
       });
     } catch (err) {
       setNotice({
@@ -603,7 +727,7 @@ export function TeacherInteractiveWorkbookStudio({
   };
 
   const previewPart = useMemo<WorkbookPdfPart>(() => {
-    const targetClass = classes.find((c) => c.id === selectedClassId);
+    const targetFields = buildTargetClassFields(selectedClassIds, classes);
     const dueIso = dueAtLocal ? new Date(dueAtLocal).toISOString() : undefined;
     return {
       partId,
@@ -630,13 +754,7 @@ export function TeacherInteractiveWorkbookStudio({
         totalPages,
         ...(pageAspectRatio ? { pageAspectRatio } : {}),
       },
-      ...(targetClass
-        ? {
-            classId: targetClass.id,
-            className: targetClass.name,
-            classJoinCode: targetClass.joinCode,
-          }
-        : {}),
+      ...targetFields,
       ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
       isPublished: true,
     };
@@ -661,7 +779,7 @@ export function TeacherInteractiveWorkbookStudio({
     localPdfDataUrl,
     pageAspectRatio,
     classes,
-    selectedClassId,
+    selectedClassIds,
     dueAtLocal,
   ]);
 
@@ -1050,7 +1168,7 @@ export function TeacherInteractiveWorkbookStudio({
                   setGrade(found.grade || '12');
                   setSemester(found.semester || 'HK2');
                   setChapter(found.chapter || 'Chương 3 · Từ trường');
-                  setSelectedClassId(found.classId || '');
+                  setSelectedClassIds(resolveTargetClassIds(found, classes));
                   const rawDue = found.dueAt || found.deadlineAtIso;
                   setDueAtLocal(rawDue ? new Date(rawDue).toISOString().slice(0, 16) : '');
                   setMode(found.mode);
@@ -1138,24 +1256,14 @@ export function TeacherInteractiveWorkbookStudio({
             </div>
           </div>
 
-          <div>
-            <label className="flex items-center gap-1 text-[11px] font-bold text-[#5B4B3A] mb-1">
-              <Users className="w-3.5 h-3.5 text-[#9A1B16]" />
-              <span>Giao cho lớp (HS chỉ thấy bài lớp mình)</span>
-            </label>
-            <select
-              value={selectedClassId}
-              onChange={(e) => setSelectedClassId(e.target.value)}
-              className="w-full px-2.5 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-bold text-[#162B4D]"
-            >
-              <option value="">Tất cả học sinh có link</option>
-              {classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.joinCode})
-                </option>
-              ))}
-            </select>
-          </div>
+          <MultiClassTargetSelector
+            classes={classes}
+            selectedClassIds={selectedClassIds}
+            onChangeClassIds={setSelectedClassIds}
+            label="Giao cho lớp (HS chỉ thấy bài lớp mình)"
+            compact
+            variant="tet"
+          />
 
           <div>
             <label className="flex items-center gap-1 text-[11px] font-bold text-[#5B4B3A] mb-1">
@@ -1366,12 +1474,106 @@ export function TeacherInteractiveWorkbookStudio({
         </div>
       )}
 
-      {duplicateQuestionCodes.size > 0 && (
-        <div className="px-4 py-2.5 rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-xs sm:text-sm font-bold flex flex-wrap items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-          <span>
-            Cảnh báo trùng mã câu ({Array.from(duplicateQuestionCodes).join(', ')}). Hãy sửa mã câu trực tiếp trên thẻ Preview hoặc dùng nút Gộp / Xóa trước khi giao bài.
+      {/* Answer Verification & Audit Summary Panel (after DOCX load or when PDF has no pins yet) */}
+      {extractedQuestions.some((q) => !q.isNoteBlock) && (
+        <div
+          className={`rounded-2xl border p-3.5 space-y-2.5 shadow-2xs ${
+            answerAuditStats.duplicateCount > 0
+              ? 'border-rose-300 bg-rose-50/75'
+              : answerAuditStats.underlineDraftCount > 0 || answerAuditStats.missingCount > 0
+                ? 'border-sky-300 bg-sky-50/70'
+                : 'border-emerald-300 bg-emerald-50/65'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-[#162B4D]">
+              <span>Bảng kiểm đếm đáp án (không tự khóa chấm mù):</span>
+              <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 tabular-nums">
+                {answerAuditStats.totalGradable} câu
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-sky-100 border border-sky-300 text-sky-900 tabular-nums">
+                {answerAuditStats.underlineDraftCount} gạch chân (nháp)
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-emerald-100 border border-emerald-300 text-emerald-900 tabular-nums">
+                {answerAuditStats.verifiedCount} đã xác nhận
+              </span>
+              {answerAuditStats.missingCount > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 tabular-nums">
+                  {answerAuditStats.missingCount} thiếu ĐA
+                </span>
+              )}
+              {answerAuditStats.duplicateCount > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600 text-white tabular-nums">
+                  <AlertTriangle className="w-3 h-3" />
+                  <span>
+                    {answerAuditStats.duplicateCount} trùng mã ({Array.from(duplicateQuestionCodes).join(', ')})
+                  </span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleConfirmAllAnswers}
+                className="min-h-[34px] inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer transition-colors"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Xác nhận tất cả</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportExtractedCsv}
+                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-white hover:bg-amber-50 text-amber-900 text-xs font-bold cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Xuất CSV chuẩn</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => csvFileInputRef.current?.click()}
+                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-300 bg-white hover:bg-sky-50 text-sky-900 text-xs font-bold cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Nạp CSV đối chiếu</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPackageJson}
+                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-900 text-xs font-bold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Xuất JSON</span>
+              </button>
+            </div>
+          </div>
+
+          {answerAuditStats.underlineDraftCount === 0 && answerAuditStats.verifiedCount === 0 && (
+            <div className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>
+                Chưa phát hiện đáp án gạch chân. Bạn có thể bấm &quot;Nạp CSV đối chiếu&quot; (Cau,Loai,DapAn,Trang) hoặc chọn trực tiếp đáp án trên từng thẻ Preview.
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {sourceFileType === 'pdf' && extractedQuestions.length === 0 && (pdfHandle || localPdfDataUrl) && pins.length === 0 && (
+        <div className="px-4 py-2.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              File PDF có thể không có text layer / gạch chân để tự đọc đáp án. Vui lòng nạp file đáp án (.csv) hoặc gói (.json) khớp theo mã câu (Cau).
+            </span>
           </span>
+          <button
+            type="button"
+            onClick={() => csvFileInputRef.current?.click()}
+            className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-xs font-extrabold cursor-pointer hover:bg-amber-100"
+          >
+            Nạp CSV ngay
+          </button>
         </div>
       )}
 
@@ -1719,22 +1921,14 @@ export function TeacherInteractiveWorkbookStudio({
 
             {renderAdminActionButtons(true)}
 
-            <div className="pt-2 border-t border-[#EFE3CE] space-y-2">
-              <label className="block text-xs font-bold text-[#5B4B3A]">
-                Giao cho lớp (tùy chọn)
-              </label>
-              <select
-                value={selectedClassId}
-                onChange={(e) => setSelectedClassId(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[#D6C7AC] bg-white text-xs font-bold"
-              >
-                <option value="">Tất cả học sinh có link</option>
-                {classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.joinCode})
-                  </option>
-                ))}
-              </select>
+            <div className="pt-2 border-t border-[#EFE3CE]">
+              <MultiClassTargetSelector
+                classes={classes}
+                selectedClassIds={selectedClassIds}
+                onChangeClassIds={setSelectedClassIds}
+                label="Giao cho lớp (chọn nhiều lớp hoặc cả khối)"
+                variant="tet"
+              />
             </div>
           </aside>
         </div>

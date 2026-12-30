@@ -1035,7 +1035,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'assignmentId', 'teacherId', 'bookId', 'title', 'grade', 'chapter',
           'mode', 'policy',
-          'classId', 'className', 'classJoinCode', 'fromPage', 'toPage',
+          'classId', 'className', 'classJoinCode',
+          'targetClasses', 'targetClassNames', 'targetClassJoinCodes',
+          'fromPage', 'toPage',
           'lessons', 'questionTypes', 'fromCode', 'toCode', 'questionIds',
           'dueAt', 'deadlineAtIso', 'note', 'isPublished', 'createdAt', 'updatedAt'
         ])
@@ -1061,6 +1063,9 @@ service cloud.firestore {
         && (!('classId' in data) || (data.classId is string && data.classId.size() <= 128))
         && (!('className' in data) || (data.className is string && data.className.size() <= 120))
         && (!('classJoinCode' in data) || (data.classJoinCode is string && data.classJoinCode.size() <= 30))
+        && (!('targetClasses' in data) || (data.targetClasses is list && data.targetClasses.size() <= 60 && (data.targetClasses.size() == 0 || data.targetClasses[0] is string)))
+        && (!('targetClassNames' in data) || (data.targetClassNames is list && data.targetClassNames.size() <= 60 && (data.targetClassNames.size() == 0 || data.targetClassNames[0] is string)))
+        && (!('targetClassJoinCodes' in data) || (data.targetClassJoinCodes is list && data.targetClassJoinCodes.size() <= 60 && (data.targetClassJoinCodes.size() == 0 || data.targetClassJoinCodes[0] is string)))
         && (!('fromPage' in data) || (data.fromPage is int && data.fromPage >= 1 && data.fromPage <= 1000))
         && (!('toPage' in data) || (data.toPage is int && data.toPage >= 1 && data.toPage <= 1000))
         && (!('lessons' in data) || (data.lessons is list && data.lessons.size() <= 50 && (data.lessons.size() == 0 || data.lessons[0] is string)))
@@ -1194,7 +1199,9 @@ service cloud.firestore {
           'grade', 'semester', 'chapter', 'title', 'pdfUrl', 'totalPages',
           'mode', 'attemptMode', 'sourceFileType', 'questionImagesMap', 'extractedQuestions',
           'linkedQuestionIds', 'pins', 'answerKey', 'pdfMeta',
-          'classId', 'className', 'classJoinCode', 'dueAt', 'deadlineAtIso', 'note',
+          'classId', 'className', 'classJoinCode',
+          'targetClasses', 'targetClassNames', 'targetClassJoinCodes',
+          'dueAt', 'deadlineAtIso', 'note',
           'isPublished', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.partId)
@@ -1220,6 +1227,9 @@ service cloud.firestore {
         && (!('classId' in data) || (data.classId is string && data.classId.size() <= 128))
         && (!('className' in data) || (data.className is string && data.className.size() <= 120))
         && (!('classJoinCode' in data) || (data.classJoinCode is string && data.classJoinCode.size() <= 30))
+        && (!('targetClasses' in data) || (data.targetClasses is list && data.targetClasses.size() <= 60 && (data.targetClasses.size() == 0 || data.targetClasses[0] is string)))
+        && (!('targetClassNames' in data) || (data.targetClassNames is list && data.targetClassNames.size() <= 60 && (data.targetClassNames.size() == 0 || data.targetClassNames[0] is string)))
+        && (!('targetClassJoinCodes' in data) || (data.targetClassJoinCodes is list && data.targetClassJoinCodes.size() <= 60 && (data.targetClassJoinCodes.size() == 0 || data.targetClassJoinCodes[0] is string)))
         && (!('dueAt' in data) || (data.dueAt is string && data.dueAt.size() <= 64))
         && (!('deadlineAtIso' in data) || (data.deadlineAtIso is string && data.deadlineAtIso.size() <= 64))
         && (!('note' in data) || (data.note is string && data.note.size() <= 600))
@@ -1240,7 +1250,9 @@ service cloud.firestore {
           'score', 'possiblePoints', 'accuracyPct', 'correctCount', 'answeredCount', 'totalQuestions',
           'unansweredQuestionIds', 'wrongQuestionIds', 'conductLevel', 'conductReasons', 'awayCount',
           'answers', 'textNote', 'workImageUrls', 'teacherScore', 'teacherFeedback',
-          'submittedAtIso', 'createdAt', 'updatedAt'
+          'submittedAtIso',
+          'attempts', 'attemptCount', 'firstAttemptAccuracyPct', 'latestAttemptAccuracyPct',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.partId)
         && data.partId == partId
@@ -1272,6 +1284,10 @@ service cloud.firestore {
         && (!('teacherScore' in data) || (data.teacherScore is number && data.teacherScore >= 0 && data.teacherScore <= 100))
         && (!('teacherFeedback' in data) || (data.teacherFeedback is string && data.teacherFeedback.size() <= 2000))
         && (!('submittedAtIso' in data) || (data.submittedAtIso is string && data.submittedAtIso.size() <= 64))
+        && (!('attempts' in data) || (data.attempts is list && data.attempts.size() <= 30 && (data.attempts.size() == 0 || data.attempts[0] is map)))
+        && (!('attemptCount' in data) || (data.attemptCount is int && data.attemptCount >= 0 && data.attemptCount <= 500))
+        && (!('firstAttemptAccuracyPct' in data) || (data.firstAttemptAccuracyPct is number && data.firstAttemptAccuracyPct >= 0 && data.firstAttemptAccuracyPct <= 100))
+        && (!('latestAttemptAccuracyPct' in data) || (data.latestAttemptAccuracyPct is number && data.latestAttemptAccuracyPct >= 0 && data.latestAttemptAccuracyPct <= 100))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1288,7 +1304,9 @@ service cloud.firestore {
           'score', 'possiblePoints', 'accuracyPct', 'correctCount', 'answeredCount', 'totalQuestions',
           'unansweredQuestionIds', 'wrongQuestionIds', 'conductLevel', 'conductReasons', 'awayCount',
           'workImageCount', 'workImageUrls', 'textNote', 'teacherScore', 'teacherFeedback',
-          'submittedAtIso', 'createdAt', 'updatedAt'
+          'submittedAtIso',
+          'attempts', 'attemptCount', 'firstAttemptAccuracyPct', 'latestAttemptAccuracyPct',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.partId)
@@ -1319,6 +1337,10 @@ service cloud.firestore {
         && (!('teacherScore' in data) || (data.teacherScore is number && data.teacherScore >= 0 && data.teacherScore <= 100))
         && (!('teacherFeedback' in data) || (data.teacherFeedback is string && data.teacherFeedback.size() <= 2000))
         && (!('submittedAtIso' in data) || (data.submittedAtIso is string && data.submittedAtIso.size() <= 64))
+        && (!('attempts' in data) || (data.attempts is list && data.attempts.size() <= 30 && (data.attempts.size() == 0 || data.attempts[0] is map)))
+        && (!('attemptCount' in data) || (data.attemptCount is int && data.attemptCount >= 0 && data.attemptCount <= 500))
+        && (!('firstAttemptAccuracyPct' in data) || (data.firstAttemptAccuracyPct is number && data.firstAttemptAccuracyPct >= 0 && data.firstAttemptAccuracyPct <= 100))
+        && (!('latestAttemptAccuracyPct' in data) || (data.latestAttemptAccuracyPct is number && data.latestAttemptAccuracyPct >= 0 && data.latestAttemptAccuracyPct <= 100))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1394,6 +1416,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'assignmentId', 'bookId', 'title', 'grade', 'chapter', 'mode', 'policy',
           'classId', 'className', 'classJoinCode',
+          'targetClasses', 'targetClassNames', 'targetClassJoinCodes',
           'fromPage', 'toPage', 'lessons', 'questionTypes', 'fromCode', 'toCode',
           'questionIds', 'dueAt', 'deadlineAtIso', 'note', 'isPublished', 'updatedAt'
         ]);
@@ -1556,7 +1579,9 @@ service cloud.firestore {
           'pdfUrl', 'totalPages', 'mode', 'attemptMode',
           'sourceFileType', 'questionImagesMap', 'extractedQuestions',
           'linkedQuestionIds', 'pins', 'answerKey', 'pdfMeta',
-          'classId', 'className', 'classJoinCode', 'dueAt', 'deadlineAtIso', 'note',
+          'classId', 'className', 'classJoinCode',
+          'targetClasses', 'targetClassNames', 'targetClassJoinCodes',
+          'dueAt', 'deadlineAtIso', 'note',
           'isPublished', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(partId) && existing().teacherId == request.auth.uid;
@@ -1597,7 +1622,9 @@ service cloud.firestore {
               'mode', 'attemptMode', 'status',
               'score', 'possiblePoints', 'accuracyPct', 'correctCount', 'answeredCount', 'totalQuestions',
               'unansweredQuestionIds', 'wrongQuestionIds', 'conductLevel', 'conductReasons', 'awayCount',
-              'answers', 'textNote', 'workImageUrls', 'submittedAtIso', 'updatedAt'
+              'answers', 'textNote', 'workImageUrls', 'submittedAtIso',
+              'attempts', 'attemptCount', 'firstAttemptAccuracyPct', 'latestAttemptAccuracyPct',
+              'updatedAt'
             ])
           )
           || (
@@ -1644,7 +1671,9 @@ service cloud.firestore {
               'mode', 'attemptMode', 'status',
               'score', 'possiblePoints', 'accuracyPct', 'correctCount', 'answeredCount', 'totalQuestions',
               'unansweredQuestionIds', 'wrongQuestionIds', 'conductLevel', 'conductReasons', 'awayCount',
-              'workImageCount', 'workImageUrls', 'textNote', 'submittedAtIso', 'updatedAt'
+              'workImageCount', 'workImageUrls', 'textNote', 'submittedAtIso',
+              'attempts', 'attemptCount', 'firstAttemptAccuracyPct', 'latestAttemptAccuracyPct',
+              'updatedAt'
             ])
           )
           || (

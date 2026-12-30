@@ -1,14 +1,11 @@
 import {
   ArrowLeft,
   BookOpen,
-  Check,
   ClipboardList,
-  Copy,
   Layers,
   Loader2,
   Plus,
   Send,
-  Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_WORKBOOK_BOOK_ID } from '../data/vatLi12Chuong3WorkbookSample';
@@ -18,6 +15,7 @@ import {
   subscribeTeacherWorkbookAssignments,
   subscribeTeacherWorkbookBooks,
   subscribeTeacherWorkbookPdfParts,
+  subscribeTeacherWorkbookPdfProgress,
 } from '../services/workbookService';
 import type {
   ClassRoster,
@@ -26,13 +24,17 @@ import type {
   WorkbookAssignmentMode,
   WorkbookBook,
   WorkbookPdfPart,
+  WorkbookPdfProgressSummary,
 } from '../types';
 import { buildDefaultAssignmentPolicy } from '../utils/workbookGrading';
 import {
   buildWorkbookDeepLink,
   filterQuestionsForAssignment,
 } from '../utils/workbookParser';
+import { buildTargetClassFields } from '../utils/workbookTargets';
+import { MultiClassTargetSelector } from './MultiClassTargetSelector';
 import { TeacherInteractiveWorkbookStudio } from './TeacherInteractiveWorkbookStudio';
+import { TeacherWorkbookAssignedTab } from './TeacherWorkbookAssignedTab';
 import { TeacherWorkbookPdfPartsPanel } from './TeacherWorkbookPdfPartsPanel';
 
 interface TeacherWorkbookViewProps {
@@ -53,17 +55,20 @@ function isRemovedChapter3Workbook(book: WorkbookBook): boolean {
   );
 }
 
-type WorkbookTab = 'interactive' | 'assignments';
+type WorkbookTab = 'interactive' | 'assigned';
 
 export function TeacherWorkbookView({
   teacherId,
   classes,
+  rosters,
 }: TeacherWorkbookViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<WorkbookTab>('interactive');
   const [books, setBooks] = useState<WorkbookBook[]>([]);
   const [assignments, setAssignments] = useState<WorkbookAssignment[]>([]);
   const [pdfParts, setPdfParts] = useState<WorkbookPdfPart[]>([]);
+  const [pdfProgressRows, setPdfProgressRows] = useState<WorkbookPdfProgressSummary[]>([]);
   const [selectedStudioPartId, setSelectedStudioPartId] = useState<string | null>(null);
+  const [assignedTrackingPartId, setAssignedTrackingPartId] = useState<string | null>(null);
   const [openBlankStudio, setOpenBlankStudio] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -71,7 +76,7 @@ export function TeacherWorkbookView({
   // Custom book assignment builder state (only for non-Ch3 books)
   const [selectedBookId, setSelectedBookId] = useState<string>('');
   const [assignTitle, setAssignTitle] = useState('');
-  const [selectedClassId, setSelectedClassId] = useState<string>('');
+  const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [fromPageInput, setFromPageInput] = useState<string>('');
   const [toPageInput, setToPageInput] = useState<string>('');
   const [deadlineLocal, setDeadlineLocal] = useState('');
@@ -106,11 +111,17 @@ export function TeacherWorkbookView({
       setAssignments(rows);
     });
 
+    const unsubProgress = subscribeTeacherWorkbookPdfProgress(teacherId, (rows) => {
+      if (!active) return;
+      setPdfProgressRows(rows);
+    });
+
     return () => {
       active = false;
       unsubBooks();
       unsubParts();
       unsubAssigns();
+      unsubProgress();
     };
   }, [teacherId]);
 
@@ -152,7 +163,7 @@ export function TeacherWorkbookView({
     setSavingAssignment(true);
     setNotice(null);
     try {
-      const targetClass = classes.find((c) => c.id === selectedClassId);
+      const targetFields = buildTargetClassFields(selectedClassIds, classes);
       const fromPage = Number(fromPageInput);
       const toPage = Number(toPageInput);
       const assignId = `assign_${Date.now().toString(36)}`;
@@ -162,7 +173,11 @@ export function TeacherWorkbookView({
           fromPage > 0 || toPage > 0
             ? ` · Trang ${fromPage > 0 ? fromPage : 1}–${toPage > 0 ? toPage : 'cuối'}`
             : ''
-        }${targetClass ? ` · ${targetClass.name}` : ''}`;
+        }${
+          targetFields.targetClassNames && targetFields.targetClassNames.length > 0
+            ? ` · ${targetFields.targetClassNames.join(', ')}`
+            : ''
+        }`;
 
       const policy = buildDefaultAssignmentPolicy(assignMode, {
         durationMinutes: assignMode === 'assessment' ? 45 : undefined,
@@ -180,13 +195,7 @@ export function TeacherWorkbookView({
         chapter: activeBook.chapter,
         mode: assignMode,
         policy,
-        ...(targetClass
-          ? {
-              classId: targetClass.id,
-              className: targetClass.name,
-              classJoinCode: targetClass.joinCode,
-            }
-          : {}),
+        ...targetFields,
         ...(Number.isFinite(fromPage) && fromPage > 0 ? { fromPage: Math.floor(fromPage) } : {}),
         ...(Number.isFinite(toPage) && toPage > 0 ? { toPage: Math.floor(toPage) } : {}),
         questionIds: matchedPreviewQuestions.map((q) => q.id),
@@ -208,6 +217,7 @@ export function TeacherWorkbookView({
         text: `Đã tạo bài giao "${assignment.title}" (${assignment.questionIds.length} câu) và sao chép link!`,
       });
       setAssignTitle('');
+      setSelectedClassIds([]);
     } catch (err) {
       setNotice({
         type: 'error',
@@ -234,7 +244,9 @@ export function TeacherWorkbookView({
     }
   };
 
-  const inStudioMode = activeSubTab === 'interactive' && (Boolean(selectedStudioPartId) || openBlankStudio);
+  const inStudioMode =
+    activeSubTab === 'interactive' && (Boolean(selectedStudioPartId) || openBlankStudio);
+  const totalAssignedCount = pdfParts.length + assignments.length;
 
   return (
     <div className="space-y-5 w-full max-w-full min-w-0">
@@ -246,10 +258,14 @@ export function TeacherWorkbookView({
             <span>Vở Bài Tập Tương Tác &amp; Giao Bài</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-[#1E1B4B]">
-            Vở bài tập điện tử (PDF / DOCX)
+            {activeSubTab === 'assigned'
+              ? 'Bài tập đã giao & Theo dõi kết quả'
+              : 'Vở bài tập điện tử (PDF / DOCX)'}
           </h1>
           <p className="text-sm text-slate-600">
-            Tạo phần vở tương tác từ PDF hoặc Word, ghim ô trả lời trên sổ 2 trang lật và phát link giao riêng cho từng lớp.
+            {activeSubTab === 'assigned'
+              ? 'Theo dõi tổng lượt làm, tiến độ từng lớp, tỉ lệ đúng Lần 1 so với Lần gần nhất và chi tiết từng lần nộp.'
+              : 'Tạo phần vở tương tác độc lập từ PDF hoặc Word, ghim ô trả lời và giao cho nhiều lớp hoặc cả khối.'}
           </p>
         </div>
 
@@ -257,31 +273,35 @@ export function TeacherWorkbookView({
           <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs">
             <button
               type="button"
-              onClick={() => setActiveSubTab('interactive')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-colors cursor-pointer ${
+              onClick={() => {
+                setActiveSubTab('interactive');
+                setAssignedTrackingPartId(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 activeSubTab === 'interactive'
                   ? 'bg-[#2563EB] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>Vở tương tác ({pdfParts.length})</span>
+              <span>Tạo bài PDF/DOCX ({pdfParts.length})</span>
             </button>
             <button
               type="button"
               onClick={() => {
-                setActiveSubTab('assignments');
+                setActiveSubTab('assigned');
                 setSelectedStudioPartId(null);
                 setOpenBlankStudio(false);
+                setAssignedTrackingPartId(null);
               }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-colors cursor-pointer ${
-                activeSubTab === 'assignments'
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                activeSubTab === 'assigned'
                   ? 'bg-[#2563EB] text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <ClipboardList className="w-3.5 h-3.5" />
-              <span>Bài đã giao ({assignments.length})</span>
+              <span>Bài tập đã giao ({totalAssignedCount})</span>
             </button>
           </div>
 
@@ -355,280 +375,186 @@ export function TeacherWorkbookView({
             />
           </div>
         ) : (
-          <TeacherWorkbookPdfPartsPanel
-            teacherId={teacherId}
-            activeBook={activeBook}
-            matchedPreviewQuestions={matchedPreviewQuestions}
-            classes={classes}
-            pdfParts={pdfParts}
-            copiedLinkId={copiedLinkId}
-            onCopyLink={handleCopyLink}
-            onSelectPartForTracking={(id) => {
-              setSelectedStudioPartId(id);
-              setOpenBlankStudio(false);
-            }}
-            onOpenPartInStudio={(id) => {
-              setSelectedStudioPartId(id);
-              setOpenBlankStudio(false);
-            }}
-            onNotice={setNotice}
-          />
-        )
-      ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
-          {/* Assignment Form for Custom Non-Ch3 Books */}
-          {books.length > 0 ? (
-            <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                <h2 className="text-base font-extrabold text-[#1E1B4B] flex items-center gap-2">
-                  <Plus className="w-5 h-5 text-[#2563EB]" />
-                  <span>Giao bài theo sách đã tải lên</span>
-                </h2>
-                <span className="text-xs font-bold text-slate-500 tabular-nums">
-                  {activeBook?.questionCount || 0} câu
-                </span>
-              </div>
+          <div className="space-y-6">
+            <TeacherWorkbookPdfPartsPanel
+              teacherId={teacherId}
+              activeBook={activeBook}
+              matchedPreviewQuestions={matchedPreviewQuestions}
+              classes={classes}
+              pdfParts={pdfParts}
+              copiedLinkId={copiedLinkId}
+              onCopyLink={handleCopyLink}
+              onSelectPartForTracking={(id) => {
+                setAssignedTrackingPartId(id);
+                setActiveSubTab('assigned');
+                setSelectedStudioPartId(null);
+                setOpenBlankStudio(false);
+              }}
+              onOpenPartInStudio={(id) => {
+                setSelectedStudioPartId(id);
+                setOpenBlankStudio(false);
+              }}
+              onNotice={setNotice}
+            />
 
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Chọn quyển Vở bài tập
-                  </label>
-                  <select
-                    value={selectedBookId}
-                    onChange={(e) => setSelectedBookId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900"
-                  >
-                    {books.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.title} ({b.questionCount} câu)
-                      </option>
-                    ))}
-                  </select>
+            {/* Custom book assignment form if non-Ch3 books exist */}
+            {books.length > 0 && (
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <h2 className="text-base font-extrabold text-[#1E1B4B] flex items-center gap-2">
+                    <Plus className="w-5 h-5 text-[#2563EB]" />
+                    <span>Giao bài theo sách đã tải lên</span>
+                  </h2>
+                  <span className="text-xs font-bold text-slate-500 tabular-nums">
+                    {activeBook?.questionCount || 0} câu
+                  </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Giao cho lớp (tùy chọn)
-                    </label>
-                    <select
-                      value={selectedClassId}
-                      onChange={(e) => setSelectedClassId(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-900"
-                    >
-                      <option value="">Tất cả học sinh / Tự do</option>
-                      {classes.map((cls) => (
-                        <option key={cls.id} value={cls.id}>
-                          Lớp {cls.name} ({cls.joinCode})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                  <div className="space-y-3.5">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                        Chọn quyển Vở bài tập
+                      </label>
+                      <select
+                        value={selectedBookId}
+                        onChange={(e) => setSelectedBookId(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900"
+                      >
+                        {books.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.title} ({b.questionCount} câu)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Chế độ làm bài
-                    </label>
-                    <select
-                      value={assignMode}
-                      onChange={(e) => setAssignMode(e.target.value as WorkbookAssignmentMode)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900"
-                    >
-                      <option value="practice">Luyện tập</option>
-                      <option value="assessment">Kiểm tra</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Tên tiêu đề bài giao
-                  </label>
-                  <input
-                    type="text"
-                    value={assignTitle}
-                    onChange={(e) => setAssignTitle(e.target.value)}
-                    placeholder="VD: Phiếu bài tập tuần 1 (Trang 1–4)"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-sm font-medium text-slate-900"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Từ trang số
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={fromPageInput}
-                      onChange={(e) => setFromPageInput(e.target.value)}
-                      placeholder="VD: 1"
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/50 text-sm tabular-nums text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Đến trang số
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={toPageInput}
-                      onChange={(e) => setToPageInput(e.target.value)}
-                      placeholder="VD: 4"
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/50 text-sm tabular-nums text-slate-900"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Hạn nộp bài (tuỳ chọn)
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={deadlineLocal}
-                    onChange={(e) => setDeadlineLocal(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-sm text-slate-900"
-                  />
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-center justify-between gap-3">
-                  <div className="font-bold text-slate-800">
-                    Phạm vi chọn: {matchedPreviewQuestions.length} câu hỏi
-                  </div>
-                  <button
-                    type="button"
-                    disabled={savingAssignment || matchedPreviewQuestions.length === 0}
-                    onClick={() => void handleCreateAssignment()}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-xs shadow-xs cursor-pointer whitespace-nowrap"
-                  >
-                    {savingAssignment ? (
-                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                    ) : (
-                      <Send className="w-4 h-4 shrink-0" />
-                    )}
-                    <span>Tạo link &amp; Giao bài</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-3 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
-              <h2 className="text-base font-extrabold text-[#1E1B4B]">
-                Giao bài qua Vở bài tập tương tác
-              </h2>
-              <p className="text-sm text-slate-600">
-                Hiện không có sách mẫu mặc định trong danh sách Vở bài tập. Hãy chuyển sang mục Vở tương tác để nạp PDF hoặc Word và tạo link giao bài riêng cho từng lớp.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSubTab('interactive');
-                  setOpenBlankStudio(true);
-                }}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Tạo phần Vở bài tập tương tác</span>
-              </button>
-            </div>
-          )}
-
-          {/* Active Assignments List */}
-          <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-[0_8px_24px_-18px_rgba(15,23,42,0.14)]">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h2 className="text-base font-extrabold text-[#1E1B4B] flex items-center gap-2">
-                <ClipboardList className="w-5 h-5 text-[#2563EB]" />
-                <span>Danh sách bài đã giao ({assignments.length})</span>
-              </h2>
-            </div>
-
-            {assignments.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
-                Chưa có bài giao nào được tạo.
-              </div>
-            ) : (
-              <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
-                {assignments.map((ass) => {
-                  const deepLink = buildWorkbookDeepLink({
-                    book: ass.bookId,
-                    fromPage: ass.fromPage,
-                    toPage: ass.toPage,
-                    assignId: ass.id,
-                  });
-                  const isCopied = copiedLinkId === ass.id;
-                  const isDeleting = deletingId === ass.id;
-                  return (
-                    <div
-                      key={ass.id}
-                      className="rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/50 hover:bg-white transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="font-extrabold text-sm text-[#1E1B4B]">
-                            {ass.title}
-                          </div>
-                          <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2 mt-1">
-                            <span className="font-semibold text-[#2563EB]">
-                              {ass.questionIds.length} câu hỏi
-                            </span>
-                            <span>·</span>
-                            <span>{ass.mode === 'assessment' ? 'Kiểm tra' : 'Luyện tập'}</span>
-                            {ass.className && (
-                              <>
-                                <span>·</span>
-                                <span className="font-semibold text-emerald-800">
-                                  Lớp {ass.className}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={isDeleting}
-                          onClick={() => void handleDeleteAssignment(ass.id)}
-                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="Xoá bài giao này"
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Chế độ làm bài
+                        </label>
+                        <select
+                          value={assignMode}
+                          onChange={(e) => setAssignMode(e.target.value as WorkbookAssignmentMode)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                          <option value="practice">Luyện tập</option>
+                          <option value="assessment">Kiểm tra</option>
+                        </select>
                       </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80 text-xs">
-                        <span className="font-mono text-[11px] text-slate-500 truncate max-w-[240px]">
-                          {deepLink}
-                        </span>
-
-                        <button
-                          type="button"
-                          onClick={() => handleCopyLink(deepLink, ass.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-semibold hover:bg-[#1D4ED8] cursor-pointer whitespace-nowrap shadow-2xs"
-                        >
-                          {isCopied ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Đã chép link</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Sao chép link HS</span>
-                            </>
-                          )}
-                        </button>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Hạn nộp bài (tuỳ chọn)
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={deadlineLocal}
+                          onChange={(e) => setDeadlineLocal(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-sm text-slate-900"
+                        />
                       </div>
                     </div>
-                  );
-                })}
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                        Tên tiêu đề bài giao
+                      </label>
+                      <input
+                        type="text"
+                        value={assignTitle}
+                        onChange={(e) => setAssignTitle(e.target.value)}
+                        placeholder="VD: Phiếu bài tập tuần 1 (Trang 1–4)"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-sm font-medium text-slate-900"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Từ trang số
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={fromPageInput}
+                          onChange={(e) => setFromPageInput(e.target.value)}
+                          placeholder="VD: 1"
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/50 text-sm tabular-nums text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Đến trang số
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={toPageInput}
+                          onChange={(e) => setToPageInput(e.target.value)}
+                          placeholder="VD: 4"
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/50 text-sm tabular-nums text-slate-900"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3.5">
+                    <MultiClassTargetSelector
+                      classes={classes}
+                      selectedClassIds={selectedClassIds}
+                      onChangeClassIds={setSelectedClassIds}
+                      label="Giao cho lớp (chọn nhiều lớp hoặc cả khối)"
+                    />
+
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-center justify-between gap-3">
+                      <div className="font-bold text-slate-800">
+                        Phạm vi chọn: {matchedPreviewQuestions.length} câu hỏi
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingAssignment || matchedPreviewQuestions.length === 0}
+                        onClick={() => void handleCreateAssignment()}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white font-bold text-xs shadow-xs cursor-pointer whitespace-nowrap"
+                      >
+                        {savingAssignment ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        ) : (
+                          <Send className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>Tạo link &amp; Giao bài</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>
-        </div>
+        )
+      ) : (
+        <TeacherWorkbookAssignedTab
+          pdfParts={pdfParts}
+          pdfProgressRows={pdfProgressRows}
+          assignments={assignments}
+          classes={classes}
+          rosters={rosters}
+          initialTrackingPartId={assignedTrackingPartId}
+          copiedLinkId={copiedLinkId}
+          deletingAssignId={deletingId}
+          onCopyLink={handleCopyLink}
+          onDeleteAssignment={(id) => void handleDeleteAssignment(id)}
+          onOpenPartInStudio={(id) => {
+            setSelectedStudioPartId(id);
+            setOpenBlankStudio(false);
+            setActiveSubTab('interactive');
+          }}
+          onGoCreateNew={() => {
+            setActiveSubTab('interactive');
+            setSelectedStudioPartId(null);
+            setOpenBlankStudio(true);
+          }}
+          onNotice={setNotice}
+        />
       )}
     </div>
   );

@@ -1,11 +1,14 @@
 import type {
   WorkbookAnswerRecord,
+  WorkbookAnswerSource,
   WorkbookAssignmentMode,
   WorkbookInteractivePackageJson,
   WorkbookInteractivePdfMeta,
   WorkbookInteractivePin,
   WorkbookInteractivePinType,
   WorkbookPdfPartAttemptMode,
+  WorkbookQuestion,
+  WorkbookQuestionType,
 } from '../types';
 
 export const SAMPLE_INTERACTIVE_ANSWERS_CSV = [
@@ -237,6 +240,87 @@ export function applyAnswerCsvToPins(
   return { pins: nextPins, answerKey, updatedCount, createdCount };
 }
 
+export function normalizeAnswerToken(raw: string): string {
+  return String(raw || '')
+    .replace(/^(?:ĐA|Đáp\s*án|ĐS|Key)\s*[:.\-]\s*/i, '')
+    .trim();
+}
+
+export function applyAnswerCsvToQuestions(
+  existingQuestions: WorkbookQuestion[],
+  rows: ParsedAnswerCsvRow[]
+): {
+  questions: WorkbookQuestion[];
+  matchedCount: number;
+  unmatchedCsvCodes: string[];
+} {
+  const rowByCode = new Map<string, ParsedAnswerCsvRow>();
+  rows.forEach((r) => {
+    const k = normalizeAnswerToken(r.questionCode).toUpperCase();
+    if (k) rowByCode.set(k, r);
+  });
+
+  const matchedKeys = new Set<string>();
+  let matchedCount = 0;
+
+  const questions = existingQuestions.map((q) => {
+    if (q.isNoteBlock) return q;
+    const key = q.id.trim().toUpperCase();
+    const row = rowByCode.get(key);
+    if (!row) return q;
+    matchedKeys.add(key);
+    matchedCount += 1;
+    const nextType: WorkbookQuestionType =
+      row.type === 'box_tf' ? 'DS' : row.type === 'work_photo' ? 'TLN' : 'TN';
+    return {
+      ...q,
+      type: nextType,
+      answerKey: row.answerKey,
+      ...(nextType === 'TLN' && typeof row.answerKey === 'string'
+        ? { answerDraft: normalizeAnswerToken(row.answerKey) }
+        : {}),
+      answerSource: 'csv' as WorkbookAnswerSource,
+      answerVerified: true,
+    };
+  });
+
+  const unmatchedCsvCodes: string[] = [];
+  rowByCode.forEach((r, k) => {
+    if (!matchedKeys.has(k)) unmatchedCsvCodes.push(r.questionCode);
+  });
+
+  return { questions, matchedCount, unmatchedCsvCodes };
+}
+
+export function buildAnswerCsvFromQuestions(questions: WorkbookQuestion[]): string {
+  const escapeCell = (val: string) => {
+    const s = String(val ?? '');
+    return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = ['Cau,Loai,DapAn,Trang'];
+  questions
+    .filter((q) => !q.isNoteBlock)
+    .forEach((q, idx) => {
+      const page = q.page || Math.floor(idx / 4) + 1;
+      const ans =
+        q.type === 'DS'
+          ? Array.isArray(q.answerKey)
+            ? q.answerKey.slice(0, 4).map((v) => (v ? 'Đ' : 'S')).join('')
+            : formatPinAnswerKey('box_tf', q.answerKey)
+          : q.type === 'TN'
+            ? typeof q.answerKey === 'string'
+              ? normalizeAnswerToken(q.answerKey).toUpperCase()
+              : ''
+            : normalizeAnswerToken(
+                q.answerDraft || (typeof q.answerKey === 'string' ? q.answerKey : '')
+              );
+      lines.push(
+        [escapeCell(q.id), escapeCell(q.type), escapeCell(ans), String(page)].join(',')
+      );
+    });
+  return lines.join('\n');
+}
+
 export function buildInteractiveAnswerKeyMap(
   pins: WorkbookInteractivePin[]
 ): Record<string, string | boolean[]> {
@@ -313,6 +397,9 @@ export function parseInteractiveWorkbookPackageJson(
         ...(rawKey !== undefined
           ? { answerKey: type === 'box_tf' ? parseTfAnswerKey(rawKey) : rawKey }
           : {}),
+        ...(rec.answerSource ? { answerSource: rec.answerSource } : {}),
+        ...(typeof rec.answerVerified === 'boolean' ? { answerVerified: rec.answerVerified } : {}),
+        ...(rec.answerDraft ? { answerDraft: String(rec.answerDraft) } : {}),
         ...(rec.unit ? { unit: String(rec.unit) } : {}),
       };
     })

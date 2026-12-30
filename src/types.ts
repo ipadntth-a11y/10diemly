@@ -595,6 +595,7 @@ export interface PhysicsLifeVideo {
 }
 
 export type WorkbookQuestionType = 'TN' | 'DS' | 'TLN';
+export type WorkbookAnswerSource = 'underline' | 'explicit' | 'csv' | 'manual' | 'none';
 
 export interface WorkbookQuestion {
   id: string;
@@ -612,6 +613,9 @@ export interface WorkbookQuestion {
   options?: string[];
   subQuestions?: { id: 'a' | 'b' | 'c' | 'd'; text: string }[];
   answerKey: string | boolean[];
+  answerSource?: WorkbookAnswerSource;
+  answerVerified?: boolean;
+  answerDraft?: string;
   tolerance?: number;
   unit?: string;
   explanation?: string;
@@ -727,6 +731,9 @@ export interface WorkbookAssignment {
   classId?: string;
   className?: string;
   classJoinCode?: string;
+  targetClasses?: string[];
+  targetClassNames?: string[];
+  targetClassJoinCodes?: string[];
   fromPage?: number;
   toPage?: number;
   lessons?: string[];
@@ -797,6 +804,16 @@ export interface WorkbookDeepLinkParams {
 export type WorkbookPdfPartAttemptMode = 'unlimited' | 'once';
 export type WorkbookPdfSubmissionStatus = 'draft' | 'submitted';
 
+export interface WorkbookAttemptRecord {
+  attemptNumber: number;
+  correctCount: number;
+  totalQuestions: number;
+  accuracyRate: number;
+  submittedAtIso: string;
+  awayCount?: number;
+  status?: WorkbookPdfSubmissionStatus;
+}
+
 export type WorkbookInteractivePinType = 'circle_abcd' | 'box_tf' | 'work_photo';
 
 export interface WorkbookInteractivePin {
@@ -810,6 +827,9 @@ export interface WorkbookInteractivePin {
   hPct: number;
   points?: number;
   answerKey?: string | boolean[];
+  answerSource?: WorkbookAnswerSource;
+  answerVerified?: boolean;
+  answerDraft?: string;
   unit?: string;
 }
 
@@ -864,6 +884,9 @@ export interface WorkbookPdfPart {
   classId?: string;
   className?: string;
   classJoinCode?: string;
+  targetClasses?: string[];
+  targetClassNames?: string[];
+  targetClassJoinCodes?: string[];
   dueAt?: string;
   deadlineAtIso?: string;
   note?: string;
@@ -902,6 +925,10 @@ export interface WorkbookPdfSubmission {
   teacherScore?: number;
   teacherFeedback?: string;
   submittedAtIso?: string;
+  attempts?: WorkbookAttemptRecord[];
+  attemptCount?: number;
+  firstAttemptAccuracyPct?: number;
+  latestAttemptAccuracyPct?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -936,6 +963,10 @@ export interface WorkbookPdfProgressSummary {
   teacherScore?: number;
   teacherFeedback?: string;
   submittedAtIso?: string;
+  attempts?: WorkbookAttemptRecord[];
+  attemptCount?: number;
+  firstAttemptAccuracyPct?: number;
+  latestAttemptAccuracyPct?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import type {
+  WorkbookAnswerSource,
   WorkbookInteractivePin,
   WorkbookQuestion,
   WorkbookQuestionType,
@@ -10,6 +11,15 @@ export interface DocxExtractedImage {
   fileName: string;
   dataUrl: string;
   mappedQuestionCode: string;
+}
+
+export interface DocxUnderlineStats {
+  totalGradable: number;
+  underlineDetectedCount: number;
+  explicitAnswerCount: number;
+  missingAnswerCount: number;
+  duplicateCodeCount: number;
+  duplicateCodes: string[];
 }
 
 export interface DocxWorkbookParseResult {
@@ -23,6 +33,7 @@ export interface DocxWorkbookParseResult {
   answerKey: Record<string, string | boolean[]>;
   pins: WorkbookInteractivePin[];
   totalPages: number;
+  underlineStats: DocxUnderlineStats;
   warnings: string[];
 }
 
@@ -139,18 +150,23 @@ function detectQuestionStart(line: string): {
   return null;
 }
 
+function stripAnswerPrefix(raw: string): string {
+  return raw.replace(/^(?:ĐA|Đáp\s*án|ĐS|Key)\s*[:.\-]\s*/i, '').trim();
+}
+
 function parseInlineAnswerHint(line: string): {
   kind: 'TN' | 'DS' | 'TLN' | null;
   value?: string | boolean[];
+  normalizedDraft?: string;
 } {
   const cleaned = line.trim();
-  const ansMatch = cleaned.match(/^(?:Đáp án|ĐA|ĐS|Key)\s*[:\-]\s*(.+)$/i);
+  const ansMatch = cleaned.match(/^(?:Đáp\s*án|ĐA|ĐS|Key)\s*[:.\-]\s*(.+)$/i);
   if (!ansMatch) return { kind: null };
-  const rawVal = ansMatch[1].trim();
+  const rawVal = stripAnswerPrefix(ansMatch[1]);
   const upper = rawVal.toUpperCase();
 
   if (/^[A-D]$/.test(upper)) {
-    return { kind: 'TN', value: upper };
+    return { kind: 'TN', value: upper, normalizedDraft: upper };
   }
 
   const tokens = rawVal
@@ -161,13 +177,106 @@ function parseInlineAnswerHint(line: string): {
     tokens.length === 4 &&
     tokens.every((t) => ['đ', 'd', 'đúng', 'dung', 't', 'true', 's', 'sai', 'f', 'false'].includes(t))
   ) {
+    const bools = tokens.map((t) => ['đ', 'd', 'đúng', 'dung', 't', 'true'].includes(t));
     return {
       kind: 'DS',
-      value: tokens.map((t) => ['đ', 'd', 'đúng', 'dung', 't', 'true'].includes(t)),
+      value: bools,
+      normalizedDraft: bools.map((v) => (v ? 'Đ' : 'S')).join(''),
     };
   }
 
-  return { kind: 'TLN', value: rawVal.slice(0, 64) };
+  return { kind: 'TLN', value: rawVal.slice(0, 64), normalizedDraft: rawVal.slice(0, 64) };
+}
+
+interface ParagraphRunSpan {
+  text: string;
+  underlined: boolean;
+  start: number;
+  end: number;
+}
+
+function isRunElementUnderlined(rEl: Element): boolean {
+  const rPr = rEl.getElementsByTagName('w:rPr')[0];
+  if (!rPr) return false;
+  const uEl = rPr.getElementsByTagName('w:u')[0];
+  if (!uEl) return false;
+  const val = (uEl.getAttribute('w:val') ?? uEl.getAttribute('val') ?? '').trim().toLowerCase();
+  return val !== 'none' && val !== 'false' && val !== '0';
+}
+
+function extractParagraphRuns(p: Element): {
+  trimmedText: string;
+  runs: ParagraphRunSpan[];
+  hasAnyUnderline: boolean;
+} {
+  const rNodes = Array.from(p.getElementsByTagName('w:r'));
+  const rawRuns: { text: string; underlined: boolean }[] = [];
+  let joined = '';
+
+  rNodes.forEach((rEl) => {
+    const tNodes = Array.from(rEl.getElementsByTagName('w:t'));
+    const txt = tNodes.map((t) => t.textContent || '').join('');
+    if (!txt) return;
+    rawRuns.push({ text: txt, underlined: isRunElementUnderlined(rEl) });
+    joined += txt;
+  });
+
+  if (!rawRuns.length) {
+    const fallbackText = Array.from(p.getElementsByTagName('w:t'))
+      .map((n) => n.textContent || '')
+      .join('');
+    const trimmed = fallbackText.trim();
+    return { trimmedText: trimmed, runs: [], hasAnyUnderline: false };
+  }
+
+  const leadingTrim = joined.length - joined.trimStart().length;
+  const trimmedText = joined.trim();
+  const runs: ParagraphRunSpan[] = [];
+  let cursor = -leadingTrim;
+  let hasAnyUnderline = false;
+
+  rawRuns.forEach((r) => {
+    const start = cursor;
+    const end = cursor + r.text.length;
+    cursor = end;
+    if (r.underlined && r.text.trim().length > 0) hasAnyUnderline = true;
+    runs.push({ text: r.text, underlined: r.underlined, start, end });
+  });
+
+  return { trimmedText, runs, hasAnyUnderline };
+}
+
+function isSpanUnderlined(runs: ParagraphRunSpan[], start: number, end: number): boolean {
+  if (!runs.length || end <= start) return false;
+  for (const r of runs) {
+    const overlapStart = Math.max(start, r.start);
+    const overlapEnd = Math.min(end, r.end);
+    if (overlapEnd <= overlapStart || !r.underlined) continue;
+    const slice = r.text.slice(overlapStart - r.start, overlapEnd - r.start);
+    if (slice.trim().length > 0) return true;
+  }
+  return false;
+}
+
+function extractUnderlinedSnippets(runs: ParagraphRunSpan[], start: number, end: number): string[] {
+  const parts: string[] = [];
+  let current = '';
+  for (const r of runs) {
+    const overlapStart = Math.max(start, r.start);
+    const overlapEnd = Math.min(end, r.end);
+    if (overlapEnd <= overlapStart) continue;
+    const slice = r.text.slice(overlapStart - r.start, overlapEnd - r.start);
+    if (r.underlined) {
+      current += slice;
+    } else if (current.trim()) {
+      parts.push(current.trim());
+      current = '';
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts
+    .map((s) => stripAnswerPrefix(s))
+    .filter((s) => s.length > 0 && !/^(?:Câu|Bài)\s*\d+[:.\-]?$/i.test(s));
 }
 
 export async function parseDocxWorkbookFile(
@@ -244,6 +353,9 @@ export async function parseDocxWorkbookFile(
     imageRIds: string[];
     options: string[];
     subStatements: { id: 'a' | 'b' | 'c' | 'd'; text: string }[];
+    underlinedOptionLetters: string[];
+    underlinedSubIds: ('a' | 'b' | 'c' | 'd')[];
+    underlinedTlnDrafts: string[];
     explicitAnswer?: string | boolean[];
     explicitType?: WorkbookQuestionType;
   }
@@ -261,6 +373,9 @@ export async function parseDocxWorkbookFile(
         imageRIds: [],
         options: [],
         subStatements: [],
+        underlinedOptionLetters: [],
+        underlinedSubIds: [],
+        underlinedTlnDrafts: [],
       };
       blocks.push(current);
     }
@@ -268,8 +383,7 @@ export async function parseDocxWorkbookFile(
   };
 
   for (const p of paragraphs) {
-    const textNodes = Array.from(p.getElementsByTagName('w:t'));
-    const rawText = textNodes.map((n) => n.textContent || '').join('').trim();
+    const { trimmedText: rawText, runs, hasAnyUnderline } = extractParagraphRuns(p);
 
     const blips = Array.from(p.getElementsByTagName('a:blip'));
     const vImages = Array.from(p.getElementsByTagName('v:imagedata'));
@@ -315,8 +429,18 @@ export async function parseDocxWorkbookFile(
           imageRIds: [],
           options: [],
           subStatements: [],
+          underlinedOptionLetters: [],
+          underlinedSubIds: [],
+          underlinedTlnDrafts: [],
         };
         blocks.push(current);
+        if (hasAnyUnderline && start.bodyText) {
+          const bodyIdx = rawText.indexOf(start.bodyText);
+          if (bodyIdx >= 0) {
+            const snips = extractUnderlinedSnippets(runs, bodyIdx, bodyIdx + start.bodyText.length);
+            current.underlinedTlnDrafts.push(...snips);
+          }
+        }
         rIds.forEach((rid) => current?.imageRIds.push(rid));
         continue;
       }
@@ -335,7 +459,7 @@ export async function parseDocxWorkbookFile(
       // unless it explicitly contains MCQ options (A./B.), Đ/S statements (a)/b)), or an answer hint.
       const looksLikeOptionOrAns =
         /^[A-Da-d][.)]\s+/.test(rawText) ||
-        /^(?:Đáp án|ĐA|ĐS|Key)\s*[:\-]\s*/i.test(rawText);
+        /^(?:Đáp\s*án|ĐA|ĐS|Key)\s*[:.\-]\s*/i.test(rawText);
       if (!current && !looksLikeOptionOrAns && rIds.length === 0) {
         summaryLines.push(rawText);
         continue;
@@ -368,12 +492,26 @@ export async function parseDocxWorkbookFile(
             if (text && !blk.subStatements.some((s) => s.id === id)) {
               blk.subStatements.push({ id, text });
             }
+            const mStart = (m.index ?? 0) + (m[0].startsWith(' ') ? 1 : 0);
+            const mEnd = mStart + m[0].trimStart().length;
+            if (isSpanUnderlined(runs, mStart, mEnd) && !blk.underlinedSubIds.includes(id)) {
+              blk.underlinedSubIds.push(id);
+            }
           });
         } else if (inlineMcqMatches.length >= 2 && !subMatch) {
           inlineMcqMatches.forEach((m) => {
+            const letter = m[1].toUpperCase();
             const cleanOpt = m[2].trim();
             if (cleanOpt && !blk.options.includes(cleanOpt)) {
               blk.options.push(cleanOpt);
+            }
+            const mStart = (m.index ?? 0) + (m[0].startsWith(' ') ? 1 : 0);
+            const mEnd = mStart + m[0].trimStart().length;
+            if (
+              isSpanUnderlined(runs, mStart, mEnd) &&
+              !blk.underlinedOptionLetters.includes(letter)
+            ) {
+              blk.underlinedOptionLetters.push(letter);
             }
           });
         } else if (subMatch) {
@@ -382,10 +520,21 @@ export async function parseDocxWorkbookFile(
           if (text && !blk.subStatements.some((s) => s.id === id)) {
             blk.subStatements.push({ id, text });
           }
+          if (hasAnyUnderline && !blk.underlinedSubIds.includes(id)) {
+            blk.underlinedSubIds.push(id);
+          }
         } else if (optMatch) {
+          const letter = optMatch[1].toUpperCase();
           blk.options.push(optMatch[2].trim());
+          if (hasAnyUnderline && !blk.underlinedOptionLetters.includes(letter)) {
+            blk.underlinedOptionLetters.push(letter);
+          }
         } else {
           blk.lines.push(rawText);
+          if (hasAnyUnderline) {
+            const snips = extractUnderlinedSnippets(runs, 0, rawText.length);
+            blk.underlinedTlnDrafts.push(...snips);
+          }
         }
       }
       rIds.forEach((rid) => blk.imageRIds.push(rid));
@@ -482,11 +631,58 @@ export async function parseDocxWorkbookFile(
       questionImagesMap[blk.code] = imageDataUrls[0];
     }
 
-    const resolvedAnswerKey: string | boolean[] =
-      blk.explicitAnswer ??
-      (type === 'DS' ? [true, false, true, false] : type === 'TN' ? 'A' : '');
+    let resolvedAnswerKey: string | boolean[] = '';
+    let answerSource: WorkbookAnswerSource = 'none';
+    let answerVerified = false;
+    let answerDraft: string | undefined;
 
-    answerKey[blk.code] = resolvedAnswerKey;
+    if (blk.explicitAnswer !== undefined) {
+      resolvedAnswerKey = blk.explicitAnswer;
+      answerSource = 'explicit';
+      answerVerified = true;
+      answerDraft = Array.isArray(blk.explicitAnswer)
+        ? blk.explicitAnswer.map((v) => (v ? 'Đ' : 'S')).join('')
+        : stripAnswerPrefix(String(blk.explicitAnswer)).toUpperCase();
+    } else if (type === 'TN' && blk.underlinedOptionLetters.length > 0) {
+      const picked = stripAnswerPrefix(blk.underlinedOptionLetters[0]).toUpperCase().slice(0, 1);
+      if (/^[A-D]$/.test(picked)) {
+        resolvedAnswerKey = picked;
+        answerSource = 'underline';
+        answerVerified = false;
+        answerDraft = picked;
+        if (blk.underlinedOptionLetters.length > 1) {
+          warnings.push(
+            `${blk.code}: phát hiện nhiều phương án gạch chân (${blk.underlinedOptionLetters.join('/')}), tạm lấy ${picked}.`
+          );
+        }
+      }
+    } else if (type === 'DS' && (blk.underlinedSubIds.length > 0 || blk.underlinedOptionLetters.length > 0)) {
+      const letters = ['a', 'b', 'c', 'd'] as const;
+      const mappedTrueIds = new Set<string>(
+        blk.underlinedSubIds.length > 0
+          ? blk.underlinedSubIds
+          : blk.underlinedOptionLetters.map((l) =>
+              ({ A: 'a', B: 'b', C: 'c', D: 'd' }[l] || '')
+            )
+      );
+      const bools = letters.map((id) => mappedTrueIds.has(id));
+      resolvedAnswerKey = bools;
+      answerSource = 'underline';
+      answerVerified = false;
+      answerDraft = bools.map((v) => (v ? 'Đ' : 'S')).join('');
+    } else if (type === 'TLN' && blk.underlinedTlnDrafts.length > 0) {
+      const draftVal = stripAnswerPrefix(blk.underlinedTlnDrafts[blk.underlinedTlnDrafts.length - 1]);
+      if (draftVal) {
+        resolvedAnswerKey = draftVal;
+        answerSource = 'underline';
+        answerVerified = false;
+        answerDraft = draftVal;
+      }
+    }
+
+    if (answerSource !== 'none') {
+      answerKey[blk.code] = resolvedAnswerKey;
+    }
 
     questions.push({
       id: blk.code,
@@ -509,6 +705,9 @@ export async function parseDocxWorkbookFile(
         ? { subQuestions: finalSubStatements.slice(0, 4) }
         : {}),
       answerKey: resolvedAnswerKey,
+      answerSource,
+      answerVerified,
+      ...(answerDraft ? { answerDraft } : {}),
       points: type === 'DS' ? 1 : type === 'TLN' ? 0.5 : 0.25,
     });
   });
@@ -526,9 +725,41 @@ export async function parseDocxWorkbookFile(
     });
   });
 
+  const codeCounts = new Map<string, number>();
+  let underlineDetectedCount = 0;
+  let explicitAnswerCount = 0;
+  let missingAnswerCount = 0;
+
+  questions.forEach((q) => {
+    if (q.isNoteBlock) return;
+    const key = q.id.trim().toUpperCase();
+    if (key) codeCounts.set(key, (codeCounts.get(key) || 0) + 1);
+    if (q.answerSource === 'underline') underlineDetectedCount += 1;
+    else if (q.answerSource === 'explicit') explicitAnswerCount += 1;
+    else missingAnswerCount += 1;
+  });
+
+  const duplicateCodes: string[] = [];
+  codeCounts.forEach((cnt, code) => {
+    if (cnt > 1) duplicateCodes.push(code);
+  });
+
+  const underlineStats: DocxUnderlineStats = {
+    totalGradable: questions.filter((q) => !q.isNoteBlock).length,
+    underlineDetectedCount,
+    explicitAnswerCount,
+    missingAnswerCount,
+    duplicateCodeCount: duplicateCodes.length,
+    duplicateCodes,
+  };
+
   if (questions.length === 0) {
     warnings.push(
       'Không tự tách được câu hỏi chuẩn "Câu 1:" hoặc mã "B14-TN-001" trong file DOCX. Hãy kiểm tra định dạng hoặc ghim ô thủ công.'
+    );
+  } else if (underlineDetectedCount === 0 && explicitAnswerCount === 0) {
+    warnings.push(
+      'Không phát hiện đáp án gạch chân hoặc dòng "Đáp án:" trong file DOCX. Hãy dùng nút "Nạp file đáp án (.csv)" hoặc gói JSON chuẩn khớp theo cột Cau.'
     );
   }
 
@@ -543,6 +774,7 @@ export async function parseDocxWorkbookFile(
     answerKey,
     pins: [], // Default to empty pins (Preview mode without auto-generated overlapping pins)
     totalPages: Math.max(1, Math.ceil(questions.length / 4)),
+    underlineStats,
     warnings,
   };
 }

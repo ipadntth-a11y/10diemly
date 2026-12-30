@@ -61,6 +61,7 @@ import {
   loadPdfFromSource,
   type LoadedPdfHandle,
 } from '../utils/pdfPageRenderer';
+import { resolveNormalizedAttempts } from '../utils/workbookTargets';
 import {
   buildWorkbookAnswerRecord,
   computeWorkbookSummary,
@@ -564,10 +565,40 @@ export function StudentWorkbookPdfPartRunner({
         }
       }
 
+      const nowIso = new Date().toISOString();
       const submittedAtIso =
+        nextStatus === 'submitted' ? nowIso : submission?.submittedAtIso;
+
+      const priorAttempts = resolveNormalizedAttempts(submission);
+      const nextAttempts =
         nextStatus === 'submitted'
-          ? submission?.submittedAtIso || new Date().toISOString()
-          : submission?.submittedAtIso;
+          ? (() => {
+              const nextNum =
+                priorAttempts.length > 0
+                  ? priorAttempts[priorAttempts.length - 1].attemptNumber + 1
+                  : 1;
+              const rec = {
+                attemptNumber: nextNum,
+                correctCount: hasStructured ? summary.totalCorrect : 0,
+                totalQuestions: hasStructured ? summary.totalQuestions : 0,
+                accuracyRate: hasStructured
+                  ? Math.max(0, Math.min(100, Math.round((accuracyPct ?? 0) * 10) / 10))
+                  : 0,
+                submittedAtIso: nowIso,
+                ...(awayCount > 0 ? { awayCount } : {}),
+                status: 'submitted' as const,
+              };
+              return priorAttempts.length >= 30
+                ? [priorAttempts[0], ...priorAttempts.slice(-28), rec]
+                : [...priorAttempts, rec];
+            })()
+          : priorAttempts;
+      const firstAttemptAccuracyPct =
+        nextAttempts.length > 0 ? nextAttempts[0].accuracyRate : undefined;
+      const latestAttemptAccuracyPct =
+        nextAttempts.length > 0
+          ? nextAttempts[nextAttempts.length - 1].accuracyRate
+          : undefined;
 
       const conductEval = evaluateWorkbookConductAndAlerts({
         totalQuestions: summary.totalQuestions,
@@ -608,6 +639,10 @@ export function StudentWorkbookPdfPartRunner({
           conductReasons: conductEval.conductReasons,
           awayCount,
           ...(submittedAtIso ? { submittedAtIso } : {}),
+          ...(nextAttempts.length > 0 ? { attempts: nextAttempts } : {}),
+          attemptCount: nextAttempts.length,
+          ...(typeof firstAttemptAccuracyPct === 'number' ? { firstAttemptAccuracyPct } : {}),
+          ...(typeof latestAttemptAccuracyPct === 'number' ? { latestAttemptAccuracyPct } : {}),
         });
         setNotice({
           type: 'success',
@@ -660,6 +695,10 @@ export function StudentWorkbookPdfPartRunner({
             ? { teacherFeedback: submission.teacherFeedback }
             : {}),
           ...(submittedAtIso ? { submittedAtIso } : {}),
+          ...(nextAttempts.length > 0 ? { attempts: nextAttempts } : {}),
+          attemptCount: nextAttempts.length,
+          ...(typeof firstAttemptAccuracyPct === 'number' ? { firstAttemptAccuracyPct } : {}),
+          ...(typeof latestAttemptAccuracyPct === 'number' ? { latestAttemptAccuracyPct } : {}),
         };
 
         saveLocalPdfSubmission(studentKey, part.partId, localPayload);
@@ -755,9 +794,7 @@ export function StudentWorkbookPdfPartRunner({
       computeAnswersAndStats,
       textNote,
       workImageUrls,
-      submission?.submittedAtIso,
-      submission?.teacherScore,
-      submission?.teacherFeedback,
+      submission,
       part,
       awayCount,
       isTeacherPreview,

@@ -403,8 +403,23 @@ export function InteractivePdfPageCanvas({
                 !isNote && Boolean(normalizedCode && duplicateQuestionCodes?.has(normalizedCode));
               const tnAnswer =
                 typeof q.answerKey === 'string' ? q.answerKey.trim().toUpperCase() : '';
+              const hasDsKey = Array.isArray(q.answerKey) && q.answerKey.length > 0;
               const dsAnswerArr =
-                effectiveType === 'DS' ? parseTfAnswerKey(q.answerKey || '') : [true, false, true, false];
+                effectiveType === 'DS' && hasDsKey
+                  ? parseTfAnswerKey(q.answerKey || '')
+                  : [false, false, false, false];
+              const tlnAnswerText =
+                typeof q.answerKey === 'string' ? q.answerKey.trim() : '';
+              const hasAnyAnswer =
+                effectiveType === 'TN'
+                  ? /^[A-D]$/.test(tnAnswer)
+                  : effectiveType === 'DS'
+                    ? hasDsKey
+                    : Boolean(tlnAnswerText || q.answerDraft);
+              const isUnderlineDraft =
+                !isNote && hasAnyAnswer && q.answerSource === 'underline' && !q.answerVerified;
+              const isMissingAnswer = !isNote && (!hasAnyAnswer || q.answerSource === 'none');
+              const isVerifiedAnswer = !isNote && hasAnyAnswer && Boolean(q.answerVerified);
 
               return (
                 <div
@@ -524,12 +539,19 @@ export function InteractivePdfPageCanvas({
                                 key={ltr}
                                 type="button"
                                 onClick={() =>
-                                  onUpdateExtractedQuestion?.(globalIndex, { answerKey: ltr })
+                                  onUpdateExtractedQuestion?.(globalIndex, {
+                                    answerKey: ltr,
+                                    answerDraft: ltr,
+                                    answerSource: 'manual',
+                                    answerVerified: true,
+                                  })
                                 }
                                 title={`Chọn đáp án đúng ${ltr}`}
                                 className={`w-6 h-6 rounded text-[10px] font-black transition-colors cursor-pointer ${
                                   active
-                                    ? 'bg-emerald-600 text-white shadow-2xs'
+                                    ? isUnderlineDraft
+                                      ? 'bg-sky-500 text-white ring-1 ring-sky-300'
+                                      : 'bg-emerald-600 text-white shadow-2xs'
                                     : 'bg-white text-[#162B4D] hover:bg-emerald-50'
                                 }`}
                               >
@@ -551,16 +573,25 @@ export function InteractivePdfPageCanvas({
                                 onClick={() => {
                                   const next = [...dsAnswerArr];
                                   next[idx] = !isTrue;
-                                  onUpdateExtractedQuestion?.(globalIndex, { answerKey: next });
+                                  onUpdateExtractedQuestion?.(globalIndex, {
+                                    answerKey: next,
+                                    answerDraft: next.map((v) => (v ? 'Đ' : 'S')).join(''),
+                                    answerSource: 'manual',
+                                    answerVerified: true,
+                                  });
                                 }}
                                 className={`px-1.5 py-0.5 rounded border text-[10px] font-black cursor-pointer transition-colors ${
-                                  isTrue
-                                    ? 'bg-emerald-600 border-emerald-600 text-white'
-                                    : 'bg-rose-50 border-rose-300 text-rose-800'
+                                  !hasDsKey
+                                    ? 'bg-white border-[#D4C4A6] text-[#6B5439] hover:border-emerald-400'
+                                    : isTrue
+                                      ? isUnderlineDraft
+                                        ? 'bg-sky-500 border-sky-500 text-white'
+                                        : 'bg-emerald-600 border-emerald-600 text-white'
+                                      : 'bg-rose-50 border-rose-300 text-rose-800'
                                 }`}
                                 title={`Bấm đổi Đ/S ý ${lbl})`}
                               >
-                                {lbl}:{isTrue ? 'Đ' : 'S'}
+                                {lbl}:{!hasDsKey ? '?' : isTrue ? 'Đ' : 'S'}
                               </button>
                             );
                           })}
@@ -568,19 +599,58 @@ export function InteractivePdfPageCanvas({
                       )}
 
                       {!isNote && effectiveType === 'TLN' && (
-                        <input
-                          type="text"
-                          value={typeof q.answerKey === 'string' ? q.answerKey : ''}
-                          onChange={(e) =>
-                            onUpdateExtractedQuestion?.(globalIndex, { answerKey: e.target.value })
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={tlnAnswerText || q.answerDraft || ''}
+                            onChange={(e) =>
+                              onUpdateExtractedQuestion?.(globalIndex, {
+                                answerKey: e.target.value,
+                                answerDraft: e.target.value,
+                                answerSource: 'manual',
+                                answerVerified: Boolean(e.target.value.trim()),
+                              })
+                            }
+                            placeholder="Đáp số..."
+                            className={`w-[92px] px-2 py-1 rounded-md border text-[10px] font-bold tabular-nums focus:outline-none ${
+                              isUnderlineDraft
+                                ? 'border-dashed border-sky-500 bg-sky-50 text-sky-950'
+                                : tlnAnswerText
+                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
+                                  : 'border-[#D4C4A6] bg-white text-[#162B4D]'
+                            }`}
+                          />
+                        </div>
+                      )}
+
+                      {/* Answer Verification Status Badge */}
+                      {isUnderlineDraft && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateExtractedQuestion?.(globalIndex, {
+                              answerVerified: true,
+                              ...(effectiveType === 'TLN' && !tlnAnswerText && q.answerDraft
+                                ? { answerKey: q.answerDraft }
+                                : {}),
+                            })
                           }
-                          placeholder="Đáp số..."
-                          className={`w-[88px] px-2 py-1 rounded-md border text-[10px] font-bold tabular-nums focus:outline-none ${
-                            typeof q.answerKey === 'string' && q.answerKey.trim()
-                              ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
-                              : 'border-[#D4C4A6] bg-white text-[#162B4D]'
-                          }`}
-                        />
+                          title="Đáp án tạm đọc từ gạch chân — bấm để xác nhận"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-100 hover:bg-emerald-100 border border-sky-300 hover:border-emerald-400 text-sky-900 hover:text-emerald-900 text-[10px] font-extrabold cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          <span>Gạch chân · Nháp</span>
+                          <span className="underline">✓ Chốt</span>
+                        </button>
+                      )}
+                      {isMissingAnswer && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold whitespace-nowrap">
+                          Thiếu ĐA
+                        </span>
+                      )}
+                      {!isUnderlineDraft && isVerifiedAnswer && q.answerSource === 'csv' && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10px] font-extrabold whitespace-nowrap">
+                          CSV ✓
+                        </span>
                       )}
 
                       {/* Merge / Promote / Delete Actions */}
@@ -685,17 +755,30 @@ export function InteractivePdfPageCanvas({
                             key={optIdx}
                             onClick={
                               isInlineEditable
-                                ? () => onUpdateExtractedQuestion?.(globalIndex, { answerKey: letter })
+                                ? () =>
+                                    onUpdateExtractedQuestion?.(globalIndex, {
+                                      answerKey: letter,
+                                      answerDraft: letter,
+                                      answerSource: 'manual',
+                                      answerVerified: true,
+                                    })
                                 : undefined
                             }
                             className={`rounded-lg px-2.5 py-1.5 border transition-colors ${
                               isCorrectOpt
-                                ? 'bg-emerald-100 border-emerald-500 text-emerald-950 font-bold'
+                                ? isUnderlineDraft
+                                  ? 'bg-sky-50 border-dashed border-sky-500 text-sky-950 font-semibold'
+                                  : 'bg-emerald-100 border-emerald-500 text-emerald-950 font-bold'
                                 : 'bg-[#FAF5EA] border-transparent'
                             } ${isInlineEditable ? 'cursor-pointer hover:border-emerald-400' : ''}`}
                           >
                             <strong className="mr-1">{letter}.</strong>
                             <MathText text={opt.replace(/^[A-D][.)]\s*/, '')} inline />
+                            {isCorrectOpt && isUnderlineDraft && (
+                              <span className="ml-1.5 text-[9px] font-black text-sky-700 uppercase">
+                                (nháp)
+                              </span>
+                            )}
                           </div>
                         );
                       })}
@@ -710,7 +793,11 @@ export function InteractivePdfPageCanvas({
                         return (
                           <div
                             key={sq.id}
-                            className="rounded-lg bg-[#FAF5EA] px-2.5 py-1.5 flex items-start justify-between gap-2"
+                            className={`rounded-lg px-2.5 py-1.5 flex items-start justify-between gap-2 border ${
+                              hasDsKey && isTrue && isUnderlineDraft
+                                ? 'bg-sky-50/80 border-dashed border-sky-300'
+                                : 'bg-[#FAF5EA] border-transparent'
+                            }`}
                           >
                             <div className="min-w-0 flex-1">
                               <strong className="mr-1">{sq.id})</strong>
@@ -725,13 +812,20 @@ export function InteractivePdfPageCanvas({
                                     ? () => {
                                         const next = [...dsAnswerArr];
                                         next[sIdx] = true;
-                                        onUpdateExtractedQuestion?.(globalIndex, { answerKey: next });
+                                        onUpdateExtractedQuestion?.(globalIndex, {
+                                          answerKey: next,
+                                          answerDraft: next.map((v) => (v ? 'Đ' : 'S')).join(''),
+                                          answerSource: 'manual',
+                                          answerVerified: true,
+                                        });
                                       }
                                     : undefined
                                 }
                                 className={`px-1.5 py-0.5 rounded border ${
-                                  isInlineEditable && isTrue
-                                    ? 'bg-emerald-600 border-emerald-600 text-white cursor-pointer'
+                                  isInlineEditable && hasDsKey && isTrue
+                                    ? isUnderlineDraft
+                                      ? 'bg-sky-500 border-sky-500 text-white cursor-pointer'
+                                      : 'bg-emerald-600 border-emerald-600 text-white cursor-pointer'
                                     : 'border-[#D8C5A2] bg-white text-[#6B5439]'
                                 } ${isInlineEditable ? 'cursor-pointer' : ''}`}
                               >
@@ -745,12 +839,17 @@ export function InteractivePdfPageCanvas({
                                     ? () => {
                                         const next = [...dsAnswerArr];
                                         next[sIdx] = false;
-                                        onUpdateExtractedQuestion?.(globalIndex, { answerKey: next });
+                                        onUpdateExtractedQuestion?.(globalIndex, {
+                                          answerKey: next,
+                                          answerDraft: next.map((v) => (v ? 'Đ' : 'S')).join(''),
+                                          answerSource: 'manual',
+                                          answerVerified: true,
+                                        });
                                       }
                                     : undefined
                                 }
                                 className={`px-1.5 py-0.5 rounded border ${
-                                  isInlineEditable && !isTrue
+                                  isInlineEditable && hasDsKey && !isTrue
                                     ? 'bg-rose-600 border-rose-600 text-white cursor-pointer'
                                     : 'border-[#D8C5A2] bg-white text-[#6B5439]'
                                 } ${isInlineEditable ? 'cursor-pointer' : ''}`}

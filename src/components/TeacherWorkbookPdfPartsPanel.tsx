@@ -38,6 +38,12 @@ import type {
 } from '../types';
 import { parseDocxWorkbookFile } from '../utils/docxWorkbookParser';
 import { buildWorkbookPdfPartDeepLink } from '../utils/workbookParser';
+import {
+  buildTargetClassFields,
+  resolveTargetClassIds,
+  resolveTargetClassLabels,
+} from '../utils/workbookTargets';
+import { MultiClassTargetSelector } from './MultiClassTargetSelector';
 import { StudentWorkbookPdfPartRunner } from './StudentWorkbookPdfPartRunner';
 
 interface TeacherWorkbookPdfPartsPanelProps {
@@ -76,7 +82,7 @@ export function TeacherWorkbookPdfPartsPanel({
   const [totalPagesInput, setTotalPagesInput] = useState<string>('12');
   const [mode, setMode] = useState<WorkbookAssignmentMode>('practice');
   const [attemptMode, setAttemptMode] = useState<WorkbookPdfPartAttemptMode>('unlimited');
-  const [selectedClassId, setSelectedClassId] = useState<string>('');
+  const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [deadlineLocal, setDeadlineLocal] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const [linkedIdsText, setLinkedIdsText] = useState<string>('');
@@ -102,7 +108,7 @@ export function TeacherWorkbookPdfPartsPanel({
     setTotalPagesInput('12');
     setMode('practice');
     setAttemptMode('unlimited');
-    setSelectedClassId('');
+    setSelectedClassIds([]);
     setDeadlineLocal('');
     setNote('');
     setLinkedIdsText('');
@@ -123,7 +129,7 @@ export function TeacherWorkbookPdfPartsPanel({
     setTotalPagesInput(String(part.totalPages || 1));
     setMode(part.mode === 'assessment' ? 'assessment' : 'practice');
     setAttemptMode(part.attemptMode === 'once' ? 'once' : 'unlimited');
-    setSelectedClassId(part.classId || '');
+    setSelectedClassIds(resolveTargetClassIds(part, classes));
     const rawDue = part.dueAt || part.deadlineAtIso;
     setDeadlineLocal(rawDue ? new Date(rawDue).toISOString().slice(0, 16) : '');
     setNote(part.note || '');
@@ -200,7 +206,7 @@ export function TeacherWorkbookPdfPartsPanel({
   };
 
   const buildDraftPreviewPart = (): WorkbookPdfPart => {
-    const targetClass = classes.find((c) => c.id === selectedClassId);
+    const targetFields = buildTargetClassFields(selectedClassIds, classes);
     const totalPages = Math.max(1, Math.min(1000, Math.floor(Number(totalPagesInput) || 1)));
     const dueIso = deadlineLocal ? new Date(deadlineLocal).toISOString() : undefined;
     const linkedQuestionIds = parseLinkedIds(linkedIdsText);
@@ -227,13 +233,7 @@ export function TeacherWorkbookPdfPartsPanel({
         ? { extractedQuestions: docxExtractedQuestions }
         : {}),
       ...(linkedQuestionIds.length > 0 ? { linkedQuestionIds } : {}),
-      ...(targetClass
-        ? {
-            classId: targetClass.id,
-            className: targetClass.name,
-            classJoinCode: targetClass.joinCode,
-          }
-        : {}),
+      ...targetFields,
       ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
       isPublished: true,
@@ -265,7 +265,7 @@ export function TeacherWorkbookPdfPartsPanel({
       const partId =
         editingPartId || `part_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       const nextAssignId = `assign_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-      const targetClass = classes.find((c) => c.id === selectedClassId);
+      const targetFields = buildTargetClassFields(selectedClassIds, classes);
       const totalPages = Math.max(1, Math.min(1000, Math.floor(Number(totalPagesInput) || 1)));
       const linkedQuestionIds = parseLinkedIds(linkedIdsText);
       const dueIso = deadlineLocal ? new Date(deadlineLocal).toISOString() : undefined;
@@ -293,13 +293,7 @@ export function TeacherWorkbookPdfPartsPanel({
           ? { extractedQuestions: docxExtractedQuestions.slice(0, 120) }
           : {}),
         ...(linkedQuestionIds.length > 0 ? { linkedQuestionIds } : {}),
-        ...(targetClass
-          ? {
-              classId: targetClass.id,
-              className: targetClass.name,
-              classJoinCode: targetClass.joinCode,
-            }
-          : {}),
+        ...targetFields,
         ...(dueIso ? { dueAt: dueIso, deadlineAtIso: dueIso } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
         isPublished: true,
@@ -582,25 +576,14 @@ export function TeacherWorkbookPdfPartsPanel({
           </div>
         </div>
 
-        {/* Optional Class & Deadline */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Giao cho lớp (tùy chọn)
-            </label>
-            <select
-              value={selectedClassId}
-              onChange={(e) => setSelectedClassId(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900"
-            >
-              <option value="">Tất cả học sinh có link</option>
-              {classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.joinCode})
-                </option>
-              ))}
-            </select>
-          </div>
+        {/* Optional Multi-Class & Deadline */}
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)] gap-3 items-start">
+          <MultiClassTargetSelector
+            classes={classes}
+            selectedClassIds={selectedClassIds}
+            onChangeClassIds={setSelectedClassIds}
+            label="Giao cho lớp (chọn nhiều lớp hoặc cả khối)"
+          />
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Hạn nộp (tùy chọn)
@@ -764,7 +747,10 @@ export function TeacherWorkbookPdfPartsPanel({
                       </div>
                       <div className="text-[11px] text-slate-500 tabular-nums">
                         Lớp {part.grade} · {part.semester} · {part.chapter} · {part.totalPages} trang
-                        {part.className ? ` · ${part.className}` : ''}
+                        {(() => {
+                          const labels = resolveTargetClassLabels(part, classes);
+                          return labels.length > 0 ? ` · ${labels.join(', ')}` : '';
+                        })()}
                         {part.linkedQuestionIds && part.linkedQuestionIds.length > 0
                           ? ` · Đối chiếu ${part.linkedQuestionIds.length} câu kho 491`
                           : ''}

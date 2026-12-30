@@ -25,6 +25,7 @@ import type {
   WorkbookAnswerRecord,
   WorkbookAssignment,
   WorkbookAssignmentMode,
+  WorkbookAttemptRecord,
   WorkbookBook,
   WorkbookModeHistoryEntry,
   WorkbookPdfPart,
@@ -41,6 +42,10 @@ import {
   computeModeScoresSummary,
   computeWorkbookSummary,
 } from '../utils/workbookGrading';
+import {
+  matchesStudentTargetClasses,
+  resolveNormalizedAttempts,
+} from '../utils/workbookTargets';
 
 const BOOKS_COLLECTION = 'workbookBooks';
 const ASSIGNMENTS_COLLECTION = 'workbookAssignments';
@@ -360,6 +365,29 @@ export async function saveWorkbookAssignment(assignment: WorkbookAssignment): Pr
       ...(assignment.classId ? { classId: assignment.classId.slice(0, 128) } : {}),
       ...(assignment.className ? { className: assignment.className.slice(0, 120) } : {}),
       ...(assignment.classJoinCode ? { classJoinCode: assignment.classJoinCode.slice(0, 30) } : {}),
+      ...(assignment.targetClasses && assignment.targetClasses.length > 0
+        ? {
+            targetClasses: Array.from(
+              new Set(assignment.targetClasses.map((s) => s.trim().slice(0, 128)).filter(Boolean))
+            ).slice(0, 60),
+          }
+        : {}),
+      ...(assignment.targetClassNames && assignment.targetClassNames.length > 0
+        ? {
+            targetClassNames: Array.from(
+              new Set(assignment.targetClassNames.map((s) => s.trim().slice(0, 120)).filter(Boolean))
+            ).slice(0, 60),
+          }
+        : {}),
+      ...(assignment.targetClassJoinCodes && assignment.targetClassJoinCodes.length > 0
+        ? {
+            targetClassJoinCodes: Array.from(
+              new Set(
+                assignment.targetClassJoinCodes.map((s) => s.trim().slice(0, 30)).filter(Boolean)
+              )
+            ).slice(0, 60),
+          }
+        : {}),
       ...(typeof assignment.fromPage === 'number' && assignment.fromPage > 0
         ? { fromPage: Math.floor(assignment.fromPage) }
         : {}),
@@ -427,24 +455,8 @@ export async function listPublishedWorkbookAssignments(
       const data = d.data() as WorkbookAssignment;
       return { ...data, id: d.id, assignmentId: data.assignmentId || d.id };
     });
-    const normalizedJoin = (classJoinCode || '').trim().toUpperCase();
-    const normalizedClassId = (classId || '').trim();
-    // Strict class isolation: when a student has a classJoinCode or classId,
-    // ONLY show assignments targeted to that exact class.
-    if (normalizedJoin || normalizedClassId) {
-      return rows.filter((a) => {
-        const matchJoin =
-          normalizedJoin &&
-          a.classJoinCode &&
-          a.classJoinCode.trim().toUpperCase() === normalizedJoin;
-        const matchId =
-          normalizedClassId &&
-          a.classId &&
-          a.classId.trim() === normalizedClassId;
-        return Boolean(matchJoin || matchId);
-      });
-    }
-    return rows.filter((a) => !a.classJoinCode && !a.classId);
+    // Strict class isolation: supports multi-class targetClasses + legacy single classId/classJoinCode
+    return rows.filter((a) => matchesStudentTargetClasses(a, classJoinCode, classId));
   } catch (err) {
     console.warn('Could not load published workbook assignments:', err);
     return [];
@@ -829,6 +841,27 @@ export async function saveWorkbookPdfPart(part: WorkbookPdfPart): Promise<string
       ...(part.classId ? { classId: part.classId.slice(0, 128) } : {}),
       ...(part.className ? { className: part.className.slice(0, 120) } : {}),
       ...(part.classJoinCode ? { classJoinCode: part.classJoinCode.slice(0, 30) } : {}),
+      ...(part.targetClasses && part.targetClasses.length > 0
+        ? {
+            targetClasses: Array.from(
+              new Set(part.targetClasses.map((s) => s.trim().slice(0, 128)).filter(Boolean))
+            ).slice(0, 60),
+          }
+        : {}),
+      ...(part.targetClassNames && part.targetClassNames.length > 0
+        ? {
+            targetClassNames: Array.from(
+              new Set(part.targetClassNames.map((s) => s.trim().slice(0, 120)).filter(Boolean))
+            ).slice(0, 60),
+          }
+        : {}),
+      ...(part.targetClassJoinCodes && part.targetClassJoinCodes.length > 0
+        ? {
+            targetClassJoinCodes: Array.from(
+              new Set(part.targetClassJoinCodes.map((s) => s.trim().slice(0, 30)).filter(Boolean))
+            ).slice(0, 60),
+          }
+        : {}),
       ...(resolvedDueAt ? { dueAt: resolvedDueAt, deadlineAtIso: resolvedDueAt } : {}),
       ...(part.note ? { note: part.note.slice(0, 600) } : {}),
       isPublished: Boolean(part.isPublished),
@@ -880,22 +913,7 @@ export async function listPublishedWorkbookPdfParts(
       const data = d.data() as WorkbookPdfPart;
       return { ...data, partId: data.partId || d.id };
     });
-    const normalizedJoin = (classJoinCode || '').trim().toUpperCase();
-    const normalizedClassId = (classId || '').trim();
-    if (normalizedJoin || normalizedClassId) {
-      return rows.filter((p) => {
-        const matchJoin =
-          normalizedJoin &&
-          p.classJoinCode &&
-          p.classJoinCode.trim().toUpperCase() === normalizedJoin;
-        const matchId =
-          normalizedClassId &&
-          p.classId &&
-          p.classId.trim() === normalizedClassId;
-        return Boolean(matchJoin || matchId);
-      });
-    }
-    return rows.filter((p) => !p.classJoinCode && !p.classId);
+    return rows.filter((p) => matchesStudentTargetClasses(p, classJoinCode, classId));
   } catch (err) {
     console.warn('Could not load published workbook PDF parts:', err);
     return [];
@@ -984,10 +1002,56 @@ export async function saveStudentPdfSubmission(params: {
     }
 
     const workImages = (params.workImageUrls || []).filter(Boolean).slice(0, 20);
+    const nowIso = params.submittedAtIso || new Date().toISOString();
     const submittedAtIso =
-      params.status === 'submitted'
-        ? params.submittedAtIso || existingDoc?.submittedAtIso || new Date().toISOString()
-        : existingDoc?.submittedAtIso;
+      params.status === 'submitted' ? nowIso : existingDoc?.submittedAtIso;
+
+    const priorAttempts = resolveNormalizedAttempts(existingDoc);
+    let nextAttempts: WorkbookAttemptRecord[] = priorAttempts;
+    if (params.status === 'submitted') {
+      const safeTotalQ =
+        typeof params.totalQuestions === 'number' && Number.isFinite(params.totalQuestions)
+          ? Math.max(0, Math.floor(params.totalQuestions))
+          : 0;
+      const safeCorrect =
+        typeof params.correctCount === 'number' && Number.isFinite(params.correctCount)
+          ? Math.max(0, Math.floor(params.correctCount))
+          : 0;
+      const safeAccuracy =
+        typeof params.accuracyPct === 'number' && Number.isFinite(params.accuracyPct)
+          ? Math.max(0, Math.min(100, Math.round(params.accuracyPct * 10) / 10))
+          : safeTotalQ > 0
+            ? Math.round((safeCorrect / safeTotalQ) * 1000) / 10
+            : 0;
+      const nextNum =
+        priorAttempts.length > 0
+          ? priorAttempts[priorAttempts.length - 1].attemptNumber + 1
+          : 1;
+      const newAttempt: WorkbookAttemptRecord = stripUndefined({
+        attemptNumber: nextNum,
+        correctCount: safeCorrect,
+        totalQuestions: safeTotalQ,
+        accuracyRate: safeAccuracy,
+        submittedAtIso: nowIso,
+        ...(typeof params.awayCount === 'number' && params.awayCount >= 0
+          ? { awayCount: Math.max(0, Math.min(500, Math.floor(params.awayCount))) }
+          : {}),
+        status: 'submitted' as const,
+      });
+      // Keep first attempt + most recent 29 attempts if someone submits > 30 times
+      nextAttempts =
+        priorAttempts.length >= 30
+          ? [priorAttempts[0], ...priorAttempts.slice(-28), newAttempt]
+          : [...priorAttempts, newAttempt];
+    }
+
+    const attemptCount = nextAttempts.length;
+    const firstAttemptAccuracyPct =
+      nextAttempts.length > 0 ? nextAttempts[0].accuracyRate : undefined;
+    const latestAttemptAccuracyPct =
+      nextAttempts.length > 0
+        ? nextAttempts[nextAttempts.length - 1].accuracyRate
+        : undefined;
 
     const payload = stripUndefined({
       partId: pId,
@@ -1042,6 +1106,10 @@ export async function saveStudentPdfSubmission(params: {
         : {}),
       ...(existingDoc?.teacherFeedback ? { teacherFeedback: existingDoc.teacherFeedback } : {}),
       ...(submittedAtIso ? { submittedAtIso } : {}),
+      ...(nextAttempts.length > 0 ? { attempts: nextAttempts } : {}),
+      attemptCount,
+      ...(typeof firstAttemptAccuracyPct === 'number' ? { firstAttemptAccuracyPct } : {}),
+      ...(typeof latestAttemptAccuracyPct === 'number' ? { latestAttemptAccuracyPct } : {}),
       createdAt: existingDoc?.createdAt || serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1107,6 +1175,10 @@ export async function saveStudentPdfSubmission(params: {
           : {}),
         ...(existingDoc?.teacherFeedback ? { teacherFeedback: existingDoc.teacherFeedback } : {}),
         ...(submittedAtIso ? { submittedAtIso } : {}),
+        ...(nextAttempts.length > 0 ? { attempts: nextAttempts } : {}),
+        attemptCount,
+        ...(typeof firstAttemptAccuracyPct === 'number' ? { firstAttemptAccuracyPct } : {}),
+        ...(typeof latestAttemptAccuracyPct === 'number' ? { latestAttemptAccuracyPct } : {}),
         createdAt: progSnap.exists()
           ? progSnap.data().createdAt || serverTimestamp()
           : serverTimestamp(),
@@ -1144,6 +1216,10 @@ export async function saveStudentPdfSubmission(params: {
       teacherScore: existingDoc?.teacherScore,
       teacherFeedback: existingDoc?.teacherFeedback,
       submittedAtIso,
+      attempts: nextAttempts,
+      attemptCount,
+      firstAttemptAccuracyPct,
+      latestAttemptAccuracyPct,
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
