@@ -31,6 +31,12 @@ import {
   parseTfAnswerKey,
 } from '../utils/interactiveWorkbookPackage';
 import type { LoadedPdfHandle } from '../utils/pdfPageRenderer';
+import {
+  buildOverriddenXpConfig,
+  getDefaultQuestionXpConfig,
+  resolveQuestionXpConfig,
+} from '../utils/questionXp';
+import { resolveWorkbookQuestionImages } from '../utils/workbookImages';
 import { MathText } from './MathText';
 import { resolveEffectiveWorkbookQuestion } from './WorkbookQuestionCard';
 
@@ -394,7 +400,7 @@ export function InteractivePdfPageCanvas({
             )}
 
             {pageQuestionEntries.map(({ q, globalIndex }) => {
-              const imgSrc = questionImagesMap?.[q.id] || q.imageUrl;
+              const imgSrc = resolveWorkbookQuestionImages(q, questionImagesMap)[0];
               const isNote = Boolean(q.isNoteBlock);
               const resolvedQ = resolveEffectiveWorkbookQuestion(q);
               const effectiveType: WorkbookQuestionType = isNote ? 'TLN' : resolvedQ.effectiveType;
@@ -484,6 +490,7 @@ export function InteractivePdfPageCanvas({
                             isNoteBlock: false,
                             type: val,
                             points: val === 'DS' ? 1 : val === 'TLN' ? 0.5 : 0.25,
+                            xpConfig: getDefaultQuestionXpConfig(val),
                           };
                           if (val === 'TN') {
                             nextPatch.answerKey =
@@ -652,6 +659,62 @@ export function InteractivePdfPageCanvas({
                           CSV ✓
                         </span>
                       )}
+
+                      {/* Quick single-number XP override (strictly decoupled from grading/competency) */}
+                      {!isNote && (() => {
+                        const xpCfg = resolveQuestionXpConfig(effectiveType, q.xpConfig);
+                        return (
+                          <div className="inline-flex items-center gap-1 rounded-md border border-amber-300/90 bg-amber-50/80 px-1.5 py-0.5">
+                            <span
+                              className="text-[10px] font-black text-amber-900"
+                              title={`XP mặc định (${effectiveType}: ${getDefaultQuestionXpConfig(effectiveType).baseXp} XP) · Làm lại ×${xpCfg.retryMultiplier} · Vá hổng +${xpCfg.remediationBonusXp} · Tối đa ${xpCfg.maxXpPerQuestion}`}
+                            >
+                              XP
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={200}
+                              step={1}
+                              value={xpCfg.baseXp}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                onUpdateExtractedQuestion?.(globalIndex, {
+                                  xpConfig: buildOverriddenXpConfig(
+                                    effectiveType,
+                                    q.xpConfig,
+                                    Number.isFinite(val) ? val : 0
+                                  ),
+                                });
+                              }}
+                              aria-label={`Cấu hình XP cho ${q.id}`}
+                              title="Ghi đè XP cơ bản cho câu này"
+                              className="w-[44px] px-1 py-0.5 rounded border border-amber-300 bg-white text-[10px] font-black text-[#162B4D] tabular-nums text-center focus:outline-none focus:ring-1 focus:ring-amber-400"
+                            />
+                            {effectiveType === 'DS' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateExtractedQuestion?.(globalIndex, {
+                                    xpConfig: {
+                                      ...xpCfg,
+                                      awardOnPartialDs: !xpCfg.awardOnPartialDs,
+                                    },
+                                  })
+                                }
+                                title="Bật/tắt chia XP theo số ý đúng cho câu Đúng/Sai"
+                                className={`px-1 py-0.5 rounded text-[9px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                                  xpCfg.awardOnPartialDs
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-white border border-amber-300 text-amber-900'
+                                }`}
+                              >
+                                {xpCfg.awardOnPartialDs ? 'Chia ý' : 'Cả câu'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Merge / Promote / Delete Actions */}
                       <div className="ml-auto inline-flex items-center gap-1">

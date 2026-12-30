@@ -34,6 +34,7 @@ import type {
 } from '../types';
 import { parseDocxWorkbookFile } from '../utils/docxWorkbookParser';
 import { buildWorkbookPdfPartDeepLink } from '../utils/workbookParser';
+import { hydrateQuestionsWithImageMap } from '../utils/workbookImages';
 import {
   buildTargetClassFields,
   resolveTargetClassIds,
@@ -226,7 +227,12 @@ export function TeacherWorkbookPdfPartsPanel({
         ? { questionImagesMap: docxQuestionImagesMap }
         : {}),
       ...(docxExtractedQuestions.length > 0
-        ? { extractedQuestions: docxExtractedQuestions }
+        ? {
+            extractedQuestions: hydrateQuestionsWithImageMap(
+              docxExtractedQuestions,
+              docxQuestionImagesMap
+            ),
+          }
         : {}),
       ...(linkedQuestionIds.length > 0 ? { linkedQuestionIds } : {}),
       ...targetFields,
@@ -859,7 +865,10 @@ export function TeacherWorkbookPdfPartsPanel({
             <div className="p-3 sm:p-5">
               <StudentWorkbookPdfPartRunner
                 part={previewPart}
-                linkedQuestions={previewPart.extractedQuestions || []}
+                linkedQuestions={hydrateQuestionsWithImageMap(
+                  previewPart.extractedQuestions || [],
+                  previewPart.questionImagesMap
+                )}
                 studentKey={`preview_${teacherId}`}
                 studentName="Học sinh xem thử"
                 isTeacherPreview={true}

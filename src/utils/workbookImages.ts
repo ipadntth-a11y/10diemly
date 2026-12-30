@@ -4,10 +4,32 @@ export const WORKBOOK_FIGURE_REF_REGEX =
   /xem hình|hình vẽ|hình bên|hình\s*\d|hình sau|như hình|đồ thị|sơ đồ/i;
 
 /**
- * Returns a deduplicated list of non-empty image URLs from imageUrl, image, and images[].
+ * Looks up a question's image URL in a questionImagesMap by exact id, originId, or case-insensitive trimmed code.
+ */
+export function lookupQuestionImageInMap(
+  question: Partial<WorkbookQuestion> | null | undefined,
+  questionImagesMap?: Record<string, string> | null
+): string | undefined {
+  if (!question || !questionImagesMap) return undefined;
+  if (question.id && questionImagesMap[question.id]) return questionImagesMap[question.id];
+  if (question.originId && questionImagesMap[question.originId]) {
+    return questionImagesMap[question.originId];
+  }
+  const normId = (question.id || '').trim().toUpperCase();
+  if (!normId) return undefined;
+  for (const [key, val] of Object.entries(questionImagesMap)) {
+    if (!val) continue;
+    if (key.trim().toUpperCase() === normId) return val;
+  }
+  return undefined;
+}
+
+/**
+ * Returns a deduplicated list of non-empty image URLs from imageUrl, image, images[], and optional questionImagesMap.
  */
 export function resolveWorkbookQuestionImages(
-  question: Partial<WorkbookQuestion> | null | undefined
+  question: Partial<WorkbookQuestion> | null | undefined,
+  questionImagesMap?: Record<string, string> | null
 ): string[] {
   if (!question) return [];
   const rawList: unknown[] = [];
@@ -16,6 +38,8 @@ export function resolveWorkbookQuestionImages(
   if (Array.isArray(question.images)) {
     rawList.push(...question.images);
   }
+  const mappedUrl = lookupQuestionImageInMap(question, questionImagesMap);
+  if (mappedUrl) rawList.push(mappedUrl);
 
   const seen = new Set<string>();
   const out: string[] = [];
@@ -27,6 +51,26 @@ export function resolveWorkbookQuestionImages(
     out.push(cleaned);
   }
   return out;
+}
+
+/**
+ * Hydrates a list of questions with the latest image URLs from questionImagesMap without mutating inputs.
+ */
+export function hydrateQuestionsWithImageMap(
+  questions: WorkbookQuestion[],
+  questionImagesMap?: Record<string, string> | null
+): WorkbookQuestion[] {
+  if (!questionImagesMap || Object.keys(questionImagesMap).length === 0) return questions;
+  return questions.map((q) => {
+    const imgs = resolveWorkbookQuestionImages(q, questionImagesMap);
+    if (imgs.length === 0) return q;
+    const primary = q.imageUrl?.trim() || imgs[0];
+    return {
+      ...q,
+      imageUrl: primary,
+      images: imgs,
+    };
+  });
 }
 
 export function questionReferencesFigure(prompt: string | undefined | null): boolean {

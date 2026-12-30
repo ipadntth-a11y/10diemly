@@ -57,6 +57,11 @@ import {
 } from '../utils/interactiveWorkbookPackage';
 import { fileToDataUrl, loadPdfFromSource, type LoadedPdfHandle } from '../utils/pdfPageRenderer';
 import {
+  buildOverriddenXpConfig,
+  pinTypeToQuestionType,
+  resolveQuestionXpConfig,
+} from '../utils/questionXp';
+import {
   buildTargetClassFields,
   resolveTargetClassIds,
 } from '../utils/workbookTargets';
@@ -79,6 +84,167 @@ interface TeacherInteractiveWorkbookStudioProps {
   pdfParts: WorkbookPdfPart[];
   initialPart?: WorkbookPdfPart | null;
   onPartSaved?: (partId: string) => void;
+}
+
+function ensureQuestionsOriginIds(questions: WorkbookQuestion[]): WorkbookQuestion[] {
+  const used = new Set<string>();
+  return questions.map((q, idx) => {
+    const candidate = (q.originId || '').trim();
+    if (candidate && !used.has(candidate)) {
+      used.add(candidate);
+      return q;
+    }
+    const base = `orig_${(q.id || 'Q').trim() || 'Q'}_${idx + 1}`;
+    let unique = base;
+    let suffix = 1;
+    while (used.has(unique)) {
+      suffix += 1;
+      unique = `${base}_${suffix}`;
+    }
+    used.add(unique);
+    return { ...q, originId: unique };
+  });
+}
+
+function buildDocxImagesFromPart(
+  questions: WorkbookQuestion[],
+  qMap: Record<string, string>
+): DocxExtractedImage[] {
+  const list: DocxExtractedImage[] = [];
+  const seenUrlByOrigin = new Set<string>();
+  const addedUrls = new Set<string>();
+
+  const findQuestionForCode = (code: string, dataUrl?: string): WorkbookQuestion | undefined => {
+    const norm = code.trim().toUpperCase();
+    if (dataUrl) {
+      const exactByImg = questions.find(
+        (q) =>
+          q.id.trim().toUpperCase() === norm &&
+          (q.imageUrl === dataUrl || q.images?.includes(dataUrl))
+      );
+      if (exactByImg) return exactByImg;
+    }
+    return questions.find((q) => q.id.trim().toUpperCase() === norm);
+  };
+
+  Object.entries(qMap).forEach(([code, dataUrl], idx) => {
+    if (!dataUrl) return;
+    const matchedQ = findQuestionForCode(code, dataUrl);
+    const originKey = `${matchedQ?.originId || code}::${dataUrl}`;
+    if (seenUrlByOrigin.has(originKey)) return;
+    seenUrlByOrigin.add(originKey);
+    addedUrls.add(dataUrl);
+    list.push({
+      rId: `saved_${idx}`,
+      fileName: `${code}.jpg`,
+      dataUrl,
+      mappedQuestionCode: matchedQ?.id || code,
+      ...(matchedQ?.originId ? { mappedQuestionOriginId: matchedQ.originId } : {}),
+    });
+  });
+
+  questions.forEach((q, qIdx) => {
+    const urls = Array.from(
+      new Set(
+        [q.imageUrl, q.image, ...(q.images || [])].filter((u): u is string =>
+          Boolean(u && u.trim())
+        )
+      )
+    );
+    urls.forEach((url, uIdx) => {
+      if (addedUrls.has(url)) return;
+      addedUrls.add(url);
+      list.push({
+        rId: `qimg_${qIdx}_${uIdx}`,
+        fileName: `${q.id || `Q${qIdx + 1}`}.jpg`,
+        dataUrl: url,
+        mappedQuestionCode: q.id,
+        ...(q.originId ? { mappedQuestionOriginId: q.originId } : {}),
+      });
+    });
+  });
+
+  return list;
+}
+
+function syncQuestionsAndImageMap(
+  rawQuestions: WorkbookQuestion[],
+  rawImages: DocxExtractedImage[]
+): {
+  questions: WorkbookQuestion[];
+  images: DocxExtractedImage[];
+  imageMap: Record<string, string>;
+} {
+  const questions = ensureQuestionsOriginIds(rawQuestions);
+  const byOriginId = new Map<string, WorkbookQuestion>();
+  const byNormCode = new Map<string, WorkbookQuestion>();
+  questions.forEach((q) => {
+    if (q.originId) byOriginId.set(q.originId, q);
+    const norm = (q.id || '').trim().toUpperCase();
+    if (norm && !byNormCode.has(norm)) byNormCode.set(norm, q);
+  });
+
+  const managedUrls = new Set(rawImages.map((img) => img.dataUrl).filter(Boolean));
+  const urlsByOrigin = new Map<string, string[]>();
+  const imageMap: Record<string, string> = {};
+
+  const images: DocxExtractedImage[] = rawImages.map((img) => {
+    let targetQ: WorkbookQuestion | undefined;
+    if (img.mappedQuestionOriginId) {
+      targetQ = byOriginId.get(img.mappedQuestionOriginId);
+    }
+    if (!targetQ && !img.mappedQuestionOriginId && img.mappedQuestionCode.trim()) {
+      targetQ = byNormCode.get(img.mappedQuestionCode.trim().toUpperCase());
+    }
+
+    if (targetQ && targetQ.originId) {
+      const nextCode = targetQ.id;
+      const bucket = urlsByOrigin.get(targetQ.originId) || [];
+      if (!bucket.includes(img.dataUrl)) {
+        bucket.push(img.dataUrl);
+        urlsByOrigin.set(targetQ.originId, bucket);
+      }
+      if (nextCode.trim() && !imageMap[nextCode.trim()]) {
+        imageMap[nextCode.trim()] = img.dataUrl;
+      }
+      return {
+        ...img,
+        mappedQuestionCode: nextCode,
+        mappedQuestionOriginId: targetQ.originId,
+      };
+    }
+
+    const manualCode = img.mappedQuestionCode.trim();
+    if (!img.mappedQuestionOriginId && manualCode && !imageMap[manualCode]) {
+      imageMap[manualCode] = img.dataUrl;
+    }
+    return img;
+  });
+
+  const syncedQuestions = questions.map((q) => {
+    const mappedUrls = (q.originId && urlsByOrigin.get(q.originId)) || [];
+    const externalUrls = [q.imageUrl, q.image, ...(q.images || [])].filter(
+      (u): u is string => Boolean(u && u.trim() && !managedUrls.has(u))
+    );
+    const mergedUrls = Array.from(new Set([...mappedUrls, ...externalUrls]));
+    if (mergedUrls.length > 0) {
+      return {
+        ...q,
+        imageUrl: mergedUrls[0],
+        images: mergedUrls,
+      };
+    }
+    if (q.imageUrl || q.image || (q.images && q.images.length > 0)) {
+      const nextQ = { ...q };
+      delete nextQ.imageUrl;
+      delete nextQ.image;
+      delete nextQ.images;
+      return nextQ;
+    }
+    return q;
+  });
+
+  return { questions: syncedQuestions, images, imageMap };
 }
 
 export function TeacherInteractiveWorkbookStudio({
@@ -131,25 +297,24 @@ export function TeacherInteractiveWorkbookStudio({
     initialPart?.pdfMeta?.pageAspectRatio
   );
   const [pins, setPins] = useState<WorkbookInteractivePin[]>(initialPart?.pins || []);
+  const [initialSynced] = useState(() => {
+    const baseQs = ensureQuestionsOriginIds(initialPart?.extractedQuestions || []);
+    const baseImgs = buildDocxImagesFromPart(baseQs, initialPart?.questionImagesMap || {});
+    return syncQuestionsAndImageMap(baseQs, baseImgs);
+  });
   const [extractedQuestions, setExtractedQuestions] = useState<WorkbookQuestion[]>(
-    initialPart?.extractedQuestions || []
+    () => initialSynced.questions
   );
   const [knowledgeSummary, setKnowledgeSummary] = useState<string>(
     initialPart?.knowledgeSummary || ''
   );
   const [questionImagesMap, setQuestionImagesMap] = useState<Record<string, string>>(
-    initialPart?.questionImagesMap || {}
+    () => initialSynced.imageMap
   );
-  const [docxImages, setDocxImages] = useState<DocxExtractedImage[]>(() => {
-    const map = initialPart?.questionImagesMap || {};
-    return Object.entries(map).map(([code, dataUrl], idx) => ({
-      rId: `saved_${idx}`,
-      fileName: `${code}.jpg`,
-      dataUrl,
-      mappedQuestionCode: code,
-    }));
-  });
-  const [showDocxImageMapper, setShowDocxImageMapper] = useState(false);
+  const [docxImages, setDocxImages] = useState<DocxExtractedImage[]>(() => initialSynced.images);
+  const [showDocxImageMapper, setShowDocxImageMapper] = useState(
+    () => initialSynced.images.length > 0
+  );
 
   const [pdfHandle, setPdfHandle] = useState<LoadedPdfHandle | null>(null);
   const [loadingPdf, setLoadingPdf] = useState(false);
@@ -202,18 +367,14 @@ export function TeacherInteractiveWorkbookStudio({
     setTotalPages(initialPart.totalPages || 2);
     setPageAspectRatio(initialPart.pdfMeta?.pageAspectRatio);
     setPins(initialPart.pins || []);
-    setExtractedQuestions(initialPart.extractedQuestions || []);
+    const baseQs = ensureQuestionsOriginIds(initialPart.extractedQuestions || []);
+    const baseImgs = buildDocxImagesFromPart(baseQs, initialPart.questionImagesMap || {});
+    const synced = syncQuestionsAndImageMap(baseQs, baseImgs);
+    setExtractedQuestions(synced.questions);
     setKnowledgeSummary(initialPart.knowledgeSummary || '');
-    const qImgMap = initialPart.questionImagesMap || {};
-    setQuestionImagesMap(qImgMap);
-    setDocxImages(
-      Object.entries(qImgMap).map(([code, dataUrl], idx) => ({
-        rId: `saved_${idx}`,
-        fileName: `${code}.jpg`,
-        dataUrl,
-        mappedQuestionCode: code,
-      }))
-    );
+    setQuestionImagesMap(synced.imageMap);
+    setDocxImages(synced.images);
+    setShowDocxImageMapper(synced.images.length > 0);
     setPairStartPage(1);
     setSelectedPinId(null);
     setSavedShareLink(
@@ -373,11 +534,12 @@ export function TeacherInteractiveWorkbookStudio({
       setPdfUrlInput('docx://extracted');
       setTotalPages(parsed.totalPages);
       setPairStartPage(1);
-      setExtractedQuestions(parsed.questions);
+      const synced = syncQuestionsAndImageMap(parsed.questions, parsed.extractedImages);
+      setExtractedQuestions(synced.questions);
       setKnowledgeSummary(parsed.knowledgeSummary || '');
-      setQuestionImagesMap(parsed.questionImagesMap);
-      setDocxImages(parsed.extractedImages);
-      setShowDocxImageMapper(parsed.extractedImages.length > 0);
+      setQuestionImagesMap(synced.imageMap);
+      setDocxImages(synced.images);
+      setShowDocxImageMapper(synced.images.length > 0);
       if (parsed.detectedGrade) setGrade(parsed.detectedGrade);
       if (parsed.detectedSemester) setSemester(parsed.detectedSemester);
       setPins([]); // Default to preview mode (empty pins)
@@ -428,6 +590,7 @@ export function TeacherInteractiveWorkbookStudio({
         wPct: pinType === 'work_photo' ? 84 : 76,
         hPct: pinType === 'box_tf' ? 19 : pinType === 'work_photo' ? 16 : 12,
         points: q.points || (pinType === 'box_tf' ? 1 : pinType === 'work_photo' ? 0.5 : 0.25),
+        xpConfig: resolveQuestionXpConfig(q.type, q.xpConfig),
         answerKey: q.answerKey,
         ...(q.answerSource ? { answerSource: q.answerSource } : {}),
         ...(typeof q.answerVerified === 'boolean' ? { answerVerified: q.answerVerified } : {}),
@@ -449,27 +612,42 @@ export function TeacherInteractiveWorkbookStudio({
     });
   };
 
-  const handleRemapDocxImage = (rId: string, nextCodeRaw: string) => {
-    const nextCode = nextCodeRaw.trim();
-    const updatedImages = docxImages.map((img) =>
-      img.rId === rId ? { ...img, mappedQuestionCode: nextCode } : img
-    );
-    setDocxImages(updatedImages);
-
-    const nextMap: Record<string, string> = {};
-    updatedImages.forEach((img) => {
-      const code = img.mappedQuestionCode.trim();
-      if (code && !nextMap[code]) {
-        nextMap[code] = img.dataUrl;
+  const handleRemapDocxImage = (
+    rId: string,
+    nextValue: string,
+    mode: 'originId' | 'code' = 'code'
+  ) => {
+    const cleaned = nextValue.trim();
+    const updatedImages = docxImages.map((img) => {
+      if (img.rId !== rId) return img;
+      if (!cleaned) {
+        return {
+          ...img,
+          mappedQuestionCode: '',
+          mappedQuestionOriginId: undefined,
+        };
       }
+      if (mode === 'originId') {
+        const targetQ = extractedQuestions.find((q) => q.originId === cleaned);
+        return {
+          ...img,
+          mappedQuestionOriginId: cleaned,
+          mappedQuestionCode: targetQ?.id || img.mappedQuestionCode,
+        };
+      }
+      const matchedByCode = extractedQuestions.find(
+        (q) => q.id.trim().toUpperCase() === cleaned.toUpperCase()
+      );
+      return {
+        ...img,
+        mappedQuestionCode: cleaned,
+        mappedQuestionOriginId: matchedByCode?.originId,
+      };
     });
-    setQuestionImagesMap(nextMap);
-    setExtractedQuestions((prev) =>
-      prev.map((q) => {
-        const mappedImg = nextMap[q.id];
-        return mappedImg ? { ...q, imageUrl: mappedImg } : q;
-      })
-    );
+    const synced = syncQuestionsAndImageMap(extractedQuestions, updatedImages);
+    setDocxImages(synced.images);
+    setQuestionImagesMap(synced.imageMap);
+    setExtractedQuestions(synced.questions);
   };
 
   const handleDownloadSampleCsv = () => {
@@ -725,9 +903,17 @@ export function TeacherInteractiveWorkbookStudio({
     }
   };
 
+  const liveSyncedPreview = useMemo(
+    () => syncQuestionsAndImageMap(extractedQuestions, docxImages),
+    [extractedQuestions, docxImages]
+  );
+
+  const previewQuestions = liveSyncedPreview.questions;
+
   const previewPart = useMemo<WorkbookPdfPart>(() => {
     const targetFields = buildTargetClassFields(selectedClassIds, classes);
     const dueIso = dueAtLocal ? new Date(dueAtLocal).toISOString() : undefined;
+    const liveImageMap = { ...questionImagesMap, ...liveSyncedPreview.imageMap };
     return {
       partId,
       assignId,
@@ -743,8 +929,8 @@ export function TeacherInteractiveWorkbookStudio({
       attemptMode,
       pins,
       answerKey: answerKeyMap,
-      ...(Object.keys(questionImagesMap).length > 0 ? { questionImagesMap } : {}),
-      ...(extractedQuestions.length > 0 ? { extractedQuestions } : {}),
+      ...(Object.keys(liveImageMap).length > 0 ? { questionImagesMap: liveImageMap } : {}),
+      ...(previewQuestions.length > 0 ? { extractedQuestions: previewQuestions } : {}),
       ...(knowledgeSummary.trim() ? { knowledgeSummary: knowledgeSummary.trim() } : {}),
       pdfMeta: {
         ...(pdfFileName ? { fileName: pdfFileName } : {}),
@@ -772,7 +958,8 @@ export function TeacherInteractiveWorkbookStudio({
     pins,
     answerKeyMap,
     questionImagesMap,
-    extractedQuestions,
+    liveSyncedPreview.imageMap,
+    previewQuestions,
     knowledgeSummary,
     pdfFileName,
     localPdfDataUrl,
@@ -812,23 +999,15 @@ export function TeacherInteractiveWorkbookStudio({
     const oldId = target.id;
     const nextId = patch.id !== undefined ? patch.id : oldId;
 
-    setExtractedQuestions((prev) =>
-      prev.map((q, idx) => (idx === globalIndex ? { ...q, ...patch } : q))
+    const updatedRaw = extractedQuestions.map((q, idx) =>
+      idx === globalIndex ? { ...q, ...patch } : q
     );
+    const synced = syncQuestionsAndImageMap(updatedRaw, docxImages);
+    setExtractedQuestions(synced.questions);
+    setDocxImages(synced.images);
+    setQuestionImagesMap(synced.imageMap);
 
     if (nextId !== oldId && oldId && nextId.trim()) {
-      setQuestionImagesMap((prev) => {
-        if (!prev[oldId]) return prev;
-        const copy = { ...prev };
-        copy[nextId.trim()] = copy[oldId];
-        delete copy[oldId];
-        return copy;
-      });
-      setDocxImages((prev) =>
-        prev.map((img) =>
-          img.mappedQuestionCode === oldId ? { ...img, mappedQuestionCode: nextId.trim() } : img
-        )
-      );
       setPins((prev) =>
         prev.map((p) =>
           p.questionCode === oldId
@@ -852,13 +1031,29 @@ export function TeacherInteractiveWorkbookStudio({
   const handleDeleteExtractedQuestion = (globalIndex: number) => {
     const target = extractedQuestions[globalIndex];
     if (!target) return;
-    setExtractedQuestions((prev) => {
-      const filtered = prev.filter((_, idx) => idx !== globalIndex);
-      return reindexExtractedPages(filtered);
-    });
+    const filtered = reindexExtractedPages(
+      extractedQuestions.filter((_, idx) => idx !== globalIndex)
+    );
+    const updatedImages = docxImages.map((img) =>
+      target.originId && img.mappedQuestionOriginId === target.originId
+        ? { ...img, mappedQuestionCode: '', mappedQuestionOriginId: undefined }
+        : img
+    );
+    const synced = syncQuestionsAndImageMap(filtered, updatedImages);
+    setExtractedQuestions(synced.questions);
+    setDocxImages(synced.images);
+    setQuestionImagesMap(synced.imageMap);
+    const detachedCount = docxImages.filter(
+      (img) => target.originId && img.mappedQuestionOriginId === target.originId
+    ).length;
+    if (detachedCount > 0) setShowDocxImageMapper(true);
     setNotice({
       type: 'success',
-      text: `Đã xóa thẻ "${target.id}".`,
+      text: `Đã xóa thẻ "${target.id}"${
+        detachedCount > 0
+          ? ` (${detachedCount} ảnh vẫn được giữ lại ở mục Map ảnh để bạn gán lại)`
+          : ''
+      }.`,
     });
   };
 
@@ -890,14 +1085,30 @@ export function TeacherInteractiveWorkbookStudio({
       ...(mergedImages[0] ? { imageUrl: mergedImages[0], images: mergedImages } : {}),
     };
 
-    setExtractedQuestions((prev) => {
-      const next = prev.flatMap((q, idx) => {
+    const nextList = reindexExtractedPages(
+      extractedQuestions.flatMap((q, idx) => {
         if (idx === globalIndex - 1) return [merged];
         if (idx === globalIndex) return [];
         return [q];
-      });
-      return reindexExtractedPages(next);
+      })
+    );
+    const updatedImages = docxImages.map((img) => {
+      const belongsToMerged =
+        (currQ.originId && img.mappedQuestionOriginId === currQ.originId) ||
+        (!img.mappedQuestionOriginId &&
+          currQ.id &&
+          img.mappedQuestionCode.trim().toUpperCase() === currQ.id.trim().toUpperCase());
+      if (!belongsToMerged) return img;
+      return {
+        ...img,
+        mappedQuestionOriginId: prevQ.originId,
+        mappedQuestionCode: prevQ.id,
+      };
     });
+    const synced = syncQuestionsAndImageMap(nextList, updatedImages);
+    setExtractedQuestions(synced.questions);
+    setDocxImages(synced.images);
+    setQuestionImagesMap(synced.imageMap);
     setNotice({
       type: 'success',
       text: `Đã gộp "${currQ.id}" vào thẻ "${prevQ.id}".`,
@@ -911,13 +1122,29 @@ export function TeacherInteractiveWorkbookStudio({
     if (text) {
       setKnowledgeSummary((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text));
     }
-    setExtractedQuestions((prev) => {
-      const filtered = prev.filter((_, idx) => idx !== globalIndex);
-      return reindexExtractedPages(filtered);
-    });
+    const filtered = reindexExtractedPages(
+      extractedQuestions.filter((_, idx) => idx !== globalIndex)
+    );
+    const detachedCount = docxImages.filter(
+      (img) => target.originId && img.mappedQuestionOriginId === target.originId
+    ).length;
+    const updatedImages = docxImages.map((img) =>
+      target.originId && img.mappedQuestionOriginId === target.originId
+        ? { ...img, mappedQuestionCode: '', mappedQuestionOriginId: undefined }
+        : img
+    );
+    const synced = syncQuestionsAndImageMap(filtered, updatedImages);
+    setExtractedQuestions(synced.questions);
+    setDocxImages(synced.images);
+    setQuestionImagesMap(synced.imageMap);
+    if (detachedCount > 0) setShowDocxImageMapper(true);
     setNotice({
       type: 'success',
-      text: `Đã chuyển "${target.id}" lên banner đầu trang.`,
+      text: `Đã chuyển "${target.id}" lên banner đầu trang${
+        detachedCount > 0
+          ? ` (${detachedCount} ảnh vẫn được giữ lại ở mục Map ảnh để bạn gán lại cho đúng câu)`
+          : ''
+      }.`,
     });
   };
 
@@ -1178,18 +1405,14 @@ export function TeacherInteractiveWorkbookStudio({
                   setPdfFileName(found.pdfMeta?.fileName || '');
                   setTotalPages(found.totalPages || 2);
                   setPins(found.pins || []);
-                  setExtractedQuestions(found.extractedQuestions || []);
+                  const baseQs = ensureQuestionsOriginIds(found.extractedQuestions || []);
+                  const baseImgs = buildDocxImagesFromPart(baseQs, found.questionImagesMap || {});
+                  const synced = syncQuestionsAndImageMap(baseQs, baseImgs);
+                  setExtractedQuestions(synced.questions);
                   setKnowledgeSummary(found.knowledgeSummary || '');
-                  const qMap = found.questionImagesMap || {};
-                  setQuestionImagesMap(qMap);
-                  setDocxImages(
-                    Object.entries(qMap).map(([code, dataUrl], idx) => ({
-                      rId: `saved_${idx}`,
-                      fileName: `${code}.jpg`,
-                      dataUrl,
-                      mappedQuestionCode: code,
-                    }))
-                  );
+                  setQuestionImagesMap(synced.imageMap);
+                  setDocxImages(synced.images);
+                  setShowDocxImageMapper(synced.images.length > 0);
                   setPairStartPage(1);
                   setSavedShareLink(
                     buildWorkbookPdfPartDeepLink({
@@ -1326,35 +1549,100 @@ export function TeacherInteractiveWorkbookStudio({
                 <ChevronDown className="w-4 h-4" />
               )}
             </button>
-            {showDocxImageMapper && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-[#EED79B]">
-                {docxImages.map((img) => (
-                  <div
-                    key={img.rId}
-                    className="rounded-lg bg-white border border-[#E6D4AA] p-2 flex items-center gap-2.5"
-                  >
-                    <img
-                      src={img.dataUrl}
-                      alt={img.fileName}
-                      onClick={() => setZoomMedia({ src: img.dataUrl, title: img.fileName })}
-                      className="w-14 h-14 rounded border border-slate-200 object-contain bg-slate-50 cursor-zoom-in shrink-0"
-                    />
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <div className="text-[10px] font-bold text-slate-500 truncate">
-                        {img.fileName}
+            {showDocxImageMapper && (() => {
+              const selectableQuestions = extractedQuestions.filter((q) => !q.isNoteBlock && q.originId);
+              const mappedCountByOrigin = new Map<string, number>();
+              docxImages.forEach((d) => {
+                if (d.mappedQuestionOriginId) {
+                  mappedCountByOrigin.set(
+                    d.mappedQuestionOriginId,
+                    (mappedCountByOrigin.get(d.mappedQuestionOriginId) || 0) + 1
+                  );
+                }
+              });
+
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-[#EED79B]">
+                  {docxImages.map((img) => {
+                    const isMapped = Boolean(
+                      img.mappedQuestionOriginId &&
+                        selectableQuestions.some((q) => q.originId === img.mappedQuestionOriginId)
+                    );
+                    const hasManualCode = !selectableQuestions.length && Boolean(img.mappedQuestionCode.trim());
+                    return (
+                      <div
+                        key={img.rId}
+                        className={`rounded-lg bg-white border p-2 flex items-center gap-2.5 transition-colors ${
+                          isMapped || hasManualCode
+                            ? 'border-emerald-300'
+                            : 'border-dashed border-amber-400 bg-amber-50/40'
+                        }`}
+                      >
+                        <img
+                          src={img.dataUrl}
+                          alt={img.fileName}
+                          onClick={() => setZoomMedia({ src: img.dataUrl, title: img.fileName })}
+                          className="w-14 h-14 rounded border border-slate-200 object-contain bg-slate-50 cursor-zoom-in shrink-0"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-bold text-slate-500 truncate">
+                              {img.fileName}
+                            </span>
+                            {(isMapped || img.mappedQuestionCode.trim()) && (
+                              <span className="text-[10px] font-extrabold text-emerald-700 shrink-0">
+                                {img.mappedQuestionCode}
+                              </span>
+                            )}
+                          </div>
+                          {selectableQuestions.length > 0 ? (
+                            <select
+                              aria-label={`Chọn mã câu cho ảnh ${img.fileName}`}
+                              value={isMapped ? img.mappedQuestionOriginId || '' : ''}
+                              onChange={(e) =>
+                                handleRemapDocxImage(img.rId, e.target.value, 'originId')
+                              }
+                              className={`w-full px-2 py-1.5 rounded border text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
+                                isMapped
+                                  ? 'border-emerald-300 bg-emerald-50/40 text-[#162B4D] focus:ring-emerald-200'
+                                  : 'border-amber-400 bg-white text-amber-950 focus:ring-amber-200'
+                              }`}
+                            >
+                              <option value="">— Chưa gán câu —</option>
+                              {selectableQuestions.map((q) => {
+                                const snippet = (q.prompt || '')
+                                  .replace(/\s+/g, ' ')
+                                  .trim()
+                                  .slice(0, 38);
+                                const imgCount = q.originId
+                                  ? mappedCountByOrigin.get(q.originId) || 0
+                                  : 0;
+                                const isCurrent = img.mappedQuestionOriginId === q.originId;
+                                return (
+                                  <option key={q.originId} value={q.originId}>
+                                    {q.id || '(chưa mã)'}
+                                    {snippet ? ` · ${snippet}${q.prompt.length > 38 ? '…' : ''}` : ''}
+                                    {imgCount > 0 && !isCurrent ? ` (${imgCount} ảnh)` : ''}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={img.mappedQuestionCode}
+                              onChange={(e) => handleRemapDocxImage(img.rId, e.target.value, 'code')}
+                              placeholder="Mã câu (VD: CAU-33)"
+                              className="w-full px-2 py-1 rounded border border-[#D6C7AC] text-xs font-bold text-[#162B4D]"
+                            />
+                          )}
+                        </div>
                       </div>
-                      <input
-                        type="text"
-                        value={img.mappedQuestionCode}
-                        onChange={(e) => handleRemapDocxImage(img.rId, e.target.value)}
-                        placeholder="Mã câu (VD: CAU-01)"
-                        className="w-full px-2 py-1 rounded border border-[#D6C7AC] text-xs font-bold text-[#162B4D]"
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -1614,6 +1902,36 @@ export function TeacherInteractiveWorkbookStudio({
                 updatePin(selectedPin.pinId, { points: Number(e.target.value) || 0 })
               }
               className="w-full px-2 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-bold tabular-nums"
+            />
+          </div>
+
+          <div className="w-20">
+            <label className="block text-[10px] font-extrabold uppercase text-amber-900 mb-1">
+              XP
+            </label>
+            <input
+              type="number"
+              step="1"
+              min="0"
+              max="200"
+              value={
+                resolveQuestionXpConfig(
+                  pinTypeToQuestionType(selectedPin.type),
+                  selectedPin.xpConfig
+                ).baseXp
+              }
+              onChange={(e) => {
+                const qType = pinTypeToQuestionType(selectedPin.type);
+                const val = Number(e.target.value);
+                updatePin(selectedPin.pinId, {
+                  xpConfig: buildOverriddenXpConfig(
+                    qType,
+                    selectedPin.xpConfig,
+                    Number.isFinite(val) ? val : 0
+                  ),
+                });
+              }}
+              className="w-full px-2 py-1.5 rounded-lg border border-amber-300 bg-amber-50/70 text-xs font-bold tabular-nums"
             />
           </div>
 
@@ -1943,7 +2261,7 @@ export function TeacherInteractiveWorkbookStudio({
             <div className="p-3 sm:p-5">
               <StudentWorkbookPdfPartRunner
                 part={previewPart}
-                linkedQuestions={extractedQuestions}
+                linkedQuestions={previewQuestions}
                 studentKey={`preview_${teacherId}`}
                 studentName="Học sinh xem thử"
                 isTeacherPreview={true}

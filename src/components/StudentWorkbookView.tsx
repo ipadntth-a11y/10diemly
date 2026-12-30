@@ -87,6 +87,11 @@ import {
   type WorkbookResponseInput,
 } from '../utils/workbookGrading';
 import {
+  computeQuestionXpAward,
+  loadQuestionXpLedger,
+  saveQuestionXpLedger,
+} from '../utils/questionXp';
+import {
   filterQuestionsForAssignment,
   getAssignmentScopedQuestions,
 } from '../utils/workbookParser';
@@ -1203,23 +1208,52 @@ export function StudentWorkbookView({
         ]
       );
 
-      // Preserve XP in both practice & assessment modes (while competency unlocks still require mastery + remediationQueue clear)
-      if (record.isCorrect && onWorkbookXpAwarded && !isTeacherPreview) {
-        try {
-          const outcome = awardXPAndUpdateStreak({
-            studentKey,
-            amount: 10,
-            source: effectiveMode === 'assessment' ? 'exam' : 'practice',
-            state: rewardState,
-          });
-          onWorkbookXpAwarded(outcome.state);
-        } catch {
-          // Non-blocking XP update
+      // XP calculation strictly decoupled from competency unlocks & remediationQueue state.
+      let singleAwardedXp = 0;
+      const isClearingRemediation = Boolean(
+        record.isCorrect && (competencyState.remediationQueue || []).includes(question.id)
+      );
+      if (!isTeacherPreview) {
+        const xpLedgerKey = `diem10_wb_q_xp_v1_${studentKey}_${activeBook.id}`;
+        const xpLedger = loadQuestionXpLedger(xpLedgerKey);
+        const prevXp = xpLedger[question.id] || { earnedXp: 0, attempts: 0 };
+        const gradedCheck = gradeWorkbookQuestion(question, draft);
+        const xpRes = computeQuestionXpAward({
+          type: question.type,
+          xpConfig: question.xpConfig,
+          isCorrect: record.isCorrect,
+          isPartial: record.isPartial,
+          correctStatementsCount: gradedCheck.correctStatementsCount,
+          totalStatementsCount: question.subQuestions?.length || 4,
+          attemptNumber: prevXp.attempts + 1,
+          alreadyEarnedXp: prevXp.earnedXp,
+          isRemediationClear: isClearingRemediation,
+        });
+        record.xpEarned = xpRes.xpEarned;
+        xpLedger[question.id] = {
+          earnedXp: xpRes.cumulativeXp,
+          attempts: prevXp.attempts + 1,
+        };
+        saveQuestionXpLedger(xpLedgerKey, xpLedger);
+
+        if (xpRes.xpEarned > 0 && onWorkbookXpAwarded) {
+          try {
+            const outcome = awardXPAndUpdateStreak({
+              studentKey,
+              amount: xpRes.xpEarned,
+              source: effectiveMode === 'assessment' ? 'exam' : 'practice',
+              state: rewardState,
+            });
+            singleAwardedXp = outcome.xpAwarded;
+            onWorkbookXpAwarded(outcome.state);
+          } catch {
+            // Non-blocking XP update
+          }
         }
       }
 
       if (!isTeacherPreview) {
-        if (record.isCorrect && (competencyState.remediationQueue || []).includes(question.id)) {
+        if (isClearingRemediation) {
           const cleared = clearRemediationItem({
             track: curriculumTrack,
             competency: competencyState,
@@ -1245,15 +1279,15 @@ export function StudentWorkbookView({
       if (effectiveMode === 'assessment') {
         setNotice({
           type: 'success',
-          text: `Đã ghi nhận bài làm câu ${question.id}${record.isCorrect ? ' (+10 XP)' : ''}. Nhấn "Nộp bài kiểm tra chốt" khi hoàn tất tất cả các câu.`,
+          text: `Đã ghi nhận bài làm câu ${question.id}${singleAwardedXp > 0 ? ` (+${singleAwardedXp} XP)` : ''}. Nhấn "Nộp bài kiểm tra chốt" khi hoàn tất tất cả các câu.`,
         });
       } else {
         setNotice({
           type: 'success',
           text: record.isCorrect
-            ? `Đã chấm ${question.id}: ĐÚNG (+10 XP)!`
+            ? `Đã chấm ${question.id}: ĐÚNG${singleAwardedXp > 0 ? ` (+${singleAwardedXp} XP)` : ' (đã nhận đủ XP câu này)'}!`
             : record.isPartial
-              ? `Đã chấm ${question.id}: ĐÚNG MỘT PHẦN. Kiểm tra kỹ từng ý để hoàn thiện nhé!`
+              ? `Đã chấm ${question.id}: ĐÚNG MỘT PHẦN${singleAwardedXp > 0 ? ` (+${singleAwardedXp} XP theo số ý đúng)` : ''}. Kiểm tra kỹ từng ý để hoàn thiện nhé!`
               : record.needsTeacherReview
                 ? `Đã lưu ${question.id} để giáo viên xem & đối chiếu.`
                 : `Đã lưu ${question.id}: CHƯA ĐÚNG. Đã thêm vào nhiệm vụ ôn câu tương tự!`,
@@ -1315,6 +1349,10 @@ export function StudentWorkbookView({
         const nextModeAnswers = { ...answersMap };
         const historyEvents: WorkbookModeHistoryEntry[] = [];
         let newlyGraded = 0;
+        let batchComputedXp = 0;
+        const batchXpLedgerKey = `diem10_wb_q_xp_v1_${studentKey}_${activeBook.id}`;
+        const batchXpLedger = isTeacherPreview ? {} : loadQuestionXpLedger(batchXpLedgerKey);
+        const remQueueSet = new Set(competencyState.remediationQueue || []);
 
         for (const q of targetQuestions) {
           const draft = draftInputs[q.id];
@@ -1327,6 +1365,25 @@ export function StudentWorkbookView({
               activeAssignment?.id,
               effectiveMode
             );
+            const prevXp = batchXpLedger[q.id] || { earnedXp: 0, attempts: 0 };
+            const xpRes = computeQuestionXpAward({
+              type: q.type,
+              xpConfig: q.xpConfig,
+              isCorrect: rec.isCorrect,
+              isPartial: rec.isPartial,
+              correctStatementsCount: check.correctStatementsCount,
+              totalStatementsCount: q.subQuestions?.length || 4,
+              attemptNumber: prevXp.attempts + 1,
+              alreadyEarnedXp: prevXp.earnedXp,
+              isRemediationClear: rec.isCorrect && remQueueSet.has(q.id),
+            });
+            rec.xpEarned = xpRes.xpEarned;
+            batchComputedXp += xpRes.xpEarned;
+            batchXpLedger[q.id] = {
+              earnedXp: xpRes.cumulativeXp,
+              attempts: prevXp.attempts + 1,
+            };
+
             nextModeAnswers[q.id] = rec;
             historyEvents.push({
               questionId: rec.questionId,
@@ -1421,22 +1478,21 @@ export function StudentWorkbookView({
         }
 
         let awardedXp = 0;
-        if (newlyGraded > 0 && onWorkbookXpAwarded && !isTeacherPreview) {
-          try {
-            const xpAmount =
-              effectiveMode === 'assessment'
-                ? Math.max(20, Math.min(80, stats.totalCorrect * 10))
-                : Math.max(10, Math.min(60, stats.totalCorrect * 8));
-            const outcome = awardXPAndUpdateStreak({
-              studentKey,
-              amount: xpAmount,
-              source: effectiveMode === 'assessment' ? 'exam' : 'practice',
-              state: rewardState,
-            });
-            awardedXp = outcome.xpAwarded;
-            onWorkbookXpAwarded(outcome.state);
-          } catch {
-            // Non-blocking XP update
+        if (newlyGraded > 0 && !isTeacherPreview) {
+          saveQuestionXpLedger(batchXpLedgerKey, batchXpLedger);
+          if (batchComputedXp > 0 && onWorkbookXpAwarded) {
+            try {
+              const outcome = awardXPAndUpdateStreak({
+                studentKey,
+                amount: batchComputedXp,
+                source: effectiveMode === 'assessment' ? 'exam' : 'practice',
+                state: rewardState,
+              });
+              awardedXp = outcome.xpAwarded;
+              onWorkbookXpAwarded(outcome.state);
+            } catch {
+              // Non-blocking XP update
+            }
           }
         }
 

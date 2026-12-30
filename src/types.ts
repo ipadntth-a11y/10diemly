@@ -597,8 +597,17 @@ export interface PhysicsLifeVideo {
 export type WorkbookQuestionType = 'TN' | 'DS' | 'TLN';
 export type WorkbookAnswerSource = 'underline' | 'explicit' | 'csv' | 'manual' | 'none';
 
+export interface QuestionXpConfig {
+  baseXp: number;
+  retryMultiplier: number;
+  remediationBonusXp: number;
+  maxXpPerQuestion: number;
+  awardOnPartialDs?: boolean;
+}
+
 export interface WorkbookQuestion {
   id: string;
+  originId?: string;
   grade: string;
   semester: string;
   chapter: string;
@@ -620,6 +629,7 @@ export interface WorkbookQuestion {
   unit?: string;
   explanation?: string;
   points: number;
+  xpConfig?: Partial<QuestionXpConfig>;
   isNoteBlock?: boolean;
 }
 
@@ -682,6 +692,8 @@ export interface WorkbookAnswerRecord {
   isPartial?: boolean;
   earnedPoints: number;
   maxPoints: number;
+  /** Informational XP payout for this grading event; strictly decoupled from competency & roadmap logic. */
+  xpEarned?: number;
   needsTeacherReview?: boolean;
   assignId?: string;
   updatedAtIso: string;
@@ -826,6 +838,7 @@ export interface WorkbookInteractivePin {
   wPct: number;
   hPct: number;
   points?: number;
+  xpConfig?: Partial<QuestionXpConfig>;
   answerKey?: string | boolean[];
   answerSource?: WorkbookAnswerSource;
   answerVerified?: boolean;

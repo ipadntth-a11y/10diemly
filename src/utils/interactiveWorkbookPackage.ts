@@ -10,6 +10,7 @@ import type {
   WorkbookQuestion,
   WorkbookQuestionType,
 } from '../types';
+import { pinTypeToQuestionType, resolveQuestionXpConfig } from './questionXp';
 
 export const SAMPLE_INTERACTIVE_ANSWERS_CSV = [
   'Cau,Loai,DapAn,Trang',
@@ -401,6 +402,9 @@ export function parseInteractiveWorkbookPackageJson(
         ...(typeof rec.answerVerified === 'boolean' ? { answerVerified: rec.answerVerified } : {}),
         ...(rec.answerDraft ? { answerDraft: String(rec.answerDraft) } : {}),
         ...(rec.unit ? { unit: String(rec.unit) } : {}),
+        ...(rec.xpConfig && typeof rec.xpConfig === 'object'
+          ? { xpConfig: resolveQuestionXpConfig(pinTypeToQuestionType(type), rec.xpConfig) }
+          : {}),
       };
     })
     .slice(0, 500);
@@ -448,6 +452,7 @@ export function gradeInteractivePin(
   needsTeacherReview: boolean;
   earnedPoints: number;
   possiblePoints: number;
+  correctStatementsCount?: number;
   formattedCorrect: string;
   formattedStudent: string;
 } {
@@ -501,6 +506,7 @@ export function gradeInteractivePin(
       needsTeacherReview: isAnswered && !expectedArr,
       earnedPoints: Math.round(earned * 100) / 100,
       possiblePoints: maxPts,
+      correctStatementsCount: rightCount,
       formattedCorrect: expectedArr
         ? expectedArr.map((v, i) => `${['a', 'b', 'c', 'd'][i]}) ${v ? 'Đ' : 'S'}`).join(' · ')
         : 'Chưa có đáp án',

@@ -54,6 +54,7 @@ interface WorkbookQuestionCardProps {
   onAskTeacher?: (question: WorkbookQuestion) => void;
   hideScore?: boolean;
   hideSingleGradeButton?: boolean;
+  questionImagesMap?: Record<string, string> | null;
 }
 
 export function resolveEffectiveWorkbookQuestion(question: WorkbookQuestion): {
@@ -191,6 +192,7 @@ export function WorkbookQuestionCard({
   onAskTeacher,
   hideScore = false,
   hideSingleGradeButton = false,
+  questionImagesMap,
 }: WorkbookQuestionCardProps) {
   const [failedImageUrls, setFailedImageUrls] = useState<Record<string, boolean>>({});
   const resolvedQ = resolveEffectiveWorkbookQuestion(question);
@@ -336,7 +338,7 @@ export function WorkbookQuestionCard({
 
       {/* Standardized Question Image Rendering (imageUrl / image / images[]) + onError + PDF Fallback */}
       {(() => {
-        const candidateImages = resolveWorkbookQuestionImages(question);
+        const candidateImages = resolveWorkbookQuestionImages(question, questionImagesMap);
         const validImages = candidateImages.filter((url) => !failedImageUrls[url]);
         const hasBrokenImage = candidateImages.length > 0 && validImages.length < candidateImages.length;
         const refsFigure = questionReferencesFigure(question.prompt);

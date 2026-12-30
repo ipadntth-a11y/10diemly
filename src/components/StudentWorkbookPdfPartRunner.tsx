@@ -68,6 +68,13 @@ import {
   gradeWorkbookQuestion,
   type WorkbookResponseInput,
 } from '../utils/workbookGrading';
+import {
+  computeQuestionXpAward,
+  loadQuestionXpLedger,
+  pinTypeToQuestionType,
+  saveQuestionXpLedger,
+  type QuestionXpLedger,
+} from '../utils/questionXp';
 import { resolveEmbeddablePdfUrl } from '../utils/workbookParser';
 import { InteractivePdfPageCanvas } from './InteractivePdfPageCanvas';
 import { MathText } from './MathText';
@@ -445,6 +452,17 @@ export function StudentWorkbookPdfPartRunner({
       const unansweredQuestionIds: string[] = [];
       const wrongQuestionIds: string[] = [];
 
+      const questionXpInputs: Array<{
+        ledgerKey: string;
+        recordKey: string;
+        type: 'TN' | 'DS' | 'TLN';
+        xpConfig?: WorkbookQuestion['xpConfig'];
+        isCorrect: boolean;
+        isPartial: boolean;
+        correctStatementsCount?: number;
+        totalStatementsCount?: number;
+      }> = [];
+
       if (pins.length > 0) {
         pins.forEach((pin) => {
           const rec = nextAnswers[pin.pinId] || nextAnswers[pin.questionCode];
@@ -452,6 +470,7 @@ export function StudentWorkbookPdfPartRunner({
           totalQuestions += 1;
           possible += g.possiblePoints;
           if (g.isAnswered) {
+            const qType = pinTypeToQuestionType(pin.type);
             answeredCount += 1;
             earned += g.earnedPoints;
             if (g.isCorrect) {
@@ -462,8 +481,7 @@ export function StudentWorkbookPdfPartRunner({
             nextAnswers[pin.pinId] = {
               ...(rec || {}),
               questionId: pin.pinId,
-              type:
-                pin.type === 'circle_abcd' ? 'TN' : pin.type === 'box_tf' ? 'DS' : 'TLN',
+              type: qType,
               mode: part.mode,
               isCorrect: g.isCorrect,
               isPartial: g.isPartial,
@@ -472,6 +490,16 @@ export function StudentWorkbookPdfPartRunner({
               maxPoints: g.possiblePoints,
               updatedAtIso: new Date().toISOString(),
             };
+            questionXpInputs.push({
+              ledgerKey: pin.questionCode || pin.pinId,
+              recordKey: pin.pinId,
+              type: qType,
+              xpConfig: pin.xpConfig,
+              isCorrect: g.isCorrect,
+              isPartial: g.isPartial,
+              correctStatementsCount: g.correctStatementsCount,
+              totalStatementsCount: 4,
+            });
           } else {
             unansweredQuestionIds.push(pin.questionCode);
           }
@@ -489,8 +517,24 @@ export function StudentWorkbookPdfPartRunner({
           const rec = nextAnswers[q.id];
           if (!rec) {
             unansweredQuestionIds.push(q.id);
-          } else if (!rec.isCorrect && !rec.needsTeacherReview) {
-            wrongQuestionIds.push(q.id);
+          } else {
+            if (!rec.isCorrect && !rec.needsTeacherReview) {
+              wrongQuestionIds.push(q.id);
+            }
+            if (pins.length === 0) {
+              const draft = sourceDrafts[q.id];
+              const g = draft ? gradeWorkbookQuestion(q, draft) : null;
+              questionXpInputs.push({
+                ledgerKey: q.originId || q.id,
+                recordKey: q.id,
+                type: q.type,
+                xpConfig: q.xpConfig,
+                isCorrect: rec.isCorrect,
+                isPartial: Boolean(rec.isPartial),
+                correctStatementsCount: g?.correctStatementsCount,
+                totalStatementsCount: q.subQuestions?.length || 4,
+              });
+            }
           }
         });
       }
@@ -509,6 +553,7 @@ export function StudentWorkbookPdfPartRunner({
         hasStructured: totalQuestions > 0,
         unansweredQuestionIds: Array.from(new Set(unansweredQuestionIds)),
         wrongQuestionIds: Array.from(new Set(wrongQuestionIds)),
+        questionXpInputs,
         summary: {
           totalEarnedPoints: roundedEarned,
           totalPossiblePoints: roundedPossible,
@@ -550,6 +595,7 @@ export function StudentWorkbookPdfPartRunner({
         accuracyPct,
         unansweredQuestionIds,
         wrongQuestionIds,
+        questionXpInputs,
       } = computeAnswersAndStats();
 
       if (nextStatus === 'submitted') {
@@ -612,6 +658,41 @@ export function StudentWorkbookPdfPartRunner({
         awayCount,
       });
 
+      // Compute per-question XP strictly decoupled from earnedPoints, accuracyPct, and remediation logic.
+      const xpLedgerKey = `diem10_pdf_q_xp_v1_${studentKey}_${part.partId}`;
+      const existingLedger: QuestionXpLedger = isTeacherPreview
+        ? {}
+        : loadQuestionXpLedger(xpLedgerKey);
+      const nextLedger: QuestionXpLedger = { ...existingLedger };
+      let computedTotalXp = 0;
+
+      if (nextStatus === 'submitted') {
+        questionXpInputs.forEach((item) => {
+          const prev = existingLedger[item.ledgerKey] || { earnedXp: 0, attempts: 0 };
+          const xpRes = computeQuestionXpAward({
+            type: item.type,
+            xpConfig: item.xpConfig,
+            isCorrect: item.isCorrect,
+            isPartial: item.isPartial,
+            correctStatementsCount: item.correctStatementsCount,
+            totalStatementsCount: item.totalStatementsCount,
+            attemptNumber: prev.attempts + 1,
+            alreadyEarnedXp: prev.earnedXp,
+          });
+          computedTotalXp += xpRes.xpEarned;
+          nextLedger[item.ledgerKey] = {
+            earnedXp: xpRes.cumulativeXp,
+            attempts: prev.attempts + 1,
+          };
+          if (nextAnswers[item.recordKey]) {
+            nextAnswers[item.recordKey] = {
+              ...nextAnswers[item.recordKey],
+              xpEarned: xpRes.xpEarned,
+            };
+          }
+        });
+      }
+
       // Strict read-only Teacher Preview: simulate UI only, ZERO DB or localStorage writes
       if (isTeacherPreview) {
         setAnswersMap(nextAnswers);
@@ -649,7 +730,7 @@ export function StudentWorkbookPdfPartRunner({
           text:
             nextStatus === 'draft'
               ? `[Xem thử GV] Đã thử lưu nháp "${part.title}" (không ghi dữ liệu).`
-              : `[Xem thử GV] Đã thử nộp "${part.title}" (Đúng ${summary.totalCorrect}/${summary.totalQuestions} câu · không ghi dữ liệu).`,
+              : `[Xem thử GV] Đã thử nộp "${part.title}" (Đúng ${summary.totalCorrect}/${summary.totalQuestions} câu${computedTotalXp > 0 ? ` · +${computedTotalXp} XP dự kiến` : ''} · không ghi dữ liệu).`,
         });
         return;
       }
@@ -741,26 +822,18 @@ export function StudentWorkbookPdfPartRunner({
         onSubmissionSaved?.(savedResult);
 
         let awardedXp = 0;
-        if (nextStatus === 'submitted' && onWorkbookXpAwarded) {
-          const xpDedupKey = `diem10_pdf_xp_awarded_${studentKey}_${part.partId}`;
-          let alreadyAwarded = false;
-          try {
-            alreadyAwarded = Boolean(localStorage.getItem(xpDedupKey));
-          } catch {
-            alreadyAwarded = false;
-          }
-          if (!alreadyAwarded) {
+        if (nextStatus === 'submitted') {
+          saveQuestionXpLedger(xpLedgerKey, nextLedger);
+          if (computedTotalXp > 0 && onWorkbookXpAwarded) {
             try {
-              const amount = Math.max(15, Math.min(80, summary.totalCorrect * 10 + 10));
               const outcome = awardXPAndUpdateStreak({
                 studentKey,
-                amount,
+                amount: computedTotalXp,
                 source: part.mode === 'assessment' ? 'exam' : 'practice',
                 state: rewardState,
               });
               awardedXp = outcome.xpAwarded;
               onWorkbookXpAwarded(outcome.state);
-              localStorage.setItem(xpDedupKey, new Date().toISOString());
             } catch {
               // non-blocking XP
             }
@@ -1524,8 +1597,9 @@ export function StudentWorkbookPdfPartRunner({
                       </div>
                     ) : (
                       <WorkbookQuestionCard
-                        key={q.id}
+                        key={q.originId || `${q.id}_${idx}`}
                         question={q}
+                        questionImagesMap={part.questionImagesMap}
                         displayIndex={(leftPage - 1) * QUESTIONS_PER_PAGE + idx + 1}
                         totalScopedCount={balancedQuestions.length}
                         draft={draftInputs[q.id]}
@@ -1651,8 +1725,9 @@ export function StudentWorkbookPdfPartRunner({
                         </div>
                       ) : (
                         <WorkbookQuestionCard
-                          key={q.id}
+                          key={q.originId || `${q.id}_${idx}`}
                           question={q}
+                          questionImagesMap={part.questionImagesMap}
                           displayIndex={(rightPage - 1) * QUESTIONS_PER_PAGE + idx + 1}
                           totalScopedCount={balancedQuestions.length}
                           draft={draftInputs[q.id]}
@@ -1814,8 +1889,9 @@ export function StudentWorkbookPdfPartRunner({
                 </div>
                 {linkedQuestions.map((q, idx) => (
                   <WorkbookQuestionCard
-                    key={q.id}
+                    key={q.originId || `${q.id}_${idx}`}
                     question={q}
+                    questionImagesMap={part.questionImagesMap}
                     displayIndex={idx + 1}
                     totalScopedCount={linkedQuestions.length}
                     draft={draftInputs[q.id]}

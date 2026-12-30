@@ -5,12 +5,14 @@ import type {
   WorkbookQuestion,
   WorkbookQuestionType,
 } from '../types';
+import { getDefaultQuestionXpConfig } from './questionXp';
 
 export interface DocxExtractedImage {
   rId: string;
   fileName: string;
   dataUrl: string;
   mappedQuestionCode: string;
+  mappedQuestionOriginId?: string;
 }
 
 export interface DocxUnderlineStats {
@@ -609,6 +611,7 @@ export async function parseDocxWorkbookFile(
       type = 'TLN';
     }
 
+    const originId = `orig_${blk.code || 'Q'}_${idx + 1}`;
     const page = Math.floor(idx / 4) + 1;
 
     const imageDataUrls: string[] = [];
@@ -623,6 +626,7 @@ export async function parseDocxWorkbookFile(
           fileName: target?.split('/').pop() || `${rid}.jpg`,
           dataUrl,
           mappedQuestionCode: blk.code,
+          mappedQuestionOriginId: originId,
         });
       }
     });
@@ -686,6 +690,7 @@ export async function parseDocxWorkbookFile(
 
     questions.push({
       id: blk.code,
+      originId,
       grade,
       semester,
       chapter,
@@ -709,6 +714,7 @@ export async function parseDocxWorkbookFile(
       answerVerified,
       ...(answerDraft ? { answerDraft } : {}),
       points: type === 'DS' ? 1 : type === 'TLN' ? 0.5 : 0.25,
+      xpConfig: getDefaultQuestionXpConfig(type),
     });
   });
 
